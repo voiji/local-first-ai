@@ -305,15 +305,20 @@ function buildControl(deps: BuildControlDeps): Control {
       score: e.quality,
       available: health.isHealthy(e.id, now) && isAvailable(e, availability),
     }));
-    const firstAvailable = ranked.find((e) => health.isHealthy(e.id, now) && isAvailable(e, availability)) ?? ranked[0];
-    if (!firstAvailable) {
+    // Pin overrides selection — the router proceeds against a pinned
+    // candidate even when policy/health would skip it. Mirror that here so
+    // control.current honours the consumer's explicit choice.
+    const pinned = config.pin !== undefined ? resolved.registry.byId.get(config.pin) : undefined;
+    const choice =
+      pinned ?? ranked.find((e) => health.isHealthy(e.id, now) && isAvailable(e, availability)) ?? ranked[0];
+    if (!choice) {
       throw new Error(
         'smart-llm: no eligible entries for the configured registry (resolveConfig should have caught this)',
       );
     }
     return {
       candidates: cs,
-      current: { id: firstAvailable.id, provider: firstAvailable.provider, local: firstAvailable.local },
+      current: { id: choice.id, provider: choice.provider, local: choice.local },
     };
   };
 
