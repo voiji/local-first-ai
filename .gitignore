@@ -1,0 +1,31 @@
+# dependencies
+node_modules/
+
+# build output
+dist/
+out/
+*.tgz
+*.tsbuildinfo
+
+# coverage
+coverage/
+*.lcov
+
+# logs
+logs/
+*.log
+
+# env
+.env
+.env.local
+.env.*.local
+
+# OS
+.DS_Store
+
+# editors
+.idea/
+.vscode/
+.zed/
+.cursor/
+.claude/

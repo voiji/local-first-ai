@@ -1,0 +1,16 @@
+import { defineConfig } from 'tsup';
+
+export default defineConfig({
+  entry: {
+    index: 'src/index.ts',
+    'registry/index': 'src/registry/index.ts',
+    'svelte/index': 'src/svelte/index.ts',
+  },
+  external: ['ai', '@ai-sdk/anthropic', '@ai-sdk/openai', '@browser-ai/web-llm'],
+  format: ['esm'],
+  dts: true,
+  clean: true,
+  splitting: true,
+  treeshake: true,
+  outDir: 'dist',
+});
