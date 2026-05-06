@@ -16,7 +16,7 @@ Current state: 22 commits on `main`, 82 tests passing, full CI green.
 
 ## Context
 
-`smart-llm` is a smart routing layer for LLM calls, built on Vercel AI SDK 6 (`LanguageModelV2` spec). It picks the best available model for a request from cloud providers and local browser inference, given the consumer's privacy and ambition preferences. Returns a `LanguageModelV2` that drops into `generateText`/`streamText`/`generateObject` unchanged.
+`smart-llm` is a smart routing layer for LLM calls, built on Vercel AI SDK 6 (`LanguageModelV3` spec). It picks the best available model for a request from cloud providers and local browser inference, given the consumer's privacy and ambition preferences. Returns a `LanguageModelV3` that drops into `generateText`/`streamText`/`generateObject` unchanged.
 
 The design is locked in `DESIGN_PROPOSAL10.md`. This file plans the build.
 
@@ -50,7 +50,9 @@ Multi-package (`@smart-llm/registry`, `@smart-llm/svelte`) is deferred. v1 doesn
 
 ### D0.4 — AI SDK version pinning
 
-`peerDependencies: { "ai": "^6.0.0" }`. AI SDK 7 / V4 spec is in pre-release; smart-llm v1 ships against V2 only. V4 migration is a v2.0 concern, regardless of when V4 lands during the build.
+`peerDependencies: { "ai": "^6.0.0" }`. AI SDK 7 / V4 spec is in pre-release; smart-llm v1 ships against V3 only (the current stable spec on `ai@6` / `@ai-sdk/provider@3`). V4 migration is a v2.0 concern, regardless of when V4 lands during the build.
+
+> **2026-05-06 update:** earlier drafts of this plan named the spec "V2." That was correct when written (the `ai@5` era). The repo now targets V3 across all docs. SESSION_1.md retains the original V2 wording as a historical record.
 
 ### D0.5 — Quality-score sourcing (load-bearing decision)
 
@@ -110,7 +112,7 @@ src/
   index.ts              # smartRouter() factory; exports public types
   config.ts             # Config type, validation, construction errors
   signal.ts             # Signal<T> primitive
-  router.ts             # LanguageModelV2 implementation
+  router.ts             # LanguageModelV3 implementation
   control.ts            # Control object (status, current, progress, candidates signals + events)
   pipeline/
     capability.ts       # capability inference from doGenerate options
@@ -153,7 +155,7 @@ tests/
 ### Risk
 
 - **Capability inference correctness.** The V2 model spec passes options through `doGenerate(options)`. Reading those options to detect tools/schema/vision/length is straightforward but provider implementations vary. Plan to test against `@ai-sdk/provider-utils` mocks first, then real `@ai-sdk/anthropic` and `@ai-sdk/openai` integration tests.
-- **`generateObject` schema detection.** v10 says "schema → structured-output capable." Implementation question: how does the router distinguish "this call uses object-generation mode" from "this is a regular call that happens to validate against a schema"? Must check the V2 spec contract for `mode: 'object-json'` or equivalent flag.
+- **`generateObject` schema detection.** v10 says "schema → structured-output capable." Implementation question: how does the router distinguish "this call uses object-generation mode" from "this is a regular call that happens to validate against a schema"? Must check the V3 spec contract for `mode: 'object-json'` or equivalent flag.
 
 ### Done when
 
@@ -168,7 +170,7 @@ tests/
 
 **Goal:** `smartRouter({ providers: { anthropic, local: true } })` adds WebLLM models to the candidate pool. v2 of this slice treats already-cached WebLLM models as `available: true` and uncached as `available: false`. No background preparation yet.
 
-This isolates "WebLLM-as-LanguageModelV2-candidate" from "progressive enhancement state machine," letting each be debugged separately.
+This isolates "WebLLM-as-LanguageModelV3-candidate" from "progressive enhancement state machine," letting each be debugged separately.
 
 ### Files
 
@@ -177,7 +179,7 @@ src/
   registry/
     webllm.ts           # bundled WebLLM catalog with vramMB + size
   local/
-    webllm.ts           # wraps @browser-ai/web-llm as LanguageModelV2 candidate
+    webllm.ts           # wraps @browser-ai/web-llm as LanguageModelV3 candidate
   probes/
     device.ts           # two-phase device probe (sync + async upgrade)
     cache.ts            # IndexedDB cache state probe
@@ -201,7 +203,7 @@ src/
 ### Risk
 
 - **Vite/MIME quirks.** llm-pick hit two real issues here: bench-worker MIME errors with bun-link, and Vite failing to pre-bundle dynamically-imported peer deps when the source uses `Function('s', 'return import(s)')`. Both fixed in llm-pick. Carry the fixes; integration-test against a real Vite consumer project early.
-- **`@browser-ai/web-llm` API surface.** Community package; the wrapping work to get a `LanguageModelV2` out of it is non-trivial. Streaming output, tool call mapping, and progress callback wiring need care.
+- **`@browser-ai/web-llm` API surface.** Community package; the wrapping work to get a `LanguageModelV3` out of it is non-trivial. Streaming output, tool call mapping, and progress callback wiring need care.
 
 ### Done when
 
@@ -432,7 +434,7 @@ Code patterns to lift from llm-pick during the build:
 
 Code patterns NOT to carry:
 - `src/picker.ts` (different state machine; design from scratch against v10's pipeline)
-- `src/adapter.ts` (Engine abstraction is gone; LanguageModelV2 IS the engine)
+- `src/adapter.ts` (Engine abstraction is gone; LanguageModelV3 IS the engine)
 - `src/selection.ts` (Selection type is gone; the V2 model is the unit of selection)
 - `src/react/index.ts` (consumers use `useSyncExternalStore` directly, no `usePicker` hook)
 - `src/tiers.ts` (predicate system is gone; v10 uses the fixed pipeline)

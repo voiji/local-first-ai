@@ -1,6 +1,6 @@
 # smart-llm
 
-Routing library producing a Vercel AI SDK `LanguageModelV2` that picks the best available model from configured cloud providers + local browser inference.
+Routing library producing a Vercel AI SDK `LanguageModelV3` that picks the best available model from configured cloud providers + local browser inference. Built on `ai@^6` / `@ai-sdk/provider@^3`.
 
 ## Read these first
 

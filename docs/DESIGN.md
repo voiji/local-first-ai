@@ -4,7 +4,7 @@
 
 A smart routing layer for LLM calls. Picks the right model for the request from a set of cloud providers and local browser inference, given the consumer's privacy and ambition preferences.
 
-The library produces a Vercel AI SDK `LanguageModelV2` that drops into `generateText`, `streamText`, `generateObject`, and the rest of the AI SDK surface unchanged. It does not invent its own LLM abstraction.
+The library produces a Vercel AI SDK `LanguageModelV3` that drops into `generateText`, `streamText`, `generateObject`, and the rest of the AI SDK surface unchanged. It does not invent its own LLM abstraction.
 
 **What this is**: model selection across local + cloud, with progressive enhancement when local downloads are pending.
 
@@ -14,7 +14,7 @@ The library produces a Vercel AI SDK `LanguageModelV2` that drops into `generate
 
 ## Architecture
 
-- Built on Vercel AI SDK 6 with the `LanguageModelV2` model spec; `peerDependencies: { "ai": "^6.0.0" }`. Migration to V4/SDK 7 is mechanical when upstream local-engine adapters support it.
+- Built on Vercel AI SDK 6 with the `LanguageModelV3` model spec; `peerDependencies: { "ai": "^6.0.0" }`. Migration to V4/SDK 7 is mechanical when upstream local-engine adapters support it.
 - Cloud providers are first-party AI SDK adapters (`@ai-sdk/anthropic`, `@ai-sdk/openai`, etc.). The library does not bundle them.
 - Local inference uses WebLLM via `@browser-ai/web-llm`. Other local engines (Prompt API, Transformers.js) are deferred. From the consumer's API, "local" is one boolean; the engine choice is internal.
 - A small curated registry (bundled, ~20-30KB gzipped per typical config) records per-model capability bits, size, pricing tier, and quality score.
@@ -26,7 +26,7 @@ The library's contribution is the routing decision and the progressive-enhanceme
 ## The interface
 
 ```ts
-function smartRouter(config: Config): { model: LanguageModelV2; control: Control };
+function smartRouter(config: Config): { model: LanguageModelV3; control: Control };
 
 interface Config {
   // Required
@@ -50,7 +50,7 @@ interface Control {
   progress:   Signal<number | null>;          // 0..1 during preparation; null otherwise
   candidates: Signal<Array<{ id: string; score: number; available: boolean }>>;
 
-  with(overrides: Partial<Config>): { model: LanguageModelV2; control: Control };
+  with(overrides: Partial<Config>): { model: LanguageModelV3; control: Control };
 
   on(event: 'upgrade', handler: (e: { from: string; to: string }) => void): () => void;
   on(event: 'attempt', handler: (e: { id: string; ok: boolean; error?: unknown }) => void): () => void;
@@ -78,7 +78,7 @@ const { text } = await generateText({ model, prompt: 'Hello' });
 
 ### Why `{ model, control }` instead of one object
 
-The model is a `LanguageModelV2` — that's its whole job. Adding router-specific methods to it would mean every consumer who passes it to `generateText` sees an object with `subscribe`, `pin`, `on`, etc. that aren't part of the model contract. Splitting them keeps the model clean: `model` is what you pass to AI SDK functions, `control` is what you reach for when you need router-specific behavior.
+The model is a `LanguageModelV3` — that's its whole job. Adding router-specific methods to it would mean every consumer who passes it to `generateText` sees an object with `subscribe`, `pin`, `on`, etc. that aren't part of the model contract. Splitting them keeps the model clean: `model` is what you pass to AI SDK functions, `control` is what you reach for when you need router-specific behavior.
 
 ### Why these four config fields and not more
 
