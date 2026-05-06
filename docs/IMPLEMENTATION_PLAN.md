@@ -9,10 +9,11 @@
 | **Hour 2.5** (error & safety architecture) | ✅ done | **inserted between 2.3 and 3** — Result/Valibot/branded ModelId/dom-glue zone/no-cast script. See `docs/sessions/SESSION_1_LESSONS.md` |
 | Hour 3 (registry skeleton + decision doc) | ✅ done | 8 entries (4 anthropic, 4 openai); ReadonlyMap shape locked |
 | Hour 4 (config validation + tests) | ✅ done | Valibot-backed `resolveConfig` with full error-path coverage |
-| **Slice 1** (real provider integration + capability inference + ranking + failover) | ⏭ next | see "Pre-Slice-1 reading" in `docs/sessions/SESSION_1_LESSONS.md` |
+| Pre-Slice-1 reading + V2→V3 doc sync | ✅ done | providers installed, `LanguageModelV3` + `APICallError` shape captured, build order added below |
+| **Slice 1** (real provider integration + capability inference + ranking + failover) | ⏭ next | start at S1.1 in build order |
 | Slice 2+ | pending | per slices below |
 
-Current state: 22 commits on `main`, 82 tests passing, full CI green.
+Current state: 25 commits on `main`, 82 tests passing, full CI green.
 
 ## Context
 
@@ -163,6 +164,76 @@ tests/
 - A real `@ai-sdk/anthropic` + `@ai-sdk/openai` round-trip works with simulated 503 → automatic failover.
 - Capability inference correctly excludes a no-tools-capable model from a call with `tools: [...]`.
 - Health persists across simulated page refresh.
+
+### Build order (added 2026-05-06, post pre-Slice-1 reading)
+
+Build inside-out: pure functions first (cheapest to test), wrapping/IO last. Each step lands as 1–3 commits and leaves CI green.
+
+**S1.1 — Capability inference (`src/pipeline/capability.ts`)**
+- Input: `LanguageModelV3CallOptions`. Output: `RequiredCapabilities = { tools, vision, json, longContext }`.
+- Mapping (V3-spec, verified against `@ai-sdk/provider@3.0.10`):
+  | bit | source |
+  |---|---|
+  | `tools` | `options.tools` non-empty array |
+  | `json` | `options.responseFormat?.type === 'json'` |
+  | `vision` | any prompt content part with `type: 'file'` and `mediaType` matching `^image/` |
+  | `longContext` | total `text` char count > `LONG_CONTEXT_CHARS` (= 32_000, ≈ 8K tokens at 4:1) |
+- Tests: each bit independently; bare prompt → all false; `tools: []` ≡ `tools: undefined`; multimodal prompt; long prompt at boundary (`32_000 - 1`, `32_000`, `32_000 + 1`).
+
+**S1.2 — Eligibility filter (`src/pipeline/policy.ts`)**
+- Input: `RequiredCapabilities`, `ResolvedConfig`, `Registry`. Output: `readonly RegistryEntry[]`.
+- Stages:
+  1. `privacy === 'local'` → drop entries where `local === false`.
+  2. `ambition === 'default'` → drop entries where `frontier === true`.
+  3. For each `true` capability bit, drop entries whose `capabilities[bit]` is `false` (or whose `contextWindow < LONG_CONTEXT_TOKENS`).
+- Tests: each stage's drop in isolation; pin short-circuits filtering (covered later in router test); empty result returns empty array (router converts to `EmptyCandidatePoolError` at call time, not here).
+
+**S1.3 — Ranking (`src/pipeline/ranking.ts`)**
+- Input: `readonly RegistryEntry[]`. Output: same array sorted by `quality` desc (stable).
+- Tests: property test (carry from llm-pick `tests/scoring.test.ts`): for any permutation, `rank(perm).map(e => e.quality)` is monotonically non-increasing.
+
+**S1.4 — Errors update (`src/errors.ts`)**
+- `httpStatus()` adds a third lookup: `obj.statusCode` (the V3 `APICallError` field). Existing `.status` and `.response.status` paths stay for non-AISDK throws.
+- One added test in `tests/errors.test.ts` constructing a real `APICallError` and asserting `classifyError(...).kind === 'rate-limit'` for `statusCode: 429`.
+
+**S1.5 — Health (`src/health.ts` + `tests/health.test.ts`)**
+- In-memory `HealthMap`: `Map<ModelId, { state: 'ok' | 'unhealthy'; until?: number; reason: ErrorClass }>`.
+- API: `mark(id, classified)`, `isHealthy(id, now)`, `serialize()`/`hydrate(json)`.
+- Persistence: `sessionStorage`-backed via dom-glue (`src/dom-glue/session-storage.ts`, new). Read-once on construction; write debounced after each `mark`.
+- Tests: 401 → permanent (no `until`); 429 with `retry-after` honoured up to a 60s cap then re-eligible; serialize/hydrate round-trip; absent `sessionStorage` (Node) degrades to memory-only without throwing.
+
+**S1.6 — Router (`src/router.ts` + integration test)**
+- Returns a `LanguageModelV3` whose `doGenerate` and `doStream` walk the eligible+ranked+healthy candidate list in order.
+- Per attempt: select provider client (`createAnthropic`/`createOpenAI` from resolved config, cached), call `provider(modelId).doGenerate(options)`. On throw: `classifyError`, `health.mark`, append to attempts, advance.
+- Exhaustion → `RouterError(attempts, 'all-exhausted')`.
+- Empty pool at call time (e.g., all unhealthy) → `RouterError([], 'no-eligible-candidates')`.
+- `pin` short-circuits eligibility but still updates health on failure.
+- Tests: failover from 503 (anthropic) to openai succeeds; both 503 → `RouterError` with two attempts; pin against unhealthy still proceeds; capability mismatch excludes correctly.
+
+**S1.7 — Streaming first-content commit (`src/streaming.ts`)**
+- Wrapper around `doStream`: pulls from primary stream until first `text-delta` / `tool-call` / `tool-input-start` (V3 `LanguageModelV3StreamPart` content types). Before that boundary, an error part or thrown error triggers fallback. After it, propagate.
+- Tests (carry from llm-pick `tests/dispatch.test.ts`):
+  - Property: primary yields ≥1 content part then errors → fallback never consulted.
+  - Property: primary errors before any content part → fallback consulted, succeeds.
+  - AbortSignal pre-content → propagates as cancellation, no health mark.
+
+**S1.8 — Wire `smartRouter()` (`src/index.ts`)**
+- Compose `resolveConfig` + Registry + Health + Router into the public `{ model, control }` factory.
+- Control surface for Slice 1: `status` (always `'ready'`), `current` (cached after first call), `progress` (always `null`), `candidates` (initial ranking + available bit reflecting health). Full Control comes in Slice 5.
+- Tests: end-to-end `generateText({ model, prompt: 'hi' })` against in-memory mock providers (the failover integration test).
+
+### Test discipline
+
+- TDD per file: write the failing test first, then the smallest impl that passes. Lessons from SESSION_1: `toThrow(ErrorClass)` always (Bun matches against `.message`); never prefix class names into error messages to make tests pass.
+- One `tests/router.integration.test.ts` against real `@ai-sdk/{anthropic,openai}` clients but with a `fetch` mock from `AnthropicProviderSettings.fetch` / `OpenAIProviderSettings.fetch`. Both providers accept a `fetch` override — that's the test seam.
+- No `// @ts-expect-error`, no casts outside the dom-glue/branded zones. CI enforces.
+
+### Subagent guidance
+
+If a subagent is dispatched per S1.x step:
+- Pre-write the per-file allowlist: e.g. for S1.1 `Files you may modify: src/pipeline/capability.ts, tests/capability.test.ts. Anything else MUST be reported, not committed.`
+- Quote the relevant build-order subsection verbatim so reality and dispatch stay aligned.
+- Match model: mechanical (S1.3, S1.4) → haiku; with judgment calls (S1.5, S1.6, S1.7) → sonnet.
 
 ---
 
