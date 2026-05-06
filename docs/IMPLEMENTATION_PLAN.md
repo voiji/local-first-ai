@@ -10,10 +10,11 @@
 | Hour 3 (registry skeleton + decision doc) | ✅ done | 8 entries (4 anthropic, 4 openai); ReadonlyMap shape locked |
 | Hour 4 (config validation + tests) | ✅ done | Valibot-backed `resolveConfig` with full error-path coverage |
 | Pre-Slice-1 reading + V2→V3 doc sync | ✅ done | providers installed, `LanguageModelV3` + `APICallError` shape captured, build order added below |
-| **Slice 1** (real provider integration + capability inference + ranking + failover) | ⏭ next | start at S1.1 in build order |
-| Slice 2+ | pending | per slices below |
+| **Slice 1** (real provider integration + capability inference + ranking + failover) | ✅ done | S1.1–S1.8 all green; integration test covers real anthropic/openai 503 → failover |
+| Slice 2 | ⏭ next | WebLLM as cached-only candidate |
+| Slice 3+ | pending | per slices below |
 
-Current state: 25 commits on `main`, 82 tests passing, full CI green.
+Current state: 35 commits on `main`, 176 tests passing, full CI green.
 
 ## Context
 
