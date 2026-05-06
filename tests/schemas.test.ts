@@ -1,0 +1,97 @@
+import { describe, expect, it } from 'bun:test';
+import * as v from 'valibot';
+import { type Config, ConfigSchema, ProviderApiConfigSchema, ProviderErrorShapeSchema } from '../src/schemas';
+
+describe('ProviderApiConfigSchema', () => {
+  it('accepts { apiKey } and { apiKey, baseURL }', () => {
+    expect(v.safeParse(ProviderApiConfigSchema, { apiKey: 'sk-x' }).success).toBe(true);
+    expect(v.safeParse(ProviderApiConfigSchema, { apiKey: 'sk-x', baseURL: 'https://x' }).success).toBe(true);
+  });
+
+  it('rejects missing apiKey', () => {
+    const r = v.safeParse(ProviderApiConfigSchema, { baseURL: 'https://x' });
+    expect(r.success).toBe(false);
+  });
+
+  it('rejects empty apiKey', () => {
+    const r = v.safeParse(ProviderApiConfigSchema, { apiKey: '' });
+    expect(r.success).toBe(false);
+  });
+});
+
+describe('ConfigSchema', () => {
+  it('accepts cloud provider as string shorthand', () => {
+    const r = v.safeParse(ConfigSchema, { providers: { anthropic: 'sk-test' } });
+    expect(r.success).toBe(true);
+  });
+
+  it('accepts cloud provider as full object', () => {
+    const r = v.safeParse(ConfigSchema, {
+      providers: { openai: { apiKey: 'sk-test', baseURL: 'https://x' } },
+    });
+    expect(r.success).toBe(true);
+  });
+
+  it('rejects cloud provider as boolean', () => {
+    const r = v.safeParse(ConfigSchema, { providers: { anthropic: true } });
+    expect(r.success).toBe(false);
+  });
+
+  it('accepts local: true', () => {
+    const r = v.safeParse(ConfigSchema, { providers: { local: true } });
+    expect(r.success).toBe(true);
+  });
+
+  it('rejects local as a string', () => {
+    const r = v.safeParse(ConfigSchema, { providers: { local: 'sk' } });
+    expect(r.success).toBe(false);
+  });
+
+  it('accepts privacy + ambition + pin', () => {
+    const r = v.safeParse(ConfigSchema, {
+      providers: { anthropic: 'sk' },
+      privacy: 'local',
+      ambition: 'high',
+      pin: 'anthropic/claude-haiku-4-5',
+    });
+    expect(r.success).toBe(true);
+  });
+
+  it('rejects unknown privacy value', () => {
+    const r = v.safeParse(ConfigSchema, {
+      providers: { anthropic: 'sk' },
+      privacy: 'cloud-only',
+    });
+    expect(r.success).toBe(false);
+  });
+
+  it('exposes a Config type via InferOutput', () => {
+    const c: Config = { providers: { anthropic: 'sk' } };
+    expect(c.providers.anthropic).toBe('sk');
+  });
+});
+
+describe('ProviderErrorShapeSchema', () => {
+  it('parses an error-like object with status', () => {
+    const r = v.safeParse(ProviderErrorShapeSchema, {
+      message: 'forbidden',
+      status: 403,
+    });
+    expect(r.success).toBe(true);
+    if (r.success) expect(r.output.status).toBe(403);
+  });
+
+  it('parses an error-like object with response.status', () => {
+    const r = v.safeParse(ProviderErrorShapeSchema, {
+      message: 'rate limit',
+      response: { status: 429 },
+    });
+    expect(r.success).toBe(true);
+    if (r.success) expect(r.output.response?.status).toBe(429);
+  });
+
+  it('parses an error-like object with no status fields', () => {
+    const r = v.safeParse(ProviderErrorShapeSchema, { message: 'plain' });
+    expect(r.success).toBe(true);
+  });
+});
