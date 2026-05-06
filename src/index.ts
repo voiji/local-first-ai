@@ -4,6 +4,7 @@ import type { LanguageModelV3 } from '@ai-sdk/provider';
 import { createWebLLM, type WebLLMProvider } from '@browser-ai/web-llm';
 import { type AvailabilitySnapshot, isAvailable, NO_AVAILABILITY } from './availability';
 import { type ResolvedConfig, resolveConfig } from './config';
+import { type CrossTab, withCrossTab } from './cross-tab';
 import { type AttemptEvent, createEvents, type EventEmitter, type UpgradeEvent } from './events';
 import { createHealth, createSessionHealthStorage, type Health } from './health';
 import type { RequiredCapabilities } from './pipeline/capability';
@@ -71,6 +72,17 @@ export interface SmartRouterOptions {
 
   /** Wall-clock budget for prep in ms. Default 60_000 per DESIGN.md§132. */
   readonly prepBudgetMs?: number;
+
+  /**
+   * Cross-tab coordination primitive. When provided, wraps the
+   * loadEngine so that only one tab actually downloads a model;
+   * other tabs sharing the same router config mirror the leader's
+   * progress broadcasts.
+   *
+   * Default: undefined (single-instance behaviour). Production
+   * consumers wire createBrowserCrossTab() in browser environments.
+   */
+  readonly crossTab?: CrossTab;
 }
 
 export function smartRouter(
@@ -138,7 +150,8 @@ function pickPrepTarget(
 }
 
 function buildPrepare(clients: ProviderClients, opts: SmartRouterOptions): Prepare {
-  const loader: PrepareDeps['loadEngine'] = opts.loadEngine ?? defaultEngineLoader(clients);
+  const baseLoader: PrepareDeps['loadEngine'] = opts.loadEngine ?? defaultEngineLoader(clients);
+  const loader: PrepareDeps['loadEngine'] = opts.crossTab ? withCrossTab(opts.crossTab, baseLoader) : baseLoader;
   return createPrepare({
     loadEngine: loader,
     ...(opts.prepBudgetMs !== undefined && { budgetMs: opts.prepBudgetMs }),
