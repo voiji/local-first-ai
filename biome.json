@@ -19,12 +19,12 @@
     "rules": {
       "recommended": true,
       "style": {
-        "noNonNullAssertion": "off",
+        "noNonNullAssertion": "error",
         "useImportType": "warn",
         "useNodejsImportProtocol": "off"
       },
       "suspicious": {
-        "noExplicitAny": "warn",
+        "noExplicitAny": "error",
         "noConsole": { "level": "warn", "options": { "allow": ["error", "warn"] } }
       },
       "correctness": {
