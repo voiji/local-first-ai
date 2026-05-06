@@ -30,7 +30,7 @@ export const openai: readonly RegistryEntry[] = [
     local: false,
     quality: 0.81,
     capabilities: { tools: true, vision: true, audio: false, json: true, contextWindow: 128_000 },
-    costTier: 'low',
+    costTier: 'medium',
     frontier: false,
     typicalFirstTokenMs: 550,
     sizeMB: null,

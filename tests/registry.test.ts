@@ -52,7 +52,13 @@ describe('buildRegistry', () => {
     expect(frontier.length).toBe(1);
   });
 
-  it('quality monotonicity: at least one entry above 0.85, at least one below 0.80', () => {
+  it('exactly one openai entry is frontier (GPT-5)', () => {
+    const r = buildRegistry(['openai']);
+    const frontier = (r.byProvider.get('openai') ?? []).filter((e) => e.frontier);
+    expect(frontier.length).toBe(1);
+  });
+
+  it('quality spread: at least one entry above 0.85, at least one below 0.80', () => {
     const r = buildRegistry(['anthropic', 'openai']);
     const qs = [...r.byId.values()].map((e) => e.quality);
     expect(qs.some((q) => q > 0.85)).toBe(true);
