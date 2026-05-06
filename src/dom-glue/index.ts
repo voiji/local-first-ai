@@ -7,9 +7,15 @@
  */
 import { Result } from 'better-result';
 
-interface MinimalGPU {
-  requestAdapter(): Promise<unknown | null>;
+interface MinimalGPUAdapter {
+  limits: { maxBufferSize: number };
 }
+
+interface MinimalGPU {
+  requestAdapter(): Promise<MinimalGPUAdapter | null>;
+}
+
+export type { MinimalGPU, MinimalGPUAdapter };
 
 export function getGPU(): Result<MinimalGPU, 'unsupported'> {
   if (typeof navigator === 'undefined') return Result.err('unsupported');

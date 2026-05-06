@@ -32,7 +32,7 @@
     "ai": "^6.0.0",
     "@ai-sdk/anthropic": "^3.0.0",
     "@ai-sdk/openai": "^3.0.0",
-    "@browser-ai/web-llm": "*"
+    "@browser-ai/web-llm": "^2"
   },
   "peerDependenciesMeta": {
     "@ai-sdk/anthropic": {
@@ -59,6 +59,8 @@
     "@ai-sdk/anthropic": "^3.0.75",
     "@ai-sdk/openai": "^3.0.62",
     "@biomejs/biome": "^2.4.14",
+    "@browser-ai/web-llm": "^2.1.7",
+    "@mlc-ai/web-llm": "^0.2.79",
     "@types/bun": "^1.3.13",
     "@typescript/native-preview": "^7.0.0-dev.20260506.1",
     "ai": "^6.0.175",
