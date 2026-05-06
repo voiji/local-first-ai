@@ -18,10 +18,11 @@ describe('check-no-cast', () => {
     expect(r.exitCode).toBe(0);
   });
 
-  it('exits 1 on a fixture containing a cast, with file:line in stderr', async () => {
+  it('exits 1 on a fixture containing a cast, with file:line:col + summary in stderr', async () => {
     const r = await runScript(['tests/fixtures/no-cast/has-cast.ts.fixture']);
     expect(r.exitCode).toBe(1);
-    expect(r.stderr).toContain('has-cast.ts.fixture');
+    expect(r.stderr).toMatch(/has-cast\.ts\.fixture:\d+:\d+/);
+    expect(r.stderr).toContain('type assertion not allowed');
   });
 
   it('exits 0 on the real source tree (no casts outside dom-glue and branded)', async () => {
