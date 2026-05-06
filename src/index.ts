@@ -4,10 +4,12 @@ import type { LanguageModelV3 } from '@ai-sdk/provider';
 import { createWebLLM, type WebLLMProvider } from '@browser-ai/web-llm';
 import { type AvailabilitySnapshot, isAvailable, NO_AVAILABILITY } from './availability';
 import { type ResolvedConfig, resolveConfig } from './config';
+import { type AttemptEvent, createEvents, type EventEmitter, type UpgradeEvent } from './events';
 import { createHealth, createSessionHealthStorage, type Health } from './health';
 import type { RequiredCapabilities } from './pipeline/capability';
 import { filterEligible } from './pipeline/policy';
 import { rankByTier } from './pipeline/ranking';
+import type { Prepare, PrepareStatus } from './prepare';
 import type { RegistryEntry } from './registry';
 import { createRouter, type RouterConfig } from './router';
 import type { Config } from './schemas';
@@ -36,7 +38,10 @@ export interface Control {
   readonly progress: Signal<number | null>;
   readonly candidates: Signal<readonly ControlCandidate[]>;
   with(overrides: Partial<Config>): { model: LanguageModelV3; control: Control };
-  on(event: 'upgrade' | 'attempt', handler: (e: unknown) => void): () => void;
+  /** Subscribe to an upgrade. Slice 3.4 fires this on prep completion. */
+  onUpgrade(handler: (e: UpgradeEvent) => void): () => void;
+  /** Subscribe to per-call attempt outcomes. Slice 3.5 fires this from the router. */
+  onAttempt(handler: (e: AttemptEvent) => void): () => void;
 }
 
 export interface SmartRouterOptions {
@@ -74,7 +79,8 @@ export function smartRouter(
     resolveModel: (entry) => resolveModel(clients, entry),
     now: () => Date.now(),
   });
-  const control = buildControl(resolved, health, availability);
+  const events = createEvents();
+  const control = buildControl({ resolved, health, availability, events });
   return { model, control };
 }
 
@@ -129,7 +135,16 @@ function buildRouterConfig(resolved: ResolvedConfig): RouterConfig {
   return minted.isOk() ? { ...base, pin: minted.value } : base;
 }
 
-function buildControl(resolved: ResolvedConfig, health: Health, availability: AvailabilitySnapshot): Control {
+interface BuildControlDeps {
+  readonly resolved: ResolvedConfig;
+  readonly health: Health;
+  readonly availability: AvailabilitySnapshot;
+  readonly events: EventEmitter;
+  readonly prepare?: Prepare;
+}
+
+function buildControl(deps: BuildControlDeps): Control {
+  const { resolved, health, availability, events, prepare } = deps;
   const allEntries = [...resolved.registry.byId.values()];
   const eligible = filterEligible(NO_CAPS, { privacy: resolved.privacy, ambition: resolved.ambition }, allEntries);
   const ranked = rankByTier(eligible, availability);
@@ -153,16 +168,55 @@ function buildControl(resolved: ResolvedConfig, health: Health, availability: Av
     local: firstAvailable.local,
   };
 
+  const status = createSignal<'ready' | 'preparing'>('ready');
+  const current = createSignal<ControlCurrent>(initialCurrent);
+  const progress = createSignal<number | null>(null);
+  const candidates = createSignal<readonly ControlCandidate[]>(initialCandidates);
+
+  if (prepare) wirePrepareIntoControl(prepare, resolved.registry.byId, status, current, progress, events);
+
   return {
-    status: createSignal<'ready' | 'preparing'>('ready'),
-    current: createSignal<ControlCurrent>(initialCurrent),
-    progress: createSignal<number | null>(null),
-    candidates: createSignal<readonly ControlCandidate[]>(initialCandidates),
+    status,
+    current,
+    progress,
+    candidates,
+    onUpgrade: events.onUpgrade,
+    onAttempt: events.onAttempt,
     with: () => {
       throw new Error('smart-llm: control.with() lands in Slice 5');
     },
-    on: () => () => {
-      /* Slice 1 stub */
-    },
   };
+}
+
+function wirePrepareIntoControl(
+  prepare: Prepare,
+  byId: ReadonlyMap<ModelId, RegistryEntry>,
+  status: ReturnType<typeof createSignal<'ready' | 'preparing'>>,
+  current: ReturnType<typeof createSignal<ControlCurrent>>,
+  progress: ReturnType<typeof createSignal<number | null>>,
+  events: EventEmitter,
+): void {
+  prepare.status.subscribe((s: PrepareStatus) => {
+    if (s.state === 'preparing') {
+      status.set('preparing');
+      progress.set(s.progress);
+      return;
+    }
+    if (s.state === 'ready') {
+      const target = byId.get(s.target);
+      if (target) {
+        const from = current.get();
+        const to: ControlCurrent = { id: target.id, provider: target.provider, local: target.local };
+        current.set(to);
+        events.emitUpgrade({ from: from.id, to: to.id });
+      }
+      status.set('ready');
+      progress.set(null);
+      return;
+    }
+    if (s.state === 'downgraded') {
+      status.set('ready');
+      progress.set(null);
+    }
+  });
 }

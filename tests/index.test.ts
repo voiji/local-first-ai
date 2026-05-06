@@ -61,11 +61,14 @@ describe('smartRouter()', () => {
     expect(cur.local).toBe(false);
   });
 
-  it('control.on returns an unsubscribe function (Slice 1 stub: no-op)', () => {
+  it('control.onUpgrade / control.onAttempt return unsubscribe functions', () => {
     const r = smartRouter({ providers: { anthropic: 'sk-test' } });
-    const off = r.control.on('upgrade', () => {});
-    expect(typeof off).toBe('function');
-    off();
+    const off1 = r.control.onUpgrade(() => {});
+    const off2 = r.control.onAttempt(() => {});
+    expect(typeof off1).toBe('function');
+    expect(typeof off2).toBe('function');
+    off1();
+    off2();
   });
 
   it('control.with throws (Slice 5 territory)', () => {
