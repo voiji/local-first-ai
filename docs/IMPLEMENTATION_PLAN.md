@@ -14,10 +14,11 @@
 | **Slice 2** (WebLLM as cached-only candidate) | ✅ done | S2.1–S2.6: device probe + cache probe + webllm catalog + createWebLLM client + isAvailable gate + e2e tests. Real-browser smoke deferred to Slice 4. |
 | **Slice 3** (Progressive enhancement state machine) | ✅ done | S3.0 tier ordering + S3.1 Prepare + S3.2 events + S3.3 Control wiring + S3.4 first-call trigger + live availability mutation + S3.6 e2e (S3.5 budget+abort folded into S3.1). |
 | **Slice 4** (Cross-tab coordination) | ✅ done | CrossTab interface + NO_CROSS_TAB + memory hub + withCrossTab wrapper. createBrowserCrossTab is a stub until the navigator.locks + BroadcastChannel wiring lands with Playwright smoke. smartRouter accepts opt-in `crossTab`. |
-| Slice 5 | ⏭ next | Control surface complete (`with`, candidates derivation, pin-against-unhealthy) |
-| Slice 6+ | pending | per slices below |
+| **Slice 5** (Control surface complete) | ✅ done | health.onChange + reactive candidates + with(overrides) child router (shares health/availability/prepare/clients, owns its signals). pin via with() validates against registry. |
+| Slice 6 | ⏭ next | Dogfood — port a real consumer + uncover real-world bugs |
+| Slice 7 | pending | Polish + ship |
 
-Current state: 60 commits on `main`, 244 tests passing, full CI green.
+Current state: 63 commits on `main`, 252 tests passing, full CI green.
 
 ## Context
 
