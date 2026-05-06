@@ -8,10 +8,16 @@ export type ErrorClass =
   | 'timeout'
   | 'other';
 
+export interface ClassifiedError {
+  readonly kind: ErrorClass;
+  readonly cause: unknown;
+  readonly status?: number;
+}
+
 export interface AttemptRecord {
   candidate: string;
   error: unknown;
-  classification: ErrorClass;
+  classification: ClassifiedError;
   durationMs: number;
 }
 
@@ -20,7 +26,11 @@ export class RouterError extends Error {
     public attempts: AttemptRecord[],
     public reason: 'all-exhausted' | 'no-eligible-candidates',
   ) {
-    super(`smart-llm: ${reason} (${attempts.length} attempts)`);
+    const lastError = attempts.length > 0 ? attempts[attempts.length - 1]?.error : undefined;
+    super(
+      `smart-llm: ${reason} (${attempts.length} attempts)`,
+      lastError !== undefined ? { cause: lastError } : undefined,
+    );
     this.name = 'RouterError';
   }
 }
@@ -53,13 +63,13 @@ export class EmptyCandidatePoolError extends Error {
   }
 }
 
-/** Extracts a numeric HTTP status code from a thrown error without type casts. */
+/** Extracts a numeric HTTP status from a thrown error without type casts. */
 function httpStatus(err: Error): number | undefined {
   const obj: object = err;
   const direct = 'status' in obj ? obj.status : undefined;
   if (typeof direct === 'number') return direct;
   const resp = 'response' in obj ? obj.response : undefined;
-  if (resp !== null && typeof resp === 'object' && resp !== undefined) {
+  if (resp !== null && typeof resp === 'object') {
     const nested = 'status' in resp ? resp.status : undefined;
     if (typeof nested === 'number') return nested;
   }
@@ -67,24 +77,34 @@ function httpStatus(err: Error): number | undefined {
 }
 
 /**
- * Maps a thrown provider error to an ErrorClass. Conservative: anything
- * unrecognized falls through to 'other' rather than guessing.
+ * Maps a thrown provider error to a ClassifiedError. Total function: any
+ * input — including non-Errors — returns a value rather than throwing.
  *
- * Note: Hour 2.5 will reshape the return to a `ClassifiedError` discriminated
- * union, replacing this string-only API. Tests update in lockstep.
+ * Heuristic precedence:
+ *   1. AbortError → 'other' (caller-driven cancellation)
+ *   2. Status code (.status or .response.status) → 'auth'/'rate-limit'/'network'
+ *   3. Message substring → 'timeout'/'rate-limit'/'auth'
+ *   4. Fallback → 'other'
  */
-export function classifyError(err: unknown): ErrorClass {
-  if (err instanceof DOMException && err.name === 'AbortError') return 'other';
-  if (!(err instanceof Error)) return 'other';
+export function classifyError(err: unknown): ClassifiedError {
+  if (err instanceof DOMException && err.name === 'AbortError') {
+    return { kind: 'other', cause: err };
+  }
+  if (!(err instanceof Error)) {
+    return { kind: 'other', cause: err };
+  }
 
-  const msg = err.message.toLowerCase();
   const status = httpStatus(err);
+  const msg = err.message.toLowerCase();
 
-  if (status === 401 || status === 403) return 'auth';
-  if (status === 429) return 'rate-limit';
-  if (status !== undefined && status >= 500) return 'network';
-  if (msg.includes('timeout') || msg.includes('timed out')) return 'timeout';
-  if (msg.includes('rate limit') || msg.includes('quota')) return 'rate-limit';
-  if (msg.includes('unauthorized') || msg.includes('forbidden')) return 'auth';
-  return 'other';
+  const result = (kind: ErrorClass): ClassifiedError =>
+    status !== undefined ? { kind, cause: err, status } : { kind, cause: err };
+
+  if (status === 401 || status === 403) return result('auth');
+  if (status === 429) return result('rate-limit');
+  if (status !== undefined && status >= 500) return result('network');
+  if (msg.includes('timeout') || msg.includes('timed out')) return result('timeout');
+  if (msg.includes('rate limit') || msg.includes('quota')) return result('rate-limit');
+  if (msg.includes('unauthorized') || msg.includes('forbidden')) return result('auth');
+  return result('other');
 }

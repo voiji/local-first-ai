@@ -1,14 +1,7 @@
 import { Err, Ok, Result } from 'better-result';
-import type { EmptyCandidatePoolError, RouterError } from './errors';
+import type { ClassifiedError, EmptyCandidatePoolError, RouterError } from './errors';
 
 export { Err, Ok, Result };
-
-/**
- * TEMP shim — T7 will replace this with the real `ClassifiedError` import
- * from `./errors`. The shape is intentionally compatible so consumers don't
- * need code changes when the swap happens.
- */
-type ClassifiedError = { kind: string; cause: unknown };
 
 /**
  * Project-wide error union for trust-zone Results. Covers every error that
