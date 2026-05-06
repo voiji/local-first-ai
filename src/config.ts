@@ -1,0 +1,88 @@
+import * as v from 'valibot';
+import {
+  EmptyCandidatePoolError,
+  InvalidProviderConfigError,
+  MissingPinnedModelError,
+  NoProvidersError,
+} from './errors';
+import { buildRegistry, type Registry } from './registry';
+import { type Config, ConfigSchema, type ProviderApiConfig } from './schemas';
+import { modelId } from './types/branded';
+
+export interface ResolvedConfig {
+  registry: Registry;
+  providers: {
+    anthropic?: ProviderApiConfig;
+    openai?: ProviderApiConfig;
+    google?: ProviderApiConfig;
+    openrouter?: ProviderApiConfig;
+    local?: true;
+  };
+  privacy: 'local' | 'any';
+  ambition: 'default' | 'high';
+  pin?: string;
+}
+
+const CLOUD_PROVIDERS: readonly ['anthropic', 'openai', 'google', 'openrouter'] = [
+  'anthropic',
+  'openai',
+  'google',
+  'openrouter',
+];
+
+/**
+ * Boundary: parses raw user config via Valibot, then asserts the
+ * cross-field invariants the schema can't express on its own
+ * (privacy:local needs local provider; pin must exist in registry).
+ *
+ * Past this function, every downstream consumer can trust the shape.
+ */
+export function resolveConfig(input: Config): ResolvedConfig {
+  const parsed = v.safeParse(ConfigSchema, input);
+  if (!parsed.success) {
+    const issue = parsed.issues[0];
+    const path = issue?.path?.map((p) => p.key).join('.') ?? '<root>';
+    const message = issue?.message ?? 'unknown validation error';
+    throw new InvalidProviderConfigError(path, message);
+  }
+
+  const cfg = parsed.output;
+  const enabled: string[] = [];
+  const providers: ResolvedConfig['providers'] = {};
+
+  for (const name of CLOUD_PROVIDERS) {
+    const value = cfg.providers[name];
+    if (value === undefined) continue;
+    const apiConfig: ProviderApiConfig = typeof value === 'string' ? { apiKey: value } : value;
+    providers[name] = apiConfig;
+    enabled.push(name);
+  }
+
+  if (cfg.providers.local === true) {
+    providers.local = true;
+    enabled.push('webllm');
+  }
+
+  if (enabled.length === 0) {
+    throw new NoProvidersError();
+  }
+
+  const registry = buildRegistry(enabled);
+  const privacy = cfg.privacy ?? 'any';
+  const ambition = cfg.ambition ?? 'default';
+
+  if (privacy === 'local' && providers.local !== true) {
+    throw new EmptyCandidatePoolError("privacy: 'local' requires local: true in providers");
+  }
+
+  if (cfg.pin !== undefined) {
+    const minted = modelId(cfg.pin);
+    if (!minted.isOk() || !registry.byId.has(minted.value)) {
+      throw new MissingPinnedModelError(cfg.pin);
+    }
+  }
+
+  return cfg.pin !== undefined
+    ? { registry, providers, privacy, ambition, pin: cfg.pin }
+    : { registry, providers, privacy, ambition };
+}
