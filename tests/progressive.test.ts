@@ -1,0 +1,226 @@
+import { describe, expect, it } from 'bun:test';
+import { smartRouter } from '../src';
+import type { AvailabilitySnapshot } from '../src/availability';
+import type { UpgradeEvent } from '../src/events';
+import { type ModelId, modelIdOrThrow } from '../src/types/branded';
+
+const TARGET = modelIdOrThrow('webllm/Llama-3.1-8B-Instruct-q4f16_1-MLC-1k');
+
+const wait = (ms: number) => new Promise<void>((res) => setTimeout(res, ms));
+
+const callOptions = () => ({
+  prompt: [{ role: 'user' as const, content: [{ type: 'text' as const, text: 'hi' }] }],
+});
+
+const fullDevice: AvailabilitySnapshot = {
+  device: { hasGPU: true, gpuMaxBuffer: 8_000_000_000 },
+  cachedModels: new Set<ModelId>(),
+};
+
+describe('smartRouter progressive enhancement', () => {
+  it('cold start → fallback serves first call → prep ready → upgrade fires → current swaps', async () => {
+    const upgrades: UpgradeEvent[] = [];
+    const r = smartRouter(
+      { providers: { anthropic: 'sk-test', local: true } },
+      {
+        availability: fullDevice,
+        loadEngine: async (_id, _signal, onProgress) => {
+          await wait(5);
+          onProgress(0.5);
+          await wait(5);
+          onProgress(1);
+        },
+      },
+    );
+
+    const initialCurrent = r.control.current.get();
+    expect(initialCurrent.provider).toBe('anthropic');
+    expect(initialCurrent.local).toBe(false);
+
+    r.control.onUpgrade((e) => upgrades.push(e));
+
+    // Trigger prep. doGenerate will fail (no fetch mock for anthropic) but
+    // wrapWithPrepTrigger fires prepare.start() synchronously before the
+    // failover loop runs.
+    try {
+      await r.model.doGenerate(callOptions());
+    } catch {
+      /* ignored */
+    }
+    await wait(50);
+
+    expect(upgrades).toHaveLength(1);
+    expect(upgrades[0]?.from).toBe(initialCurrent.id);
+    expect(upgrades[0]?.to).toBe(TARGET);
+    expect(r.control.current.get().id).toBe(TARGET);
+    expect(r.control.current.get().local).toBe(true);
+  });
+
+  it('budget exceeded → prep downgrades → no upgrade event → current stays on fallback', async () => {
+    const upgrades: UpgradeEvent[] = [];
+    const r = smartRouter(
+      { providers: { anthropic: 'sk-test', local: true } },
+      {
+        availability: fullDevice,
+        loadEngine: (_id, signal) =>
+          new Promise<void>((_, reject) => {
+            signal.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')));
+          }),
+        prepBudgetMs: 30,
+      },
+    );
+
+    const initialCurrent = r.control.current.get();
+    r.control.onUpgrade((e) => upgrades.push(e));
+
+    try {
+      await r.model.doGenerate(callOptions());
+    } catch {
+      /* ignored */
+    }
+    await wait(80);
+
+    expect(upgrades).toHaveLength(0);
+    expect(r.control.current.get().id).toBe(initialCurrent.id);
+    expect(r.control.status.get()).toBe('ready');
+    expect(r.control.progress.get()).toBeNull();
+  });
+
+  it('progress signal cycles null → 0 → ... → null on success', async () => {
+    const progressTrace: (number | null)[] = [];
+    const r = smartRouter(
+      { providers: { anthropic: 'sk-test', local: true } },
+      {
+        availability: fullDevice,
+        loadEngine: async (_id, _signal, onProgress) => {
+          onProgress(0.25);
+          await wait(5);
+          onProgress(1);
+        },
+      },
+    );
+    progressTrace.push(r.control.progress.get());
+    r.control.progress.subscribe((p) => progressTrace.push(p));
+
+    try {
+      await r.model.doGenerate(callOptions());
+    } catch {
+      /* ignored */
+    }
+    await wait(40);
+
+    expect(progressTrace[0]).toBeNull();
+    expect(progressTrace).toContain(0);
+    expect(progressTrace).toContain(0.25);
+    expect(progressTrace).toContain(1);
+    expect(progressTrace[progressTrace.length - 1]).toBeNull();
+  });
+
+  it("status signal cycles 'ready' → 'preparing' → 'ready' on success", async () => {
+    const statusTrace: ('ready' | 'preparing')[] = [];
+    const r = smartRouter(
+      { providers: { anthropic: 'sk-test', local: true } },
+      {
+        availability: fullDevice,
+        loadEngine: async (_id, _signal, onProgress) => {
+          await wait(5);
+          onProgress(1);
+        },
+      },
+    );
+    statusTrace.push(r.control.status.get());
+    r.control.status.subscribe((s) => statusTrace.push(s));
+
+    try {
+      await r.model.doGenerate(callOptions());
+    } catch {
+      /* ignored */
+    }
+    await wait(40);
+
+    expect(statusTrace).toEqual(['ready', 'preparing', 'ready']);
+  });
+
+  it('does not trigger prep when no GPU is available', async () => {
+    const upgrades: UpgradeEvent[] = [];
+    let loaderCalls = 0;
+    const r = smartRouter(
+      { providers: { anthropic: 'sk-test', local: true } },
+      {
+        availability: { device: { hasGPU: false, gpuMaxBuffer: 0 }, cachedModels: new Set() },
+        loadEngine: async () => {
+          loaderCalls++;
+        },
+      },
+    );
+    r.control.onUpgrade((e) => upgrades.push(e));
+
+    try {
+      await r.model.doGenerate(callOptions());
+    } catch {
+      /* ignored */
+    }
+    await wait(30);
+
+    expect(loaderCalls).toBe(0);
+    expect(upgrades).toHaveLength(0);
+  });
+
+  it('does not trigger prep when every webllm entry is already cached', async () => {
+    let loaderCalls = 0;
+    const allWebllmCached = new Set<ModelId>([
+      modelIdOrThrow('webllm/Llama-3.2-1B-Instruct-q4f16_1-MLC'),
+      modelIdOrThrow('webllm/Llama-3.2-3B-Instruct-q4f16_1-MLC'),
+      modelIdOrThrow('webllm/Llama-3.1-8B-Instruct-q4f16_1-MLC-1k'),
+    ]);
+    const r = smartRouter(
+      { providers: { anthropic: 'sk-test', local: true } },
+      {
+        availability: { device: fullDevice.device, cachedModels: allWebllmCached },
+        loadEngine: async () => {
+          loaderCalls++;
+        },
+      },
+    );
+    try {
+      await r.model.doGenerate(callOptions());
+    } catch {
+      /* ignored */
+    }
+    await wait(30);
+
+    expect(loaderCalls).toBe(0);
+  });
+
+  it('repeated calls do not re-trigger prep (idempotent first-call wrapper)', async () => {
+    let loaderCalls = 0;
+    const r = smartRouter(
+      { providers: { anthropic: 'sk-test', local: true } },
+      {
+        availability: fullDevice,
+        loadEngine: async (_id, _signal, onProgress) => {
+          loaderCalls++;
+          onProgress(1);
+        },
+      },
+    );
+    try {
+      await r.model.doGenerate(callOptions());
+    } catch {
+      /* ignored */
+    }
+    try {
+      await r.model.doGenerate(callOptions());
+    } catch {
+      /* ignored */
+    }
+    try {
+      await r.model.doGenerate(callOptions());
+    } catch {
+      /* ignored */
+    }
+    await wait(30);
+
+    expect(loaderCalls).toBe(1);
+  });
+});
