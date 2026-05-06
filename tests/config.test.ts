@@ -38,6 +38,11 @@ describe('resolveConfig', () => {
     );
   });
 
+  it('throws EmptyCandidatePoolError when registry is empty (e.g. local: true alone)', () => {
+    // local: true is the only provider; webllm entries not yet shipped — registry empty.
+    expect(() => resolveConfig({ providers: { local: true } })).toThrow(EmptyCandidatePoolError);
+  });
+
   it('throws MissingPinnedModelError when pin references unknown id', () => {
     expect(() => resolveConfig({ providers: { anthropic: 'sk-test' }, pin: 'unknown/model' })).toThrow(
       MissingPinnedModelError,

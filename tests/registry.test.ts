@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import { buildRegistry, type RegistryEntry } from '../src/registry';
+import { modelIdOrThrow } from '../src/types/branded';
 
 describe('buildRegistry', () => {
   it('returns an empty registry when no providers enabled', () => {
@@ -70,7 +71,7 @@ describe('RegistryEntry type — compile-time shape check', () => {
   it('compiles a literal that conforms', () => {
     // If this compiles, the RegistryEntry shape is stable.
     const sample: RegistryEntry = {
-      id: '/* placeholder */' as never, // tests-only cast — real id minted via modelIdOrThrow
+      id: modelIdOrThrow('test/placeholder'),
       provider: 'anthropic',
       local: false,
       quality: 0.5,

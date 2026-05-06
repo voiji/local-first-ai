@@ -68,6 +68,11 @@ export function resolveConfig(input: Config): ResolvedConfig {
   }
 
   const registry = buildRegistry(enabled);
+  if (registry.byId.size === 0) {
+    throw new EmptyCandidatePoolError(
+      `no registry entries for the configured providers (enabled: ${enabled.join(', ')})`,
+    );
+  }
   const privacy = cfg.privacy ?? 'any';
   const ambition = cfg.ambition ?? 'default';
 

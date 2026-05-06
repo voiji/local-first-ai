@@ -30,8 +30,8 @@ export interface RegistryEntry {
 }
 
 export interface Registry {
-  byId: Map<ModelId, RegistryEntry>;
-  byProvider: Map<ProviderName, RegistryEntry[]>;
+  byId: ReadonlyMap<ModelId, RegistryEntry>;
+  byProvider: ReadonlyMap<ProviderName, readonly RegistryEntry[]>;
 }
 
 export function buildRegistry(enabledProviders: readonly string[]): Registry {
