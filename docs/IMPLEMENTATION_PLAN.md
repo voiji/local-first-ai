@@ -12,10 +12,11 @@
 | Pre-Slice-1 reading + V2→V3 doc sync | ✅ done | providers installed, `LanguageModelV3` + `APICallError` shape captured, build order added below |
 | **Slice 1** (real provider integration + capability inference + ranking + failover) | ✅ done | S1.1–S1.8 all green; integration test covers real anthropic/openai 503 → failover |
 | **Slice 2** (WebLLM as cached-only candidate) | ✅ done | S2.1–S2.6: device probe + cache probe + webllm catalog + createWebLLM client + isAvailable gate + e2e tests. Real-browser smoke deferred to Slice 4. |
-| Slice 3 | ⏭ next | Progressive enhancement state machine |
-| Slice 4+ | pending | per slices below |
+| **Slice 3** (Progressive enhancement state machine) | ✅ done | S3.0 tier ordering + S3.1 Prepare + S3.2 events + S3.3 Control wiring + S3.4 first-call trigger + live availability mutation + S3.6 e2e (S3.5 budget+abort folded into S3.1). |
+| Slice 4 | ⏭ next | Cross-tab coordination |
+| Slice 5+ | pending | per slices below |
 
-Current state: 44 commits on `main`, 204 tests passing, full CI green.
+Current state: 54 commits on `main`, 232 tests passing, full CI green.
 
 ## Context
 
