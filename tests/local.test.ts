@@ -72,11 +72,18 @@ describe('smartRouter with local: true', () => {
 });
 
 describe('smartRouter mixed mode (anthropic + local: true)', () => {
-  it('control.current names the highest-quality cloud entry (cloud beats local on quality)', () => {
+  it('cached webllm beats cloud per tier ordering (DESIGN.md§122)', () => {
     const r = smartRouter(
       { providers: { anthropic: 'sk-test', local: true } },
       { availability: availability({ cachedModels: new Set([SMALL_MODEL]) }) },
     );
+    const cur = r.control.current.get();
+    expect(cur.id).toBe(SMALL_MODEL);
+    expect(cur.local).toBe(true);
+  });
+
+  it('falls back to cloud when no webllm is cached', () => {
+    const r = smartRouter({ providers: { anthropic: 'sk-test', local: true } });
     const cur = r.control.current.get();
     expect(cur.provider).toBe('anthropic');
     expect(cur.local).toBe(false);

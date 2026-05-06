@@ -4,7 +4,7 @@ import { type AttemptRecord, classifyError, RouterError } from './errors';
 import type { Health } from './health';
 import { inferCapabilities } from './pipeline/capability';
 import { filterEligible, type PolicyConfig } from './pipeline/policy';
-import { rank } from './pipeline/ranking';
+import { rankByTier } from './pipeline/ranking';
 import type { Registry, RegistryEntry } from './registry';
 import { streamWithFailover } from './streaming';
 import type { ModelId } from './types/branded';
@@ -77,7 +77,7 @@ export function pickCandidates(deps: RouterDeps, options: LanguageModelV3CallOpt
   const allEntries = [...registry.byId.values()];
   const caps = inferCapabilities(options);
   const eligible = filterEligible(caps, config, allEntries);
-  const ranked = rank(eligible);
+  const ranked = rankByTier(eligible, availability);
   const t = now();
   return ranked.filter((e) => health.isHealthy(e.id, t) && isAvailable(e, availability));
 }

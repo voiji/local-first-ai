@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'bun:test';
 import * as fc from 'fast-check';
-import { rank } from '../src/pipeline/ranking';
+import { type AvailabilitySnapshot, NO_AVAILABILITY } from '../src/availability';
+import { rank, rankByTier } from '../src/pipeline/ranking';
 import type { RegistryEntry } from '../src/registry';
 import { modelIdOrThrow } from '../src/types/branded';
 
-const entry = (id: string, quality: number): RegistryEntry => ({
+const entry = (id: string, quality: number, overrides: Partial<RegistryEntry> = {}): RegistryEntry => ({
   id: modelIdOrThrow(id),
   provider: 'anthropic',
   local: false,
@@ -15,6 +16,14 @@ const entry = (id: string, quality: number): RegistryEntry => ({
   typicalFirstTokenMs: 700,
   sizeMB: null,
   vramMB: null,
+  ...overrides,
+});
+
+const localEntry = (id: string, quality: number) => entry(id, quality, { provider: 'webllm', local: true });
+
+const snapshot = (cached: readonly string[] = []): AvailabilitySnapshot => ({
+  device: { hasGPU: true, gpuMaxBuffer: 8e9 },
+  cachedModels: new Set(cached.map((c) => modelIdOrThrow(c))),
 });
 
 describe('rank', () => {
@@ -46,6 +55,40 @@ describe('rank', () => {
     const input = [lo, hi];
     rank(input);
     expect(input.map((e) => e.id)).toEqual([lo.id, hi.id]);
+  });
+
+  it('rankByTier with NO_AVAILABILITY: cloud beats uncached-local regardless of quality', () => {
+    const cloud = entry('anthropic/cloud', 0.5);
+    const local = localEntry('webllm/local', 0.99);
+    const result = rankByTier([local, cloud], NO_AVAILABILITY);
+    expect(result.map((e) => e.id)).toEqual([cloud.id, local.id]);
+  });
+
+  it('rankByTier: cached-local beats cloud regardless of quality', () => {
+    const cloud = entry('anthropic/cloud', 0.99);
+    const cachedLocal = localEntry('webllm/cached', 0.3);
+    const result = rankByTier([cloud, cachedLocal], snapshot([cachedLocal.id]));
+    expect(result.map((e) => e.id)).toEqual([cachedLocal.id, cloud.id]);
+  });
+
+  it('rankByTier: tier order cached-local > cloud > uncached-local; quality desc within tiers', () => {
+    const cachedHi = localEntry('webllm/cached-hi', 0.7);
+    const cachedLo = localEntry('webllm/cached-lo', 0.4);
+    const cloudHi = entry('anthropic/cloud-hi', 0.9);
+    const cloudLo = entry('anthropic/cloud-lo', 0.6);
+    const uncached = localEntry('webllm/uncached', 0.95);
+    const result = rankByTier([cloudLo, uncached, cachedLo, cloudHi, cachedHi], snapshot([cachedHi.id, cachedLo.id]));
+    expect(result.map((e) => e.id)).toEqual([cachedHi.id, cachedLo.id, cloudHi.id, cloudLo.id, uncached.id]);
+  });
+
+  it('rankByTier: empty input returns empty', () => {
+    expect(rankByTier([], NO_AVAILABILITY)).toEqual([]);
+  });
+
+  it('rankByTier: stable within ties', () => {
+    const a = entry('anthropic/a', 0.5);
+    const b = entry('anthropic/b', 0.5);
+    expect(rankByTier([a, b], NO_AVAILABILITY).map((e) => e.id)).toEqual([a.id, b.id]);
   });
 
   it('is monotonic non-increasing on quality (property)', () => {

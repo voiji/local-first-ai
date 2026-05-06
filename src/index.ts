@@ -7,7 +7,7 @@ import { type ResolvedConfig, resolveConfig } from './config';
 import { createHealth, createSessionHealthStorage, type Health } from './health';
 import type { RequiredCapabilities } from './pipeline/capability';
 import { filterEligible } from './pipeline/policy';
-import { rank } from './pipeline/ranking';
+import { rankByTier } from './pipeline/ranking';
 import type { RegistryEntry } from './registry';
 import { createRouter, type RouterConfig } from './router';
 import type { Config } from './schemas';
@@ -132,7 +132,7 @@ function buildRouterConfig(resolved: ResolvedConfig): RouterConfig {
 function buildControl(resolved: ResolvedConfig, health: Health, availability: AvailabilitySnapshot): Control {
   const allEntries = [...resolved.registry.byId.values()];
   const eligible = filterEligible(NO_CAPS, { privacy: resolved.privacy, ambition: resolved.ambition }, allEntries);
-  const ranked = rank(eligible);
+  const ranked = rankByTier(eligible, availability);
   const now = Date.now();
 
   const initialCandidates: readonly ControlCandidate[] = ranked.map((e) => ({
