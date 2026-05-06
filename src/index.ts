@@ -1,6 +1,7 @@
 import { type AnthropicProvider, createAnthropic } from '@ai-sdk/anthropic';
 import { createOpenAI, type OpenAIProvider } from '@ai-sdk/openai';
 import type { LanguageModelV3 } from '@ai-sdk/provider';
+import { createWebLLM, type WebLLMProvider } from '@browser-ai/web-llm';
 import { type ResolvedConfig, resolveConfig } from './config';
 import { createHealth, createSessionHealthStorage, type Health } from './health';
 import type { RequiredCapabilities } from './pipeline/capability';
@@ -55,6 +56,7 @@ export function smartRouter(input: Config): { model: LanguageModelV3; control: C
 interface ProviderClients {
   anthropic?: AnthropicProvider;
   openai?: OpenAIProvider;
+  webllm?: WebLLMProvider;
 }
 
 function createProviderClients(resolved: ResolvedConfig): ProviderClients {
@@ -71,6 +73,9 @@ function createProviderClients(resolved: ResolvedConfig): ProviderClients {
       ...(resolved.providers.openai.baseURL !== undefined && { baseURL: resolved.providers.openai.baseURL }),
     });
   }
+  if (resolved.providers.local === true) {
+    out.webllm = createWebLLM();
+  }
   return out;
 }
 
@@ -85,6 +90,9 @@ function resolveModel(clients: ProviderClients, entry: RegistryEntry): LanguageM
   }
   if (entry.provider === 'openai' && clients.openai) {
     return clients.openai(suffix(entry.id));
+  }
+  if (entry.provider === 'webllm' && clients.webllm) {
+    return clients.webllm(suffix(entry.id));
   }
   throw new Error(`smart-llm: no provider client wired for entry ${entry.id} (provider ${entry.provider})`);
 }
