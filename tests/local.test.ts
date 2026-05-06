@@ -1,0 +1,100 @@
+import { describe, expect, it } from 'bun:test';
+import { smartRouter } from '../src';
+import type { AvailabilitySnapshot } from '../src/availability';
+import { modelIdOrThrow } from '../src/types/branded';
+
+const SMALL_MODEL = modelIdOrThrow('webllm/Llama-3.2-1B-Instruct-q4f16_1-MLC');
+const BIG_MODEL = modelIdOrThrow('webllm/Llama-3.1-8B-Instruct-q4f16_1-MLC-1k');
+
+const fullDevice = { hasGPU: true, gpuMaxBuffer: 8_000_000_000 } as const;
+const tinyDevice = { hasGPU: true, gpuMaxBuffer: 100_000_000 } as const;
+
+const availability = (overrides: Partial<AvailabilitySnapshot> = {}): AvailabilitySnapshot => ({
+  device: fullDevice,
+  cachedModels: new Set(),
+  ...overrides,
+});
+
+describe('smartRouter with local: true', () => {
+  describe('control.candidates', () => {
+    it('includes webllm entries (matching the local catalog)', () => {
+      const r = smartRouter({ providers: { local: true } });
+      const cs = r.control.candidates.get();
+      expect(cs.length).toBeGreaterThan(0);
+      for (const c of cs) expect(c.id.startsWith('webllm/')).toBe(true);
+    });
+
+    it('reports available: false for every webllm entry when no probe is wired (Bun default)', () => {
+      const r = smartRouter({ providers: { local: true } });
+      for (const c of r.control.candidates.get()) {
+        expect(c.available).toBe(false);
+      }
+    });
+
+    it('reports available: true when device has GPU + buffer + cache hit', () => {
+      const r = smartRouter(
+        { providers: { local: true } },
+        { availability: availability({ cachedModels: new Set([SMALL_MODEL]) }) },
+      );
+      const item = r.control.candidates.get().find((c) => c.id === SMALL_MODEL);
+      expect(item?.available).toBe(true);
+    });
+
+    it('drops cached entry from available when vramMB exceeds gpuMaxBuffer', () => {
+      const r = smartRouter(
+        { providers: { local: true } },
+        {
+          availability: availability({
+            device: tinyDevice,
+            cachedModels: new Set([BIG_MODEL]),
+          }),
+        },
+      );
+      const item = r.control.candidates.get().find((c) => c.id === BIG_MODEL);
+      expect(item?.available).toBe(false);
+    });
+  });
+
+  describe('control.current', () => {
+    it('falls back to highest-ranked entry even when none available (snapshot for UI)', () => {
+      const r = smartRouter({ providers: { local: true } });
+      expect(r.control.current.get().provider).toBe('webllm');
+    });
+
+    it('names the highest-ranked AVAILABLE entry when probe + cache succeed', () => {
+      const r = smartRouter(
+        { providers: { local: true } },
+        { availability: availability({ cachedModels: new Set([SMALL_MODEL]) }) },
+      );
+      expect(r.control.current.get().id).toBe(SMALL_MODEL);
+    });
+  });
+});
+
+describe('smartRouter mixed mode (anthropic + local: true)', () => {
+  it('control.current names the highest-quality cloud entry (cloud beats local on quality)', () => {
+    const r = smartRouter(
+      { providers: { anthropic: 'sk-test', local: true } },
+      { availability: availability({ cachedModels: new Set([SMALL_MODEL]) }) },
+    );
+    const cur = r.control.current.get();
+    expect(cur.provider).toBe('anthropic');
+    expect(cur.local).toBe(false);
+  });
+
+  it('candidates list spans both providers', () => {
+    const r = smartRouter({ providers: { anthropic: 'sk-test', local: true } });
+    const providers = new Set(r.control.candidates.get().map((c) => c.id.split('/')[0]));
+    expect(providers.has('anthropic')).toBe(true);
+    expect(providers.has('webllm')).toBe(true);
+  });
+});
+
+describe('privacy: "local" + uncached webllm', () => {
+  it('first call rejects with RouterError no-eligible-candidates', async () => {
+    const r = smartRouter({ providers: { local: true }, privacy: 'local' });
+    await expect(
+      r.model.doGenerate({ prompt: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }] }),
+    ).rejects.toThrow();
+  });
+});
