@@ -97,14 +97,15 @@ export function classifyError(err: unknown): ClassifiedError {
   const status = httpStatus(err);
   const msg = err.message.toLowerCase();
 
-  const result = (kind: ErrorClass): ClassifiedError =>
-    status !== undefined ? { kind, cause: err, status } : { kind, cause: err };
-
-  if (status === 401 || status === 403) return result('auth');
-  if (status === 429) return result('rate-limit');
-  if (status !== undefined && status >= 500) return result('network');
-  if (msg.includes('timeout') || msg.includes('timed out')) return result('timeout');
-  if (msg.includes('rate limit') || msg.includes('quota')) return result('rate-limit');
-  if (msg.includes('unauthorized') || msg.includes('forbidden')) return result('auth');
-  return result('other');
+  // Status-driven paths set `status` on the returned shape because the
+  // classification *was driven by* that status. Message-driven paths omit
+  // `status` even when one is present — a 200-OK with message 'timeout'
+  // shouldn't carry a misleading `status: 200` next to `kind: 'timeout'`.
+  if (status === 401 || status === 403) return { kind: 'auth', cause: err, status };
+  if (status === 429) return { kind: 'rate-limit', cause: err, status };
+  if (status !== undefined && status >= 500) return { kind: 'network', cause: err, status };
+  if (msg.includes('timeout') || msg.includes('timed out')) return { kind: 'timeout', cause: err };
+  if (msg.includes('rate limit') || msg.includes('quota')) return { kind: 'rate-limit', cause: err };
+  if (msg.includes('unauthorized') || msg.includes('forbidden')) return { kind: 'auth', cause: err };
+  return { kind: 'other', cause: err };
 }
