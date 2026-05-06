@@ -37,28 +37,28 @@ export class RouterError extends Error {
 
 export class NoProvidersError extends Error {
   constructor() {
-    super('NoProvidersError: smart-llm: no providers configured or no candidates derivable');
+    super('smart-llm: no providers configured or no candidates derivable');
     this.name = 'NoProvidersError';
   }
 }
 
 export class InvalidProviderConfigError extends Error {
   constructor(provider: string, message: string) {
-    super(`InvalidProviderConfigError: smart-llm: invalid config for provider '${provider}': ${message}`);
+    super(`smart-llm: invalid config for provider '${provider}': ${message}`);
     this.name = 'InvalidProviderConfigError';
   }
 }
 
 export class MissingPinnedModelError extends Error {
   constructor(public id: string) {
-    super(`MissingPinnedModelError: smart-llm: pinned model '${id}' not served by any configured provider`);
+    super(`smart-llm: pinned model '${id}' not served by any configured provider`);
     this.name = 'MissingPinnedModelError';
   }
 }
 
 export class EmptyCandidatePoolError extends Error {
   constructor(public reason: string) {
-    super(`EmptyCandidatePoolError: smart-llm: candidate pool is empty after filtering — ${reason}`);
+    super(`smart-llm: candidate pool is empty after filtering — ${reason}`);
     this.name = 'EmptyCandidatePoolError';
   }
 }

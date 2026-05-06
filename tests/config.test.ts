@@ -1,17 +1,23 @@
 import { describe, expect, it } from 'bun:test';
 import { resolveConfig } from '../src/config';
+import {
+  EmptyCandidatePoolError,
+  InvalidProviderConfigError,
+  MissingPinnedModelError,
+  NoProvidersError,
+} from '../src/errors';
 
 describe('resolveConfig', () => {
   it('throws NoProvidersError when providers is empty', () => {
-    expect(() => resolveConfig({ providers: {} })).toThrow('NoProvidersError');
+    expect(() => resolveConfig({ providers: {} })).toThrow(NoProvidersError);
   });
 
   it('throws InvalidProviderConfigError when cloud provider is true', () => {
-    expect(() => resolveConfig({ providers: { anthropic: true as never } })).toThrow(/InvalidProviderConfigError/);
+    expect(() => resolveConfig({ providers: { anthropic: true as never } })).toThrow(InvalidProviderConfigError);
   });
 
   it('throws InvalidProviderConfigError when local is a string', () => {
-    expect(() => resolveConfig({ providers: { local: 'sk-test' as never } })).toThrow(/InvalidProviderConfigError/);
+    expect(() => resolveConfig({ providers: { local: 'sk-test' as never } })).toThrow(InvalidProviderConfigError);
   });
 
   it('accepts string shorthand for cloud provider', () => {
@@ -28,13 +34,19 @@ describe('resolveConfig', () => {
 
   it('throws EmptyCandidatePoolError when privacy: local without local provider', () => {
     expect(() => resolveConfig({ providers: { anthropic: 'sk-test' }, privacy: 'local' })).toThrow(
-      'EmptyCandidatePoolError',
+      EmptyCandidatePoolError,
     );
   });
 
   it('throws MissingPinnedModelError when pin references unknown id', () => {
     expect(() => resolveConfig({ providers: { anthropic: 'sk-test' }, pin: 'unknown/model' })).toThrow(
-      'MissingPinnedModelError',
+      MissingPinnedModelError,
+    );
+  });
+
+  it('throws MissingPinnedModelError when pin has invalid format (no slash)', () => {
+    expect(() => resolveConfig({ providers: { anthropic: 'sk-test' }, pin: 'no-slash' })).toThrow(
+      MissingPinnedModelError,
     );
   });
 
@@ -58,7 +70,7 @@ describe('resolveConfig', () => {
         providers: { anthropic: 'sk-test' },
         ambition: 'reckless' as never,
       }),
-    ).toThrow(/InvalidProviderConfigError/);
+    ).toThrow(InvalidProviderConfigError);
   });
 
   it('built registry contains 8 entries when both cloud providers configured', () => {
