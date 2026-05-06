@@ -90,6 +90,7 @@ describe('end-to-end router failover with a real anthropic provider', () => {
     frontier: false,
     typicalFirstTokenMs: 600,
     sizeMB: null,
+    vramMB: null,
   };
 
   const fakeFallbackEntry: RegistryEntry = {
@@ -102,6 +103,7 @@ describe('end-to-end router failover with a real anthropic provider', () => {
     frontier: false,
     typicalFirstTokenMs: 600,
     sizeMB: null,
+    vramMB: null,
   };
 
   const buildRegistry = (entries: readonly RegistryEntry[]): Registry => {

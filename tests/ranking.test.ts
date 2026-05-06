@@ -14,6 +14,7 @@ const entry = (id: string, quality: number): RegistryEntry => ({
   frontier: false,
   typicalFirstTokenMs: 700,
   sizeMB: null,
+  vramMB: null,
 });
 
 describe('rank', () => {

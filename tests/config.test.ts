@@ -38,9 +38,11 @@ describe('resolveConfig', () => {
     );
   });
 
-  it('throws EmptyCandidatePoolError when registry is empty (e.g. local: true alone)', () => {
-    // local: true is the only provider; webllm entries not yet shipped — registry empty.
-    expect(() => resolveConfig({ providers: { local: true } })).toThrow(EmptyCandidatePoolError);
+  it('resolves successfully with local: true alone (Slice 2 onwards: webllm entries shipped)', () => {
+    const r = resolveConfig({ providers: { local: true } });
+    expect(r.providers.local).toBe(true);
+    expect(r.registry.byId.size).toBeGreaterThan(0);
+    for (const e of r.registry.byId.values()) expect(e.provider).toBe('webllm');
   });
 
   it('throws MissingPinnedModelError when pin references unknown id', () => {

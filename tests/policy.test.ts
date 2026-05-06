@@ -16,6 +16,7 @@ const baseEntry = (id: string, overrides: Partial<RegistryEntry> = {}): Registry
   frontier: false,
   typicalFirstTokenMs: 700,
   sizeMB: null,
+  vramMB: null,
   ...overrides,
 });
 

@@ -12,6 +12,7 @@ export const anthropic: readonly RegistryEntry[] = [
     frontier: true,
     typicalFirstTokenMs: 1100,
     sizeMB: null,
+    vramMB: null,
   },
   {
     id: modelIdOrThrow('anthropic/claude-sonnet-4-6'),
@@ -23,6 +24,7 @@ export const anthropic: readonly RegistryEntry[] = [
     frontier: false,
     typicalFirstTokenMs: 700,
     sizeMB: null,
+    vramMB: null,
   },
   {
     id: modelIdOrThrow('anthropic/claude-sonnet-4-5'),
@@ -34,6 +36,7 @@ export const anthropic: readonly RegistryEntry[] = [
     frontier: false,
     typicalFirstTokenMs: 700,
     sizeMB: null,
+    vramMB: null,
   },
   {
     id: modelIdOrThrow('anthropic/claude-haiku-4-5'),
@@ -45,5 +48,6 @@ export const anthropic: readonly RegistryEntry[] = [
     frontier: false,
     typicalFirstTokenMs: 450,
     sizeMB: null,
+    vramMB: null,
   },
 ];

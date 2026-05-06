@@ -1,6 +1,7 @@
 import type { ModelId, ProviderName } from '../types/branded';
 import { anthropic } from './anthropic';
 import { openai } from './openai';
+import { webllm } from './webllm';
 
 export interface RegistryEntry {
   /** Canonical id, format `provider/model-id`. Branded — mint via modelIdOrThrow(). */
@@ -25,8 +26,10 @@ export interface RegistryEntry {
   frontier: boolean;
   /** Approximate first-token latency ms; informs progressive enhancement. */
   typicalFirstTokenMs: number;
-  /** Model size in MB (relevant for local; null for cloud). */
+  /** Model download size in MB (relevant for local; null for cloud). */
   sizeMB: number | null;
+  /** GPU VRAM required in MB (relevant for local; null for cloud). */
+  vramMB: number | null;
 }
 
 export interface Registry {
@@ -41,6 +44,7 @@ export function buildRegistry(enabledProviders: readonly string[]): Registry {
   const all: RegistryEntry[] = [
     ...(enabledProviders.includes('anthropic') ? anthropic : []),
     ...(enabledProviders.includes('openai') ? openai : []),
+    ...(enabledProviders.includes('webllm') ? webllm : []),
   ];
 
   for (const entry of all) {

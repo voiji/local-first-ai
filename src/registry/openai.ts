@@ -12,6 +12,7 @@ export const openai: readonly RegistryEntry[] = [
     frontier: true,
     typicalFirstTokenMs: 900,
     sizeMB: null,
+    vramMB: null,
   },
   {
     id: modelIdOrThrow('openai/gpt-5-mini'),
@@ -23,6 +24,7 @@ export const openai: readonly RegistryEntry[] = [
     frontier: false,
     typicalFirstTokenMs: 600,
     sizeMB: null,
+    vramMB: null,
   },
   {
     id: modelIdOrThrow('openai/gpt-4.1'),
@@ -34,6 +36,7 @@ export const openai: readonly RegistryEntry[] = [
     frontier: false,
     typicalFirstTokenMs: 550,
     sizeMB: null,
+    vramMB: null,
   },
   {
     id: modelIdOrThrow('openai/gpt-4.1-mini'),
@@ -45,5 +48,6 @@ export const openai: readonly RegistryEntry[] = [
     frontier: false,
     typicalFirstTokenMs: 400,
     sizeMB: null,
+    vramMB: null,
   },
 ];

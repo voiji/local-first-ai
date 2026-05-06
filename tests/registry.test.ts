@@ -65,6 +65,34 @@ describe('buildRegistry', () => {
     expect(qs.some((q) => q > 0.85)).toBe(true);
     expect(qs.some((q) => q < 0.8)).toBe(true);
   });
+
+  describe('webllm', () => {
+    it('includes webllm entries when "webllm" is enabled', () => {
+      const r = buildRegistry(['webllm']);
+      expect(r.byId.size).toBeGreaterThan(0);
+      const entries = r.byProvider.get('webllm') ?? [];
+      expect(entries.length).toBeGreaterThan(0);
+      for (const e of entries) {
+        expect(e.local).toBe(true);
+        expect(e.costTier).toBe('free');
+        expect(e.frontier).toBe(false);
+        expect(typeof e.vramMB).toBe('number');
+        expect(typeof e.sizeMB).toBe('number');
+        expect(e.vramMB).toBeGreaterThan(0);
+      }
+    });
+
+    it('does not include webllm entries when "webllm" is not enabled', () => {
+      const r = buildRegistry(['anthropic']);
+      expect(r.byProvider.get('webllm')).toBeUndefined();
+    });
+
+    it('mixes webllm with cloud providers cleanly', () => {
+      const r = buildRegistry(['anthropic', 'webllm']);
+      expect((r.byProvider.get('anthropic') ?? []).length).toBe(4);
+      expect((r.byProvider.get('webllm') ?? []).length).toBeGreaterThan(0);
+    });
+  });
 });
 
 describe('RegistryEntry type — compile-time shape check', () => {
@@ -80,6 +108,7 @@ describe('RegistryEntry type — compile-time shape check', () => {
       frontier: false,
       typicalFirstTokenMs: 500,
       sizeMB: null,
+      vramMB: null,
     };
     expect(sample.provider).toBe('anthropic');
   });
