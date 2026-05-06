@@ -9,7 +9,7 @@ import { createHealth, createSessionHealthStorage, type Health } from './health'
 import type { RequiredCapabilities } from './pipeline/capability';
 import { filterEligible } from './pipeline/policy';
 import { rankByTier } from './pipeline/ranking';
-import type { Prepare, PrepareStatus } from './prepare';
+import { createPrepare, type Prepare, type PrepareDeps, type PrepareStatus } from './prepare';
 import type { RegistryEntry } from './registry';
 import { createRouter, type RouterConfig } from './router';
 import type { Config } from './schemas';
@@ -53,14 +53,24 @@ export interface SmartRouterOptions {
    *
    * Default: NO_AVAILABILITY (no GPU, empty cache). Cloud routing is
    * unaffected — cloud entries are always available.
-   *
-   * Production wiring: at smartRouter() call time, await
-   * probeDevice() + walking the registry's webllm entries through
-   * createCacheProbe().isCached(modelSuffix), then pass the resulting
-   * snapshot in. The library doesn't probe automatically because
-   * smartRouter() must stay synchronous to fit DESIGN.md's contract.
    */
   readonly availability?: AvailabilitySnapshot;
+
+  /**
+   * Engine loader for progressive enhancement. Called when the router
+   * decides to prepare an uncached webllm target on first call. Receives
+   * target id, abort signal, and a 0..1 progress callback.
+   *
+   * Default: triggers a tiny doGenerate() against the webllm client to
+   * force WebLLM's lazy init. Progress reports 0 then 1 (no granular
+   * download progress without provider-side initProgressCallback).
+   * Consumers wanting real progress should provide their own loader
+   * that wires through @mlc-ai/web-llm's MLCEngineConfig.
+   */
+  readonly loadEngine?: PrepareDeps['loadEngine'];
+
+  /** Wall-clock budget for prep in ms. Default 60_000 per DESIGN.md§132. */
+  readonly prepBudgetMs?: number;
 }
 
 export function smartRouter(
@@ -68,20 +78,108 @@ export function smartRouter(
   opts: SmartRouterOptions = {},
 ): { model: LanguageModelV3; control: Control } {
   const resolved = resolveConfig(input);
-  const availability = opts.availability ?? NO_AVAILABILITY;
+  const initial = opts.availability ?? NO_AVAILABILITY;
+  // Live snapshot — cachedModels is mutated when prep completes so the
+  // router's next call routes to the freshly-cached entry.
+  const liveAvailability: AvailabilitySnapshot = {
+    device: initial.device,
+    cachedModels: new Set(initial.cachedModels),
+  };
+
   const health = createHealth({ storage: createSessionHealthStorage(SESSION_HEALTH_KEY) });
   const clients = createProviderClients(resolved);
-  const model = createRouter({
+  const events = createEvents();
+
+  const baseModel = createRouter({
     registry: resolved.registry,
     health,
-    availability,
+    availability: liveAvailability,
     config: buildRouterConfig(resolved),
     resolveModel: (entry) => resolveModel(clients, entry),
     now: () => Date.now(),
   });
-  const events = createEvents();
-  const control = buildControl({ resolved, health, availability, events });
+
+  const prepTarget = pickPrepTarget(resolved.registry.byId, liveAvailability);
+  const prepare = clients.webllm && prepTarget !== undefined ? buildPrepare(clients, opts) : undefined;
+  const model = prepare && prepTarget !== undefined ? wrapWithPrepTrigger(baseModel, prepare, prepTarget) : baseModel;
+
+  const control = buildControl({
+    resolved,
+    health,
+    availability: liveAvailability,
+    events,
+    ...(prepare && { prepare }),
+  });
+
+  if (prepare) {
+    prepare.status.subscribe((s) => {
+      if (s.state === 'ready') {
+        const cached = liveAvailability.cachedModels;
+        if (cached instanceof Set) cached.add(s.target);
+      }
+    });
+  }
+
   return { model, control };
+}
+
+/** Highest-quality uncached webllm entry that fits the device's GPU buffer. */
+function pickPrepTarget(
+  byId: ReadonlyMap<ModelId, RegistryEntry>,
+  availability: AvailabilitySnapshot,
+): RegistryEntry | undefined {
+  if (!availability.device.hasGPU) return undefined;
+  const candidates = [...byId.values()]
+    .filter((e) => e.local && e.provider === 'webllm')
+    .filter((e) => !availability.cachedModels.has(e.id))
+    .filter((e) => e.vramMB === null || availability.device.gpuMaxBuffer >= e.vramMB * 1024 * 1024);
+  candidates.sort((a, b) => b.quality - a.quality);
+  return candidates[0];
+}
+
+function buildPrepare(clients: ProviderClients, opts: SmartRouterOptions): Prepare {
+  const loader: PrepareDeps['loadEngine'] = opts.loadEngine ?? defaultEngineLoader(clients);
+  return createPrepare({
+    loadEngine: loader,
+    ...(opts.prepBudgetMs !== undefined && { budgetMs: opts.prepBudgetMs }),
+  });
+}
+
+function defaultEngineLoader(clients: ProviderClients): PrepareDeps['loadEngine'] {
+  return async (target, signal, onProgress) => {
+    const client = clients.webllm;
+    if (!client) throw new Error('smart-llm: webllm client missing — cannot prep');
+    onProgress(0);
+    const model = client(suffix(target));
+    await model.doGenerate({
+      prompt: [{ role: 'user', content: [{ type: 'text', text: '.' }] }],
+      abortSignal: signal,
+    });
+    onProgress(1);
+  };
+}
+
+function wrapWithPrepTrigger(base: LanguageModelV3, prepare: Prepare, target: RegistryEntry): LanguageModelV3 {
+  let triggered = false;
+  const trigger = (): void => {
+    if (triggered) return;
+    triggered = true;
+    prepare.start(target.id);
+  };
+  return {
+    specificationVersion: base.specificationVersion,
+    provider: base.provider,
+    modelId: base.modelId,
+    supportedUrls: base.supportedUrls,
+    doGenerate: (opts) => {
+      trigger();
+      return base.doGenerate(opts);
+    },
+    doStream: (opts) => {
+      trigger();
+      return base.doStream(opts);
+    },
+  };
 }
 
 interface ProviderClients {
