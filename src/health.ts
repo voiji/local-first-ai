@@ -1,3 +1,4 @@
+import { getSessionStorage } from './dom-glue';
 import type { ErrorClass } from './errors';
 import { type ModelId, modelId } from './types/branded';
 
@@ -85,4 +86,38 @@ function hydrateInto(records: Map<ModelId, HealthRecord>, state: SerializedHealt
     const minted = modelId(rawId);
     if (minted.isOk()) records.set(minted.value, rec);
   }
+}
+
+/**
+ * Production wiring: reads/writes the SerializedHealth blob through
+ * the dom-glue sessionStorage shim. Degrades to a no-op when
+ * sessionStorage is absent (Node, edge runtimes).
+ *
+ * Robustness: hydrate is defensive about malformed entries, so
+ * read() returns whatever JSON.parse produces; corruption surfaces
+ * as silently-dropped entries rather than thrown errors.
+ */
+export function createSessionHealthStorage(key: string): HealthStorage {
+  return {
+    read(): SerializedHealth | null {
+      const r = getSessionStorage();
+      if (r.isErr()) return null;
+      const raw = r.value.getItem(key);
+      if (raw === null) return null;
+      try {
+        return JSON.parse(raw);
+      } catch {
+        return null;
+      }
+    },
+    write(state) {
+      const r = getSessionStorage();
+      if (r.isErr()) return;
+      try {
+        r.value.setItem(key, JSON.stringify(state));
+      } catch {
+        /* quota exceeded — drop write rather than fail */
+      }
+    },
+  };
 }

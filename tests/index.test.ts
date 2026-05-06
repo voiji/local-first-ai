@@ -1,0 +1,84 @@
+import { describe, expect, it } from 'bun:test';
+import type { LanguageModelV3CallOptions } from '@ai-sdk/provider';
+import { smartRouter } from '../src';
+
+const callOptions = (): LanguageModelV3CallOptions => ({
+  prompt: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }],
+});
+
+describe('smartRouter()', () => {
+  it('returns a v3-spec model + control surface', () => {
+    const r = smartRouter({ providers: { anthropic: 'sk-test' } });
+    expect(r.model.specificationVersion).toBe('v3');
+    expect(r.model.provider).toBe('smart-llm');
+    expect(typeof r.control.status.get).toBe('function');
+    expect(typeof r.control.current.get).toBe('function');
+    expect(typeof r.control.progress.get).toBe('function');
+    expect(typeof r.control.candidates.get).toBe('function');
+  });
+
+  it("status is 'ready' (no preparation in Slice 1)", () => {
+    const r = smartRouter({ providers: { anthropic: 'sk-test' } });
+    expect(r.control.status.get()).toBe('ready');
+  });
+
+  it('progress is null (no progressive enhancement in Slice 1)', () => {
+    const r = smartRouter({ providers: { anthropic: 'sk-test' } });
+    expect(r.control.progress.get()).toBeNull();
+  });
+
+  it('candidates reflects ranked entries from the resolved registry', () => {
+    const r = smartRouter({ providers: { anthropic: 'sk-test' }, ambition: 'high' });
+    const cs = r.control.candidates.get();
+    expect(cs.length).toBeGreaterThan(0);
+    for (let i = 1; i < cs.length; i++) {
+      const prev = cs[i - 1];
+      const cur = cs[i];
+      if (prev !== undefined && cur !== undefined) {
+        expect(prev.score).toBeGreaterThanOrEqual(cur.score);
+      }
+    }
+    for (const c of cs) {
+      expect(c.id.startsWith('anthropic/')).toBe(true);
+      expect(typeof c.score).toBe('number');
+      expect(c.available).toBe(true);
+    }
+  });
+
+  it("candidates respects ambition: 'default' (frontier excluded)", () => {
+    const r = smartRouter({ providers: { anthropic: 'sk-test' } });
+    const cs = r.control.candidates.get();
+    for (const c of cs) {
+      expect(c.id).not.toBe('anthropic/claude-opus-4-7');
+    }
+  });
+
+  it('current names the highest-ranked currently-available candidate', () => {
+    const r = smartRouter({ providers: { anthropic: 'sk-test' }, ambition: 'high' });
+    const cur = r.control.current.get();
+    expect(cur.id).toBe('anthropic/claude-opus-4-7');
+    expect(cur.provider).toBe('anthropic');
+    expect(cur.local).toBe(false);
+  });
+
+  it('control.on returns an unsubscribe function (Slice 1 stub: no-op)', () => {
+    const r = smartRouter({ providers: { anthropic: 'sk-test' } });
+    const off = r.control.on('upgrade', () => {});
+    expect(typeof off).toBe('function');
+    off();
+  });
+
+  it('control.with throws (Slice 5 territory)', () => {
+    const r = smartRouter({ providers: { anthropic: 'sk-test' } });
+    expect(() => r.control.with({})).toThrow();
+  });
+
+  it('forwards construction errors from resolveConfig', () => {
+    expect(() => smartRouter({ providers: {} })).toThrow();
+  });
+
+  it('rejects doGenerate with an upstream error when providers reject (no real fetch wired)', async () => {
+    const r = smartRouter({ providers: { anthropic: 'invalid-key-no-real-call' } });
+    await expect(r.model.doGenerate(callOptions())).rejects.toThrow();
+  });
+});
