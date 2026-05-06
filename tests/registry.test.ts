@@ -1,0 +1,79 @@
+import { describe, expect, it } from 'bun:test';
+import { buildRegistry, type RegistryEntry } from '../src/registry';
+
+describe('buildRegistry', () => {
+  it('returns an empty registry when no providers enabled', () => {
+    const r = buildRegistry([]);
+    expect(r.byId.size).toBe(0);
+    expect(r.byProvider.size).toBe(0);
+  });
+
+  it('populates byId and byProvider for anthropic only', () => {
+    const r = buildRegistry(['anthropic']);
+    expect(r.byId.size).toBe(4);
+    expect(r.byProvider.get('anthropic')?.length).toBe(4);
+    expect(r.byProvider.get('openai')).toBeUndefined();
+  });
+
+  it('populates both providers when enabled', () => {
+    const r = buildRegistry(['anthropic', 'openai']);
+    expect(r.byId.size).toBe(8);
+    expect(r.byProvider.get('anthropic')?.length).toBe(4);
+    expect(r.byProvider.get('openai')?.length).toBe(4);
+  });
+
+  it('byId lookup returns the same entry as byProvider scan', () => {
+    const r = buildRegistry(['anthropic']);
+    const fromProvider = r.byProvider.get('anthropic')?.[0];
+    expect(fromProvider).toBeDefined();
+    if (!fromProvider) return;
+    const fromId = r.byId.get(fromProvider.id);
+    expect(fromId).toBe(fromProvider);
+  });
+
+  it('every entry has the required fields', () => {
+    const r = buildRegistry(['anthropic', 'openai']);
+    for (const entry of r.byId.values()) {
+      expect(entry.id).toMatch(/^[a-z0-9-]+\/[a-zA-Z0-9._-]+$/);
+      expect(['anthropic', 'openai', 'google', 'openrouter', 'webllm']).toContain(entry.provider);
+      expect(typeof entry.local).toBe('boolean');
+      expect(entry.quality).toBeGreaterThanOrEqual(0);
+      expect(entry.quality).toBeLessThanOrEqual(1);
+      expect(entry.capabilities).toBeDefined();
+      expect(typeof entry.capabilities.contextWindow).toBe('number');
+      expect(['free', 'low', 'medium', 'high']).toContain(entry.costTier);
+      expect(typeof entry.frontier).toBe('boolean');
+    }
+  });
+
+  it('exactly one anthropic entry is frontier (Opus 4.7)', () => {
+    const r = buildRegistry(['anthropic']);
+    const frontier = (r.byProvider.get('anthropic') ?? []).filter((e) => e.frontier);
+    expect(frontier.length).toBe(1);
+  });
+
+  it('quality monotonicity: at least one entry above 0.85, at least one below 0.80', () => {
+    const r = buildRegistry(['anthropic', 'openai']);
+    const qs = [...r.byId.values()].map((e) => e.quality);
+    expect(qs.some((q) => q > 0.85)).toBe(true);
+    expect(qs.some((q) => q < 0.8)).toBe(true);
+  });
+});
+
+describe('RegistryEntry type — compile-time shape check', () => {
+  it('compiles a literal that conforms', () => {
+    // If this compiles, the RegistryEntry shape is stable.
+    const sample: RegistryEntry = {
+      id: '/* placeholder */' as never, // tests-only cast — real id minted via modelIdOrThrow
+      provider: 'anthropic',
+      local: false,
+      quality: 0.5,
+      capabilities: { tools: true, vision: false, audio: false, json: true, contextWindow: 100_000 },
+      costTier: 'low',
+      frontier: false,
+      typicalFirstTokenMs: 500,
+      sizeMB: null,
+    };
+    expect(sample.provider).toBe('anthropic');
+  });
+});
