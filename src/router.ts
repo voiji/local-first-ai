@@ -5,6 +5,7 @@ import { inferCapabilities } from './pipeline/capability';
 import { filterEligible, type PolicyConfig } from './pipeline/policy';
 import { rank } from './pipeline/ranking';
 import type { Registry, RegistryEntry } from './registry';
+import { streamWithFailover } from './streaming';
 import type { ModelId } from './types/branded';
 
 export interface RouterConfig extends PolicyConfig {
@@ -26,7 +27,7 @@ export function createRouter(deps: RouterDeps): LanguageModelV3 {
     modelId: 'router',
     supportedUrls: {},
     doGenerate: (options) => runFailover(deps, options),
-    doStream: () => Promise.reject(new Error('smart-llm: doStream not implemented yet (Slice 1.7)')),
+    doStream: (options) => streamWithFailover(deps, options),
   };
 }
 
@@ -61,7 +62,7 @@ async function runFailover(
   throw new RouterError(attempts, 'all-exhausted');
 }
 
-function pickCandidates(deps: RouterDeps, options: LanguageModelV3CallOptions): readonly RegistryEntry[] {
+export function pickCandidates(deps: RouterDeps, options: LanguageModelV3CallOptions): readonly RegistryEntry[] {
   const { registry, health, config, now } = deps;
 
   if (config.pin !== undefined) {
