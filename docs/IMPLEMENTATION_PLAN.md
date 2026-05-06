@@ -1,5 +1,19 @@
 # smart-llm — Implementation Plan
 
+## Progress
+
+| Stage | Status | Notes |
+|-------|--------|-------|
+| Day 0 setup (Hour 1) | ✅ done | repo + tooling (bun, tsup, biome, tsgo) |
+| Hour 2.1-2.3 (signal/svelte/errors) | ✅ done | 25 tests; placeholder casts in errors.ts |
+| **Hour 2.5** (error & safety architecture) | ✅ done | **inserted between 2.3 and 3** — Result/Valibot/branded ModelId/dom-glue zone/no-cast script. See `docs/sessions/SESSION_1_LESSONS.md` |
+| Hour 3 (registry skeleton + decision doc) | ✅ done | 8 entries (4 anthropic, 4 openai); ReadonlyMap shape locked |
+| Hour 4 (config validation + tests) | ✅ done | Valibot-backed `resolveConfig` with full error-path coverage |
+| **Slice 1** (real provider integration + capability inference + ranking + failover) | ⏭ next | see "Pre-Slice-1 reading" in `docs/sessions/SESSION_1_LESSONS.md` |
+| Slice 2+ | pending | per slices below |
+
+Current state: 22 commits on `main`, 82 tests passing, full CI green.
+
 ## Context
 
 `smart-llm` is a smart routing layer for LLM calls, built on Vercel AI SDK 6 (`LanguageModelV2` spec). It picks the best available model for a request from cloud providers and local browser inference, given the consumer's privacy and ambition preferences. Returns a `LanguageModelV2` that drops into `generateText`/`streamText`/`generateObject` unchanged.
