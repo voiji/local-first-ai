@@ -1,4 +1,5 @@
 import type { LanguageModelV3, LanguageModelV3CallOptions, LanguageModelV3GenerateResult } from '@ai-sdk/provider';
+import { type AvailabilitySnapshot, isAvailable, NO_AVAILABILITY } from './availability';
 import { type AttemptRecord, classifyError, RouterError } from './errors';
 import type { Health } from './health';
 import { inferCapabilities } from './pipeline/capability';
@@ -16,6 +17,8 @@ export interface RouterDeps {
   readonly registry: Registry;
   readonly health: Health;
   readonly config: RouterConfig;
+  /** Local-engine availability snapshot. Defaults to NO_AVAILABILITY (no GPU, no cache). */
+  readonly availability?: AvailabilitySnapshot;
   resolveModel(entry: RegistryEntry): LanguageModelV3;
   now(): number;
 }
@@ -64,6 +67,7 @@ async function runFailover(
 
 export function pickCandidates(deps: RouterDeps, options: LanguageModelV3CallOptions): readonly RegistryEntry[] {
   const { registry, health, config, now } = deps;
+  const availability = deps.availability ?? NO_AVAILABILITY;
 
   if (config.pin !== undefined) {
     const pinned = registry.byId.get(config.pin);
@@ -75,5 +79,5 @@ export function pickCandidates(deps: RouterDeps, options: LanguageModelV3CallOpt
   const eligible = filterEligible(caps, config, allEntries);
   const ranked = rank(eligible);
   const t = now();
-  return ranked.filter((e) => health.isHealthy(e.id, t));
+  return ranked.filter((e) => health.isHealthy(e.id, t) && isAvailable(e, availability));
 }

@@ -2,6 +2,7 @@ import { type AnthropicProvider, createAnthropic } from '@ai-sdk/anthropic';
 import { createOpenAI, type OpenAIProvider } from '@ai-sdk/openai';
 import type { LanguageModelV3 } from '@ai-sdk/provider';
 import { createWebLLM, type WebLLMProvider } from '@browser-ai/web-llm';
+import { type AvailabilitySnapshot, isAvailable, NO_AVAILABILITY } from './availability';
 import { type ResolvedConfig, resolveConfig } from './config';
 import { createHealth, createSessionHealthStorage, type Health } from './health';
 import type { RequiredCapabilities } from './pipeline/capability';
@@ -38,18 +39,42 @@ export interface Control {
   on(event: 'upgrade' | 'attempt', handler: (e: unknown) => void): () => void;
 }
 
-export function smartRouter(input: Config): { model: LanguageModelV3; control: Control } {
+export interface SmartRouterOptions {
+  /**
+   * Pre-computed local-engine availability snapshot. Plumbed into the
+   * router's pickCandidates and the initial Control snapshot so webllm
+   * entries appear `available: false` until the snapshot says GPU is
+   * present, the model is cached, and the model fits in gpuMaxBuffer.
+   *
+   * Default: NO_AVAILABILITY (no GPU, empty cache). Cloud routing is
+   * unaffected — cloud entries are always available.
+   *
+   * Production wiring: at smartRouter() call time, await
+   * probeDevice() + walking the registry's webllm entries through
+   * createCacheProbe().isCached(modelSuffix), then pass the resulting
+   * snapshot in. The library doesn't probe automatically because
+   * smartRouter() must stay synchronous to fit DESIGN.md's contract.
+   */
+  readonly availability?: AvailabilitySnapshot;
+}
+
+export function smartRouter(
+  input: Config,
+  opts: SmartRouterOptions = {},
+): { model: LanguageModelV3; control: Control } {
   const resolved = resolveConfig(input);
+  const availability = opts.availability ?? NO_AVAILABILITY;
   const health = createHealth({ storage: createSessionHealthStorage(SESSION_HEALTH_KEY) });
   const clients = createProviderClients(resolved);
   const model = createRouter({
     registry: resolved.registry,
     health,
+    availability,
     config: buildRouterConfig(resolved),
     resolveModel: (entry) => resolveModel(clients, entry),
     now: () => Date.now(),
   });
-  const control = buildControl(resolved, health);
+  const control = buildControl(resolved, health, availability);
   return { model, control };
 }
 
@@ -104,7 +129,7 @@ function buildRouterConfig(resolved: ResolvedConfig): RouterConfig {
   return minted.isOk() ? { ...base, pin: minted.value } : base;
 }
 
-function buildControl(resolved: ResolvedConfig, health: Health): Control {
+function buildControl(resolved: ResolvedConfig, health: Health, availability: AvailabilitySnapshot): Control {
   const allEntries = [...resolved.registry.byId.values()];
   const eligible = filterEligible(NO_CAPS, { privacy: resolved.privacy, ambition: resolved.ambition }, allEntries);
   const ranked = rank(eligible);
@@ -113,10 +138,10 @@ function buildControl(resolved: ResolvedConfig, health: Health): Control {
   const initialCandidates: readonly ControlCandidate[] = ranked.map((e) => ({
     id: e.id,
     score: e.quality,
-    available: health.isHealthy(e.id, now),
+    available: health.isHealthy(e.id, now) && isAvailable(e, availability),
   }));
 
-  const firstAvailable = ranked.find((e) => health.isHealthy(e.id, now)) ?? ranked[0];
+  const firstAvailable = ranked.find((e) => health.isHealthy(e.id, now) && isAvailable(e, availability)) ?? ranked[0];
   if (!firstAvailable) {
     throw new Error(
       'smart-llm: no eligible entries for the configured registry (resolveConfig should have caught this)',

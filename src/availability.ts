@@ -1,0 +1,34 @@
+import { type DeviceCapabilities, NO_DEVICE } from './probes/device';
+import type { RegistryEntry } from './registry';
+import type { ModelId } from './types/branded';
+
+export interface AvailabilitySnapshot {
+  readonly device: DeviceCapabilities;
+  /** Canonical model IDs known to be cached locally. */
+  readonly cachedModels: ReadonlySet<ModelId>;
+}
+
+export const NO_AVAILABILITY: AvailabilitySnapshot = {
+  device: NO_DEVICE,
+  cachedModels: new Set(),
+};
+
+/**
+ * "Available NOW" = the candidate could serve the next request without
+ * downloading or other expensive setup. For Slice 2:
+ *   - Cloud entries are always available (eligibility happens elsewhere).
+ *   - WebLLM entries require GPU presence, sufficient VRAM, and a cache
+ *     hit on the canonical model id.
+ *
+ * Distinct from eligibility (capability + privacy + ambition): this is
+ * the "currently usable" gate that runs over already-eligible candidates.
+ */
+export function isAvailable(entry: RegistryEntry, av: AvailabilitySnapshot): boolean {
+  if (entry.provider !== 'webllm') return true;
+  if (!av.device.hasGPU) return false;
+  if (entry.vramMB !== null) {
+    const requiredBytes = entry.vramMB * 1024 * 1024;
+    if (av.device.gpuMaxBuffer < requiredBytes) return false;
+  }
+  return av.cachedModels.has(entry.id);
+}
