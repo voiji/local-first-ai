@@ -28,6 +28,12 @@ export interface Health {
   mark(id: ModelId, kind: ErrorClass, now: number, opts?: MarkOptions): void;
   serialize(): SerializedHealth;
   hydrate(state: SerializedHealth): void;
+  /**
+   * Subscribe to mark()/hydrate() state changes. Slice 5 wires this so
+   * Control's candidates signal recomputes its `available` bits when
+   * the router fails over.
+   */
+  onChange(handler: () => void): () => void;
 }
 
 export interface CreateHealthOptions {
@@ -37,6 +43,7 @@ export interface CreateHealthOptions {
 export function createHealth(opts?: CreateHealthOptions): Health {
   const records = new Map<ModelId, HealthRecord>();
   const storage = opts?.storage;
+  const subs = new Set<() => void>();
 
   if (storage) {
     const initial = storage.read();
@@ -46,6 +53,16 @@ export function createHealth(opts?: CreateHealthOptions): Health {
   const persist = (): void => {
     if (!storage) return;
     storage.write(serialize(records));
+  };
+
+  const fire = (): void => {
+    for (const handler of subs) {
+      try {
+        handler();
+      } catch {
+        /* one bad subscriber shouldn't break others */
+      }
+    }
   };
 
   return {
@@ -58,6 +75,7 @@ export function createHealth(opts?: CreateHealthOptions): Health {
     mark(id, kind, now, markOpts) {
       records.set(id, computeRecord(kind, now, markOpts?.retryAfterMs));
       persist();
+      fire();
     },
     serialize() {
       return serialize(records);
@@ -65,6 +83,13 @@ export function createHealth(opts?: CreateHealthOptions): Health {
     hydrate(state) {
       records.clear();
       hydrateInto(records, state);
+      fire();
+    },
+    onChange(handler) {
+      subs.add(handler);
+      return () => {
+        subs.delete(handler);
+      };
     },
   };
 }

@@ -71,9 +71,11 @@ describe('smartRouter()', () => {
     off2();
   });
 
-  it('control.with throws (Slice 5 territory)', () => {
+  it('control.with returns a child { model, control } that shares the parent registry', () => {
     const r = smartRouter({ providers: { anthropic: 'sk-test' } });
-    expect(() => r.control.with({})).toThrow();
+    const child = r.control.with({ ambition: 'high' });
+    expect(child.model.specificationVersion).toBe('v3');
+    expect(typeof child.control.current.get).toBe('function');
   });
 
   it('forwards construction errors from resolveConfig', () => {

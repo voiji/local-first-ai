@@ -5,6 +5,7 @@ import { createWebLLM, type WebLLMProvider } from '@browser-ai/web-llm';
 import { type AvailabilitySnapshot, isAvailable, NO_AVAILABILITY } from './availability';
 import { type ResolvedConfig, resolveConfig } from './config';
 import { type CrossTab, withCrossTab } from './cross-tab';
+import { MissingPinnedModelError } from './errors';
 import { type AttemptEvent, createEvents, type EventEmitter, type UpgradeEvent } from './events';
 import { createHealth, createSessionHealthStorage, type Health } from './health';
 import type { RequiredCapabilities } from './pipeline/capability';
@@ -85,6 +86,16 @@ export interface SmartRouterOptions {
   readonly crossTab?: CrossTab;
 }
 
+interface RouterCtx {
+  readonly resolved: ResolvedConfig;
+  readonly health: Health;
+  readonly availability: AvailabilitySnapshot;
+  readonly clients: ProviderClients;
+  readonly events: EventEmitter;
+  readonly prepare?: Prepare;
+  readonly prepTarget?: RegistryEntry;
+}
+
 export function smartRouter(
   input: Config,
   opts: SmartRouterOptions = {},
@@ -92,7 +103,8 @@ export function smartRouter(
   const resolved = resolveConfig(input);
   const initial = opts.availability ?? NO_AVAILABILITY;
   // Live snapshot — cachedModels is mutated when prep completes so the
-  // router's next call routes to the freshly-cached entry.
+  // router's next call routes to the freshly-cached entry. Shared by
+  // every with() child of this router.
   const liveAvailability: AvailabilitySnapshot = {
     device: initial.device,
     cachedModels: new Set(initial.cachedModels),
@@ -101,27 +113,8 @@ export function smartRouter(
   const health = createHealth({ storage: createSessionHealthStorage(SESSION_HEALTH_KEY) });
   const clients = createProviderClients(resolved);
   const events = createEvents();
-
-  const baseModel = createRouter({
-    registry: resolved.registry,
-    health,
-    availability: liveAvailability,
-    config: buildRouterConfig(resolved),
-    resolveModel: (entry) => resolveModel(clients, entry),
-    now: () => Date.now(),
-  });
-
   const prepTarget = pickPrepTarget(resolved.registry.byId, liveAvailability);
   const prepare = clients.webllm && prepTarget !== undefined ? buildPrepare(clients, opts) : undefined;
-  const model = prepare && prepTarget !== undefined ? wrapWithPrepTrigger(baseModel, prepare, prepTarget) : baseModel;
-
-  const control = buildControl({
-    resolved,
-    health,
-    availability: liveAvailability,
-    events,
-    ...(prepare && { prepare }),
-  });
 
   if (prepare) {
     prepare.status.subscribe((s) => {
@@ -132,7 +125,54 @@ export function smartRouter(
     });
   }
 
+  const ctx: RouterCtx = {
+    resolved,
+    health,
+    availability: liveAvailability,
+    clients,
+    events,
+    ...(prepare && { prepare }),
+    ...(prepTarget && { prepTarget }),
+  };
+  return buildModelAndControl(ctx, buildRouterConfig(resolved));
+}
+
+function buildModelAndControl(ctx: RouterCtx, config: RouterConfig): { model: LanguageModelV3; control: Control } {
+  const baseModel = createRouter({
+    registry: ctx.resolved.registry,
+    health: ctx.health,
+    availability: ctx.availability,
+    config,
+    resolveModel: (entry) => resolveModel(ctx.clients, entry),
+    now: () => Date.now(),
+  });
+  const model = ctx.prepare && ctx.prepTarget ? wrapWithPrepTrigger(baseModel, ctx.prepare, ctx.prepTarget) : baseModel;
+  const control = buildControl({
+    ctx,
+    config,
+  });
   return { model, control };
+}
+
+function withOverrides(
+  ctx: RouterCtx,
+  parent: RouterConfig,
+  overrides: Partial<Config>,
+): { model: LanguageModelV3; control: Control } {
+  const merged: RouterConfig = {
+    privacy: overrides.privacy ?? parent.privacy,
+    ambition: overrides.ambition ?? parent.ambition,
+  };
+  const pin = overrides.pin ?? parent.pin;
+  if (pin !== undefined) {
+    const minted = typeof pin === 'string' ? modelId(pin) : null;
+    const pinId = minted && minted.isOk() ? minted.value : typeof pin === 'string' ? null : pin;
+    if (pinId === null || !ctx.resolved.registry.byId.has(pinId)) {
+      throw new MissingPinnedModelError(typeof pin === 'string' ? pin : String(pin));
+    }
+    return buildModelAndControl(ctx, { ...merged, pin: pinId });
+  }
+  return buildModelAndControl(ctx, merged);
 }
 
 /** Highest-quality uncached webllm entry that fits the device's GPU buffer. */
@@ -247,44 +287,49 @@ function buildRouterConfig(resolved: ResolvedConfig): RouterConfig {
 }
 
 interface BuildControlDeps {
-  readonly resolved: ResolvedConfig;
-  readonly health: Health;
-  readonly availability: AvailabilitySnapshot;
-  readonly events: EventEmitter;
-  readonly prepare?: Prepare;
+  readonly ctx: RouterCtx;
+  readonly config: RouterConfig;
 }
 
 function buildControl(deps: BuildControlDeps): Control {
-  const { resolved, health, availability, events, prepare } = deps;
+  const { ctx, config } = deps;
+  const { resolved, health, availability, events, prepare } = ctx;
   const allEntries = [...resolved.registry.byId.values()];
-  const eligible = filterEligible(NO_CAPS, { privacy: resolved.privacy, ambition: resolved.ambition }, allEntries);
-  const ranked = rankByTier(eligible, availability);
-  const now = Date.now();
 
-  const initialCandidates: readonly ControlCandidate[] = ranked.map((e) => ({
-    id: e.id,
-    score: e.quality,
-    available: health.isHealthy(e.id, now) && isAvailable(e, availability),
-  }));
-
-  const firstAvailable = ranked.find((e) => health.isHealthy(e.id, now) && isAvailable(e, availability)) ?? ranked[0];
-  if (!firstAvailable) {
-    throw new Error(
-      'smart-llm: no eligible entries for the configured registry (resolveConfig should have caught this)',
-    );
-  }
-  const initialCurrent: ControlCurrent = {
-    id: firstAvailable.id,
-    provider: firstAvailable.provider,
-    local: firstAvailable.local,
+  const recompute = (): { candidates: readonly ControlCandidate[]; current: ControlCurrent } => {
+    const eligible = filterEligible(NO_CAPS, config, allEntries);
+    const ranked = rankByTier(eligible, availability);
+    const now = Date.now();
+    const cs: readonly ControlCandidate[] = ranked.map((e) => ({
+      id: e.id,
+      score: e.quality,
+      available: health.isHealthy(e.id, now) && isAvailable(e, availability),
+    }));
+    const firstAvailable = ranked.find((e) => health.isHealthy(e.id, now) && isAvailable(e, availability)) ?? ranked[0];
+    if (!firstAvailable) {
+      throw new Error(
+        'smart-llm: no eligible entries for the configured registry (resolveConfig should have caught this)',
+      );
+    }
+    return {
+      candidates: cs,
+      current: { id: firstAvailable.id, provider: firstAvailable.provider, local: firstAvailable.local },
+    };
   };
 
+  const initial = recompute();
   const status = createSignal<'ready' | 'preparing'>('ready');
-  const current = createSignal<ControlCurrent>(initialCurrent);
+  const current = createSignal<ControlCurrent>(initial.current);
   const progress = createSignal<number | null>(null);
-  const candidates = createSignal<readonly ControlCandidate[]>(initialCandidates);
+  const candidates = createSignal<readonly ControlCandidate[]>(initial.candidates);
 
-  if (prepare) wirePrepareIntoControl(prepare, resolved.registry.byId, status, current, progress, events);
+  const refresh = (): void => {
+    const next = recompute();
+    candidates.set(next.candidates);
+  };
+  health.onChange(refresh);
+
+  if (prepare) wirePrepareIntoControl(prepare, resolved.registry.byId, status, current, progress, events, refresh);
 
   return {
     status,
@@ -293,9 +338,7 @@ function buildControl(deps: BuildControlDeps): Control {
     candidates,
     onUpgrade: events.onUpgrade,
     onAttempt: events.onAttempt,
-    with: () => {
-      throw new Error('smart-llm: control.with() lands in Slice 5');
-    },
+    with: (overrides) => withOverrides(ctx, config, overrides),
   };
 }
 
@@ -306,6 +349,7 @@ function wirePrepareIntoControl(
   current: ReturnType<typeof createSignal<ControlCurrent>>,
   progress: ReturnType<typeof createSignal<number | null>>,
   events: EventEmitter,
+  refresh: () => void,
 ): void {
   prepare.status.subscribe((s: PrepareStatus) => {
     if (s.state === 'preparing') {
@@ -323,11 +367,13 @@ function wirePrepareIntoControl(
       }
       status.set('ready');
       progress.set(null);
+      refresh();
       return;
     }
     if (s.state === 'downgraded') {
       status.set('ready');
       progress.set(null);
+      refresh();
     }
   });
 }
