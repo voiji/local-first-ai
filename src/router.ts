@@ -1,0 +1,78 @@
+import type { LanguageModelV3, LanguageModelV3CallOptions, LanguageModelV3GenerateResult } from '@ai-sdk/provider';
+import { type AttemptRecord, classifyError, RouterError } from './errors';
+import type { Health } from './health';
+import { inferCapabilities } from './pipeline/capability';
+import { filterEligible, type PolicyConfig } from './pipeline/policy';
+import { rank } from './pipeline/ranking';
+import type { Registry, RegistryEntry } from './registry';
+import type { ModelId } from './types/branded';
+
+export interface RouterConfig extends PolicyConfig {
+  readonly pin?: ModelId;
+}
+
+export interface RouterDeps {
+  readonly registry: Registry;
+  readonly health: Health;
+  readonly config: RouterConfig;
+  resolveModel(entry: RegistryEntry): LanguageModelV3;
+  now(): number;
+}
+
+export function createRouter(deps: RouterDeps): LanguageModelV3 {
+  return {
+    specificationVersion: 'v3',
+    provider: 'smart-llm',
+    modelId: 'router',
+    supportedUrls: {},
+    doGenerate: (options) => runFailover(deps, options),
+    doStream: () => Promise.reject(new Error('smart-llm: doStream not implemented yet (Slice 1.7)')),
+  };
+}
+
+async function runFailover(
+  deps: RouterDeps,
+  options: LanguageModelV3CallOptions,
+): Promise<LanguageModelV3GenerateResult> {
+  const candidates = pickCandidates(deps, options);
+  if (candidates.length === 0) {
+    throw new RouterError([], 'no-eligible-candidates');
+  }
+
+  const attempts: AttemptRecord[] = [];
+  for (const entry of candidates) {
+    const start = deps.now();
+    try {
+      const model = deps.resolveModel(entry);
+      return await model.doGenerate(options);
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') throw err;
+      const classification = classifyError(err);
+      deps.health.mark(entry.id, classification.kind, deps.now());
+      attempts.push({
+        candidate: entry.id,
+        error: err,
+        classification,
+        durationMs: deps.now() - start,
+      });
+    }
+  }
+
+  throw new RouterError(attempts, 'all-exhausted');
+}
+
+function pickCandidates(deps: RouterDeps, options: LanguageModelV3CallOptions): readonly RegistryEntry[] {
+  const { registry, health, config, now } = deps;
+
+  if (config.pin !== undefined) {
+    const pinned = registry.byId.get(config.pin);
+    return pinned ? [pinned] : [];
+  }
+
+  const allEntries = [...registry.byId.values()];
+  const caps = inferCapabilities(options);
+  const eligible = filterEligible(caps, config, allEntries);
+  const ranked = rank(eligible);
+  const t = now();
+  return ranked.filter((e) => health.isHealthy(e.id, t));
+}
