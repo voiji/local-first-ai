@@ -53,6 +53,19 @@ export class EmptyCandidatePoolError extends Error {
   }
 }
 
+/** Extracts a numeric HTTP status code from a thrown error without type casts. */
+function httpStatus(err: Error): number | undefined {
+  const obj: object = err;
+  const direct = 'status' in obj ? obj.status : undefined;
+  if (typeof direct === 'number') return direct;
+  const resp = 'response' in obj ? obj.response : undefined;
+  if (resp !== null && typeof resp === 'object' && resp !== undefined) {
+    const nested = 'status' in resp ? resp.status : undefined;
+    if (typeof nested === 'number') return nested;
+  }
+  return undefined;
+}
+
 /**
  * Maps a thrown provider error to an ErrorClass. Conservative: anything
  * unrecognized falls through to 'other' rather than guessing.
@@ -65,9 +78,7 @@ export function classifyError(err: unknown): ErrorClass {
   if (!(err instanceof Error)) return 'other';
 
   const msg = err.message.toLowerCase();
-  const status =
-    (err as { status?: number; response?: { status?: number } }).status ??
-    (err as { response?: { status?: number } }).response?.status;
+  const status = httpStatus(err);
 
   if (status === 401 || status === 403) return 'auth';
   if (status === 429) return 'rate-limit';

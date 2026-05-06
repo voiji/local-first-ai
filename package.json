@@ -50,8 +50,9 @@
     "dev": "tsup --watch",
     "test": "bun test",
     "typecheck": "tsgo --noEmit",
-    "lint": "biome check .",
+    "lint": "biome check . && bun run lint:no-cast",
     "lint:fix": "biome check --write .",
+    "lint:no-cast": "bun run scripts/check-no-cast.ts",
     "ci": "bun run lint && bun run typecheck && bun test && bun run build"
   },
   "devDependencies": {
