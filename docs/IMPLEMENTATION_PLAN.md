@@ -1,0 +1,442 @@
+# smart-llm — Implementation Plan
+
+## Context
+
+`smart-llm` is a smart routing layer for LLM calls, built on Vercel AI SDK 6 (`LanguageModelV2` spec). It picks the best available model for a request from cloud providers and local browser inference, given the consumer's privacy and ambition preferences. Returns a `LanguageModelV2` that drops into `generateText`/`streamText`/`generateObject` unchanged.
+
+The design is locked in `DESIGN_PROPOSAL10.md`. This file plans the build.
+
+The library being designed is a successor to a never-published prototype called `llm-pick` in this repository. `llm-pick` will not ship; it served as the proving ground that surfaced the design questions `smart-llm` answers. Specific patterns from `llm-pick` are flagged as "carry" items below — code that should be lifted (sometimes verbatim, sometimes adapted) rather than redesigned.
+
+## Day 0: Foundation decisions
+
+Resolve before any code is written. None take more than two hours.
+
+### D0.1 — Repo strategy
+
+New repo (`smart-llm`, fresh git history). Don't repurpose llm-pick — different name, different architecture, different audience. Keep llm-pick as a historical reference for carry items and design rationale.
+
+### D0.2 — Package shape
+
+Single `smart-llm` package with subpaths:
+- `smart-llm` — main entry, the `smartRouter` factory
+- `smart-llm/registry` — bundled model catalog and benchmarks
+- `smart-llm/svelte` — 6-line Svelte adapter
+
+Multi-package (`@smart-llm/registry`, `@smart-llm/svelte`) is deferred. v1 doesn't have the release-cadence divergence that justifies the npm-org overhead. Move to multi-package when external contributors exist or registry update cadence diverges from router code.
+
+### D0.3 — Tooling
+
+- TypeScript with strict settings: `exactOptionalPropertyTypes`, `noUncheckedIndexedAccess`, `strict: true`
+- Typecheck: `tsgo` (TypeScript native preview, fast)
+- Build: `tsup`, ESM-only output
+- Lint+format: `biome`
+- Test: `bun:test`
+- No React peer dependency. Consumers of `useSyncExternalStore` use it directly without the library exporting hooks.
+
+### D0.4 — AI SDK version pinning
+
+`peerDependencies: { "ai": "^6.0.0" }`. AI SDK 7 / V4 spec is in pre-release; smart-llm v1 ships against V2 only. V4 migration is a v2.0 concern, regardless of when V4 lands during the build.
+
+### D0.5 — Quality-score sourcing (load-bearing decision)
+
+The registry needs a single quality number per model in `[0, 1]`. v10 defers per-task scoring to v1.5, so v1 ships one number per model. Three options:
+
+- **Option A: Arena ELO normalized.** `(elo - 900) / 600` clamped. Covers cloud well; sparse for OSS.
+- **Option B: Open LLM Leaderboard composite.** The "Average ⬆️" field divided by 100. Covers OSS well; absent for cloud.
+- **Option C: Hybrid.** When both sources present, weighted composite (e.g., `0.6 × eloNorm + 0.4 × openLlmComposite`). When only one present, use that. Hand-curate for the 5-10 cloud frontier models with no public benchmark presence.
+
+**Recommendation: C.** It handles both the cloud-heavy and OSS-heavy ends of the catalog. The composition weights are not part of the public stability contract (per v10's monotonicity-only commitment for the score formula), so they can be retuned in minor versions if data shows them mistuned.
+
+The llm-pick refresh script (`scripts/refresh-benchmarks.ts`) already pulls Open LLM Leaderboard and LMSYS Arena via parquet. Carry it directly; adapt the output schema for smart-llm's registry shape.
+
+### D0.6 — Cross-tab testing strategy
+
+`navigator.locks` and `BroadcastChannel` are browser APIs. Bun-test runs in a Node-ish environment. Architectural decision now, not later: dependency-inject the cross-tab primitives.
+
+```ts
+interface CrossTab {
+  withLock<T>(name: string, fn: () => Promise<T>): Promise<T>;
+  publish(channel: string, message: unknown): void;
+  subscribe(channel: string, handler: (msg: unknown) => void): () => void;
+}
+```
+
+Production wires real `navigator.locks` + `BroadcastChannel`. Tests inject deterministic in-memory implementations that simulate multi-tab semantics (multiple lock holders, fan-out broadcasts). Plus: Playwright smoke test against actual Chromium/Firefox/Safari before publish.
+
+## Slice ordering
+
+Eight slices, dependency-ordered. Each ships a milestone testable end-to-end on its own.
+
+| # | Slice | Days | Critical risk |
+|---|---|---|---|
+| 1 | Two-cloud routing with capability inference + health | 4-5 | Capability inference correctness |
+| 2 | WebLLM as cached-only candidate | 2-3 | Vite/MIME quirks |
+| 3 | Progressive enhancement (single-tab) | 2-3 | State machine edge cases |
+| 4 | Cross-tab coordination (DI'd primitives) | 2 | Browser-API quirks |
+| 5 | Control surface complete (`with`, `candidates`, `pin`) | 3-4 | Cache-invalidation cascades |
+| 6 | Dogfood: port a real consumer | 2-3 | Real-world bug discovery |
+| 7 | Polish + ship | 2-3 | Documentation iteration |
+|   | **Total** | **18-24** | |
+
+Linear dependency. No safe parallelization for one developer. Estimate is honest; expect ~30% over-budget on Slices 2-4 if browser quirks surface.
+
+---
+
+## Slice 1 — Two-cloud routing + capability inference + health
+
+**Goal:** `smartRouter({ providers: { anthropic, openai } })` selects per-call based on request shape and ranks by registry quality, fails over on pre-content errors, persists health to `sessionStorage`.
+
+This is the architectural slice. If it lands cleanly, the rest is execution.
+
+### Files
+
+```
+src/
+  index.ts              # smartRouter() factory; exports public types
+  config.ts             # Config type, validation, construction errors
+  signal.ts             # Signal<T> primitive
+  router.ts             # LanguageModelV2 implementation
+  control.ts            # Control object (status, current, progress, candidates signals + events)
+  pipeline/
+    capability.ts       # capability inference from doGenerate options
+    policy.ts           # privacy + ambition filtering
+    ranking.ts          # quality + cached-local > fast-cloud > uncached-local
+  registry/
+    index.ts            # public registry types
+    anthropic.ts        # bundled anthropic catalog (4-6 models)
+    openai.ts           # bundled openai catalog (4-6 models)
+  health.ts             # health state machine + sessionStorage persistence
+  streaming.ts          # first-content-chunk boundary + pre-content failover
+  errors.ts             # error classes + classification
+tests/
+  capability.test.ts
+  ranking.test.ts       # property tests for monotonicity (carry from llm-pick)
+  health.test.ts
+  router.test.ts        # integration: failover scenarios
+  streaming.test.ts     # property tests for first-chunk-commit (carry pattern)
+```
+
+### Tests of record
+
+- Property test: ranking monotonic in quality, holding fit and confidence constant.
+- Property test: dispatch fallback chain returns first-success in order; AbortError propagates immediately.
+- Property test: streaming first-chunk-commit — once primary yields ≥1 chunk and throws, fallback is never consulted; if primary throws before yield, fallback is consulted.
+- Capability inference: `tools: []` ≡ `undefined`; 8K-token threshold (char-based, ~4 chars/token); bare call passes; `streamText` vs `generateText` doesn't affect selection.
+- Construction errors: `NoProvidersError`, `InvalidProviderConfigError`, `MissingPinnedModelError`, `EmptyCandidatePoolError` all thrown synchronously at `smartRouter(...)`.
+- Failover integration: 503 from anthropic on first call routes transparently to openai.
+- Health: 401 marks candidate permanently unhealthy for the router instance; survives sessionStorage round-trip.
+- 429 with `retry-after` honors the timer up to a cap, then switches.
+
+### Carry from llm-pick
+
+- `Signal<T>` shape (modify `subscribe` to fire on change only — NOT synchronously on subscribe — per v10 React-first contract).
+- Property test patterns: `tests/scoring.test.ts` (qualityFromBenchmarks monotonicity, qualityScore monotonicity); `tests/dispatch.test.ts` (fallback chain, abort propagation, first-chunk-commit).
+- `qualityFromBenchmarks` math (carry `quality × fit × confidence^0.5` formula; v10 commits monotonicity only, so the constants stay tunable).
+- Error classification mapping (the recovery table in llm-pick's design doc).
+- Refresh script skeleton (`scripts/refresh-benchmarks.ts`) — adapt the per-adapter sidecar pattern to smart-llm's registry shape.
+
+### Risk
+
+- **Capability inference correctness.** The V2 model spec passes options through `doGenerate(options)`. Reading those options to detect tools/schema/vision/length is straightforward but provider implementations vary. Plan to test against `@ai-sdk/provider-utils` mocks first, then real `@ai-sdk/anthropic` and `@ai-sdk/openai` integration tests.
+- **`generateObject` schema detection.** v10 says "schema → structured-output capable." Implementation question: how does the router distinguish "this call uses object-generation mode" from "this is a regular call that happens to validate against a schema"? Must check the V2 spec contract for `mode: 'object-json'` or equivalent flag.
+
+### Done when
+
+- All tests green.
+- A real `@ai-sdk/anthropic` + `@ai-sdk/openai` round-trip works with simulated 503 → automatic failover.
+- Capability inference correctly excludes a no-tools-capable model from a call with `tools: [...]`.
+- Health persists across simulated page refresh.
+
+---
+
+## Slice 2 — WebLLM as cached-only candidate
+
+**Goal:** `smartRouter({ providers: { anthropic, local: true } })` adds WebLLM models to the candidate pool. v2 of this slice treats already-cached WebLLM models as `available: true` and uncached as `available: false`. No background preparation yet.
+
+This isolates "WebLLM-as-LanguageModelV2-candidate" from "progressive enhancement state machine," letting each be debugged separately.
+
+### Files
+
+```
+src/
+  registry/
+    webllm.ts           # bundled WebLLM catalog with vramMB + size
+  local/
+    webllm.ts           # wraps @browser-ai/web-llm as LanguageModelV2 candidate
+  probes/
+    device.ts           # two-phase device probe (sync + async upgrade)
+    cache.ts            # IndexedDB cache state probe
+```
+
+### Carry from llm-pick
+
+- Two-phase device probe pattern (`probeDeviceSync` + `probeDeviceAsync` from `src/device.ts`).
+- Hardened `probeGPU` (Firefox quirks: per-property try/catch on `adapter.info`, 3s timeout on `requestAdapter`).
+- WebLLM static dynamic import pattern (`import('@mlc-ai/web-llm')` directly, NOT `Function('s', 'return import(s)')` — that breaks Vite pre-bundling in linked-package configurations).
+- WebLLM catalog filter by `gpuMaxBuffer` (v1 ranking already takes care; the registry just records `vramMB` per model and the policy filter excludes when device can't fit).
+
+### Tests of record
+
+- WebLLM-only mode (`privacy: 'local'`) selects the cached WebLLM candidate.
+- Mixed mode picks the cached WebLLM candidate over slower cloud when scores are close.
+- Uncached WebLLM candidates appear in `candidates.get()` with `available: false`.
+- Probe handles Firefox-quirky `requestAdapter` (returns null/throws → device probe degrades to "no GPU" without false positives).
+- WebLLM model that exceeds `gpuMaxBuffer` is filtered out at policy stage with appropriate reason.
+
+### Risk
+
+- **Vite/MIME quirks.** llm-pick hit two real issues here: bench-worker MIME errors with bun-link, and Vite failing to pre-bundle dynamically-imported peer deps when the source uses `Function('s', 'return import(s)')`. Both fixed in llm-pick. Carry the fixes; integration-test against a real Vite consumer project early.
+- **`@browser-ai/web-llm` API surface.** Community package; the wrapping work to get a `LanguageModelV2` out of it is non-trivial. Streaming output, tool call mapping, and progress callback wiring need care.
+
+### Done when
+
+- WebLLM model appears in `candidates`.
+- Cached WebLLM model selected over cloud in a side-by-side test.
+- Device probe correctly reports `hasGPU` on Chrome and Firefox in a real browser session.
+
+---
+
+## Slice 3 — Progressive enhancement state machine (single-tab)
+
+**Goal:** uncached WebLLM target downloads in background while fallback (cloud or already-cached local) serves; progress updates surface on `control.progress`; `'upgrade'` event fires on swap; 60-second budget aborts the upgrade if exceeded.
+
+Single-tab only. Multi-tab coordination is Slice 4.
+
+### Files
+
+```
+src/
+  prepare.ts            # prep state machine: ready | preparing | downgraded
+  control.ts            # wire progress signal to prep state machine, emit 'upgrade'
+```
+
+### State machine
+
+```
+                      ┌──────────────┐
+                      │   ready      │
+                      └──────────────┘
+                            │
+              candidate uncached, score > current
+                            ↓
+                      ┌──────────────┐
+                      │  preparing   │  ← progress: 0..1
+                      │  (target=X)  │
+                      └──────────────┘
+                       │           │
+              prep done            prep budget exceeded
+                       ↓           ↓
+              swap to target       stay on fallback
+              fire 'upgrade'       fire 'downgrade' (deferred event in v1)
+                       │           │
+                       └─────┬─────┘
+                             ↓
+                      ┌──────────────┐
+                      │   ready      │
+                      └──────────────┘
+```
+
+### Tests of record
+
+- Cold-start: cloud serves first call, target downloads, swaps in on subsequent calls.
+- 60s budget exceeded: upgrade aborts, fallback retains, no infinite retry loop.
+- In-flight call started against fallback finishes against fallback even if target swap completes mid-call.
+- `control.progress` reports 0..1 across the prep, null otherwise.
+- `'upgrade'` event payload contains `from` and `to` model ids.
+
+### Risk
+
+- **Edge cases multiply.** What if the consumer aborts mid-prep? What if the fallback fails during prep? What if the target candidate becomes unhealthy (e.g., engine load throws OOM) mid-prep? Each needs explicit handling. Plan ~1 day for edge-case discovery beyond the happy path.
+
+### Done when
+
+- Happy-path progressive enhancement test passes end-to-end.
+- 60s timeout test passes.
+- Aborting mid-prep doesn't corrupt state.
+
+---
+
+## Slice 4 — Cross-tab coordination
+
+**Goal:** when multiple tabs are open with the same router config, only one tab actually downloads a model; non-leader tabs observe progress via `BroadcastChannel`; lock release on tab close hands off cleanly.
+
+### Files
+
+```
+src/
+  cross-tab.ts          # CrossTab interface; production impl using navigator.locks + BroadcastChannel
+  cross-tab-test.ts     # in-memory test impl (deterministic multi-tab simulation)
+```
+
+### Tests of record
+
+- Tab A holds lock, downloads; Tab B reads progress without re-downloading.
+- Tab A closes mid-download; Tab B acquires lock and continues from cached partial.
+- Three tabs racing on the same model: exactly one downloads, all three see completion.
+- Cross-tab on Node (no `navigator.locks`): degrades to single-instance, no errors.
+
+### Risk
+
+- **`navigator.locks` semantics in Safari.** Test in real Safari early, not just Chromium.
+- **`BroadcastChannel` cleanup.** Channels need explicit `close()` to avoid memory leaks across long-lived tabs.
+- **Lock release on tab crash.** Browser handles this automatically (locks tied to document lifetime), but the leader-election logic must handle "lock acquired without expected handoff message" gracefully.
+
+### Done when
+
+- All four tests pass against the in-memory test impl.
+- Manual smoke test in three real browsers (Chrome, Firefox, Safari) shows correct multi-tab behavior.
+
+---
+
+## Slice 5 — Control surface complete
+
+**Goal:** `with()` returns specialized child sharing parent's health and probes; `candidates` signal exposes ranked pool with `{id, score, available}`; `pin` short-circuits selection while still updating health on failures.
+
+### Files
+
+```
+src/
+  control.ts            # extend with with(), candidates derivation
+  cache.ts              # selection cache, invalidates on health/probe change
+```
+
+### Tests of record
+
+- `with({ ambition: 'high' })` produces child whose `current` differs from parent.
+- Health changes on parent visible to child (the v10 line 97 use case: one Anthropic outage marks unhealthy across all children).
+- `candidates.get()` lists all considered, sorted by score, `available` reflecting current capability+policy filters AND health state.
+- `pin` against unhealthy candidate proceeds; failure still updates health.
+- `pin` against unknown id throws `MissingPinnedModelError` at construction.
+- `RouterError.attempts` populated correctly across multi-candidate failover.
+
+### Carry from llm-pick
+
+- Engine cache pruning pattern (`pruneEngineCache` in `src/picker.ts`) — adapt to selection-cache invalidation on health change.
+
+### Risk
+
+- **Cache invalidation cascades.** Health change on a candidate invalidates the selection cache for every `with(...)` child that includes that candidate. Real but tractable. Plan ~1 day to get the invalidation logic right.
+
+### Done when
+
+- All tests pass.
+- A debug-pane example in the README using `candidates` works end-to-end.
+
+---
+
+## Slice 6 — Dogfood
+
+**Goal:** port a real consumer to smart-llm before publishing. The consumer surfaces bugs that test suites miss.
+
+llm-pick was validated against a `domain-finder` consumer. That consumer caught Firefox WebGPU quirks, Vite peer-dep resolution issues, React StrictMode interactions, and per-prompt capability-inference edge cases. smart-llm should run through the same test.
+
+### Choice of consumer
+
+- Port domain-finder if available.
+- Or write a ~200-line greenfield sample app exercising progressive enhancement, override UI, privacy toggling, and a real conversation loop.
+
+### What to look for
+
+- Capability-inference false negatives (long prompt routed to short-context model).
+- Capability-inference false positives (model excluded for "needs vision" when prompt has no image).
+- Vite cold-start with WebLLM peer dep.
+- Real Firefox WebGPU behavior (the v6→v7 cycle of llm-pick burned multiple sessions on this).
+- Cross-tab UX in two real browser tabs side by side.
+
+### Done when
+
+- Sample app works in Chrome, Firefox, Safari.
+- One real bug surfaces and is fixed (if zero bugs surface, dogfood wasn't real).
+
+---
+
+## Slice 7 — Polish + ship
+
+**Goal:** README, examples, CI, npm publish.
+
+### README structure (per v10's documentation priorities)
+
+1. Decision tree: "Which config should I use?"
+2. Mental model of a call (sequence diagram)
+3. "Why did it pick X?" guide using `candidates`
+4. Browser support matrix for local engines
+5. Recipes (cloud-only, local-first, privacy-first, high-ambition, pinned)
+
+### Examples directory
+
+One file per v10 example: cloud-only, local-first, privacy-first, high-ambition, pinned, specialized routers, override UI, React, Svelte.
+
+### CI
+
+- lint + typecheck + test on every PR
+- Build verifies dist resolves under clean install (carry the `clean-install-test.sh` pattern from llm-pick)
+- Cross-browser smoke test on release candidates (Playwright)
+- Benchmark refresh runs on a quarterly cron, opens a PR with the diff
+
+### npm publish
+
+- Single `smart-llm` package; subpath exports
+- `peerDependenciesMeta` marks `@browser-ai/web-llm` as optional
+- Provenance enabled
+- Initial version 1.0.0
+
+### Carry from llm-pick
+
+- `scripts/refresh-benchmarks.ts` (parquet sources for Open LLM Leaderboard + LMSYS Arena, manual override layer)
+- Sidecar JSON merge pattern (registry data + benchmark JSON, both checked in)
+- `hyparquet` devDep
+- Clean-install smoke test
+- CHANGELOG format
+- Public-API stability section in README
+
+### Done when
+
+- `npm publish` succeeds.
+- README's first three sections orient a cold reader in five minutes.
+- Examples run unmodified after `npm install smart-llm @ai-sdk/anthropic ai`.
+
+---
+
+## Carry inventory (single source of truth)
+
+Code patterns to lift from llm-pick during the build:
+
+| llm-pick file | Carries to | Notes |
+|---|---|---|
+| `src/signal.ts` | `src/signal.ts` | Modify subscribe to fire-on-change-only (v10 React-first contract); drop the synchronous-fire-on-subscribe behavior. |
+| `src/device.ts` (`probeDeviceSync`, `probeDeviceAsync`, hardened `probeGPU`) | `src/probes/device.ts` | Lift directly. The Firefox try/catches and 3s timeout are load-bearing. |
+| `src/scoring.ts` (`qualityFromBenchmarks`) | `src/registry/quality.ts` | Lift the math; v10 commits monotonicity only, so constants stay tunable. |
+| `src/dispatch.ts` (fallback chain semantics) | `src/router.ts` failover loop | Adapt structure; rename to match v10 vocabulary. |
+| `tests/scoring.test.ts` (property tests) | `tests/ranking.test.ts` | Property arbitraries are reusable; model identity tweaks. |
+| `tests/dispatch.test.ts` (property tests) | `tests/router.test.ts` + `tests/streaming.test.ts` | Fallback chain props + first-chunk-commit props. |
+| `scripts/refresh-benchmarks.ts` | `scripts/refresh-benchmarks.ts` | Adapt the output schema for smart-llm's registry. |
+| `scripts/manual-benchmarks.json` | `scripts/manual-benchmarks.json` | Carry data verbatim. |
+| `scripts/benchmarks.schema.json` | `scripts/benchmarks.schema.json` | Same. |
+| llm-pick `package.json` build setup | `package.json` | tsgo, tsup, biome, bun-test, hyparquet — same toolchain. |
+| `clean-install-test.sh` (CI smoke) | `scripts/clean-install-test.sh` | Same shape. |
+
+Code patterns NOT to carry:
+- `src/picker.ts` (different state machine; design from scratch against v10's pipeline)
+- `src/adapter.ts` (Engine abstraction is gone; LanguageModelV2 IS the engine)
+- `src/selection.ts` (Selection type is gone; the V2 model is the unit of selection)
+- `src/react/index.ts` (consumers use `useSyncExternalStore` directly, no `usePicker` hook)
+- `src/tiers.ts` (predicate system is gone; v10 uses the fixed pipeline)
+- `src/adapters/*` (no adapters; cloud is `@ai-sdk/*`, local is `@browser-ai/web-llm`)
+
+## Open questions for during the build
+
+These don't block starting; they need answers during the slice they appear in:
+
+1. **`generateObject` schema detection.** What flag in the V2 `doGenerate` options indicates structured-output mode vs free-text-with-schema-validation? Confirm during Slice 1 capability inference work.
+2. **`extra` candidate canonical-id format.** Deferred from v1 entirely (v10 lists in deferred section). When v1.5 brings it, the `extra/` prefix convention from v8 should land. Document this in the v1 deferred-features section.
+3. **Capability bits maintenance.** Per-model `{tools, vision, json, contextLength}` is hand-curated. New models drop monthly. v1 ships with manually curated bits; refresh process is a v1.x concern. Surface as ongoing maintenance burden, not a one-time data entry.
+
+## Effort summary
+
+- Day 0: 1 day (decisions + setup)
+- Slices 1-7: 18-24 days
+- Buffer for browser quirks and unknown unknowns: ~30%
+- Realistic total: 25-32 days for one developer
+
+This excludes time spent on writing real-provider integration tests against actual API endpoints (with real keys, against rate limits) — that work is interleaved through Slices 1-3 and adds ~2-3 days.

@@ -29,3 +29,6 @@ logs/
 .zed/
 .cursor/
 .claude/
+
+# in-progress design specs (working files; published docs live elsewhere)
+docs/superpowers/
