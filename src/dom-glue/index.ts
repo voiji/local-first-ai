@@ -28,3 +28,14 @@ export function getNavigatorConcurrency(): Result<number, 'unavailable'> {
   const n = navigator.hardwareConcurrency;
   return typeof n === 'number' && n > 0 ? Result.ok(n) : Result.err('unavailable');
 }
+
+interface MinimalStorage {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+}
+
+export function getSessionStorage(): Result<MinimalStorage, 'unavailable'> {
+  if (typeof globalThis === 'undefined') return Result.err('unavailable');
+  const s = (globalThis as { sessionStorage?: MinimalStorage }).sessionStorage;
+  return s ? Result.ok(s) : Result.err('unavailable');
+}

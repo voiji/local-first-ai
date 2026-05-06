@@ -1,0 +1,88 @@
+import type { ErrorClass } from './errors';
+import { type ModelId, modelId } from './types/branded';
+
+const COOLDOWN_DEFAULT_MS = 30_000;
+const RETRY_AFTER_CAP_MS = 60_000;
+
+const PERMANENT: ReadonlySet<ErrorClass> = new Set(['auth', 'permission']);
+
+export interface HealthRecord {
+  readonly kind: ErrorClass;
+  readonly until?: number;
+}
+
+export type SerializedHealth = Record<string, HealthRecord>;
+
+export interface HealthStorage {
+  read(): SerializedHealth | null;
+  write(state: SerializedHealth): void;
+}
+
+export interface MarkOptions {
+  readonly retryAfterMs?: number;
+}
+
+export interface Health {
+  isHealthy(id: ModelId, now: number): boolean;
+  mark(id: ModelId, kind: ErrorClass, now: number, opts?: MarkOptions): void;
+  serialize(): SerializedHealth;
+  hydrate(state: SerializedHealth): void;
+}
+
+export interface CreateHealthOptions {
+  readonly storage?: HealthStorage;
+}
+
+export function createHealth(opts?: CreateHealthOptions): Health {
+  const records = new Map<ModelId, HealthRecord>();
+  const storage = opts?.storage;
+
+  if (storage) {
+    const initial = storage.read();
+    if (initial) hydrateInto(records, initial);
+  }
+
+  const persist = (): void => {
+    if (!storage) return;
+    storage.write(serialize(records));
+  };
+
+  return {
+    isHealthy(id, now) {
+      const r = records.get(id);
+      if (!r) return true;
+      if (r.until === undefined) return false;
+      return now > r.until;
+    },
+    mark(id, kind, now, markOpts) {
+      records.set(id, computeRecord(kind, now, markOpts?.retryAfterMs));
+      persist();
+    },
+    serialize() {
+      return serialize(records);
+    },
+    hydrate(state) {
+      records.clear();
+      hydrateInto(records, state);
+    },
+  };
+}
+
+function computeRecord(kind: ErrorClass, now: number, retryAfterMs: number | undefined): HealthRecord {
+  if (PERMANENT.has(kind)) return { kind };
+  const ttl = retryAfterMs !== undefined ? Math.min(retryAfterMs, RETRY_AFTER_CAP_MS) : COOLDOWN_DEFAULT_MS;
+  return { kind, until: now + ttl };
+}
+
+function serialize(records: ReadonlyMap<ModelId, HealthRecord>): SerializedHealth {
+  const out: SerializedHealth = {};
+  for (const [id, rec] of records) out[id] = rec;
+  return out;
+}
+
+function hydrateInto(records: Map<ModelId, HealthRecord>, state: SerializedHealth): void {
+  for (const [rawId, rec] of Object.entries(state)) {
+    const minted = modelId(rawId);
+    if (minted.isOk()) records.set(minted.value, rec);
+  }
+}
