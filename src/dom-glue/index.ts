@@ -1,0 +1,30 @@
+/**
+ * The single place where DOM globals get type-asserted into shape.
+ * Every accessor returns a Result; consumers never cast.
+ *
+ * Adding a new DOM accessor: define a return type, do the narrowing
+ * with `as` here (allowed only in this directory), and return Ok/Err.
+ */
+import { Result } from 'better-result';
+
+interface MinimalGPU {
+  requestAdapter(): Promise<unknown | null>;
+}
+
+export function getGPU(): Result<MinimalGPU, 'unsupported'> {
+  if (typeof navigator === 'undefined') return Result.err('unsupported');
+  const gpu = (navigator as Navigator & { gpu?: MinimalGPU }).gpu;
+  return gpu ? Result.ok(gpu) : Result.err('unsupported');
+}
+
+export function getNavigatorMemoryGB(): Result<number, 'unavailable'> {
+  if (typeof navigator === 'undefined') return Result.err('unavailable');
+  const mem = (navigator as Navigator & { deviceMemory?: number }).deviceMemory;
+  return typeof mem === 'number' ? Result.ok(mem) : Result.err('unavailable');
+}
+
+export function getNavigatorConcurrency(): Result<number, 'unavailable'> {
+  if (typeof navigator === 'undefined') return Result.err('unavailable');
+  const n = navigator.hardwareConcurrency;
+  return typeof n === 'number' && n > 0 ? Result.ok(n) : Result.err('unavailable');
+}
