@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'bun:test';
+import { APICallError } from '@ai-sdk/provider';
 import {
   classifyError,
   EmptyCandidatePoolError,
@@ -47,6 +48,30 @@ describe('classifyError', () => {
       const r = classifyError(err);
       expect(r.kind).toBe('rate-limit');
       expect(r.status).toBe(429);
+    });
+
+    it('reads APICallError.statusCode (V3 ai-sdk provider error shape)', () => {
+      const err = new APICallError({
+        message: 'rate limit',
+        url: 'https://api.example/v1/messages',
+        requestBodyValues: {},
+        statusCode: 429,
+        isRetryable: true,
+      });
+      const r = classifyError(err);
+      expect(r.kind).toBe('rate-limit');
+      expect(r.status).toBe(429);
+    });
+
+    it("classifies APICallError statusCode 503 as 'network'", () => {
+      const err = new APICallError({
+        message: 'upstream down',
+        url: 'https://api.example/v1/messages',
+        requestBodyValues: {},
+        statusCode: 503,
+        isRetryable: true,
+      });
+      expect(classifyError(err).kind).toBe('network');
     });
   });
 

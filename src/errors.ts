@@ -63,11 +63,17 @@ export class EmptyCandidatePoolError extends Error {
   }
 }
 
-/** Extracts a numeric HTTP status from a thrown error without type casts. */
+/**
+ * Extracts a numeric HTTP status from a thrown error without type casts.
+ * Lookup order: `.status` (generic SDKs) → `.statusCode` (ai-sdk V3
+ * APICallError) → `.response.status` (axios-shaped).
+ */
 function httpStatus(err: Error): number | undefined {
   const obj: object = err;
   const direct = 'status' in obj ? obj.status : undefined;
   if (typeof direct === 'number') return direct;
+  const aiSdk = 'statusCode' in obj ? obj.statusCode : undefined;
+  if (typeof aiSdk === 'number') return aiSdk;
   const resp = 'response' in obj ? obj.response : undefined;
   if (resp !== null && typeof resp === 'object') {
     const nested = 'status' in resp ? resp.status : undefined;
@@ -82,7 +88,7 @@ function httpStatus(err: Error): number | undefined {
  *
  * Heuristic precedence:
  *   1. AbortError → 'other' (caller-driven cancellation)
- *   2. Status code (.status or .response.status) → 'auth'/'rate-limit'/'network'
+ *   2. Status code (.status, .statusCode, .response.status) → 'auth'/'rate-limit'/'network'
  *   3. Message substring → 'timeout'/'rate-limit'/'auth'
  *   4. Fallback → 'other'
  */
