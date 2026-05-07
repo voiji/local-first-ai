@@ -31,6 +31,26 @@ const CLOUD_PROVIDERS: readonly ['anthropic', 'openai', 'google', 'openrouter'] 
 ];
 
 /**
+ * Strings that look like API keys but aren't. The router would happily
+ * pass these to the provider, which would 401 on every call and mark
+ * the candidate permanently unhealthy — invisible to the consumer
+ * unless they're watching the failover loop. Reject up front with a
+ * pointer at the right fix.
+ *
+ * Test fixtures use `sk-test` and `sk-ant-test`; both pass.
+ */
+const PLACEHOLDER_KEYS: ReadonlySet<string> = new Set([
+  'browser-direct',
+  'placeholder',
+  'your-api-key',
+  'YOUR_API_KEY',
+  'your-key',
+  'YOUR_KEY',
+  'YOUR_ANTHROPIC_KEY',
+  'YOUR_OPENAI_KEY',
+]);
+
+/**
  * Boundary: parses raw user config via Valibot, then asserts the
  * cross-field invariants the schema can't express on its own
  * (privacy:local needs local provider; pin must exist in registry).
@@ -54,6 +74,12 @@ export function resolveConfig(input: Config): ResolvedConfig {
     const value = cfg.providers[name];
     if (value === undefined) continue;
     const apiConfig: ProviderApiConfig = typeof value === 'string' ? { apiKey: value } : value;
+    if (PLACEHOLDER_KEYS.has(apiConfig.apiKey)) {
+      throw new InvalidProviderConfigError(
+        name,
+        `apiKey looks like a placeholder ('${apiConfig.apiKey}'). Pass a real key from the provider, or omit the provider entirely if you don't have one wired.`,
+      );
+    }
     providers[name] = apiConfig;
     enabled.push(name);
   }

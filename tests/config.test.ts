@@ -38,6 +38,15 @@ describe('resolveConfig', () => {
     );
   });
 
+  it("rejects 'browser-direct' placeholder with InvalidProviderConfigError", () => {
+    expect(() => resolveConfig({ providers: { anthropic: 'browser-direct' } })).toThrow(InvalidProviderConfigError);
+  });
+
+  it('rejects YOUR_API_KEY-style placeholders', () => {
+    expect(() => resolveConfig({ providers: { openai: 'YOUR_API_KEY' } })).toThrow(InvalidProviderConfigError);
+    expect(() => resolveConfig({ providers: { anthropic: 'placeholder' } })).toThrow(InvalidProviderConfigError);
+  });
+
   it('resolves successfully with local: true alone (webllm + prompt-api + transformers-js)', () => {
     const r = resolveConfig({ providers: { local: true } });
     expect(r.providers.local).toBe(true);
