@@ -56,6 +56,14 @@ export interface ControlCurrent {
   readonly id: string;
   readonly provider: string;
   readonly local: boolean;
+  /**
+   * `true` when the live model wasn't found via the immediately-servable
+   * path (isAvailable). Either it needs a download (`canLoad` fallback)
+   * or every gate failed and we're at the last-resort highest-rank pick.
+   * Consumers can use this to surface a "downloading…" state, prompt
+   * the user to add a cloud key, or explicitly call `control.warm()`.
+   */
+  readonly degraded: boolean;
 }
 
 /**
@@ -377,19 +385,20 @@ function buildControl(deps: BuildControlDeps): Control {
     // download, (3) last-resort highest-rank even if it'd fail. Step (2)
     // prevents silently picking a webllm entry that won't fit the GPU
     // buffer or a transformers-js entry that would OOM the browser.
-    const choice =
-      pinned ??
-      ranked.find((e) => health.isHealthy(e.id, now) && isAvailable(e, availability)) ??
-      ranked.find((e) => health.isHealthy(e.id, now) && canLoad(e, availability)) ??
-      ranked[0];
+    const available = ranked.find((e) => health.isHealthy(e.id, now) && isAvailable(e, availability));
+    const loadable = available ?? ranked.find((e) => health.isHealthy(e.id, now) && canLoad(e, availability));
+    const choice = pinned ?? loadable ?? ranked[0];
     if (!choice) {
       throw new Error(
         'smart-llm: no eligible entries for the configured registry (resolveConfig should have caught this)',
       );
     }
+    // Pinned models override availability, so don't mark them degraded
+    // unless the pin happens to also be currently unavailable.
+    const degraded = pinned !== undefined ? pinned.id !== available?.id : choice.id !== available?.id;
     return {
       candidates: cs,
-      current: { id: choice.id, provider: choice.provider, local: choice.local },
+      current: { id: choice.id, provider: choice.provider, local: choice.local, degraded },
     };
   };
 
@@ -446,7 +455,14 @@ function wirePrepareIntoControl(
       const target = byId.get(s.target);
       if (target) {
         const from = current.get();
-        const to: ControlCurrent = { id: target.id, provider: target.provider, local: target.local };
+        // Prep just cached this target, so it's now immediately servable —
+        // degraded flips to false on the swap.
+        const to: ControlCurrent = {
+          id: target.id,
+          provider: target.provider,
+          local: target.local,
+          degraded: false,
+        };
         current.set(to);
         events.emitUpgrade({ from: from.id, to: to.id });
       }

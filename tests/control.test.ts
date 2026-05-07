@@ -48,6 +48,43 @@ describe('control.with(overrides)', () => {
   });
 });
 
+describe('control.current.degraded surfaces fallback selection', () => {
+  it('degraded=false when current is immediately servable (cloud configured)', () => {
+    const r = smartRouter({ providers: { anthropic: 'sk-test' } });
+    expect(r.control.current.get().degraded).toBe(false);
+  });
+
+  it('degraded=true when current was picked via canLoad fallback (needs download)', () => {
+    const r = smartRouter(
+      { providers: { local: true } },
+      {
+        availability: {
+          device: { hasGPU: true, gpuMaxBuffer: 2_000_000_000 },
+          cachedModels: new Set(),
+          promptApi: false,
+          transformersJs: false,
+        },
+      },
+    );
+    expect(r.control.current.get().degraded).toBe(true);
+  });
+
+  it('degraded=true when current was picked via last-resort ranked[0]', () => {
+    const r = smartRouter(
+      { providers: { local: true } },
+      {
+        availability: {
+          device: { hasGPU: false, gpuMaxBuffer: 0 },
+          cachedModels: new Set(),
+          promptApi: false,
+          transformersJs: false,
+        },
+      },
+    );
+    expect(r.control.current.get().degraded).toBe(true);
+  });
+});
+
 describe('control.current fallback prefers loadable over ranked[0]', () => {
   it('Safari-like: no cache + no built-in + small GPU → picks highest-q webllm that fits VRAM', () => {
     const r = smartRouter(
