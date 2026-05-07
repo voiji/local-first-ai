@@ -120,10 +120,13 @@ export function smartRouter(
   const initial = opts.availability ?? NO_AVAILABILITY;
   // Live snapshot — cachedModels is mutated when prep completes so the
   // router's next call routes to the freshly-cached entry. Shared by
-  // every with() child of this router.
+  // every with() child of this router. Forward every flag from the input
+  // snapshot; only cachedModels is owned-and-mutated, the rest pass through.
   const liveAvailability: AvailabilitySnapshot = {
     device: initial.device,
     cachedModels: new Set(initial.cachedModels),
+    ...(initial.promptApi !== undefined && { promptApi: initial.promptApi }),
+    ...(initial.transformersJs !== undefined && { transformersJs: initial.transformersJs }),
   };
 
   const health = createHealth({ storage: createSessionHealthStorage(SESSION_HEALTH_KEY) });

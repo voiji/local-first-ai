@@ -71,6 +71,20 @@ describe('smartRouter()', () => {
     off2();
   });
 
+  it('forwards availability.promptApi flag to the live snapshot (Slice 6.4 regression)', () => {
+    const r = smartRouter(
+      { providers: { local: true } },
+      {
+        availability: {
+          device: { hasGPU: true, gpuMaxBuffer: 4_000_000_000 },
+          cachedModels: new Set(),
+          promptApi: true,
+        },
+      },
+    );
+    expect(r.control.current.get().id).toBe('prompt-api/text');
+  });
+
   it('control.with returns a child { model, control } that shares the parent registry', () => {
     const r = smartRouter({ providers: { anthropic: 'sk-test' } });
     const child = r.control.with({ ambition: 'high' });
