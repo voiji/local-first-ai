@@ -17,9 +17,10 @@
 | **Slice 5** (Control surface complete) | ✅ done | health.onChange + reactive candidates + with(overrides) child router (shares health/availability/prepare/clients, owns its signals). pin via with() validates against registry. |
 | **Slice 6** (Dogfood + real-browser smoke + all four local engines) | ✅ done | S6.1 real createBrowserCrossTab (nav.locks + BroadcastChannel) + S6.2 Playwright smoke (5 chromium tests) + S6.3-5 dogfood route in domain-checker + S6.4 prompt-api via @browser-ai/core + S6.6 transformers.js via @browser-ai/transformers-js. Full domain-checker migration off llm-pick. Bugs found: ModelId not exported (fixed); ModelId regex didn't allow HuggingFace org/model paths (fixed). |
 | **Slice 7** (Polish + ship) | ✅ done | S7.1 README (decision tree, mental model, recipes per DESIGN.md§372) + S7.2 examples/ (9 runnable files per recipe) + S7.3 clean-install smoke (`bun run test:install` — packs tarball + types-checks public surface) + S7.4 LICENSE + CHANGELOG + publishConfig.provenance + prepublishOnly hook. |
+| **Post-review fixes (F1–F7)** | ✅ done | F1 router emits 'attempt' events. F2 Control.on(event, handler) restored per DESIGN. F3 probeBrowser() unifies the four manual probes. F4 entry.builtIn replaces hardcoded prompt-api tier check. F5 single LONG_CONTEXT source of truth. F6 placeholder-API-key denylist. F7 DESIGN-contract canary test. |
 |   | | Version stays 0.1.0; bump-to-1.0.0 is a separate decision when the actual `npm publish` happens. |
 
-Current state: 76 commits on `main`, 252 Bun tests + 5 Playwright Chromium + 1 clean-install smoke, full CI green. v1 stack done; ready to publish when the moment comes.
+Current state: 88 commits on `main`, 275 Bun tests + 5 Playwright Chromium + 1 clean-install smoke, full CI green. Public surface now matches DESIGN.md cleanly.
 
 ## Context
 
