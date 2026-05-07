@@ -5,9 +5,10 @@
  */
 import { generateText } from 'ai';
 import { smartRouter } from 'smart-llm';
+import { env } from './env';
 
 const { model } = smartRouter({
-  providers: { anthropic: process.env.ANTHROPIC_API_KEY ?? '', openai: process.env.OPENAI_API_KEY ?? '' },
+  providers: { anthropic: env.ANTHROPIC_API_KEY, openai: env.OPENAI_API_KEY },
   ambition: 'high',
 });
 

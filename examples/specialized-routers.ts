@@ -11,9 +11,10 @@
  */
 import { generateText } from 'ai';
 import { smartRouter } from 'smart-llm';
+import { env } from './env';
 
 const root = smartRouter({
-  providers: { anthropic: process.env.ANTHROPIC_API_KEY ?? '' },
+  providers: { anthropic: env.ANTHROPIC_API_KEY },
 });
 
 const chat = root.control.with({ ambition: 'default' });
