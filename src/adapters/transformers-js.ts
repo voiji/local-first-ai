@@ -49,14 +49,37 @@ const catalog: readonly RegistryEntry[] = [
     typicalFirstTokenMs: 250,
     sizeMB: 600,
     vramMB: 700,
+    peakMemoryMB: 1300,
     builtIn: false,
   },
-  // Larger ONNX entries (Llama-3.2-1B, Qwen2.5-1.5B) deliberately omitted —
-  // ONNX runtime web allocates a ~2-3× peak-memory buffer during model
-  // load that hits Safari's ArrayBuffer cap and lower-RAM Chromes with
-  // RangeError: Out of memory. Re-add behind a memory-aware eligibility
-  // gate (peakMemoryMB + navigator.deviceMemory probe) before users see
-  // them again.
+  {
+    id: modelIdOrThrow('transformers-js/onnx-community/Llama-3.2-1B-Instruct'),
+    provider: 'transformers-js',
+    local: true,
+    quality: quantQuality('meta-llama/Llama-3.2-1B-Instruct', ONNX_INT8_PENALTY),
+    capabilities: { tools: false, vision: false, audio: false, json: true, contextWindow: 131_072 },
+    costTier: 'free',
+    frontier: false,
+    typicalFirstTokenMs: 350,
+    sizeMB: 1200,
+    vramMB: 1300,
+    peakMemoryMB: 3000,
+    builtIn: false,
+  },
+  {
+    id: modelIdOrThrow('transformers-js/onnx-community/Qwen2.5-1.5B-Instruct'),
+    provider: 'transformers-js',
+    local: true,
+    quality: quantQuality('Qwen/Qwen2.5-1.5B-Instruct', ONNX_INT8_PENALTY),
+    capabilities: { tools: false, vision: false, audio: false, json: true, contextWindow: 32_768 },
+    costTier: 'free',
+    frontier: false,
+    typicalFirstTokenMs: 380,
+    sizeMB: 1500,
+    vramMB: 1600,
+    peakMemoryMB: 3500,
+    builtIn: false,
+  },
 ];
 
 /**
@@ -67,6 +90,8 @@ const catalog: readonly RegistryEntry[] = [
 const BASE_MODEL_BY_CATALOG_ID: ReadonlyMap<string, string> = new Map([
   ['transformers-js/HuggingFaceTB/SmolLM2-360M-Instruct', 'HuggingFaceTB/SmolLM2-360M-Instruct'],
   ['transformers-js/onnx-community/Qwen3-0.6B-ONNX', 'Qwen/Qwen3-0.6B'],
+  ['transformers-js/onnx-community/Llama-3.2-1B-Instruct', 'meta-llama/Llama-3.2-1B-Instruct'],
+  ['transformers-js/onnx-community/Qwen2.5-1.5B-Instruct', 'Qwen/Qwen2.5-1.5B-Instruct'],
 ]);
 
 let cached: TransformersJSProvider | null = null;

@@ -29,6 +29,15 @@ export interface RegistryEntry {
   /** GPU VRAM required in MB (relevant for local; null for cloud). */
   vramMB: number | null;
   /**
+   * Peak browser-process memory required to load + run this model in MB.
+   * Distinct from `vramMB` — this is RAM (Uint8Array allocations, ONNX
+   * runtime heap, decode buffers), not GPU memory. ONNX runtime web
+   * typically needs ~2-3× the on-disk model size during init; webllm's
+   * MLC runtime is more memory-efficient. Optional: when undefined, no
+   * memory gate applies (e.g. small models that don't OOM anywhere).
+   */
+  peakMemoryMB?: number;
+  /**
    * `true` when the engine is shipped by the browser itself (Chrome's
    * Built-in AI / Gemini Nano via Prompt API, Apple Intelligence APIs
    * if/when they expose a browser surface). Built-in engines route at

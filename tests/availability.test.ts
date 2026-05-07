@@ -78,4 +78,63 @@ describe('isAvailable', () => {
     });
     expect(isAvailable(noVram, av)).toBe(true);
   });
+
+  describe('transformers-js memory gate', () => {
+    const tjsEntry = (peakMemoryMB: number | undefined): RegistryEntry => ({
+      id: modelIdOrThrow('transformers-js/onnx-community/Llama-3.2-1B-Instruct'),
+      provider: 'transformers-js',
+      local: true,
+      quality: 0.475,
+      capabilities: { tools: false, vision: false, audio: false, json: true, contextWindow: 8_192 },
+      costTier: 'free',
+      frontier: false,
+      typicalFirstTokenMs: 350,
+      sizeMB: 1200,
+      vramMB: 1300,
+      ...(peakMemoryMB !== undefined && { peakMemoryMB }),
+      builtIn: false,
+    });
+
+    it('available when peakMemoryMB is undefined (no gate)', () => {
+      const av = snapshot({
+        transformersJs: true,
+        device: { hasGPU: false, gpuMaxBuffer: 0, memoryGB: 1 },
+      });
+      expect(isAvailable(tjsEntry(undefined), av)).toBe(true);
+    });
+
+    it('unavailable when peakMemoryMB exceeds 50% of memoryGB', () => {
+      const av = snapshot({
+        transformersJs: true,
+        device: { hasGPU: false, gpuMaxBuffer: 0, memoryGB: 4 }, // budget = 2048 MB
+      });
+      expect(isAvailable(tjsEntry(3000), av)).toBe(false);
+    });
+
+    it('available when peakMemoryMB fits 50% of memoryGB', () => {
+      const av = snapshot({
+        transformersJs: true,
+        device: { hasGPU: false, gpuMaxBuffer: 0, memoryGB: 8 }, // budget = 4096 MB
+      });
+      expect(isAvailable(tjsEntry(3000), av)).toBe(true);
+    });
+
+    it('falls back to 4GB conservative default when memoryGB undefined (Safari)', () => {
+      const av = snapshot({
+        transformersJs: true,
+        device: { hasGPU: false, gpuMaxBuffer: 0 }, // no memoryGB — Safari/Firefox shape
+      });
+      // 4GB fallback × 0.5 headroom = 2048 MB budget
+      expect(isAvailable(tjsEntry(3000), av)).toBe(false);
+      expect(isAvailable(tjsEntry(1500), av)).toBe(true);
+    });
+
+    it('still unavailable when transformersJs flag is false even if memory fits', () => {
+      const av = snapshot({
+        transformersJs: false,
+        device: { hasGPU: false, gpuMaxBuffer: 0, memoryGB: 16 },
+      });
+      expect(isAvailable(tjsEntry(1000), av)).toBe(false);
+    });
+  });
 });

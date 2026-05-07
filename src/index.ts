@@ -1,6 +1,6 @@
 import type { LanguageModelV3 } from '@ai-sdk/provider';
 import { ADAPTERS } from './adapters';
-import { type AvailabilitySnapshot, isAvailable, NO_AVAILABILITY } from './availability';
+import { type AvailabilitySnapshot, fitsMemoryBudget, isAvailable, NO_AVAILABILITY } from './availability';
 import { type ResolvedConfig, resolveConfig } from './config';
 import { type CrossTab, withCrossTab } from './cross-tab';
 import { MissingPinnedModelError } from './errors';
@@ -236,7 +236,8 @@ function pickPrepTarget(
   const candidates = [...byId.values()]
     .filter((e) => e.local && !e.builtIn)
     .filter((e) => !availability.cachedModels.has(e.id))
-    .filter((e) => e.vramMB === null || availability.device.gpuMaxBuffer >= e.vramMB * 1024 * 1024);
+    .filter((e) => e.vramMB === null || availability.device.gpuMaxBuffer >= e.vramMB * 1024 * 1024)
+    .filter((e) => fitsMemoryBudget(e, availability));
   candidates.sort((a, b) => b.quality - a.quality);
   return candidates[0];
 }
