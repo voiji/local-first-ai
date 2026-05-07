@@ -61,6 +61,7 @@ export function resolveConfig(input: Config): ResolvedConfig {
   if (cfg.providers.local === true) {
     providers.local = true;
     enabled.push('webllm');
+    enabled.push('prompt-api');
   }
 
   if (enabled.length === 0) {

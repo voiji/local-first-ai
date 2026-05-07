@@ -1,6 +1,7 @@
 import { type AnthropicProvider, createAnthropic } from '@ai-sdk/anthropic';
 import { createOpenAI, type OpenAIProvider } from '@ai-sdk/openai';
 import type { LanguageModelV3 } from '@ai-sdk/provider';
+import { type BrowserAIProvider, createBrowserAI } from '@browser-ai/core';
 import { createWebLLM, type WebLLMProvider } from '@browser-ai/web-llm';
 import { type AvailabilitySnapshot, isAvailable, NO_AVAILABILITY } from './availability';
 import { type ResolvedConfig, resolveConfig } from './config';
@@ -252,6 +253,7 @@ interface ProviderClients {
   anthropic?: AnthropicProvider;
   openai?: OpenAIProvider;
   webllm?: WebLLMProvider;
+  promptApi?: BrowserAIProvider;
 }
 
 function createProviderClients(resolved: ResolvedConfig): ProviderClients {
@@ -270,6 +272,7 @@ function createProviderClients(resolved: ResolvedConfig): ProviderClients {
   }
   if (resolved.providers.local === true) {
     out.webllm = createWebLLM();
+    out.promptApi = createBrowserAI();
   }
   return out;
 }
@@ -288,6 +291,11 @@ function resolveModel(clients: ProviderClients, entry: RegistryEntry): LanguageM
   }
   if (entry.provider === 'webllm' && clients.webllm) {
     return clients.webllm(suffix(entry.id));
+  }
+  if (entry.provider === 'prompt-api' && clients.promptApi) {
+    // The Chrome Prompt API exposes a single 'text' model — suffix is
+    // always 'text' per the registry catalog.
+    return clients.promptApi('text');
   }
   throw new Error(`smart-llm: no provider client wired for entry ${entry.id} (provider ${entry.provider})`);
 }

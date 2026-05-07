@@ -6,7 +6,7 @@ export default defineConfig({
     'registry/index': 'src/registry/index.ts',
     'svelte/index': 'src/svelte/index.ts',
   },
-  external: ['ai', '@ai-sdk/anthropic', '@ai-sdk/openai', '@browser-ai/web-llm', '@mlc-ai/web-llm'],
+  external: ['ai', '@ai-sdk/anthropic', '@ai-sdk/openai', '@browser-ai/core', '@browser-ai/web-llm', '@mlc-ai/web-llm'],
   format: ['esm'],
   dts: true,
   clean: true,

@@ -6,11 +6,14 @@ export interface AvailabilitySnapshot {
   readonly device: DeviceCapabilities;
   /** Canonical model IDs known to be cached locally. */
   readonly cachedModels: ReadonlySet<ModelId>;
+  /** Browser exposes the Chrome Built-in Prompt API. Default false. */
+  readonly promptApi?: boolean;
 }
 
 export const NO_AVAILABILITY: AvailabilitySnapshot = {
   device: NO_DEVICE,
   cachedModels: new Set(),
+  promptApi: false,
 };
 
 /**
@@ -24,6 +27,7 @@ export const NO_AVAILABILITY: AvailabilitySnapshot = {
  * the "currently usable" gate that runs over already-eligible candidates.
  */
 export function isAvailable(entry: RegistryEntry, av: AvailabilitySnapshot): boolean {
+  if (entry.provider === 'prompt-api') return av.promptApi === true;
   if (entry.provider !== 'webllm') return true;
   if (!av.device.hasGPU) return false;
   if (entry.vramMB !== null) {

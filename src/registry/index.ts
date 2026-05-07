@@ -1,6 +1,7 @@
 import type { ModelId, ProviderName } from '../types/branded';
 import { anthropic } from './anthropic';
 import { openai } from './openai';
+import { promptApi } from './promptapi';
 import { webllm } from './webllm';
 
 export interface RegistryEntry {
@@ -45,6 +46,7 @@ export function buildRegistry(enabledProviders: readonly string[]): Registry {
     ...(enabledProviders.includes('anthropic') ? anthropic : []),
     ...(enabledProviders.includes('openai') ? openai : []),
     ...(enabledProviders.includes('webllm') ? webllm : []),
+    ...(enabledProviders.includes('prompt-api') ? promptApi : []),
   ];
 
   for (const entry of all) {

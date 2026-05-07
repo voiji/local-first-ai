@@ -35,7 +35,8 @@ test('createBrowserCrossTab.withLock executes the callback and returns its value
   const result = await page.evaluate(async () => {
     type LockResult = string;
     type CT = { withLock: <T>(name: string, fn: () => Promise<T>) => Promise<T> };
-    const { createBrowserCrossTab } = (window as unknown as Record<string, { createBrowserCrossTab: () => CT }>).smartLlm;
+    const { createBrowserCrossTab } = (window as unknown as Record<string, { createBrowserCrossTab: () => CT }>)
+      .smartLlm;
     const ct = createBrowserCrossTab();
     const out: LockResult = await ct.withLock('smart-llm-test:basic', async () => 'inside');
     return out;
@@ -54,7 +55,8 @@ test('two pages racing on the same lock: only one runs at a time (mutual exclusi
   const [aResult, bResult] = await Promise.all([
     pageA.evaluate(async () => {
       type CT = { withLock: <T>(name: string, fn: () => Promise<T>) => Promise<T> };
-      const { createBrowserCrossTab } = (window as unknown as Record<string, { createBrowserCrossTab: () => CT }>).smartLlm;
+      const { createBrowserCrossTab } = (window as unknown as Record<string, { createBrowserCrossTab: () => CT }>)
+        .smartLlm;
       const ct = createBrowserCrossTab();
       const start = performance.now();
       await ct.withLock('smart-llm-test:race', async () => {
@@ -64,7 +66,8 @@ test('two pages racing on the same lock: only one runs at a time (mutual exclusi
     }),
     pageB.evaluate(async () => {
       type CT = { withLock: <T>(name: string, fn: () => Promise<T>) => Promise<T> };
-      const { createBrowserCrossTab } = (window as unknown as Record<string, { createBrowserCrossTab: () => CT }>).smartLlm;
+      const { createBrowserCrossTab } = (window as unknown as Record<string, { createBrowserCrossTab: () => CT }>)
+        .smartLlm;
       const ct = createBrowserCrossTab();
       // Start slightly after A so A acquires first
       await new Promise((r) => setTimeout(r, 10));
@@ -95,7 +98,8 @@ test('BroadcastChannel publish reaches subscribers in another page (not sender i
       subscribe: (channel: string, handler: (msg: unknown) => void) => () => void;
       publish: (channel: string, msg: unknown) => void;
     };
-    const { createBrowserCrossTab } = (window as unknown as Record<string, { createBrowserCrossTab: () => CT }>).smartLlm;
+    const { createBrowserCrossTab } = (window as unknown as Record<string, { createBrowserCrossTab: () => CT }>)
+      .smartLlm;
     const ct = createBrowserCrossTab();
     const received: unknown[] = [];
     ct.subscribe('smart-llm-test:broadcast', (msg) => received.push(msg));
@@ -106,7 +110,8 @@ test('BroadcastChannel publish reaches subscribers in another page (not sender i
   // A publishes after a short delay (B has time to subscribe first)
   await pageA.evaluate(async () => {
     type CT = { publish: (channel: string, msg: unknown) => void };
-    const { createBrowserCrossTab } = (window as unknown as Record<string, { createBrowserCrossTab: () => CT }>).smartLlm;
+    const { createBrowserCrossTab } = (window as unknown as Record<string, { createBrowserCrossTab: () => CT }>)
+      .smartLlm;
     const ct = createBrowserCrossTab();
     await new Promise((r) => setTimeout(r, 50));
     ct.publish('smart-llm-test:broadcast', { hello: 'from-a' });

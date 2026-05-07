@@ -8,7 +8,7 @@ export type ModelId = string & { readonly [__brand]: 'ModelId' };
 const ModelIdRegex = /^[a-z0-9-]+\/[a-zA-Z0-9._-]+$/;
 const ModelIdSchema = v.pipe(v.string(), v.regex(ModelIdRegex));
 
-export type ProviderName = 'anthropic' | 'openai' | 'google' | 'openrouter' | 'webllm';
+export type ProviderName = 'anthropic' | 'openai' | 'google' | 'openrouter' | 'webllm' | 'prompt-api';
 
 /**
  * Smart constructor — the only sanctioned way to mint a `ModelId` from a
