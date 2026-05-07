@@ -1,6 +1,7 @@
 import type { LanguageModelV3CallOptions } from '@ai-sdk/provider';
+import { LONG_CONTEXT_CHARS } from './constants';
 
-export const LONG_CONTEXT_CHARS = 32_000;
+export { LONG_CONTEXT_CHARS };
 
 export interface RequiredCapabilities {
   readonly tools: boolean;

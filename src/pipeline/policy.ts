@@ -1,7 +1,8 @@
 import type { RegistryEntry } from '../registry';
 import type { RequiredCapabilities } from './capability';
+import { LONG_CONTEXT_TOKENS } from './constants';
 
-export const LONG_CONTEXT_TOKENS = 8_000;
+export { LONG_CONTEXT_TOKENS };
 
 export interface PolicyConfig {
   readonly privacy: 'local' | 'any';
