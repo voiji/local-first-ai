@@ -75,6 +75,15 @@ export interface Control {
   readonly candidates: Signal<readonly ControlCandidate[]>;
   with(overrides: Partial<Config>): { model: LanguageModelV3; control: Control };
   /**
+   * Trigger the background prep download immediately. By default prep
+   * fires lazily on the first `doGenerate` call; calling `warm()` on
+   * mount lets the download race the user's first prompt instead of
+   * blocking it. Idempotent — repeated calls do nothing once prep has
+   * started. No-op when no prep target was selected (everything
+   * already cached, or the device can't load any uncached entry).
+   */
+  warm(): void;
+  /**
    * Subscribe to a router event:
    *   `'upgrade'`  fires when prep completes and `current` swaps
    *   `'attempt'`  fires per failover attempt (id + ok + optional error)
@@ -403,12 +412,17 @@ function buildControl(deps: BuildControlDeps): Control {
   const on = <E extends keyof ControlEventMap>(event: E, handler: (e: ControlEventMap[E]) => void): (() => void) =>
     events.on(event, handler);
 
+  const warm = (): void => {
+    if (ctx.prepare && ctx.prepTarget) ctx.prepare.start(ctx.prepTarget.id);
+  };
+
   return {
     status,
     current,
     progress,
     candidates,
     on,
+    warm,
     with: (overrides) => withOverrides(ctx, config, overrides),
   };
 }

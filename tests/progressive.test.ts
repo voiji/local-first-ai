@@ -253,4 +253,70 @@ describe('smartRouter progressive enhancement', () => {
 
     expect(loaderCalls).toBe(1);
   });
+
+  it('control.warm() triggers prep before any doGenerate call', async () => {
+    let loaderCalls = 0;
+    const r = smartRouter(
+      { providers: { anthropic: 'sk-test', local: true } },
+      {
+        availability: fullDevice,
+        loadEngine: async (_id, _signal, onProgress) => {
+          loaderCalls++;
+          onProgress(1);
+        },
+      },
+    );
+
+    expect(loaderCalls).toBe(0);
+    r.control.warm();
+    await wait(30);
+    expect(loaderCalls).toBe(1);
+  });
+
+  it('control.warm() is idempotent — repeated calls do not re-prep', async () => {
+    let loaderCalls = 0;
+    const r = smartRouter(
+      { providers: { anthropic: 'sk-test', local: true } },
+      {
+        availability: fullDevice,
+        loadEngine: async (_id, _signal, onProgress) => {
+          loaderCalls++;
+          onProgress(1);
+        },
+      },
+    );
+
+    r.control.warm();
+    r.control.warm();
+    r.control.warm();
+    await wait(30);
+    expect(loaderCalls).toBe(1);
+  });
+
+  it('control.warm() is a no-op when no prep target exists (everything cached)', async () => {
+    let loaderCalls = 0;
+    const allCached = new Set<ModelId>([
+      modelIdOrThrow('webllm/Llama-3.2-1B-Instruct-q4f16_1-MLC'),
+      modelIdOrThrow('webllm/Qwen2.5-1.5B-Instruct-q4f16_1-MLC'),
+      modelIdOrThrow('webllm/Llama-3.2-3B-Instruct-q4f16_1-MLC'),
+      modelIdOrThrow('webllm/Llama-3.1-8B-Instruct-q4f16_1-MLC-1k'),
+      modelIdOrThrow('transformers-js/HuggingFaceTB/SmolLM2-360M-Instruct'),
+      modelIdOrThrow('transformers-js/onnx-community/Qwen3-0.6B-ONNX'),
+      modelIdOrThrow('transformers-js/onnx-community/Llama-3.2-1B-Instruct'),
+      modelIdOrThrow('transformers-js/onnx-community/Qwen2.5-1.5B-Instruct'),
+    ]);
+    const r = smartRouter(
+      { providers: { anthropic: 'sk-test', local: true } },
+      {
+        availability: { device: fullDevice.device, cachedModels: allCached },
+        loadEngine: async () => {
+          loaderCalls++;
+        },
+      },
+    );
+
+    r.control.warm();
+    await wait(30);
+    expect(loaderCalls).toBe(0);
+  });
 });
