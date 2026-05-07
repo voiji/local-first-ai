@@ -32,8 +32,11 @@ health-based failover.
 
 ### Guarantees
 
-- Routing decisions: `cached-local > cloud > uncached-local`, quality-desc
-  within tiers.
+- Routing decisions: `built-in > cached-local > cloud > uncached-local`,
+  quality-desc within tiers. "Built-in" covers Chrome's Prompt API
+  (Gemini Nano) — the browser ships the engine, so it wins over a
+  cached webllm model that would otherwise need a separate WebGPU
+  process to spin up.
 - Streaming: first content chunk commits the stream; pre-content errors
   fail over to the next candidate.
 - Health: `auth` / `permission` errors mark candidates permanently unhealthy
