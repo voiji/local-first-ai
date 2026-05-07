@@ -29,6 +29,18 @@ export function getNavigatorMemoryGB(): Result<number, 'unavailable'> {
   return typeof mem === 'number' ? Result.ok(mem) : Result.err('unavailable');
 }
 
+export function getNavigatorUserAgent(): Result<string, 'unavailable'> {
+  if (typeof navigator === 'undefined') return Result.err('unavailable');
+  const ua = navigator.userAgent;
+  return typeof ua === 'string' && ua.length > 0 ? Result.ok(ua) : Result.err('unavailable');
+}
+
+export function getNavigatorMaxTouchPoints(): Result<number, 'unavailable'> {
+  if (typeof navigator === 'undefined') return Result.err('unavailable');
+  const tp = navigator.maxTouchPoints;
+  return typeof tp === 'number' ? Result.ok(tp) : Result.err('unavailable');
+}
+
 export function getNavigatorConcurrency(): Result<number, 'unavailable'> {
   if (typeof navigator === 'undefined') return Result.err('unavailable');
   const n = navigator.hardwareConcurrency;

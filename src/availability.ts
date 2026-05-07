@@ -20,11 +20,11 @@ export const NO_AVAILABILITY: AvailabilitySnapshot = {
 };
 
 /**
- * Conservative fallback when navigator.deviceMemory isn't exposed
- * (Safari, Firefox). Treat the device as a typical 4GB browser —
- * enough for ~700MB ONNX models, not enough for 1.5GB+ ones. Picked
- * to keep transformers-js Qwen3-0.6B available on Safari while
- * keeping the heavier Llama-3.2-1B and Qwen2.5-1.5B out.
+ * Last-resort fallback when av.device.memoryGB is missing entirely.
+ * probeDevice fills memoryGB via navigator.deviceMemory when exposed,
+ * else from a UA-class heuristic (4GB mobile/iPad, 8GB desktop). This
+ * default only kicks in when a consumer constructs an AvailabilitySnapshot
+ * by hand without setting memoryGB.
  */
 const FALLBACK_DEVICE_MEMORY_GB = 4;
 /** Reserve half of system RAM for the browser, JS engine, other tabs. */
