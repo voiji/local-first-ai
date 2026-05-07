@@ -175,8 +175,6 @@ describe('smartRouter progressive enhancement', () => {
       modelIdOrThrow('webllm/Llama-3.1-8B-Instruct-q4f16_1-MLC-1k'),
       modelIdOrThrow('transformers-js/HuggingFaceTB/SmolLM2-360M-Instruct'),
       modelIdOrThrow('transformers-js/onnx-community/Qwen3-0.6B-ONNX'),
-      modelIdOrThrow('transformers-js/onnx-community/Llama-3.2-1B-Instruct'),
-      modelIdOrThrow('transformers-js/onnx-community/Qwen2.5-1.5B-Instruct'),
     ]);
     const r = smartRouter(
       { providers: { anthropic: 'sk-test', local: true } },
@@ -221,7 +219,7 @@ describe('smartRouter progressive enhancement', () => {
     }
     await wait(30);
 
-    expect(preppedTargets).toEqual([modelIdOrThrow('transformers-js/onnx-community/Qwen2.5-1.5B-Instruct')]);
+    expect(preppedTargets).toEqual([modelIdOrThrow('transformers-js/onnx-community/Qwen3-0.6B-ONNX')]);
   });
 
   it('repeated calls do not re-trigger prep (idempotent first-call wrapper)', async () => {

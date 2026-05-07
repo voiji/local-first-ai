@@ -13,28 +13,13 @@ describe('local adapter catalog quality is derived from qualityFor()', () => {
     expect(entry.quality).toBeGreaterThan(0);
   });
 
-  test('transformers-js Llama-3.2-1B quality reflects ONNX int8 penalty', () => {
-    const base = qualityFor('meta-llama/Llama-3.2-1B-Instruct');
-    const entry = transformersJsAdapter.catalog.find(
-      (e) => e.id === 'transformers-js/onnx-community/Llama-3.2-1B-Instruct',
-    );
+  test('transformers-js Qwen3-0.6B quality reflects ONNX int8 penalty', () => {
+    const base = qualityFor('Qwen/Qwen3-0.6B');
+    const entry = transformersJsAdapter.catalog.find((e) => e.id === 'transformers-js/onnx-community/Qwen3-0.6B-ONNX');
     if (base === null) throw new Error('benchmarks.json missing base');
-    if (!entry) throw new Error('transformers-js catalog missing 1B entry');
+    if (!entry) throw new Error('transformers-js catalog missing Qwen3-0.6B entry');
     expect(entry.quality).toBeLessThan(base);
     expect(entry.quality).toBeGreaterThan(base * 0.9);
-  });
-
-  test('webllm and transformers-js entries for same base both get a quant penalty', () => {
-    const webllm = webllmAdapter.catalog.find((e) => e.id === 'webllm/Qwen2.5-1.5B-Instruct-q4f16_1-MLC');
-    const tjs = transformersJsAdapter.catalog.find(
-      (e) => e.id === 'transformers-js/onnx-community/Qwen2.5-1.5B-Instruct',
-    );
-    const base = qualityFor('Qwen/Qwen2.5-1.5B-Instruct');
-    if (!webllm || !tjs || base === null) throw new Error('catalog or benchmarks missing entries');
-    expect(webllm.quality).toBeLessThan(base);
-    expect(tjs.quality).toBeLessThan(base);
-    // webllm's q4 is heavier quantization than transformers-js's int8/fp16
-    expect(webllm.quality).toBeLessThan(tjs.quality);
   });
 
   test('Qwen2.5-1.5B outranks Llama-3.2-1B in same-VRAM-class routing', () => {
