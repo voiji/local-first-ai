@@ -17,14 +17,14 @@ const availability = (overrides: Partial<AvailabilitySnapshot> = {}): Availabili
 
 describe('smartRouter with local: true', () => {
   describe('control.candidates', () => {
-    it('includes webllm + prompt-api entries (matching the local catalog)', () => {
+    it('includes webllm + prompt-api + transformers-js entries (matching the local catalog)', () => {
       const r = smartRouter({ providers: { local: true } });
       const cs = r.control.candidates.get();
       expect(cs.length).toBeGreaterThan(0);
       for (const c of cs) {
-        const isWebllm = c.id.startsWith('webllm/');
-        const isPromptApi = c.id.startsWith('prompt-api/');
-        expect(isWebllm || isPromptApi).toBe(true);
+        const isLocal =
+          c.id.startsWith('webllm/') || c.id.startsWith('prompt-api/') || c.id.startsWith('transformers-js/');
+        expect(isLocal).toBe(true);
       }
     });
 

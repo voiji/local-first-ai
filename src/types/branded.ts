@@ -5,10 +5,20 @@ declare const __brand: unique symbol;
 
 export type ModelId = string & { readonly [__brand]: 'ModelId' };
 
-const ModelIdRegex = /^[a-z0-9-]+\/[a-zA-Z0-9._-]+$/;
+// `provider/model` for cloud + webllm; `provider/org/model` for
+// transformers-js (HuggingFace's `org/model` paths). Allow `/` in the
+// suffix so HF ids round-trip without rewrites.
+const ModelIdRegex = /^[a-z0-9-]+\/[a-zA-Z0-9._/-]+$/;
 const ModelIdSchema = v.pipe(v.string(), v.regex(ModelIdRegex));
 
-export type ProviderName = 'anthropic' | 'openai' | 'google' | 'openrouter' | 'webllm' | 'prompt-api';
+export type ProviderName =
+  | 'anthropic'
+  | 'openai'
+  | 'google'
+  | 'openrouter'
+  | 'webllm'
+  | 'prompt-api'
+  | 'transformers-js';
 
 /**
  * Smart constructor — the only sanctioned way to mint a `ModelId` from a

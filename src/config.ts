@@ -62,6 +62,7 @@ export function resolveConfig(input: Config): ResolvedConfig {
     providers.local = true;
     enabled.push('webllm');
     enabled.push('prompt-api');
+    enabled.push('transformers-js');
   }
 
   if (enabled.length === 0) {

@@ -14,7 +14,7 @@ import { expect, test } from '@playwright/test';
 const DOGFOOD_URL = 'http://localhost:5173/dogfood';
 
 test.describe('domain-checker /dogfood smoke', () => {
-  test.skip(({}, testInfo) => {
+  test.skip(() => {
     // Heuristic: only run when DOGFOOD env is set, since this depends on
     // a separate dev server running.
     return process.env.DOGFOOD !== '1';

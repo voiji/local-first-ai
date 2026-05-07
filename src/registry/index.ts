@@ -2,6 +2,7 @@ import type { ModelId, ProviderName } from '../types/branded';
 import { anthropic } from './anthropic';
 import { openai } from './openai';
 import { promptApi } from './promptapi';
+import { transformersJs } from './transformersjs';
 import { webllm } from './webllm';
 
 export interface RegistryEntry {
@@ -47,6 +48,7 @@ export function buildRegistry(enabledProviders: readonly string[]): Registry {
     ...(enabledProviders.includes('openai') ? openai : []),
     ...(enabledProviders.includes('webllm') ? webllm : []),
     ...(enabledProviders.includes('prompt-api') ? promptApi : []),
+    ...(enabledProviders.includes('transformers-js') ? transformersJs : []),
   ];
 
   for (const entry of all) {

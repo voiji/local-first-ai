@@ -2,6 +2,7 @@ import { type AnthropicProvider, createAnthropic } from '@ai-sdk/anthropic';
 import { createOpenAI, type OpenAIProvider } from '@ai-sdk/openai';
 import type { LanguageModelV3 } from '@ai-sdk/provider';
 import { type BrowserAIProvider, createBrowserAI } from '@browser-ai/core';
+import { createTransformersJS, type TransformersJSProvider } from '@browser-ai/transformers-js';
 import { createWebLLM, type WebLLMProvider } from '@browser-ai/web-llm';
 import { type AvailabilitySnapshot, isAvailable, NO_AVAILABILITY } from './availability';
 import { type ResolvedConfig, resolveConfig } from './config';
@@ -255,6 +256,7 @@ interface ProviderClients {
   openai?: OpenAIProvider;
   webllm?: WebLLMProvider;
   promptApi?: BrowserAIProvider;
+  transformersJs?: TransformersJSProvider;
 }
 
 function createProviderClients(resolved: ResolvedConfig): ProviderClients {
@@ -274,6 +276,7 @@ function createProviderClients(resolved: ResolvedConfig): ProviderClients {
   if (resolved.providers.local === true) {
     out.webllm = createWebLLM();
     out.promptApi = createBrowserAI();
+    out.transformersJs = createTransformersJS();
   }
   return out;
 }
@@ -297,6 +300,9 @@ function resolveModel(clients: ProviderClients, entry: RegistryEntry): LanguageM
     // The Chrome Prompt API exposes a single 'text' model — suffix is
     // always 'text' per the registry catalog.
     return clients.promptApi('text');
+  }
+  if (entry.provider === 'transformers-js' && clients.transformersJs) {
+    return clients.transformersJs(suffix(entry.id));
   }
   throw new Error(`smart-llm: no provider client wired for entry ${entry.id} (provider ${entry.provider})`);
 }

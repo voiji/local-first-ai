@@ -38,11 +38,13 @@ describe('resolveConfig', () => {
     );
   });
 
-  it('resolves successfully with local: true alone (Slice 2 webllm + Slice 6.4 prompt-api)', () => {
+  it('resolves successfully with local: true alone (webllm + prompt-api + transformers-js)', () => {
     const r = resolveConfig({ providers: { local: true } });
     expect(r.providers.local).toBe(true);
     expect(r.registry.byId.size).toBeGreaterThan(0);
-    for (const e of r.registry.byId.values()) expect(['webllm', 'prompt-api']).toContain(e.provider);
+    for (const e of r.registry.byId.values()) {
+      expect(['webllm', 'prompt-api', 'transformers-js']).toContain(e.provider);
+    }
   });
 
   it('throws MissingPinnedModelError when pin references unknown id', () => {

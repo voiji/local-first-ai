@@ -8,12 +8,15 @@ export interface AvailabilitySnapshot {
   readonly cachedModels: ReadonlySet<ModelId>;
   /** Browser exposes the Chrome Built-in Prompt API. Default false. */
   readonly promptApi?: boolean;
+  /** Browser supports transformers.js (WebGPU OR WASM). Default false. */
+  readonly transformersJs?: boolean;
 }
 
 export const NO_AVAILABILITY: AvailabilitySnapshot = {
   device: NO_DEVICE,
   cachedModels: new Set(),
   promptApi: false,
+  transformersJs: false,
 };
 
 /**
@@ -28,6 +31,7 @@ export const NO_AVAILABILITY: AvailabilitySnapshot = {
  */
 export function isAvailable(entry: RegistryEntry, av: AvailabilitySnapshot): boolean {
   if (entry.provider === 'prompt-api') return av.promptApi === true;
+  if (entry.provider === 'transformers-js') return av.transformersJs === true;
   if (entry.provider !== 'webllm') return true;
   if (!av.device.hasGPU) return false;
   if (entry.vramMB !== null) {
