@@ -136,6 +136,18 @@ describe('isAvailable', () => {
       });
       expect(isAvailable(tjsEntry(1000), av)).toBe(false);
     });
+
+    it('honors tabBudgetMB over the memoryGB heuristic when set (Safari cap)', () => {
+      // Mac Safari with 16GB RAM but tabBudgetMB = 1500 (per Safari reaper)
+      const av = snapshot({
+        transformersJs: true,
+        device: { hasGPU: false, gpuMaxBuffer: 0, memoryGB: 16, tabBudgetMB: 1500 },
+      });
+      // memoryGB×0.5 would say 8192MB budget → 3000MB peak fits.
+      // tabBudgetMB=1500 says no.
+      expect(isAvailable(tjsEntry(3000), av)).toBe(false);
+      expect(isAvailable(tjsEntry(1200), av)).toBe(true);
+    });
   });
 });
 

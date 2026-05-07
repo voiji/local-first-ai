@@ -74,9 +74,15 @@ export function isAvailable(entry: RegistryEntry, av: AvailabilitySnapshot): boo
  * Returns true when the entry has no peakMemoryMB declared. Exported
  * so prep-target selection (pickPrepTarget in src/index.ts) can apply
  * the same gate uncached entries face during live serving.
+ *
+ * Budget priority: device.tabBudgetMB (set by probeDevice with browser-
+ * specific caps like Safari's tab reaper threshold) takes precedence
+ * over the system-RAM heuristic. The heuristic only kicks in when a
+ * consumer constructs an AvailabilitySnapshot by hand without it.
  */
 export function fitsMemoryBudget(entry: RegistryEntry, av: AvailabilitySnapshot): boolean {
   if (entry.peakMemoryMB === undefined) return true;
+  if (av.device.tabBudgetMB !== undefined) return entry.peakMemoryMB <= av.device.tabBudgetMB;
   const memoryGB = av.device.memoryGB ?? FALLBACK_DEVICE_MEMORY_GB;
   const budgetMB = memoryGB * 1024 * MEMORY_HEADROOM;
   return entry.peakMemoryMB <= budgetMB;

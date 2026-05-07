@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { classifyMemoryByUA, NO_DEVICE, probeDevice } from '../src/probes/device';
+import { classifyMemoryByUA, classifyTabBudgetMB, NO_DEVICE, probeDevice } from '../src/probes/device';
 
 describe('probeDevice', () => {
   it('returns hasGPU=false when navigator.gpu is absent (Bun env)', async () => {
@@ -90,5 +90,53 @@ describe('classifyMemoryByUA', () => {
     const ua =
       'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36';
     expect(classifyMemoryByUA(ua, 0)).toBe(8);
+  });
+});
+
+describe('classifyTabBudgetMB', () => {
+  const macSafari =
+    'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15';
+  const iosSafari =
+    'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1';
+  const iPadSafari =
+    'Mozilla/5.0 (iPad; CPU OS 12_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/12.0 Mobile/15E148 Safari/604.1';
+  const desktopChrome =
+    'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36';
+  const iosChrome =
+    'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/120.0.0.0 Mobile/15E148 Safari/604.1';
+  const desktopEdge =
+    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36 Edg/120.0.0.0';
+
+  it('caps Mac Safari at 1500MB even on a 32GB system', () => {
+    expect(classifyTabBudgetMB(macSafari, 0, 32)).toBe(1500);
+  });
+
+  it('caps iOS Safari at 500MB', () => {
+    expect(classifyTabBudgetMB(iosSafari, 5, 8)).toBe(500);
+  });
+
+  it('caps iPad Safari at 1000MB', () => {
+    expect(classifyTabBudgetMB(iPadSafari, 5, 8)).toBe(1000);
+  });
+
+  it('caps iPad-as-Mac (Macintosh UA + touch) at 1000MB', () => {
+    expect(classifyTabBudgetMB(macSafari, 5, 16)).toBe(1000);
+  });
+
+  it('does not cap desktop Chrome — uses memory-based budget', () => {
+    expect(classifyTabBudgetMB(desktopChrome, 0, 16)).toBe(16 * 1024 * 0.5);
+  });
+
+  it('does not cap iOS Chrome (CriOS)', () => {
+    expect(classifyTabBudgetMB(iosChrome, 5, 4)).toBe(4 * 1024 * 0.5);
+  });
+
+  it('does not cap desktop Edge (Edg/)', () => {
+    expect(classifyTabBudgetMB(desktopEdge, 0, 16)).toBe(16 * 1024 * 0.5);
+  });
+
+  it('uses smaller of memory-based or Safari cap when system RAM is tiny', () => {
+    // 1GB system RAM → 512MB memory-based, smaller than Safari Mac cap (1500MB)
+    expect(classifyTabBudgetMB(macSafari, 0, 1)).toBe(512);
   });
 });
