@@ -45,3 +45,32 @@ export function getSessionStorage(): Result<MinimalStorage, 'unavailable'> {
   const s = (globalThis as { sessionStorage?: MinimalStorage }).sessionStorage;
   return s ? Result.ok(s) : Result.err('unavailable');
 }
+
+interface MinimalLockManager {
+  request<T>(name: string, callback: () => Promise<T>): Promise<T>;
+}
+
+export function getNavigatorLocks(): Result<MinimalLockManager, 'unavailable'> {
+  if (typeof navigator === 'undefined') return Result.err('unavailable');
+  const locks = (navigator as Navigator & { locks?: MinimalLockManager }).locks;
+  return locks ? Result.ok(locks) : Result.err('unavailable');
+}
+
+interface MinimalBroadcastChannel {
+  postMessage(message: unknown): void;
+  addEventListener(type: 'message', listener: (e: { data: unknown }) => void): void;
+  removeEventListener(type: 'message', listener: (e: { data: unknown }) => void): void;
+  close(): void;
+}
+
+interface MinimalBroadcastChannelCtor {
+  new (name: string): MinimalBroadcastChannel;
+}
+
+export function getBroadcastChannelCtor(): Result<MinimalBroadcastChannelCtor, 'unavailable'> {
+  if (typeof globalThis === 'undefined') return Result.err('unavailable');
+  const Ctor = (globalThis as { BroadcastChannel?: MinimalBroadcastChannelCtor }).BroadcastChannel;
+  return Ctor ? Result.ok(Ctor) : Result.err('unavailable');
+}
+
+export type { MinimalBroadcastChannel, MinimalBroadcastChannelCtor, MinimalLockManager };

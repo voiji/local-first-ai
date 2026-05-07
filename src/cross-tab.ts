@@ -1,3 +1,5 @@
+import { getBroadcastChannelCtor, getNavigatorLocks, type MinimalBroadcastChannel } from './dom-glue';
+
 /**
  * Cross-tab coordination primitive. Lets multiple tabs of the same
  * smart-llm consumer share download work: one tab downloads a model,
@@ -23,17 +25,55 @@ export const NO_CROSS_TAB: CrossTab = {
 };
 
 /**
- * Production CrossTab. In Bun/Node where navigator.locks is missing
- * this returns the NO_CROSS_TAB singleton, so consumers can wire it
- * unconditionally without breaking SSR / test environments.
+ * Production CrossTab. Uses navigator.locks for mutual exclusion and
+ * BroadcastChannel for fan-out, both via dom-glue narrowing.
  *
- * NOTE: full BrowserCrossTab using navigator.locks + BroadcastChannel
- * is wired through dom-glue and exercised in Slice 4's real-browser
- * smoke (Playwright); the present version only handles the Node
- * degrade path.
+ * In Bun / Node / SSR where the globals are missing, the call falls
+ * back to NO_CROSS_TAB so consumers can wire it unconditionally
+ * without breaking test environments.
+ *
+ * BroadcastChannel doesn't echo to the sender — matching the
+ * in-memory hub's semantics.
  */
 export function createBrowserCrossTab(): CrossTab {
-  return NO_CROSS_TAB;
+  const locksResult = getNavigatorLocks();
+  const ctorResult = getBroadcastChannelCtor();
+  if (locksResult.isErr() || ctorResult.isErr()) return NO_CROSS_TAB;
+  const locks = locksResult.value;
+  const Ctor = ctorResult.value;
+
+  const channels = new Map<string, MinimalBroadcastChannel>();
+  const getChannel = (name: string): MinimalBroadcastChannel => {
+    let ch = channels.get(name);
+    if (!ch) {
+      ch = new Ctor(name);
+      channels.set(name, ch);
+    }
+    return ch;
+  };
+
+  return {
+    withLock<T>(name: string, fn: () => Promise<T>): Promise<T> {
+      return locks.request(name, fn);
+    },
+    publish(name, message) {
+      getChannel(name).postMessage(message);
+    },
+    subscribe(name, handler) {
+      const ch = getChannel(name);
+      const listener = (e: { data: unknown }): void => {
+        try {
+          handler(e.data);
+        } catch {
+          /* swallow — one bad subscriber shouldn't break the channel */
+        }
+      };
+      ch.addEventListener('message', listener);
+      return () => {
+        ch.removeEventListener('message', listener);
+      };
+    },
+  };
 }
 
 interface ChannelEntry {
