@@ -1,0 +1,224 @@
+# smart-llm
+
+A routing layer for LLM calls that picks the best available model per request from configured cloud providers + local browser inference. Returns a Vercel AI SDK `LanguageModelV3` that drops into `generateText` / `streamText` / `generateObject` unchanged.
+
+```ts
+import { generateText } from 'ai';
+import { smartRouter } from 'smart-llm';
+
+const { model } = smartRouter({ providers: { anthropic: env.ANTHROPIC_KEY } });
+const { text } = await generateText({ model, prompt: 'Hello' });
+```
+
+## Which config should I use?
+
+```
+Need data to stay on-device?
+├── yes → providers: { local: true }, privacy: 'local'
+└── no
+    │
+    Need top-tier quality (Opus, GPT-5)?
+    ├── yes → providers: { anthropic: KEY, openai: KEY }, ambition: 'high'
+    └── no
+        │
+        Want progressive enhancement (cloud now, local later)?
+        ├── yes → providers: { anthropic: KEY, local: true }
+        └── no  → providers: { anthropic: KEY }
+```
+
+The library produces one `LanguageModelV3` that picks the right candidate per call. Per-call inputs (vision content, tool definitions, prompt length) drive capability filtering automatically — no manual model selection.
+
+## Mental model of a call
+
+```
+your code: generateText({ model, prompt })
+    │
+    ▼
+smart-llm router (one LanguageModelV3 wrapping many candidates)
+    │
+    ▼
+1. infer capabilities      tools? vision? json? long context?
+2. eligibility filter      privacy + ambition + capability bits
+3. tier-aware ranking      cached-local > cloud > uncached-local
+4. health filter           skip candidates marked unhealthy this session
+    │
+    ▼
+walk candidates in order, call doGenerate / doStream
+    │
+    ├── success    → return content (with first-content-commit on streams)
+    ├── 503/network → mark unhealthy, advance to next candidate
+    ├── 401/auth   → mark permanently unhealthy, advance
+    └── all fail   → throw RouterError(attempts)
+```
+
+## Why did it pick X?
+
+`control.candidates` exposes the ranked candidate pool with an `available` bit reflecting current capability + policy + health state.
+
+```tsx
+import { useSyncExternalStore } from 'react';
+
+function ModelPicker({ control }) {
+  const candidates = useSyncExternalStore(control.candidates.subscribe, control.candidates.get);
+  return (
+    <ul>
+      {candidates.map((c) => (
+        <li key={c.id}>
+          {c.id} — score {c.score.toFixed(2)} — {c.available ? 'available' : 'skipped'}
+        </li>
+      ))}
+    </ul>
+  );
+}
+```
+
+Combined with `control.current`, this answers "why did the router pick X?" without exposing internals.
+
+## Browser support
+
+| Engine             | Where it runs       | Requires                                      |
+| ------------------ | ------------------- | --------------------------------------------- |
+| `@ai-sdk/anthropic`| Cloud (HTTP)        | Anthropic API key                             |
+| `@ai-sdk/openai`   | Cloud (HTTP)        | OpenAI API key                                |
+| `@browser-ai/web-llm` | Browser (WebGPU) | Chrome/Edge with WebGPU; ~1-5 GB VRAM         |
+| `@browser-ai/core` | Browser (Chrome AI)  | Chrome 138+ with Built-in AI flags; Gemini Nano downloaded |
+| `@browser-ai/transformers-js` | Browser (WASM/WebGPU) | Modern browser; WebGPU optional, WASM fallback |
+
+Local engines are optional peer dependencies. Cloud-only consumers don't pay their bundle cost.
+
+## Recipes
+
+### Cloud-only
+
+```ts
+import { generateText } from 'ai';
+import { smartRouter } from 'smart-llm';
+
+const { model } = smartRouter({ providers: { anthropic: env.ANTHROPIC_KEY } });
+const { text } = await generateText({ model, prompt: 'Hello' });
+```
+
+### Local-first with cloud fallback
+
+```ts
+import { smartRouter, probeDevice, createCacheProbe, modelIdOrThrow } from 'smart-llm';
+import { doesBrowserSupportBrowserAI } from '@browser-ai/core';
+import { doesBrowserSupportTransformersJS } from '@browser-ai/transformers-js';
+
+const device = await probeDevice();
+const cache = createCacheProbe();
+const cached = new Set([
+  ...(await cache.isCached('Llama-3.2-1B-Instruct-q4f16_1-MLC') ? [modelIdOrThrow('webllm/Llama-3.2-1B-Instruct-q4f16_1-MLC')] : []),
+]);
+
+const { model, control } = smartRouter(
+  {
+    providers: { anthropic: env.ANTHROPIC_KEY, local: true },
+  },
+  {
+    availability: {
+      device,
+      cachedModels: cached,
+      promptApi: doesBrowserSupportBrowserAI(),
+      transformersJs: doesBrowserSupportTransformersJS(),
+    },
+  },
+);
+
+control.onUpgrade(({ from, to }) => {
+  console.log(`Upgraded from ${from} to ${to}`);
+});
+```
+
+### Privacy-first (no cloud)
+
+```ts
+const { model } = smartRouter({
+  providers: { local: true },
+  privacy: 'local',
+});
+```
+
+### High ambition (frontier-class cloud)
+
+```ts
+const { model } = smartRouter({
+  providers: { anthropic: env.ANTHROPIC_KEY, openai: env.OPENAI_KEY },
+  ambition: 'high',
+});
+```
+
+### Pinned for tests
+
+```ts
+const { model } = smartRouter({
+  providers: { anthropic: env.ANTHROPIC_KEY },
+  pin: 'anthropic/claude-haiku-4-5',
+});
+```
+
+### Specialized routers sharing health
+
+```ts
+const root = smartRouter({
+  providers: { anthropic: env.ANTHROPIC_KEY, local: true },
+});
+
+const chat = root.control.with({ ambition: 'default' });
+const code = root.control.with({ ambition: 'high' });
+
+// One Anthropic outage marks the candidate unhealthy in BOTH children;
+// the second call doesn't have to rediscover the failure.
+await generateText({ model: chat.model, prompt: '...' });
+await generateText({ model: code.model, prompt: '...' });
+```
+
+## Public API surface
+
+```ts
+function smartRouter(config: Config, options?: SmartRouterOptions): {
+  model: LanguageModelV3;
+  control: Control;
+};
+
+interface Config {
+  providers: {
+    anthropic?:  string | { apiKey: string; baseURL?: string };
+    openai?:     string | { apiKey: string; baseURL?: string };
+    local?:      boolean;  // enables webllm + prompt-api + transformers-js
+  };
+  privacy?:  'local' | 'any';      // default: 'any'
+  ambition?: 'default' | 'high';   // default: 'default'
+  pin?:      string;
+}
+
+interface Control {
+  status:     Signal<'ready' | 'preparing'>;
+  current:    Signal<{ id, provider, local }>;
+  progress:   Signal<number | null>;
+  candidates: Signal<Array<{ id, score, available }>>;
+  with(overrides: Partial<Config>): { model, control };
+  onUpgrade(handler: (e: { from, to }) => void): () => void;
+  onAttempt(handler: (e: { id, ok, error? }) => void): () => void;
+}
+```
+
+See `docs/DESIGN.md` for the full spec and `examples/` for runnable code per recipe.
+
+## Stability
+
+The following are part of the v1 contract; break only at major versions:
+
+- `Config` shape (provider keys, privacy, ambition, pin)
+- `Control` shape (signals + events + with())
+- `candidates` entry shape (`{ id, score, available }`); `score` in [0, 1]
+- The canonical `provider/model-id` format used by `pin` and event payloads
+- `Signal<T>` contract (immutable snapshots; `subscribe` fires on change only)
+- `RouterError.attempts` and `ErrorClass` enum values
+- Streaming first-content-commit semantics
+
+The bundled registry updates freely with new models and refined scores; the *shape* of registry entries is internal.
+
+## License
+
+MIT
