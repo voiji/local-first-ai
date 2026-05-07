@@ -4,8 +4,13 @@ node_modules/
 # build output
 dist/
 out/
+playwright-dist/
 *.tgz
 *.tsbuildinfo
+
+# Playwright artifacts
+test-results/
+playwright-report/
 
 # coverage
 coverage/
