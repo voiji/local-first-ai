@@ -166,18 +166,22 @@ describe('smartRouter progressive enhancement', () => {
     expect(upgrades).toHaveLength(0);
   });
 
-  it('does not trigger prep when every webllm entry is already cached', async () => {
+  it('does not trigger prep when every local entry is already cached', async () => {
     let loaderCalls = 0;
-    const allWebllmCached = new Set<ModelId>([
+    const allLocalCached = new Set<ModelId>([
       modelIdOrThrow('webllm/Llama-3.2-1B-Instruct-q4f16_1-MLC'),
       modelIdOrThrow('webllm/Qwen2.5-1.5B-Instruct-q4f16_1-MLC'),
       modelIdOrThrow('webllm/Llama-3.2-3B-Instruct-q4f16_1-MLC'),
       modelIdOrThrow('webllm/Llama-3.1-8B-Instruct-q4f16_1-MLC-1k'),
+      modelIdOrThrow('transformers-js/HuggingFaceTB/SmolLM2-360M-Instruct'),
+      modelIdOrThrow('transformers-js/onnx-community/Qwen3-0.6B-ONNX'),
+      modelIdOrThrow('transformers-js/onnx-community/Llama-3.2-1B-Instruct'),
+      modelIdOrThrow('transformers-js/onnx-community/Qwen2.5-1.5B-Instruct'),
     ]);
     const r = smartRouter(
       { providers: { anthropic: 'sk-test', local: true } },
       {
-        availability: { device: fullDevice.device, cachedModels: allWebllmCached },
+        availability: { device: fullDevice.device, cachedModels: allLocalCached },
         loadEngine: async () => {
           loaderCalls++;
         },
@@ -191,6 +195,33 @@ describe('smartRouter progressive enhancement', () => {
     await wait(30);
 
     expect(loaderCalls).toBe(0);
+  });
+
+  it('picks transformers-js entry as prep target when all webllm entries are cached', async () => {
+    const allWebllmCached = new Set<ModelId>([
+      modelIdOrThrow('webllm/Llama-3.2-1B-Instruct-q4f16_1-MLC'),
+      modelIdOrThrow('webllm/Qwen2.5-1.5B-Instruct-q4f16_1-MLC'),
+      modelIdOrThrow('webllm/Llama-3.2-3B-Instruct-q4f16_1-MLC'),
+      modelIdOrThrow('webllm/Llama-3.1-8B-Instruct-q4f16_1-MLC-1k'),
+    ]);
+    const preppedTargets: ModelId[] = [];
+    const r = smartRouter(
+      { providers: { anthropic: 'sk-test', local: true } },
+      {
+        availability: { device: fullDevice.device, cachedModels: allWebllmCached },
+        loadEngine: async (target) => {
+          preppedTargets.push(target);
+        },
+      },
+    );
+    try {
+      await r.model.doGenerate(callOptions());
+    } catch {
+      /* ignored */
+    }
+    await wait(30);
+
+    expect(preppedTargets).toEqual([modelIdOrThrow('transformers-js/onnx-community/Qwen2.5-1.5B-Instruct')]);
   });
 
   it('repeated calls do not re-trigger prep (idempotent first-call wrapper)', async () => {

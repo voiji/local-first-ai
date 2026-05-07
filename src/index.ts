@@ -153,7 +153,10 @@ export function smartRouter(
   const clients = createProviderClients(resolved);
   const events = createEvents();
   const prepTarget = pickPrepTarget(resolved.registry.byId, liveAvailability);
-  const prepare = clients.has('webllm') && prepTarget !== undefined ? buildPrepare(clients, opts) : undefined;
+  const prepare =
+    prepTarget !== undefined && clients.has(prepTarget.provider)
+      ? buildPrepare(clients, resolved.registry.byId, opts)
+      : undefined;
 
   if (prepare) {
     prepare.status.subscribe((s) => {
@@ -215,22 +218,35 @@ function withOverrides(
   return buildModelAndControl(ctx, merged);
 }
 
-/** Highest-quality uncached webllm entry that fits the device's GPU buffer. */
+/**
+ * Highest-quality uncached non-built-in local entry that fits the GPU
+ * buffer. Transport-agnostic — both webllm and transformers-js entries
+ * are eligible. Built-in engines (prompt-api / Gemini Nano) need no
+ * prep so they're excluded.
+ *
+ * GPU gate stays: when the device has no WebGPU, no entry preps even
+ * if the adapter could run WASM-only. That decision is deliberate;
+ * revisit when we need transformers-js prep on no-GPU devices.
+ */
 function pickPrepTarget(
   byId: ReadonlyMap<ModelId, RegistryEntry>,
   availability: AvailabilitySnapshot,
 ): RegistryEntry | undefined {
   if (!availability.device.hasGPU) return undefined;
   const candidates = [...byId.values()]
-    .filter((e) => e.local && e.provider === 'webllm')
+    .filter((e) => e.local && !e.builtIn)
     .filter((e) => !availability.cachedModels.has(e.id))
     .filter((e) => e.vramMB === null || availability.device.gpuMaxBuffer >= e.vramMB * 1024 * 1024);
   candidates.sort((a, b) => b.quality - a.quality);
   return candidates[0];
 }
 
-function buildPrepare(clients: ProviderClients, opts: SmartRouterOptions): Prepare {
-  const baseLoader: PrepareDeps['loadEngine'] = opts.loadEngine ?? defaultEngineLoader(clients);
+function buildPrepare(
+  clients: ProviderClients,
+  byId: ReadonlyMap<ModelId, RegistryEntry>,
+  opts: SmartRouterOptions,
+): Prepare {
+  const baseLoader: PrepareDeps['loadEngine'] = opts.loadEngine ?? defaultEngineLoader(clients, byId);
   const loader: PrepareDeps['loadEngine'] = opts.crossTab ? withCrossTab(opts.crossTab, baseLoader) : baseLoader;
   return createPrepare({
     loadEngine: loader,
@@ -238,10 +254,15 @@ function buildPrepare(clients: ProviderClients, opts: SmartRouterOptions): Prepa
   });
 }
 
-function defaultEngineLoader(clients: ProviderClients): PrepareDeps['loadEngine'] {
+function defaultEngineLoader(
+  clients: ProviderClients,
+  byId: ReadonlyMap<ModelId, RegistryEntry>,
+): PrepareDeps['loadEngine'] {
   return async (target, signal, onProgress) => {
-    const client = clients.get('webllm');
-    if (!client) throw new Error('smart-llm: webllm client missing — cannot prep');
+    const entry = byId.get(target);
+    if (!entry) throw new Error(`smart-llm: prep target ${target} missing from registry`);
+    const client = clients.get(entry.provider);
+    if (!client) throw new Error(`smart-llm: no client for prep target's provider '${entry.provider}'`);
     onProgress(0);
     const model = client.languageModel(suffix(target));
     await model.doGenerate({
