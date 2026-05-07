@@ -59,6 +59,19 @@ const catalog: readonly RegistryEntry[] = [
     vramMB: 1300,
     builtIn: false,
   },
+  {
+    id: modelIdOrThrow('transformers-js/onnx-community/Qwen2.5-1.5B-Instruct'),
+    provider: 'transformers-js',
+    local: true,
+    quality: baseQuality('Qwen/Qwen2.5-1.5B-Instruct'),
+    capabilities: { tools: false, vision: false, audio: false, json: true, contextWindow: 32_768 },
+    costTier: 'free',
+    frontier: false,
+    typicalFirstTokenMs: 380,
+    sizeMB: 1500,
+    vramMB: 1600,
+    builtIn: false,
+  },
 ];
 
 /**
@@ -70,6 +83,7 @@ const BASE_MODEL_BY_CATALOG_ID: ReadonlyMap<string, string> = new Map([
   ['transformers-js/HuggingFaceTB/SmolLM2-360M-Instruct', 'HuggingFaceTB/SmolLM2-360M-Instruct'],
   ['transformers-js/onnx-community/Qwen3-0.6B-ONNX', 'Qwen/Qwen3-0.6B'],
   ['transformers-js/onnx-community/Llama-3.2-1B-Instruct', 'meta-llama/Llama-3.2-1B-Instruct'],
+  ['transformers-js/onnx-community/Qwen2.5-1.5B-Instruct', 'Qwen/Qwen2.5-1.5B-Instruct'],
 ]);
 
 let cached: TransformersJSProvider | null = null;

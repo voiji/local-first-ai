@@ -21,6 +21,10 @@
     "Qwen/Qwen3-0.6B": {
       "quality": 0.42,
       "notes": "baseline before HF Open LLM Leaderboard refresh"
+    },
+    "Qwen/Qwen2.5-1.5B-Instruct": {
+      "quality": 0.55,
+      "notes": "baseline before HF Open LLM Leaderboard refresh; 1B-class with stronger benchmarks than Llama-3.2-1B"
     }
   }
 }

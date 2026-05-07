@@ -22,4 +22,13 @@ describe('local adapter catalog quality is derived from qualityFor()', () => {
     if (!entry) throw new Error('transformers-js catalog missing 1B entry');
     expect(entry.quality).toBe(base);
   });
+
+  test('Qwen2.5-1.5B outranks Llama-3.2-1B in same-VRAM-class routing', () => {
+    const qwen = webllmAdapter.catalog.find((e) => e.id === 'webllm/Qwen2.5-1.5B-Instruct-q4f16_1-MLC');
+    const llama = webllmAdapter.catalog.find((e) => e.id === 'webllm/Llama-3.2-1B-Instruct-q4f16_1-MLC');
+    if (!qwen || !llama) throw new Error('webllm catalog missing 1B-class entries');
+    expect(qwen.quality).toBeGreaterThan(llama.quality);
+    if (qwen.vramMB === null || llama.vramMB === null) throw new Error('expected vramMB set');
+    expect(qwen.vramMB).toBeLessThan(2 * 1024);
+  });
 });

@@ -38,6 +38,19 @@ const catalog: readonly RegistryEntry[] = [
     builtIn: false,
   },
   {
+    id: modelIdOrThrow('webllm/Qwen2.5-1.5B-Instruct-q4f16_1-MLC'),
+    provider: 'webllm',
+    local: true,
+    quality: quantQuality('Qwen/Qwen2.5-1.5B-Instruct', Q4F16_1_PENALTY),
+    capabilities: { tools: true, vision: false, audio: false, json: true, contextWindow: 32_768 },
+    costTier: 'free',
+    frontier: false,
+    typicalFirstTokenMs: 280,
+    sizeMB: 950,
+    vramMB: 1100,
+    builtIn: false,
+  },
+  {
     id: modelIdOrThrow('webllm/Llama-3.2-3B-Instruct-q4f16_1-MLC'),
     provider: 'webllm',
     local: true,
@@ -72,6 +85,7 @@ const catalog: readonly RegistryEntry[] = [
  */
 const BASE_MODEL_BY_CATALOG_ID: ReadonlyMap<string, string> = new Map([
   ['webllm/Llama-3.2-1B-Instruct-q4f16_1-MLC', 'meta-llama/Llama-3.2-1B-Instruct'],
+  ['webllm/Qwen2.5-1.5B-Instruct-q4f16_1-MLC', 'Qwen/Qwen2.5-1.5B-Instruct'],
   ['webllm/Llama-3.2-3B-Instruct-q4f16_1-MLC', 'meta-llama/Llama-3.2-3B-Instruct'],
   ['webllm/Llama-3.1-8B-Instruct-q4f16_1-MLC-1k', 'meta-llama/Llama-3.1-8B-Instruct'],
 ]);
