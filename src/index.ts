@@ -30,6 +30,7 @@ export {
   withCrossTab,
 } from './cross-tab';
 export type { AttemptEvent, EventEmitter, UpgradeEvent } from './events';
+export { type ProbeBrowserOpts, probeBrowser } from './probes/browser';
 export { type CacheProbe, type CacheProbeOpts, createCacheProbe } from './probes/cache';
 export { type DeviceCapabilities, NO_DEVICE, type ProbeOpts, probeDevice } from './probes/device';
 export { type ModelId, modelId, modelIdOrThrow, type ProviderName } from './types/branded';
