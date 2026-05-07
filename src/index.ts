@@ -29,6 +29,17 @@ export {
   NO_CROSS_TAB,
   withCrossTab,
 } from './cross-tab';
+export {
+  type AttemptRecord,
+  type ClassifiedError,
+  classifyError,
+  EmptyCandidatePoolError,
+  type ErrorClass,
+  InvalidProviderConfigError,
+  MissingPinnedModelError,
+  NoProvidersError,
+  RouterError,
+} from './errors';
 export type { AttemptEvent, EventEmitter, UpgradeEvent } from './events';
 export { type ProbeBrowserOpts, probeBrowser } from './probes/browser';
 export { type CacheProbe, type CacheProbeOpts, createCacheProbe } from './probes/cache';
