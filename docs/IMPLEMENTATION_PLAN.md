@@ -15,10 +15,11 @@
 | **Slice 3** (Progressive enhancement state machine) | ✅ done | S3.0 tier ordering + S3.1 Prepare + S3.2 events + S3.3 Control wiring + S3.4 first-call trigger + live availability mutation + S3.6 e2e (S3.5 budget+abort folded into S3.1). |
 | **Slice 4** (Cross-tab coordination) | ✅ done | CrossTab interface + NO_CROSS_TAB + memory hub + withCrossTab wrapper. createBrowserCrossTab is a stub until the navigator.locks + BroadcastChannel wiring lands with Playwright smoke. smartRouter accepts opt-in `crossTab`. |
 | **Slice 5** (Control surface complete) | ✅ done | health.onChange + reactive candidates + with(overrides) child router (shares health/availability/prepare/clients, owns its signals). pin via with() validates against registry. |
-| **Slice 6** (Dogfood + real-browser smoke + all four local engines) | ✅ done | S6.1 real createBrowserCrossTab (nav.locks + BroadcastChannel) + S6.2 Playwright smoke (5 chromium tests) + S6.3-5 dogfood route in domain-checker + S6.4 prompt-api via @browser-ai/core + S6.6 transformers.js via @browser-ai/transformers-js. Bugs found: ModelId not exported (fixed); ModelId regex didn't allow HuggingFace org/model paths (fixed). |
-| Slice 7 | ⏭ next | Polish + ship — README, examples, npm publish |
+| **Slice 6** (Dogfood + real-browser smoke + all four local engines) | ✅ done | S6.1 real createBrowserCrossTab (nav.locks + BroadcastChannel) + S6.2 Playwright smoke (5 chromium tests) + S6.3-5 dogfood route in domain-checker + S6.4 prompt-api via @browser-ai/core + S6.6 transformers.js via @browser-ai/transformers-js. Full domain-checker migration off llm-pick. Bugs found: ModelId not exported (fixed); ModelId regex didn't allow HuggingFace org/model paths (fixed). |
+| **Slice 7** (Polish + ship) | ✅ done | S7.1 README (decision tree, mental model, recipes per DESIGN.md§372) + S7.2 examples/ (9 runnable files per recipe) + S7.3 clean-install smoke (`bun run test:install` — packs tarball + types-checks public surface) + S7.4 LICENSE + CHANGELOG + publishConfig.provenance + prepublishOnly hook. |
+|   | | Version stays 0.1.0; bump-to-1.0.0 is a separate decision when the actual `npm publish` happens. |
 
-Current state: 72 commits on `main`, 252 tests passing + 5 Playwright Chromium tests, full CI green. domain-checker can now fully migrate from llm-pick (anthropic + webllm + prompt-api + transformers-js all wired).
+Current state: 76 commits on `main`, 252 Bun tests + 5 Playwright Chromium + 1 clean-install smoke, full CI green. v1 stack done; ready to publish when the moment comes.
 
 ## Context
 
