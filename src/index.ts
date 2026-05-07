@@ -18,6 +18,19 @@ import type { Config } from './schemas';
 import { createSignal, type Signal } from './signal';
 import { type ModelId, modelId } from './types/branded';
 
+export { type AvailabilitySnapshot, NO_AVAILABILITY } from './availability';
+export {
+  type CrossTab,
+  createBrowserCrossTab,
+  createMemoryCrossTabHub,
+  type MemoryCrossTabHub,
+  NO_CROSS_TAB,
+  withCrossTab,
+} from './cross-tab';
+export type { AttemptEvent, EventEmitter, UpgradeEvent } from './events';
+export { type CacheProbe, type CacheProbeOpts, createCacheProbe } from './probes/cache';
+export { type DeviceCapabilities, NO_DEVICE, type ProbeOpts, probeDevice } from './probes/device';
+
 const SESSION_HEALTH_KEY = 'smart-llm:health:v1';
 
 const NO_CAPS: RequiredCapabilities = { tools: false, json: false, vision: false, longContext: false };
