@@ -1,15 +1,34 @@
 import { createWebLLM, type WebLLMProvider } from '@browser-ai/web-llm';
 import { getGPU } from '../dom-glue';
 import type { RegistryEntry } from '../registry';
+import { qualityFor } from '../registry/quality';
 import { type ModelId, modelIdOrThrow } from '../types/branded';
 import type { LocalAdapter } from './types';
+
+/**
+ * q4f16_1 quantization quality drop vs the unquantized base. Empirical
+ * literature (MLC, Llama.cpp benchmarks) reports 5–10% degradation; we
+ * use 10% as a conservative routing penalty so smart-llm prefers the
+ * cloud original when both are available.
+ */
+const Q4F16_1_PENALTY = 0.1;
+
+function quantQuality(baseModelId: string, penalty: number): number {
+  const base = qualityFor(baseModelId);
+  if (base === null) {
+    throw new Error(
+      `smart-llm/webllm: no benchmark entry for '${baseModelId}'. Run 'bun run scripts/refresh-benchmarks.ts' or add it to src/registry/benchmarks.json.`,
+    );
+  }
+  return Number((base * (1 - penalty)).toFixed(3));
+}
 
 const catalog: readonly RegistryEntry[] = [
   {
     id: modelIdOrThrow('webllm/Llama-3.2-1B-Instruct-q4f16_1-MLC'),
     provider: 'webllm',
     local: true,
-    quality: 0.45,
+    quality: quantQuality('meta-llama/Llama-3.2-1B-Instruct', Q4F16_1_PENALTY),
     capabilities: { tools: true, vision: false, audio: false, json: true, contextWindow: 8_192 },
     costTier: 'free',
     frontier: false,
@@ -22,7 +41,7 @@ const catalog: readonly RegistryEntry[] = [
     id: modelIdOrThrow('webllm/Llama-3.2-3B-Instruct-q4f16_1-MLC'),
     provider: 'webllm',
     local: true,
-    quality: 0.55,
+    quality: quantQuality('meta-llama/Llama-3.2-3B-Instruct', Q4F16_1_PENALTY),
     capabilities: { tools: true, vision: false, audio: false, json: true, contextWindow: 8_192 },
     costTier: 'free',
     frontier: false,
@@ -35,7 +54,7 @@ const catalog: readonly RegistryEntry[] = [
     id: modelIdOrThrow('webllm/Llama-3.1-8B-Instruct-q4f16_1-MLC-1k'),
     provider: 'webllm',
     local: true,
-    quality: 0.68,
+    quality: quantQuality('meta-llama/Llama-3.1-8B-Instruct', Q4F16_1_PENALTY),
     capabilities: { tools: true, vision: false, audio: false, json: true, contextWindow: 1_024 },
     costTier: 'free',
     frontier: false,
