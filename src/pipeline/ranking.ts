@@ -6,15 +6,24 @@ export function rank(entries: readonly RegistryEntry[]): readonly RegistryEntry[
 }
 
 /**
- * Tier-aware ranking per DESIGN.md§122:
- *   tier 1 — cached local
- *   tier 2 — cloud
- *   tier 3 — uncached local
- * Within each tier, quality desc (stable on ties).
+ * Tier-aware ranking. Within each tier, quality desc (stable on ties).
  *
- * "Cached local" means entry.local AND availability.cachedModels.has(id).
- * The local-vs-cloud split is the entry.local field; cache lookup needs
- * the availability snapshot.
+ *   tier 0 — built-in (browser-shipped engine, zero startup cost):
+ *            prompt-api when the browser supports it. Chrome owns the
+ *            engine; no per-page WebGPU process, no VRAM overhead, no
+ *            download. Strictly faster than spinning up webllm even when
+ *            a webllm model is already cached.
+ *   tier 1 — cached local: a model already downloaded into IndexedDB.
+ *            Will run; no network, but needs to load the engine + weights
+ *            into a WebGPU context.
+ *   tier 2 — cloud: an HTTP call to a hosted provider.
+ *   tier 3 — uncached local: a webllm/transformers-js entry whose model
+ *            isn't yet downloaded. Won't be reached unless every higher
+ *            tier is exhausted; mostly used by the prep state machine to
+ *            pick the upgrade target.
+ *
+ * Updates to DESIGN.md§122 (which originally documented three tiers)
+ * folded the prompt-api distinction in once Slice 6 wired the engine.
  */
 export function rankByTier(
   entries: readonly RegistryEntry[],
@@ -28,7 +37,8 @@ export function rankByTier(
   });
 }
 
-function tierOf(entry: RegistryEntry, availability: AvailabilitySnapshot): 1 | 2 | 3 {
-  if (entry.local) return availability.cachedModels.has(entry.id) ? 1 : 3;
-  return 2;
+function tierOf(entry: RegistryEntry, availability: AvailabilitySnapshot): 0 | 1 | 2 | 3 {
+  if (entry.provider === 'prompt-api') return availability.promptApi === true ? 0 : 3;
+  if (!entry.local) return 2;
+  return availability.cachedModels.has(entry.id) ? 1 : 3;
 }

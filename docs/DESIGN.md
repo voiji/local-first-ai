@@ -119,7 +119,14 @@ This is the move that lets `task` and `needs` disappear from the config. The cal
 - `ambition: 'default'` excludes frontier-class cloud models. Frontier requires explicit `ambition: 'high'`. This is the cost-protection default — consumers don't pay for top-tier models unless they ask.
 - `pin` short-circuits both filters and uses the named candidate directly.
 
-**Step 3: ranking.** Among survivors, prefer cached local > fast cloud > uncached local. Within each tier, higher registry quality score wins.
+**Step 3: ranking.** Among survivors, prefer:
+
+1. browser built-in engines (Chrome's Prompt API / Gemini Nano) — the engine ships with the browser, no separate WebGPU process, no VRAM overhead
+2. cached local — a webllm/transformers-js model already downloaded
+3. fast cloud — hosted providers
+4. uncached local — webllm/transformers-js entries whose models aren't downloaded yet
+
+Within each tier, higher registry quality score wins.
 
 The composite scoring formula is internal to v1; consumers see the result on `control.current` but don't tune the inputs. If they need different ranking, they use `pin`.
 

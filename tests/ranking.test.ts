@@ -85,6 +85,25 @@ describe('rank', () => {
     expect(rankByTier([], NO_AVAILABILITY)).toEqual([]);
   });
 
+  it('rankByTier: prompt-api when supported beats cached webllm regardless of quality', () => {
+    const promptApi = entry('prompt-api/text', 0.4, { provider: 'prompt-api', local: true });
+    const cachedWebllm = entry('webllm/big', 0.95, { provider: 'webllm', local: true });
+    const av: AvailabilitySnapshot = {
+      device: { hasGPU: true, gpuMaxBuffer: 8e9 },
+      cachedModels: new Set([cachedWebllm.id]),
+      promptApi: true,
+    };
+    const result = rankByTier([cachedWebllm, promptApi], av);
+    expect(result.map((e) => e.id)).toEqual([promptApi.id, cachedWebllm.id]);
+  });
+
+  it('rankByTier: prompt-api drops to tier 3 when promptApi flag is false', () => {
+    const promptApi = entry('prompt-api/text', 0.4, { provider: 'prompt-api', local: true });
+    const cloud = entry('anthropic/cloud', 0.5);
+    const result = rankByTier([promptApi, cloud], { ...NO_AVAILABILITY, promptApi: false });
+    expect(result.map((e) => e.id)).toEqual([cloud.id, promptApi.id]);
+  });
+
   it('rankByTier: stable within ties', () => {
     const a = entry('anthropic/a', 0.5);
     const b = entry('anthropic/b', 0.5);
