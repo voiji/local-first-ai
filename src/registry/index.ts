@@ -32,6 +32,14 @@ export interface RegistryEntry {
   sizeMB: number | null;
   /** GPU VRAM required in MB (relevant for local; null for cloud). */
   vramMB: number | null;
+  /**
+   * `true` when the engine is shipped by the browser itself (Chrome's
+   * Built-in AI / Gemini Nano via Prompt API, Apple Intelligence APIs
+   * if/when they expose a browser surface). Built-in engines route at
+   * tier 0 — strictly faster than spinning up a webllm WebGPU process,
+   * even with a cached model.
+   */
+  builtIn: boolean;
 }
 
 export interface Registry {

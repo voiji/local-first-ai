@@ -38,7 +38,7 @@ export function rankByTier(
 }
 
 function tierOf(entry: RegistryEntry, availability: AvailabilitySnapshot): 0 | 1 | 2 | 3 {
-  if (entry.provider === 'prompt-api') return availability.promptApi === true ? 0 : 3;
+  if (entry.builtIn) return availability.promptApi === true ? 0 : 3;
   if (!entry.local) return 2;
   return availability.cachedModels.has(entry.id) ? 1 : 3;
 }

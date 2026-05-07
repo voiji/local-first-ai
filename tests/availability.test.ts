@@ -15,6 +15,7 @@ const cloudEntry: RegistryEntry = {
   typicalFirstTokenMs: 600,
   sizeMB: null,
   vramMB: null,
+  builtIn: false,
 };
 
 const webllmEntry: RegistryEntry = {
@@ -28,6 +29,7 @@ const webllmEntry: RegistryEntry = {
   typicalFirstTokenMs: 250,
   sizeMB: 800,
   vramMB: 879,
+  builtIn: false,
 };
 
 const snapshot = (over: Partial<AvailabilitySnapshot> = {}): AvailabilitySnapshot => ({

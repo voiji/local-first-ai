@@ -20,6 +20,7 @@ export const transformersJs: readonly RegistryEntry[] = [
     typicalFirstTokenMs: 200,
     sizeMB: 730,
     vramMB: 800,
+    builtIn: false,
   },
   {
     id: modelIdOrThrow('transformers-js/onnx-community/Qwen3-0.6B-ONNX'),
@@ -32,6 +33,7 @@ export const transformersJs: readonly RegistryEntry[] = [
     typicalFirstTokenMs: 250,
     sizeMB: 600,
     vramMB: 700,
+    builtIn: false,
   },
   {
     id: modelIdOrThrow('transformers-js/onnx-community/Llama-3.2-1B-Instruct'),
@@ -44,5 +46,6 @@ export const transformersJs: readonly RegistryEntry[] = [
     typicalFirstTokenMs: 350,
     sizeMB: 1200,
     vramMB: 1300,
+    builtIn: false,
   },
 ];

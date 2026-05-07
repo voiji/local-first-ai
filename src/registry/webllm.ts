@@ -22,6 +22,7 @@ export const webllm: readonly RegistryEntry[] = [
     typicalFirstTokenMs: 250,
     sizeMB: 800,
     vramMB: 879,
+    builtIn: false,
   },
   {
     id: modelIdOrThrow('webllm/Llama-3.2-3B-Instruct-q4f16_1-MLC'),
@@ -34,6 +35,7 @@ export const webllm: readonly RegistryEntry[] = [
     typicalFirstTokenMs: 350,
     sizeMB: 1900,
     vramMB: 2264,
+    builtIn: false,
   },
   {
     id: modelIdOrThrow('webllm/Llama-3.1-8B-Instruct-q4f16_1-MLC-1k'),
@@ -46,5 +48,6 @@ export const webllm: readonly RegistryEntry[] = [
     typicalFirstTokenMs: 600,
     sizeMB: 4500,
     vramMB: 4598,
+    builtIn: false,
   },
 ];

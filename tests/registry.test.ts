@@ -109,6 +109,7 @@ describe('RegistryEntry type — compile-time shape check', () => {
       typicalFirstTokenMs: 500,
       sizeMB: null,
       vramMB: null,
+      builtIn: false,
     };
     expect(sample.provider).toBe('anthropic');
   });

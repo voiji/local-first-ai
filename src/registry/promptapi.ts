@@ -19,5 +19,6 @@ export const promptApi: readonly RegistryEntry[] = [
     typicalFirstTokenMs: 100,
     sizeMB: 0,
     vramMB: 0,
+    builtIn: true,
   },
 ];

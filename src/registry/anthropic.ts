@@ -12,6 +12,7 @@ export const anthropic: readonly RegistryEntry[] = [
     frontier: true,
     typicalFirstTokenMs: 1100,
     sizeMB: null,
+    builtIn: false,
     vramMB: null,
   },
   {
@@ -24,6 +25,7 @@ export const anthropic: readonly RegistryEntry[] = [
     frontier: false,
     typicalFirstTokenMs: 700,
     sizeMB: null,
+    builtIn: false,
     vramMB: null,
   },
   {
@@ -36,6 +38,7 @@ export const anthropic: readonly RegistryEntry[] = [
     frontier: false,
     typicalFirstTokenMs: 700,
     sizeMB: null,
+    builtIn: false,
     vramMB: null,
   },
   {
@@ -48,6 +51,7 @@ export const anthropic: readonly RegistryEntry[] = [
     frontier: false,
     typicalFirstTokenMs: 450,
     sizeMB: null,
+    builtIn: false,
     vramMB: null,
   },
 ];

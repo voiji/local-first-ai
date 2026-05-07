@@ -12,6 +12,7 @@ export const openai: readonly RegistryEntry[] = [
     frontier: true,
     typicalFirstTokenMs: 900,
     sizeMB: null,
+    builtIn: false,
     vramMB: null,
   },
   {
@@ -24,6 +25,7 @@ export const openai: readonly RegistryEntry[] = [
     frontier: false,
     typicalFirstTokenMs: 600,
     sizeMB: null,
+    builtIn: false,
     vramMB: null,
   },
   {
@@ -36,6 +38,7 @@ export const openai: readonly RegistryEntry[] = [
     frontier: false,
     typicalFirstTokenMs: 550,
     sizeMB: null,
+    builtIn: false,
     vramMB: null,
   },
   {
@@ -48,6 +51,7 @@ export const openai: readonly RegistryEntry[] = [
     frontier: false,
     typicalFirstTokenMs: 400,
     sizeMB: null,
+    builtIn: false,
     vramMB: null,
   },
 ];
