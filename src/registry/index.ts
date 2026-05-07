@@ -1,9 +1,5 @@
+import { ADAPTERS } from '../adapters';
 import type { ModelId, ProviderName } from '../types/branded';
-import { anthropic } from './anthropic';
-import { openai } from './openai';
-import { promptApi } from './promptapi';
-import { transformersJs } from './transformersjs';
-import { webllm } from './webllm';
 
 export interface RegistryEntry {
   /** Canonical id, format `provider/model-id`. Branded — mint via modelIdOrThrow(). */
@@ -51,19 +47,14 @@ export function buildRegistry(enabledProviders: readonly string[]): Registry {
   const byId = new Map<ModelId, RegistryEntry>();
   const byProvider = new Map<ProviderName, RegistryEntry[]>();
 
-  const all: RegistryEntry[] = [
-    ...(enabledProviders.includes('anthropic') ? anthropic : []),
-    ...(enabledProviders.includes('openai') ? openai : []),
-    ...(enabledProviders.includes('webllm') ? webllm : []),
-    ...(enabledProviders.includes('prompt-api') ? promptApi : []),
-    ...(enabledProviders.includes('transformers-js') ? transformersJs : []),
-  ];
-
-  for (const entry of all) {
-    byId.set(entry.id, entry);
-    const existing = byProvider.get(entry.provider) ?? [];
-    existing.push(entry);
-    byProvider.set(entry.provider, existing);
+  for (const adapter of ADAPTERS) {
+    if (!enabledProviders.includes(adapter.id)) continue;
+    for (const entry of adapter.catalog) {
+      byId.set(entry.id, entry);
+      const existing = byProvider.get(entry.provider) ?? [];
+      existing.push(entry);
+      byProvider.set(entry.provider, existing);
+    }
   }
 
   return { byId, byProvider };

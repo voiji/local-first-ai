@@ -1,9 +1,5 @@
-import { type AnthropicProvider, createAnthropic } from '@ai-sdk/anthropic';
-import { createOpenAI, type OpenAIProvider } from '@ai-sdk/openai';
 import type { LanguageModelV3 } from '@ai-sdk/provider';
-import { type BrowserAIProvider, createBrowserAI } from '@browser-ai/core';
-import { createTransformersJS, type TransformersJSProvider } from '@browser-ai/transformers-js';
-import { createWebLLM, type WebLLMProvider } from '@browser-ai/web-llm';
+import { ADAPTERS } from './adapters';
 import { type AvailabilitySnapshot, isAvailable, NO_AVAILABILITY } from './availability';
 import { type ResolvedConfig, resolveConfig } from './config';
 import { type CrossTab, withCrossTab } from './cross-tab';
@@ -157,7 +153,7 @@ export function smartRouter(
   const clients = createProviderClients(resolved);
   const events = createEvents();
   const prepTarget = pickPrepTarget(resolved.registry.byId, liveAvailability);
-  const prepare = clients.webllm && prepTarget !== undefined ? buildPrepare(clients, opts) : undefined;
+  const prepare = clients.has('webllm') && prepTarget !== undefined ? buildPrepare(clients, opts) : undefined;
 
   if (prepare) {
     prepare.status.subscribe((s) => {
@@ -244,10 +240,10 @@ function buildPrepare(clients: ProviderClients, opts: SmartRouterOptions): Prepa
 
 function defaultEngineLoader(clients: ProviderClients): PrepareDeps['loadEngine'] {
   return async (target, signal, onProgress) => {
-    const client = clients.webllm;
+    const client = clients.get('webllm');
     if (!client) throw new Error('smart-llm: webllm client missing — cannot prep');
     onProgress(0);
-    const model = client(suffix(target));
+    const model = client.languageModel(suffix(target));
     await model.doGenerate({
       prompt: [{ role: 'user', content: [{ type: 'text', text: '.' }] }],
       abortSignal: signal,
@@ -279,32 +275,24 @@ function wrapWithPrepTrigger(base: LanguageModelV3, prepare: Prepare, target: Re
   };
 }
 
-interface ProviderClients {
-  anthropic?: AnthropicProvider;
-  openai?: OpenAIProvider;
-  webllm?: WebLLMProvider;
-  promptApi?: BrowserAIProvider;
-  transformersJs?: TransformersJSProvider;
-}
+/**
+ * Provider clients keyed by adapter id. Built once per smartRouter()
+ * call from the adapter list — each adapter knows how to construct
+ * its provider given the resolved config.
+ */
+type ProviderClients = ReadonlyMap<string, { languageModel(modelId: string): LanguageModelV3 }>;
 
 function createProviderClients(resolved: ResolvedConfig): ProviderClients {
-  const out: ProviderClients = {};
-  if (resolved.providers.anthropic !== undefined) {
-    out.anthropic = createAnthropic({
-      apiKey: resolved.providers.anthropic.apiKey,
-      ...(resolved.providers.anthropic.baseURL !== undefined && { baseURL: resolved.providers.anthropic.baseURL }),
-    });
-  }
-  if (resolved.providers.openai !== undefined) {
-    out.openai = createOpenAI({
-      apiKey: resolved.providers.openai.apiKey,
-      ...(resolved.providers.openai.baseURL !== undefined && { baseURL: resolved.providers.openai.baseURL }),
-    });
-  }
-  if (resolved.providers.local === true) {
-    out.webllm = createWebLLM();
-    out.promptApi = createBrowserAI();
-    out.transformersJs = createTransformersJS();
+  const out = new Map<string, { languageModel(modelId: string): LanguageModelV3 }>();
+  for (const adapter of ADAPTERS) {
+    if (adapter.kind === 'cloud') {
+      const cfg = resolved.providers[adapter.id];
+      if (cfg !== undefined) {
+        out.set(adapter.id, adapter.createProvider(cfg));
+      }
+    } else if (resolved.providers.local === true) {
+      out.set(adapter.id, adapter.createProvider());
+    }
   }
   return out;
 }
@@ -315,22 +303,11 @@ function suffix(id: ModelId): string {
 }
 
 function resolveModel(clients: ProviderClients, entry: RegistryEntry): LanguageModelV3 {
-  if (entry.provider === 'anthropic' && clients.anthropic) {
-    return clients.anthropic(suffix(entry.id));
-  }
-  if (entry.provider === 'openai' && clients.openai) {
-    return clients.openai(suffix(entry.id));
-  }
-  if (entry.provider === 'webllm' && clients.webllm) {
-    return clients.webllm(suffix(entry.id));
-  }
-  if (entry.provider === 'prompt-api' && clients.promptApi) {
-    // The Chrome Prompt API exposes a single 'text' model — suffix is
-    // always 'text' per the registry catalog.
-    return clients.promptApi('text');
-  }
-  if (entry.provider === 'transformers-js' && clients.transformersJs) {
-    return clients.transformersJs(suffix(entry.id));
+  const client = clients.get(entry.provider);
+  if (client) {
+    // Built-in engines (prompt-api) expose a single canonical model id
+    // ('text'); their catalog suffix matches by convention.
+    return client.languageModel(suffix(entry.id));
   }
   throw new Error(`smart-llm: no provider client wired for entry ${entry.id} (provider ${entry.provider})`);
 }
