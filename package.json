@@ -66,6 +66,7 @@
     "dev": "tsup --watch",
     "test": "bun test tests/",
     "test:browser": "bun build src/index.ts --target=browser --format=esm --outfile=playwright-dist/smart-llm.js && playwright test",
+    "test:install": "bash scripts/clean-install-test.sh",
     "typecheck": "tsgo --noEmit",
     "lint": "biome check . && bun run lint:no-cast",
     "lint:fix": "biome check --write .",
