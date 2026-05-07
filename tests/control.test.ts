@@ -48,6 +48,43 @@ describe('control.with(overrides)', () => {
   });
 });
 
+describe('control.current fallback prefers loadable over ranked[0]', () => {
+  it('Safari-like: no cache + no built-in + small GPU → picks highest-q webllm that fits VRAM', () => {
+    const r = smartRouter(
+      { providers: { local: true } },
+      {
+        availability: {
+          // 2GB GPU buffer — fits Qwen-1.5B (1100MB) and 1B (879MB), not 3B (2264MB) or 8B (4598MB)
+          device: { hasGPU: true, gpuMaxBuffer: 2_000_000_000 },
+          cachedModels: new Set(),
+          promptApi: false,
+          transformersJs: false,
+        },
+      },
+    );
+    // Without the canLoad fallback, ranked[0] would be webllm/Llama-3.1-8B (highest q),
+    // which doesn't fit. With it, choice is highest-quality canLoad entry.
+    expect(r.control.current.get().id).toBe('webllm/Qwen2.5-1.5B-Instruct-q4f16_1-MLC');
+  });
+
+  it('falls through to ranked[0] only when nothing canLoad', () => {
+    // No GPU, no transformers-js, no prompt-api, no cloud configured. Every local
+    // entry fails canLoad. Last-resort fallback hits ranked[0].
+    const r = smartRouter(
+      { providers: { local: true } },
+      {
+        availability: {
+          device: { hasGPU: false, gpuMaxBuffer: 0 },
+          cachedModels: new Set(),
+          promptApi: false,
+          transformersJs: false,
+        },
+      },
+    );
+    expect(r.control.current.get().id).toBe('webllm/Llama-3.1-8B-Instruct-q4f16_1-MLC-1k');
+  });
+});
+
 describe('candidates reactivity', () => {
   it('candidates signal fires when health is updated through the router', async () => {
     const r = smartRouter({ providers: { anthropic: 'sk-test' } });

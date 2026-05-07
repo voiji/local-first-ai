@@ -1,6 +1,6 @@
 import type { LanguageModelV3 } from '@ai-sdk/provider';
 import { ADAPTERS } from './adapters';
-import { type AvailabilitySnapshot, fitsMemoryBudget, isAvailable, NO_AVAILABILITY } from './availability';
+import { type AvailabilitySnapshot, canLoad, fitsMemoryBudget, isAvailable, NO_AVAILABILITY } from './availability';
 import { type ResolvedConfig, resolveConfig } from './config';
 import { type CrossTab, withCrossTab } from './cross-tab';
 import { MissingPinnedModelError } from './errors';
@@ -364,8 +364,15 @@ function buildControl(deps: BuildControlDeps): Control {
     // candidate even when policy/health would skip it. Mirror that here so
     // control.current honours the consumer's explicit choice.
     const pinned = config.pin !== undefined ? resolved.registry.byId.get(config.pin) : undefined;
+    // Three-step pick: (1) immediately servable, (2) loadable but needs
+    // download, (3) last-resort highest-rank even if it'd fail. Step (2)
+    // prevents silently picking a webllm entry that won't fit the GPU
+    // buffer or a transformers-js entry that would OOM the browser.
     const choice =
-      pinned ?? ranked.find((e) => health.isHealthy(e.id, now) && isAvailable(e, availability)) ?? ranked[0];
+      pinned ??
+      ranked.find((e) => health.isHealthy(e.id, now) && isAvailable(e, availability)) ??
+      ranked.find((e) => health.isHealthy(e.id, now) && canLoad(e, availability)) ??
+      ranked[0];
     if (!choice) {
       throw new Error(
         'smart-llm: no eligible entries for the configured registry (resolveConfig should have caught this)',

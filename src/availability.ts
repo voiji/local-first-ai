@@ -31,31 +31,42 @@ const FALLBACK_DEVICE_MEMORY_GB = 4;
 const MEMORY_HEADROOM = 0.5;
 
 /**
+ * Whether the entry would survive a load attempt on this device:
+ * provider supported, VRAM fits, RAM fits. Cache state is ignored —
+ * an uncached webllm entry that fits VRAM canLoad() = true even
+ * though it'd need a download first.
+ *
+ * Used by the live-model fallback in buildControl: when nothing is
+ * immediately available (cached/built-in/cloud), pick the highest
+ * quality entry that *could* be loaded rather than silently picking
+ * one that would OOM or fail VRAM.
+ */
+export function canLoad(entry: RegistryEntry, av: AvailabilitySnapshot): boolean {
+  if (entry.provider === 'prompt-api') return av.promptApi === true;
+  if (entry.provider === 'transformers-js') {
+    return av.transformersJs === true && fitsMemoryBudget(entry, av);
+  }
+  if (entry.provider === 'webllm') {
+    if (!av.device.hasGPU) return false;
+    if (entry.vramMB !== null && av.device.gpuMaxBuffer < entry.vramMB * 1024 * 1024) return false;
+    return fitsMemoryBudget(entry, av);
+  }
+  return true; // cloud
+}
+
+/**
  * "Available NOW" = the candidate could serve the next request without
- * downloading or other expensive setup.
- *   - Cloud entries are always available (eligibility happens elsewhere).
- *   - WebLLM entries require GPU presence, sufficient VRAM, and a cache
- *     hit on the canonical model id.
- *   - transformers-js entries require browser support and (when the
- *     entry declares peakMemoryMB) enough RAM to load it without OOMing
- *     ONNX runtime web.
+ * downloading or other expensive setup. Adds the cache requirement on
+ * top of canLoad for webllm entries; transformers-js and prompt-api
+ * have no per-model cache concept, so isAvailable === canLoad for them.
  *
  * Distinct from eligibility (capability + privacy + ambition): this is
  * the "currently usable" gate that runs over already-eligible candidates.
  */
 export function isAvailable(entry: RegistryEntry, av: AvailabilitySnapshot): boolean {
-  if (entry.provider === 'prompt-api') return av.promptApi === true;
-  if (entry.provider === 'transformers-js') {
-    if (av.transformersJs !== true) return false;
-    return fitsMemoryBudget(entry, av);
-  }
-  if (entry.provider !== 'webllm') return true;
-  if (!av.device.hasGPU) return false;
-  if (entry.vramMB !== null) {
-    const requiredBytes = entry.vramMB * 1024 * 1024;
-    if (av.device.gpuMaxBuffer < requiredBytes) return false;
-  }
-  return av.cachedModels.has(entry.id);
+  if (!canLoad(entry, av)) return false;
+  if (entry.provider === 'webllm') return av.cachedModels.has(entry.id);
+  return true;
 }
 
 /**

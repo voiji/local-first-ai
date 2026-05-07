@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { type AvailabilitySnapshot, isAvailable, NO_AVAILABILITY } from '../src/availability';
+import { type AvailabilitySnapshot, canLoad, isAvailable, NO_AVAILABILITY } from '../src/availability';
 import { NO_DEVICE } from '../src/probes/device';
 import type { RegistryEntry } from '../src/registry';
 import { modelIdOrThrow } from '../src/types/branded';
@@ -136,5 +136,28 @@ describe('isAvailable', () => {
       });
       expect(isAvailable(tjsEntry(1000), av)).toBe(false);
     });
+  });
+});
+
+describe('canLoad', () => {
+  it('uncached webllm that fits VRAM canLoad even though isAvailable is false', () => {
+    const av = snapshot({
+      device: { hasGPU: true, gpuMaxBuffer: 4_000_000_000 },
+      cachedModels: new Set(),
+    });
+    expect(canLoad(webllmEntry, av)).toBe(true);
+    expect(isAvailable(webllmEntry, av)).toBe(false);
+  });
+
+  it('webllm exceeding VRAM cap cannot be loaded', () => {
+    const av = snapshot({
+      device: { hasGPU: true, gpuMaxBuffer: 100_000_000 }, // 100 MB
+      cachedModels: new Set(),
+    });
+    expect(canLoad(webllmEntry, av)).toBe(false);
+  });
+
+  it('cloud entries always canLoad', () => {
+    expect(canLoad(cloudEntry, NO_AVAILABILITY)).toBe(true);
   });
 });
