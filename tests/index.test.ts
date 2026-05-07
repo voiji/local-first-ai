@@ -61,10 +61,10 @@ describe('smartRouter()', () => {
     expect(cur.local).toBe(false);
   });
 
-  it('control.onUpgrade / control.onAttempt return unsubscribe functions', () => {
+  it('control.on(event, handler) returns unsubscribe functions', () => {
     const r = smartRouter({ providers: { anthropic: 'sk-test' } });
-    const off1 = r.control.onUpgrade(() => {});
-    const off2 = r.control.onAttempt(() => {});
+    const off1 = r.control.on('upgrade', () => {});
+    const off2 = r.control.on('attempt', () => {});
     expect(typeof off1).toBe('function');
     expect(typeof off2).toBe('function');
     off1();

@@ -10,51 +10,68 @@ export interface AttemptEvent {
 }
 
 /**
- * Internal event emitter used by Control. Separate methods per event
- * keep the implementation type-safe under TS strict mode (function-
- * parameter contravariance breaks the unified `on(event, handler)`
- * overload pattern). The Control public surface (DESIGN.md§55) layers
- * the overloaded `on()` on top by dispatching to these.
+ * Event-name → payload type. Add a key here to make the new event
+ * automatically available via the unified `on(event, handler)` overload
+ * with full type safety.
  */
+export type EventMap = {
+  upgrade: UpgradeEvent;
+  attempt: AttemptEvent;
+};
+
 export interface EventEmitter {
+  on<E extends keyof EventMap>(event: E, handler: (e: EventMap[E]) => void): () => void;
+  emit<E extends keyof EventMap>(event: E, payload: EventMap[E]): void;
+
+  // Legacy per-event methods preserved for callers that prefer the explicit
+  // form. New code should use `on(event, handler)`.
   onUpgrade(handler: (e: UpgradeEvent) => void): () => void;
   onAttempt(handler: (e: AttemptEvent) => void): () => void;
   emitUpgrade(payload: UpgradeEvent): void;
   emitAttempt(payload: AttemptEvent): void;
 }
 
-export function createEvents(): EventEmitter {
-  const upgradeSubs = new Set<(e: UpgradeEvent) => void>();
-  const attemptSubs = new Set<(e: AttemptEvent) => void>();
+type Subs = {
+  [E in keyof EventMap]: Set<(e: EventMap[E]) => void>;
+};
 
-  const fire = <T>(subs: ReadonlySet<(e: T) => void>, payload: T): void => {
-    for (const handler of subs) {
+export function createEvents(): EventEmitter {
+  const subs: Subs = {
+    upgrade: new Set(),
+    attempt: new Set(),
+  };
+
+  const fire = <E extends keyof EventMap>(set: Set<(e: EventMap[E]) => void>, payload: EventMap[E]): void => {
+    for (const handler of set) {
       try {
         handler(payload);
       } catch {
-        /* one bad handler shouldn't take down others */
+        /* one bad subscriber shouldn't take down others */
       }
     }
   };
 
   return {
-    onUpgrade(handler) {
-      upgradeSubs.add(handler);
+    on<E extends keyof EventMap>(event: E, handler: (e: EventMap[E]) => void): () => void {
+      subs[event].add(handler);
       return () => {
-        upgradeSubs.delete(handler);
+        subs[event].delete(handler);
       };
+    },
+    emit<E extends keyof EventMap>(event: E, payload: EventMap[E]): void {
+      fire(subs[event], payload);
+    },
+    onUpgrade(handler) {
+      return this.on('upgrade', handler);
     },
     onAttempt(handler) {
-      attemptSubs.add(handler);
-      return () => {
-        attemptSubs.delete(handler);
-      };
+      return this.on('attempt', handler);
     },
     emitUpgrade(payload) {
-      fire(upgradeSubs, payload);
+      this.emit('upgrade', payload);
     },
     emitAttempt(payload) {
-      fire(attemptSubs, payload);
+      this.emit('attempt', payload);
     },
   };
 }

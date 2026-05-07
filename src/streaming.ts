@@ -25,8 +25,12 @@ export async function streamWithFailover(
   const attempts: AttemptRecord[] = [];
   for (const entry of candidates) {
     const outcome = await tryCandidate(deps, entry, options);
-    if (outcome.kind === 'committed') return outcome.result;
+    if (outcome.kind === 'committed') {
+      deps.events?.emitAttempt({ id: entry.id, ok: true });
+      return outcome.result;
+    }
     if (outcome.kind === 'aborted') throw outcome.error;
+    deps.events?.emitAttempt({ id: entry.id, ok: false, error: outcome.attempt.error });
     attempts.push(outcome.attempt);
   }
   throw new RouterError(attempts, 'all-exhausted');

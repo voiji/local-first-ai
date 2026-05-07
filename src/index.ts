@@ -50,16 +50,28 @@ export interface ControlCurrent {
   readonly local: boolean;
 }
 
+/**
+ * Control-event payloads keyed by name. The `on()` overload type-checks
+ * via a conditional indexed-access. Add a key here and the public API
+ * picks up the new event without code changes.
+ */
+export type ControlEventMap = {
+  upgrade: UpgradeEvent;
+  attempt: AttemptEvent;
+};
+
 export interface Control {
   readonly status: Signal<'ready' | 'preparing'>;
   readonly current: Signal<ControlCurrent>;
   readonly progress: Signal<number | null>;
   readonly candidates: Signal<readonly ControlCandidate[]>;
   with(overrides: Partial<Config>): { model: LanguageModelV3; control: Control };
-  /** Subscribe to an upgrade. Slice 3.4 fires this on prep completion. */
-  onUpgrade(handler: (e: UpgradeEvent) => void): () => void;
-  /** Subscribe to per-call attempt outcomes. Slice 3.5 fires this from the router. */
-  onAttempt(handler: (e: AttemptEvent) => void): () => void;
+  /**
+   * Subscribe to a router event:
+   *   `'upgrade'`  fires when prep completes and `current` swaps
+   *   `'attempt'`  fires per failover attempt (id + ok + optional error)
+   */
+  on<E extends keyof ControlEventMap>(event: E, handler: (e: ControlEventMap[E]) => void): () => void;
 }
 
 export interface SmartRouterOptions {
@@ -161,6 +173,7 @@ function buildModelAndControl(ctx: RouterCtx, config: RouterConfig): { model: La
     registry: ctx.resolved.registry,
     health: ctx.health,
     availability: ctx.availability,
+    events: ctx.events,
     config,
     resolveModel: (entry) => resolveModel(ctx.clients, entry),
     now: () => Date.now(),
@@ -367,13 +380,17 @@ function buildControl(deps: BuildControlDeps): Control {
 
   if (prepare) wirePrepareIntoControl(prepare, resolved.registry.byId, status, current, progress, events, refresh);
 
+  // EventEmitter's `on(event, handler)` is already typed via a generic
+  // keyof EventMap → conditional payload, so we delegate directly.
+  const on = <E extends keyof ControlEventMap>(event: E, handler: (e: ControlEventMap[E]) => void): (() => void) =>
+    events.on(event, handler);
+
   return {
     status,
     current,
     progress,
     candidates,
-    onUpgrade: events.onUpgrade,
-    onAttempt: events.onAttempt,
+    on,
     with: (overrides) => withOverrides(ctx, config, overrides),
   };
 }

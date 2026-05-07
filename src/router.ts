@@ -1,6 +1,7 @@
 import type { LanguageModelV3, LanguageModelV3CallOptions, LanguageModelV3GenerateResult } from '@ai-sdk/provider';
 import { type AvailabilitySnapshot, isAvailable, NO_AVAILABILITY } from './availability';
 import { type AttemptRecord, classifyError, RouterError } from './errors';
+import type { EventEmitter } from './events';
 import type { Health } from './health';
 import { inferCapabilities } from './pipeline/capability';
 import { filterEligible, type PolicyConfig } from './pipeline/policy';
@@ -19,6 +20,8 @@ export interface RouterDeps {
   readonly config: RouterConfig;
   /** Local-engine availability snapshot. Defaults to NO_AVAILABILITY (no GPU, no cache). */
   readonly availability?: AvailabilitySnapshot;
+  /** Event emitter for `'attempt'` events. Optional; tests omit. */
+  readonly events?: EventEmitter;
   resolveModel(entry: RegistryEntry): LanguageModelV3;
   now(): number;
 }
@@ -48,7 +51,9 @@ async function runFailover(
     const start = deps.now();
     try {
       const model = deps.resolveModel(entry);
-      return await model.doGenerate(options);
+      const result = await model.doGenerate(options);
+      deps.events?.emitAttempt({ id: entry.id, ok: true });
+      return result;
     } catch (err) {
       if (err instanceof DOMException && err.name === 'AbortError') throw err;
       const classification = classifyError(err);
@@ -59,6 +64,7 @@ async function runFailover(
         classification,
         durationMs: deps.now() - start,
       });
+      deps.events?.emitAttempt({ id: entry.id, ok: false, error: err });
     }
   }
 

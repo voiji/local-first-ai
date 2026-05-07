@@ -37,7 +37,7 @@ describe('smartRouter progressive enhancement', () => {
     expect(initialCurrent.provider).toBe('anthropic');
     expect(initialCurrent.local).toBe(false);
 
-    r.control.onUpgrade((e) => upgrades.push(e));
+    r.control.on('upgrade', (e) => upgrades.push(e));
 
     // Trigger prep. doGenerate will fail (no fetch mock for anthropic) but
     // wrapWithPrepTrigger fires prepare.start() synchronously before the
@@ -71,7 +71,7 @@ describe('smartRouter progressive enhancement', () => {
     );
 
     const initialCurrent = r.control.current.get();
-    r.control.onUpgrade((e) => upgrades.push(e));
+    r.control.on('upgrade', (e) => upgrades.push(e));
 
     try {
       await r.model.doGenerate(callOptions());
@@ -153,7 +153,7 @@ describe('smartRouter progressive enhancement', () => {
         },
       },
     );
-    r.control.onUpgrade((e) => upgrades.push(e));
+    r.control.on('upgrade', (e) => upgrades.push(e));
 
     try {
       await r.model.doGenerate(callOptions());
