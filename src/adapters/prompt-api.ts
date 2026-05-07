@@ -1,0 +1,58 @@
+import { type BrowserAIProvider, createBrowserAI } from '@browser-ai/core';
+import type { RegistryEntry } from '../registry';
+import { modelIdOrThrow } from '../types/branded';
+import type { LocalAdapter } from './types';
+
+const catalog: readonly RegistryEntry[] = [
+  {
+    id: modelIdOrThrow('prompt-api/text'),
+    provider: 'prompt-api',
+    local: true,
+    quality: 0.4,
+    capabilities: { tools: false, vision: false, audio: false, json: false, contextWindow: 4_000 },
+    costTier: 'free',
+    frontier: false,
+    typicalFirstTokenMs: 100,
+    sizeMB: 0,
+    vramMB: 0,
+    builtIn: true,
+  },
+];
+
+let cached: BrowserAIProvider | null = null;
+
+export const promptApiAdapter: LocalAdapter = {
+  id: 'prompt-api',
+  kind: 'local',
+  catalog,
+  builtIn: true,
+  async isSupported(): Promise<boolean> {
+    if (typeof navigator === 'undefined') return false;
+    try {
+      const mod = await import('@browser-ai/core');
+      return mod.doesBrowserSupportBrowserAI();
+    } catch {
+      return false;
+    }
+  },
+  /**
+   * Built-in engines have no per-model cache concept — Chrome ships the
+   * runtime, so "cached" means "browser supports it". The per-model
+   * isCached check folds into isSupported at the routing layer.
+   */
+  async isCached(): Promise<boolean> {
+    return true;
+  },
+  /**
+   * Gemini Nano isn't on HF leaderboards or LMSYS Arena. Returns null;
+   * quality stays hand-curated.
+   */
+  baseModelIdFor(): string | null {
+    return null;
+  },
+  createProvider(): BrowserAIProvider {
+    if (cached) return cached;
+    cached = createBrowserAI();
+    return cached;
+  },
+};
