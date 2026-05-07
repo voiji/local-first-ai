@@ -15,10 +15,10 @@
 | **Slice 3** (Progressive enhancement state machine) | ✅ done | S3.0 tier ordering + S3.1 Prepare + S3.2 events + S3.3 Control wiring + S3.4 first-call trigger + live availability mutation + S3.6 e2e (S3.5 budget+abort folded into S3.1). |
 | **Slice 4** (Cross-tab coordination) | ✅ done | CrossTab interface + NO_CROSS_TAB + memory hub + withCrossTab wrapper. createBrowserCrossTab is a stub until the navigator.locks + BroadcastChannel wiring lands with Playwright smoke. smartRouter accepts opt-in `crossTab`. |
 | **Slice 5** (Control surface complete) | ✅ done | health.onChange + reactive candidates + with(overrides) child router (shares health/availability/prepare/clients, owns its signals). pin via with() validates against registry. |
-| Slice 6 | ⏭ next | Dogfood — port a real consumer + uncover real-world bugs |
-| Slice 7 | pending | Polish + ship |
+| **Slice 6** (Dogfood + real-browser smoke) | ✅ done | S6.1 real createBrowserCrossTab (nav.locks + BroadcastChannel) + S6.2 Playwright smoke (5 chromium tests) + S6.3-5 dogfood route in domain-checker + S6.4 prompt-api via @browser-ai/core. Real bug found: ModelId not exported (fixed). Transformers.js deferred to v1.5. |
+| Slice 7 | ⏭ next | Polish + ship — README, examples, npm publish |
 
-Current state: 63 commits on `main`, 252 tests passing, full CI green.
+Current state: 70 commits on `main`, 252 tests passing + 5 Playwright Chromium tests, full CI green.
 
 ## Context
 
