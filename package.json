@@ -56,6 +56,7 @@
     "ai": "^6.0.0",
     "@ai-sdk/anthropic": "^3.0.0",
     "@ai-sdk/openai": "^3.0.0",
+    "@ai-sdk/openai-compatible": "^2.0.0",
     "@browser-ai/core": "^2",
     "@browser-ai/transformers-js": "^2",
     "@browser-ai/web-llm": "^2",
@@ -67,6 +68,9 @@
       "optional": true
     },
     "@ai-sdk/openai": {
+      "optional": true
+    },
+    "@ai-sdk/openai-compatible": {
       "optional": true
     },
     "@browser-ai/core": {
@@ -102,6 +106,7 @@
   "devDependencies": {
     "@ai-sdk/anthropic": "^3.0.75",
     "@ai-sdk/openai": "^3.0.62",
+    "@ai-sdk/openai-compatible": "^2.0.47",
     "@biomejs/biome": "^2.4.14",
     "@browser-ai/core": "^2.1.12",
     "@browser-ai/transformers-js": "^2.2.2",
