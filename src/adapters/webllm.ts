@@ -3,7 +3,19 @@ import { getGPU } from '../dom-glue';
 import type { RegistryEntry } from '../registry';
 import { qualityFor } from '../registry/quality';
 import { type ModelId, modelIdOrThrow } from '../types/branded';
-import type { LocalAdapter } from './types';
+import type { BuildContext, LanguageModelBuilder, LocalAdapter } from './types';
+
+/**
+ * Per-call settings for webllm: an optional Worker forwarded from
+ * `ctx.workers['webllm']`. Returns `undefined` when no worker is
+ * configured (so the caller passes nothing through, preserving
+ * webllm's default in-page behaviour). Exported pure for unit
+ * testing.
+ */
+export function buildWebllmSettings(ctx: BuildContext): { worker: Worker } | undefined {
+  const worker = ctx.workers?.webllm;
+  return worker === undefined ? undefined : { worker };
+}
 
 /**
  * q4f16_1 quantization quality drop vs the unquantized base. Empirical
@@ -92,6 +104,12 @@ const BASE_MODEL_BY_CATALOG_ID: ReadonlyMap<string, string> = new Map([
 
 let cached: WebLLMProvider | null = null;
 
+function getProvider(): WebLLMProvider {
+  if (cached) return cached;
+  cached = createWebLLM();
+  return cached;
+}
+
 export const webllmAdapter: LocalAdapter = {
   id: 'webllm',
   kind: 'local',
@@ -111,9 +129,22 @@ export const webllmAdapter: LocalAdapter = {
   baseModelIdFor(catalogId: ModelId): string | null {
     return BASE_MODEL_BY_CATALOG_ID.get(catalogId) ?? null;
   },
-  createProvider(): WebLLMProvider {
-    if (cached) return cached;
-    cached = createWebLLM();
-    return cached;
+  /**
+   * Builder forwards `WebLLMSettings.worker` from `ctx.workers['webllm']`
+   * when supplied. MLC's WebLLM engine runs in the Worker, keeping the
+   * main thread free during heavy WebGPU shader compilation stalls.
+   * No device override needed — webllm is WebGPU-only and fails fast
+   * on unsupported hardware via `canLoad`'s `hasGPU` gate. Each adapter
+   * requires its own Worker built from its own handler; the
+   * transformers-js worker won't satisfy webllm.
+   */
+  createProvider(): LanguageModelBuilder {
+    const provider = getProvider();
+    return {
+      languageModel: (suffix, ctx) => {
+        const settings = buildWebllmSettings(ctx);
+        return settings === undefined ? provider.languageModel(suffix) : provider.languageModel(suffix, settings);
+      },
+    };
   },
 };

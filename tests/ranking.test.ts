@@ -98,11 +98,77 @@ describe('rank', () => {
     expect(result.map((e) => e.id)).toEqual([promptApi.id, cachedWebllm.id]);
   });
 
-  it('rankByTier: built-in engine drops to tier 3 when promptApi flag is false', () => {
+  it('rankByTier: built-in engine drops to last tier when promptApi flag is false', () => {
     const promptApi = entry('prompt-api/text', 0.4, { provider: 'prompt-api', local: true, builtIn: true });
     const cloud = entry('anthropic/cloud', 0.5);
     const result = rankByTier([promptApi, cloud], { ...NO_AVAILABILITY, promptApi: false });
     expect(result.map((e) => e.id)).toEqual([cloud.id, promptApi.id]);
+  });
+
+  it('rankByTier: cached slowOnCpu local drops below cloud on no-GPU device', () => {
+    const cachedSlow = entry('transformers-js/onnx-community/Qwen3-0.6B-ONNX', 0.7, {
+      provider: 'transformers-js',
+      local: true,
+      slowOnCpu: true,
+    });
+    const cloud = entry('anthropic/cloud', 0.5);
+    const av: AvailabilitySnapshot = {
+      device: { hasGPU: false, gpuMaxBuffer: 0 },
+      cachedModels: new Set([cachedSlow.id]),
+      transformersJs: true,
+    };
+    const result = rankByTier([cachedSlow, cloud], av);
+    expect(result.map((e) => e.id)).toEqual([cloud.id, cachedSlow.id]);
+  });
+
+  it('rankByTier: cached slowOnCpu local still beats cloud when WebGPU present', () => {
+    const cachedSlow = entry('transformers-js/onnx-community/Qwen3-0.6B-ONNX', 0.4, {
+      provider: 'transformers-js',
+      local: true,
+      slowOnCpu: true,
+    });
+    const cloud = entry('anthropic/cloud', 0.99);
+    const result = rankByTier([cloud, cachedSlow], snapshot([cachedSlow.id]));
+    expect(result.map((e) => e.id)).toEqual([cachedSlow.id, cloud.id]);
+  });
+
+  it('rankByTier: cached slowOnCpu local on no-GPU still beats uncached local', () => {
+    const cachedSlow = entry('transformers-js/onnx-community/Qwen3-0.6B-ONNX', 0.5, {
+      provider: 'transformers-js',
+      local: true,
+      slowOnCpu: true,
+    });
+    const uncachedSlow = entry('transformers-js/onnx-community/Llama-3.2-1B-Instruct', 0.7, {
+      provider: 'transformers-js',
+      local: true,
+      slowOnCpu: true,
+    });
+    const av: AvailabilitySnapshot = {
+      device: { hasGPU: false, gpuMaxBuffer: 0 },
+      cachedModels: new Set([cachedSlow.id]),
+      transformersJs: true,
+    };
+    const result = rankByTier([uncachedSlow, cachedSlow], av);
+    expect(result.map((e) => e.id)).toEqual([cachedSlow.id, uncachedSlow.id]);
+  });
+
+  it('rankByTier: cached local without slowOnCpu stays at tier 1 even on no-GPU device', () => {
+    // Catalog change resilience: webllm entries don't set slowOnCpu (they
+    // need GPU to run at all; canLoad gates them), so the no-GPU rule is
+    // scoped to entries that opt in. Future engines that work both ways
+    // (e.g. mediapipe-genai) opt in via slowOnCpu: true on their CPU-only
+    // entries.
+    const cachedFast = entry('webllm/Qwen2.5-1.5B-Instruct-q4f16_1-MLC', 0.6, {
+      provider: 'webllm',
+      local: true,
+    });
+    const cloud = entry('anthropic/cloud', 0.99);
+    const av: AvailabilitySnapshot = {
+      device: { hasGPU: false, gpuMaxBuffer: 0 },
+      cachedModels: new Set([cachedFast.id]),
+    };
+    const result = rankByTier([cloud, cachedFast], av);
+    expect(result.map((e) => e.id)).toEqual([cachedFast.id, cloud.id]);
   });
 
   it('rankByTier: stable within ties', () => {

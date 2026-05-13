@@ -1,7 +1,7 @@
-import { createOpenAI, type OpenAIProvider } from '@ai-sdk/openai';
+import { createOpenAI } from '@ai-sdk/openai';
 import type { RegistryEntry } from '../registry';
 import { modelIdOrThrow } from '../types/branded';
-import type { CloudAdapter } from './types';
+import type { CloudAdapter, LanguageModelBuilder } from './types';
 
 const catalog: readonly RegistryEntry[] = [
   {
@@ -62,10 +62,11 @@ export const openaiAdapter: CloudAdapter = {
   id: 'openai',
   kind: 'cloud',
   catalog,
-  createProvider({ apiKey, baseURL }): OpenAIProvider {
-    return createOpenAI({
+  createProvider({ apiKey, baseURL }): LanguageModelBuilder {
+    const provider = createOpenAI({
       apiKey,
       ...(baseURL !== undefined && { baseURL }),
     });
+    return { languageModel: (suffix) => provider.languageModel(suffix) };
   },
 };

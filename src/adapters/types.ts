@@ -12,6 +12,15 @@ import type { ModelId } from '../types/branded';
 export type CloudProviderName = 'anthropic' | 'openai' | 'google' | 'openrouter';
 
 /**
+ * Local-adapter ids that honor `localWorkers`. Constraining the
+ * Worker-map keys to this union catches typos at compile time
+ * (`{ 'transformer-js': w }` becomes a type error) and documents
+ * which engines actually do something with a Worker. Update when
+ * a new local adapter starts honoring workers.
+ */
+export type LocalAdapterId = 'transformers-js' | 'webllm';
+
+/**
  * Each engine smart-llm routes to ships as a single Adapter file. The
  * adapter owns its catalog, knows how to construct the AI-SDK V3
  * provider, and (for local engines) knows how to probe its own cache.
@@ -20,6 +29,46 @@ export type CloudProviderName = 'anthropic' | 'openai' | 'google' | 'openrouter'
  * eligibility logic in src/index.ts iterates adapters generically;
  * nothing knows about specific provider strings.
  */
+
+/**
+ * Runtime signal threaded into per-call language-model construction.
+ *
+ * `hasGPU` — required because some engines (transformers-js) need an
+ *   explicit device override on no-WebGPU browsers; their default
+ *   resolves to `'cpu'`, which transformers.js 3.x rejects in browser.
+ *
+ * `workers` — optional Web Workers handed off to engines that can run
+ *   off-main-thread, keyed by adapter id (`'transformers-js'`,
+ *   `'webllm'`). Each adapter requires its own Worker built from its
+ *   own handler script (`TransformersJSWorkerHandler` vs
+ *   `WebWorkerMLCEngineHandler`); they can't share one. Supplying a
+ *   Worker keeps the UI responsive during inference: critical on
+ *   no-WebGPU browsers where WASM monopolizes the main thread, and
+ *   helpful on WebGPU paths during shader compile stalls.
+ *
+ * Add fields here as new adapter constraints surface.
+ */
+export interface BuildContext {
+  readonly hasGPU: boolean;
+  readonly workers?: Readonly<Partial<Record<LocalAdapterId, Worker>>>;
+}
+
+/**
+ * Builds a per-call `LanguageModelV3` from a catalog suffix and the
+ * runtime build context. Each adapter returns one of these from
+ * `createProvider`; the router calls a single method without ever
+ * seeing the underlying provider client or any per-engine settings
+ * shape. Cloud adapters ignore `ctx`; local adapters that care
+ * (transformers-js device, webllm worker) close over the relevant
+ * fields inside the closure.
+ *
+ * Replaces the older `ProviderClient { languageModel(id, settings?:
+ * unknown) }` shape — that exposed the settings seam at the router
+ * boundary; this hides it inside the adapter.
+ */
+export interface LanguageModelBuilder {
+  languageModel(suffix: string, ctx: BuildContext): LanguageModelV3;
+}
 
 export interface AdapterBase {
   /** Unique adapter id. Matches the `provider` field on RegistryEntry. */
@@ -32,10 +81,8 @@ export interface CloudAdapter extends AdapterBase {
   readonly kind: 'cloud';
   /** Cloud-provider id; matches a known key in ResolvedConfig.providers. */
   readonly id: CloudProviderName;
-  /** Construct the AI SDK V3 provider with the consumer's API key. */
-  createProvider(config: ProviderApiConfig): {
-    languageModel(modelId: string): LanguageModelV3;
-  };
+  /** Construct a builder bound to this provider's API key. */
+  createProvider(config: ProviderApiConfig): LanguageModelBuilder;
 }
 
 export interface LocalAdapter extends AdapterBase {
@@ -65,10 +112,8 @@ export interface LocalAdapter extends AdapterBase {
    * mapping (e.g. prompt-api / Gemini Nano isn't on HF leaderboards).
    */
   baseModelIdFor(catalogId: ModelId): string | null;
-  /** Construct the AI SDK V3 provider. Local adapters take no config. */
-  createProvider(): {
-    languageModel(modelId: string): LanguageModelV3;
-  };
+  /** Construct a builder. Local adapters take no config. */
+  createProvider(): LanguageModelBuilder;
 }
 
 export type Adapter = CloudAdapter | LocalAdapter;

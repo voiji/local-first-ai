@@ -1,7 +1,7 @@
-import { type AnthropicProvider, createAnthropic } from '@ai-sdk/anthropic';
+import { createAnthropic } from '@ai-sdk/anthropic';
 import type { RegistryEntry } from '../registry';
 import { modelIdOrThrow } from '../types/branded';
-import type { CloudAdapter } from './types';
+import type { CloudAdapter, LanguageModelBuilder } from './types';
 
 const catalog: readonly RegistryEntry[] = [
   {
@@ -62,10 +62,11 @@ export const anthropicAdapter: CloudAdapter = {
   id: 'anthropic',
   kind: 'cloud',
   catalog,
-  createProvider({ apiKey, baseURL }): AnthropicProvider {
-    return createAnthropic({
+  createProvider({ apiKey, baseURL }): LanguageModelBuilder {
+    const provider = createAnthropic({
       apiKey,
       ...(baseURL !== undefined && { baseURL }),
     });
+    return { languageModel: (suffix) => provider.languageModel(suffix) };
   },
 };

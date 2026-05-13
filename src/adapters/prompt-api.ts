@@ -1,7 +1,7 @@
 import { type BrowserAIProvider, createBrowserAI } from '@browser-ai/core';
 import type { RegistryEntry } from '../registry';
 import { modelIdOrThrow } from '../types/branded';
-import type { LocalAdapter } from './types';
+import type { LanguageModelBuilder, LocalAdapter } from './types';
 
 const catalog: readonly RegistryEntry[] = [
   {
@@ -20,6 +20,12 @@ const catalog: readonly RegistryEntry[] = [
 ];
 
 let cached: BrowserAIProvider | null = null;
+
+function getProvider(): BrowserAIProvider {
+  if (cached) return cached;
+  cached = createBrowserAI();
+  return cached;
+}
 
 export const promptApiAdapter: LocalAdapter = {
   id: 'prompt-api',
@@ -50,9 +56,18 @@ export const promptApiAdapter: LocalAdapter = {
   baseModelIdFor(): string | null {
     return null;
   },
-  createProvider(): BrowserAIProvider {
-    if (cached) return cached;
-    cached = createBrowserAI();
-    return cached;
+  createProvider(): LanguageModelBuilder {
+    const provider = getProvider();
+    return {
+      languageModel: (suffix) => {
+        // BrowserAIChatModelId is the literal "text"; the catalog only
+        // ships `prompt-api/text`, so the suffix is always 'text' at
+        // runtime. Validate at the boundary instead of casting.
+        if (suffix !== 'text') {
+          throw new Error(`smart-llm/prompt-api: unknown model id '${suffix}' (only 'text' supported)`);
+        }
+        return provider.languageModel('text');
+      },
+    };
   },
 };

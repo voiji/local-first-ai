@@ -2,7 +2,7 @@ import { createTransformersJS, type TransformersJSProvider } from '@browser-ai/t
 import type { RegistryEntry } from '../registry';
 import { qualityFor } from '../registry/quality';
 import { type ModelId, modelIdOrThrow } from '../types/branded';
-import type { LocalAdapter } from './types';
+import type { BuildContext, LanguageModelBuilder, LocalAdapter } from './types';
 
 /**
  * ONNX runtime ships int8 by default (sometimes fp16) — lighter
@@ -37,6 +37,7 @@ const catalog: readonly RegistryEntry[] = [
     sizeMB: 730,
     vramMB: 800,
     builtIn: false,
+    slowOnCpu: true,
   },
   {
     id: modelIdOrThrow('transformers-js/onnx-community/Qwen3-0.6B-ONNX'),
@@ -51,6 +52,7 @@ const catalog: readonly RegistryEntry[] = [
     vramMB: 700,
     peakMemoryMB: 1300,
     builtIn: false,
+    slowOnCpu: true,
   },
   {
     id: modelIdOrThrow('transformers-js/onnx-community/Llama-3.2-1B-Instruct'),
@@ -65,6 +67,7 @@ const catalog: readonly RegistryEntry[] = [
     vramMB: 1300,
     peakMemoryMB: 3000,
     builtIn: false,
+    slowOnCpu: true,
   },
   {
     id: modelIdOrThrow('transformers-js/onnx-community/Qwen2.5-1.5B-Instruct'),
@@ -79,6 +82,7 @@ const catalog: readonly RegistryEntry[] = [
     vramMB: 1600,
     peakMemoryMB: 3500,
     builtIn: false,
+    slowOnCpu: true,
   },
 ];
 
@@ -95,6 +99,39 @@ const BASE_MODEL_BY_CATALOG_ID: ReadonlyMap<string, string> = new Map([
 ]);
 
 let cached: TransformersJSProvider | null = null;
+
+function getProvider(): TransformersJSProvider {
+  if (cached) return cached;
+  cached = createTransformersJS();
+  return cached;
+}
+
+/**
+ * Pick the ONNX runtime device. transformers.js 3.x removed `'cpu'` as
+ * a browser device — only `'wasm'` and `'webgpu'` are valid in-browser.
+ * `@browser-ai/transformers-js`'s default `resolveDevice` still returns
+ * `'cpu'` when `navigator.gpu` is absent (Android Kiwi, Firefox without
+ * WebGPU, etc.), which throws `Unsupported device "cpu"` from session
+ * init. We override per-model via the `device` setting; resolveDevice's
+ * first branch honors any non-`'auto'` value, short-circuiting the bug.
+ *
+ * Exported pure for unit testing.
+ */
+export function pickTransformersDevice(hasGPU: boolean): 'webgpu' | 'wasm' {
+  return hasGPU ? 'webgpu' : 'wasm';
+}
+
+/**
+ * Build the per-call settings object for transformers-js: device
+ * derived from `hasGPU`, optional Worker forwarded from
+ * `ctx.workers['transformers-js']`. Exported pure so the routing
+ * decision is testable without instantiating the underlying provider.
+ */
+export function buildTransformersSettings(ctx: BuildContext): { device: 'webgpu' | 'wasm'; worker?: Worker } {
+  const device = pickTransformersDevice(ctx.hasGPU);
+  const worker = ctx.workers?.['transformers-js'];
+  return worker === undefined ? { device } : { device, worker };
+}
 
 export const transformersJsAdapter: LocalAdapter = {
   id: 'transformers-js',
@@ -126,9 +163,17 @@ export const transformersJsAdapter: LocalAdapter = {
   baseModelIdFor(catalogId: ModelId): string | null {
     return BASE_MODEL_BY_CATALOG_ID.get(catalogId) ?? null;
   },
-  createProvider(): TransformersJSProvider {
-    if (cached) return cached;
-    cached = createTransformersJS();
-    return cached;
+  /**
+   * Builder closes over the device choice (WebGPU when available,
+   * WASM otherwise) and forwards an optional Worker from
+   * `ctx.workers['transformers-js']` into `TransformersJSModelSettings`.
+   * The settings shape never crosses the adapter boundary — the router
+   * just calls `languageModel(suffix, ctx)`.
+   */
+  createProvider(): LanguageModelBuilder {
+    const provider = getProvider();
+    return {
+      languageModel: (suffix, ctx) => provider.languageModel(suffix, buildTransformersSettings(ctx)),
+    };
   },
 };

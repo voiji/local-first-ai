@@ -45,6 +45,14 @@ export interface RegistryEntry {
    * even with a cached model.
    */
   builtIn: boolean;
+  /**
+   * `true` when running this entry without WebGPU degrades severely
+   * (e.g. single-threaded WASM at ~1–4 tok/s on mobile CPU). Used by
+   * `rankByTier` to demote the entry below cloud on no-GPU devices —
+   * the model is still functional but UX-unfit as the preferred path.
+   * Adapter-agnostic: any engine with a CPU fallback can opt in.
+   */
+  slowOnCpu?: boolean;
 }
 
 export interface Registry {

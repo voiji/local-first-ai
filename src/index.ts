@@ -1,5 +1,6 @@
 import type { LanguageModelV3 } from '@ai-sdk/provider';
 import { ADAPTERS } from './adapters';
+import type { BuildContext, LanguageModelBuilder, LocalAdapterId } from './adapters/types';
 import { type AvailabilitySnapshot, canLoad, fitsMemoryBudget, isAvailable, NO_AVAILABILITY } from './availability';
 import { type ResolvedConfig, resolveConfig } from './config';
 import { type CrossTab, withCrossTab } from './cross-tab';
@@ -137,16 +138,39 @@ export interface SmartRouterOptions {
    * consumers wire createBrowserCrossTab() in browser environments.
    */
   readonly crossTab?: CrossTab;
+
+  /**
+   * Web Workers for off-main-thread local inference, keyed by adapter
+   * id. Currently honored:
+   *
+   *   `'transformers-js'` — forwarded to
+   *     `TransformersJSModelSettings.worker`. Critical on no-WebGPU
+   *     browsers (Android Kiwi, Firefox without WebGPU, etc.) where
+   *     ONNX falls back to single-thread WASM that otherwise
+   *     monopolizes the main thread for the full generation.
+   *
+   *   `'webllm'` — forwarded to `WebLLMSettings.worker`. Useful even
+   *     with WebGPU; keeps the main thread free during shader compile
+   *     stalls and long token generations.
+   *
+   * Each adapter requires its own Worker constructed from its own
+   * handler script (`TransformersJSWorkerHandler` /
+   * `WebWorkerMLCEngineHandler`); they are NOT interchangeable.
+   * `'prompt-api'` has no worker — Chrome runs Gemini Nano in its
+   * own process; supplying one is a no-op.
+   */
+  readonly localWorkers?: Readonly<Partial<Record<LocalAdapterId, Worker>>>;
 }
 
 interface RouterCtx {
   readonly resolved: ResolvedConfig;
   readonly health: Health;
   readonly availability: AvailabilitySnapshot;
-  readonly clients: ProviderClients;
+  readonly builders: Builders;
   readonly events: EventEmitter;
   readonly prepare?: Prepare;
   readonly prepTarget?: RegistryEntry;
+  readonly workers?: Readonly<Partial<Record<LocalAdapterId, Worker>>>;
 }
 
 export function smartRouter(
@@ -167,12 +191,16 @@ export function smartRouter(
   };
 
   const health = createHealth({ storage: createSessionHealthStorage(SESSION_HEALTH_KEY) });
-  const clients = createProviderClients(resolved);
+  const builders = createBuilders(resolved);
   const events = createEvents();
   const prepTarget = pickPrepTarget(resolved.registry.byId, liveAvailability);
+  const prepBuildCtx: BuildContext = {
+    hasGPU: liveAvailability.device.hasGPU,
+    ...(opts.localWorkers && { workers: opts.localWorkers }),
+  };
   const prepare =
-    prepTarget !== undefined && clients.has(prepTarget.provider)
-      ? buildPrepare(clients, resolved.registry.byId, opts)
+    prepTarget !== undefined && builders.has(prepTarget.provider)
+      ? buildPrepare(builders, resolved.registry.byId, opts, prepBuildCtx)
       : undefined;
 
   if (prepare) {
@@ -188,22 +216,27 @@ export function smartRouter(
     resolved,
     health,
     availability: liveAvailability,
-    clients,
+    builders,
     events,
     ...(prepare && { prepare }),
     ...(prepTarget && { prepTarget }),
+    ...(opts.localWorkers && { workers: opts.localWorkers }),
   };
   return buildModelAndControl(ctx, buildRouterConfig(resolved));
 }
 
 function buildModelAndControl(ctx: RouterCtx, config: RouterConfig): { model: LanguageModelV3; control: Control } {
+  const buildCtx: BuildContext = {
+    hasGPU: ctx.availability.device.hasGPU,
+    ...(ctx.workers && { workers: ctx.workers }),
+  };
   const baseModel = createRouter({
     registry: ctx.resolved.registry,
     health: ctx.health,
     availability: ctx.availability,
     events: ctx.events,
     config,
-    resolveModel: (entry) => resolveModel(ctx.clients, entry),
+    resolveModel: (entry) => resolveModel(ctx.builders, entry, buildCtx),
     now: () => Date.now(),
   });
   const model = ctx.prepare && ctx.prepTarget ? wrapWithPrepTrigger(baseModel, ctx.prepare, ctx.prepTarget) : baseModel;
@@ -260,11 +293,12 @@ function pickPrepTarget(
 }
 
 function buildPrepare(
-  clients: ProviderClients,
+  builders: Builders,
   byId: ReadonlyMap<ModelId, RegistryEntry>,
   opts: SmartRouterOptions,
+  buildCtx: BuildContext,
 ): Prepare {
-  const baseLoader: PrepareDeps['loadEngine'] = opts.loadEngine ?? defaultEngineLoader(clients, byId);
+  const baseLoader: PrepareDeps['loadEngine'] = opts.loadEngine ?? defaultEngineLoader(builders, byId, buildCtx);
   const loader: PrepareDeps['loadEngine'] = opts.crossTab ? withCrossTab(opts.crossTab, baseLoader) : baseLoader;
   return createPrepare({
     loadEngine: loader,
@@ -273,16 +307,17 @@ function buildPrepare(
 }
 
 function defaultEngineLoader(
-  clients: ProviderClients,
+  builders: Builders,
   byId: ReadonlyMap<ModelId, RegistryEntry>,
+  buildCtx: BuildContext,
 ): PrepareDeps['loadEngine'] {
   return async (target, signal, onProgress) => {
     const entry = byId.get(target);
     if (!entry) throw new Error(`smart-llm: prep target ${target} missing from registry`);
-    const client = clients.get(entry.provider);
-    if (!client) throw new Error(`smart-llm: no client for prep target's provider '${entry.provider}'`);
+    const builder = builders.get(entry.provider);
+    if (!builder) throw new Error(`smart-llm: no client for prep target's provider '${entry.provider}'`);
     onProgress(0);
-    const model = client.languageModel(suffix(target));
+    const model = builder.languageModel(suffix(target), buildCtx);
     await model.doGenerate({
       prompt: [{ role: 'user', content: [{ type: 'text', text: '.' }] }],
       abortSignal: signal,
@@ -315,14 +350,15 @@ function wrapWithPrepTrigger(base: LanguageModelV3, prepare: Prepare, target: Re
 }
 
 /**
- * Provider clients keyed by adapter id. Built once per smartRouter()
- * call from the adapter list — each adapter knows how to construct
- * its provider given the resolved config.
+ * Builders keyed by adapter id. Built once per smartRouter() call.
+ * Each adapter encapsulates its provider client + per-call settings
+ * shape behind one method: `languageModel(suffix, ctx)`. The router
+ * never sees the underlying client or any engine-specific settings.
  */
-type ProviderClients = ReadonlyMap<string, { languageModel(modelId: string): LanguageModelV3 }>;
+type Builders = ReadonlyMap<string, LanguageModelBuilder>;
 
-function createProviderClients(resolved: ResolvedConfig): ProviderClients {
-  const out = new Map<string, { languageModel(modelId: string): LanguageModelV3 }>();
+function createBuilders(resolved: ResolvedConfig): Builders {
+  const out = new Map<string, LanguageModelBuilder>();
   for (const adapter of ADAPTERS) {
     if (adapter.kind === 'cloud') {
       const cfg = resolved.providers[adapter.id];
@@ -341,13 +377,9 @@ function suffix(id: ModelId): string {
   return slash === -1 ? id : id.slice(slash + 1);
 }
 
-function resolveModel(clients: ProviderClients, entry: RegistryEntry): LanguageModelV3 {
-  const client = clients.get(entry.provider);
-  if (client) {
-    // Built-in engines (prompt-api) expose a single canonical model id
-    // ('text'); their catalog suffix matches by convention.
-    return client.languageModel(suffix(entry.id));
-  }
+function resolveModel(builders: Builders, entry: RegistryEntry, ctx: BuildContext): LanguageModelV3 {
+  const builder = builders.get(entry.provider);
+  if (builder) return builder.languageModel(suffix(entry.id), ctx);
   throw new Error(`smart-llm: no provider client wired for entry ${entry.id} (provider ${entry.provider})`);
 }
 
