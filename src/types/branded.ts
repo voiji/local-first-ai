@@ -7,8 +7,9 @@ export type ModelId = string & { readonly [__brand]: 'ModelId' };
 
 // `provider/model` for cloud + webllm; `provider/org/model` for
 // transformers-js (HuggingFace's `org/model` paths). Allow `/` in the
-// suffix so HF ids round-trip without rewrites.
-const ModelIdRegex = /^[a-z0-9-]+\/[a-zA-Z0-9._/-]+$/;
+// suffix so HF ids round-trip without rewrites. Allow `:` for
+// OpenRouter's tier suffix (`provider/model:free`, `:nitro`, `:beta`).
+const ModelIdRegex = /^[a-z0-9-]+\/[a-zA-Z0-9.:_/-]+$/;
 const ModelIdSchema = v.pipe(v.string(), v.regex(ModelIdRegex));
 
 export type ProviderName =

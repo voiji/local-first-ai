@@ -17,6 +17,12 @@ describe('modelId smart constructor', () => {
     expect(modelId('webllm/Llama-3_2-1B').isOk()).toBe(true);
   });
 
+  it("accepts ids with ':' tier suffix (OpenRouter :free / :nitro / :beta variants)", () => {
+    expect(modelId('openrouter/meta-llama/llama-3.3-70b-instruct:free').isOk()).toBe(true);
+    expect(modelId('openrouter/deepseek/deepseek-chat-v3-0324:free').isOk()).toBe(true);
+    expect(modelId('openrouter/nvidia/llama-3.1-nemotron-70b-instruct:free').isOk()).toBe(true);
+  });
+
   it('rejects ids with no slash', () => {
     expect(modelId('claude-haiku').isErr()).toBe(true);
   });
