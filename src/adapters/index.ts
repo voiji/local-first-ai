@@ -2,6 +2,7 @@ import { anthropicAdapter } from './anthropic';
 import { cerebrasAdapter } from './cerebras';
 import { githubAdapter } from './github';
 import { groqAdapter } from './groq';
+import { hyperbolicAdapter } from './hyperbolic';
 import { nvidiaAdapter } from './nvidia';
 import { openaiAdapter } from './openai';
 import { openrouterAdapter } from './openrouter';
@@ -25,6 +26,7 @@ export const ADAPTERS: readonly Adapter[] = [
   githubAdapter,
   nvidiaAdapter,
   sambanovaAdapter,
+  hyperbolicAdapter,
   webllmAdapter,
   transformersJsAdapter,
   promptApiAdapter,
@@ -36,6 +38,7 @@ export {
   cerebrasAdapter,
   githubAdapter,
   groqAdapter,
+  hyperbolicAdapter,
   nvidiaAdapter,
   openaiAdapter,
   openrouterAdapter,

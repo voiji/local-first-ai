@@ -22,6 +22,7 @@ export type ProviderName =
   | 'github'
   | 'nvidia'
   | 'sambanova'
+  | 'hyperbolic'
   | 'webllm'
   | 'prompt-api'
   | 'transformers-js';

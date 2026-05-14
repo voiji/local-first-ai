@@ -19,6 +19,7 @@ export const ConfigSchema = v.object({
     github: v.optional(CloudProviderSchema),
     nvidia: v.optional(CloudProviderSchema),
     sambanova: v.optional(CloudProviderSchema),
+    hyperbolic: v.optional(CloudProviderSchema),
     local: v.optional(v.boolean()),
   }),
   privacy: v.optional(v.picklist(['local', 'any'])),

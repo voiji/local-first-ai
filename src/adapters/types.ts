@@ -18,7 +18,8 @@ export type CloudProviderName =
   | 'cerebras'
   | 'github'
   | 'nvidia'
-  | 'sambanova';
+  | 'sambanova'
+  | 'hyperbolic';
 
 /**
  * Local-adapter ids that honor `localWorkers`. Constraining the
