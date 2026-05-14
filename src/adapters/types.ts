@@ -16,7 +16,8 @@ export type CloudProviderName =
   | 'openrouter'
   | 'groq'
   | 'cerebras'
-  | 'github';
+  | 'github'
+  | 'nvidia';
 
 /**
  * Local-adapter ids that honor `localWorkers`. Constraining the

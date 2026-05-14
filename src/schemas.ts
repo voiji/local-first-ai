@@ -17,6 +17,7 @@ export const ConfigSchema = v.object({
     groq: v.optional(CloudProviderSchema),
     cerebras: v.optional(CloudProviderSchema),
     github: v.optional(CloudProviderSchema),
+    nvidia: v.optional(CloudProviderSchema),
     local: v.optional(v.boolean()),
   }),
   privacy: v.optional(v.picklist(['local', 'any'])),

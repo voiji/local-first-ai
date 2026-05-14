@@ -20,6 +20,7 @@ export type ProviderName =
   | 'groq'
   | 'cerebras'
   | 'github'
+  | 'nvidia'
   | 'webllm'
   | 'prompt-api'
   | 'transformers-js';

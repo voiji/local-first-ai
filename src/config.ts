@@ -19,6 +19,7 @@ export interface ResolvedConfig {
     groq?: ProviderApiConfig;
     cerebras?: ProviderApiConfig;
     github?: ProviderApiConfig;
+    nvidia?: ProviderApiConfig;
     local?: true;
   };
   privacy: 'local' | 'any';
@@ -34,7 +35,8 @@ const CLOUD_PROVIDERS: readonly [
   'groq',
   'cerebras',
   'github',
-] = ['anthropic', 'openai', 'google', 'openrouter', 'groq', 'cerebras', 'github'];
+  'nvidia',
+] = ['anthropic', 'openai', 'google', 'openrouter', 'groq', 'cerebras', 'github', 'nvidia'];
 
 /**
  * Strings that look like API keys but aren't. The router would happily
