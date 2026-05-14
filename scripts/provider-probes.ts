@@ -172,6 +172,41 @@ export function extractMistral(raw: unknown): Map<string, RemoteFacts> {
   return out;
 }
 
+// ---- Google (Gemini API) -------------------------------------------------
+// Generative Language API at v1beta returns `{ models: [...] }` (no
+// `data` wrapper). Models prefixed with "models/" — strip for the
+// suffix key.  Only chat-capable entries (have generateContent in
+// supportedGenerationMethods) belong in a routing catalog; embeddings
+// and other specialized models are filtered out.
+
+const GoogleModelSchema = v.object({
+  name: v.string(),
+  inputTokenLimit: v.optional(v.number()),
+  supportedGenerationMethods: v.optional(v.array(v.string())),
+});
+const GoogleListSchema = v.object({
+  models: v.array(GoogleModelSchema),
+});
+
+export function extractGoogle(raw: unknown): Map<string, RemoteFacts> {
+  const parsed = v.parse(GoogleListSchema, raw);
+  const out = new Map<string, RemoteFacts>();
+  for (const m of parsed.models) {
+    // Filter: only chat models (have generateContent). Embeddings,
+    // tuners, etc. expose other methods and don't belong in a
+    // routing catalog.
+    const methods = m.supportedGenerationMethods ?? [];
+    if (!methods.includes('generateContent')) continue;
+    // Strip "models/" prefix; Google's name field is fully qualified
+    // but the AI SDK consumes the bare suffix.
+    const id = m.name.startsWith('models/') ? m.name.slice('models/'.length) : m.name;
+    const facts: RemoteFacts = {};
+    if (m.inputTokenLimit !== undefined) facts.contextWindow = m.inputTokenLimit;
+    out.set(id, facts);
+  }
+  return out;
+}
+
 // ---- OpenAI-wire id-only fallback ----------------------------------------
 
 const OpenAIWireListSchema = v.object({
@@ -243,6 +278,12 @@ export const PROVIDER_PROBES: readonly ProviderProbe[] = [
     listingUrl: 'https://api.mistral.ai/v1/models',
     authEnv: 'MISTRAL_API_KEY',
     extract: extractMistral,
+  },
+  {
+    id: 'google',
+    listingUrl: 'https://generativelanguage.googleapis.com/v1beta/models',
+    authEnv: 'GOOGLE_API_KEY',
+    extract: extractGoogle,
   },
 ];
 

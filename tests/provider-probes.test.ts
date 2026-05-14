@@ -1,12 +1,14 @@
 import { describe, expect, it } from 'bun:test';
 import {
   extractGitHub,
+  extractGoogle,
   extractGroq,
   extractIdsOnly,
   extractMistral,
   extractOpenRouter,
 } from '../scripts/provider-probes';
 import githubFixture from './fixtures/github-models.json';
+import googleFixture from './fixtures/google-models.json';
 import groqFixture from './fixtures/groq-models.json';
 import mistralFixture from './fixtures/mistral-models.json';
 import openrouterFixture from './fixtures/openrouter-models.json';
@@ -161,6 +163,33 @@ describe('extractMistral', () => {
 
   it('leaves costTier undefined (Mistral /models does not expose pricing)', () => {
     for (const id of facts.keys()) expect(facts.get(id)?.costTier).toBeUndefined();
+  });
+});
+
+describe('extractGoogle', () => {
+  const facts = extractGoogle(googleFixture);
+
+  it('strips "models/" prefix and keys by bare suffix', () => {
+    expect(facts.has('gemini-2.5-flash')).toBe(true);
+    expect(facts.has('gemini-2.5-pro')).toBe(true);
+    expect(facts.has('models/gemini-2.5-flash')).toBe(false);
+  });
+
+  it('skips embedding-only models (no generateContent in supportedGenerationMethods)', () => {
+    // embedding-001 has only `embedContent`; not a chat model.
+    expect(facts.has('embedding-001')).toBe(false);
+  });
+
+  it('maps inputTokenLimit → contextWindow', () => {
+    expect(facts.get('gemini-2.5-flash')?.contextWindow).toBe(1_048_576);
+    expect(facts.get('gemini-2.5-pro')?.contextWindow).toBe(2_097_152);
+  });
+
+  it('leaves tools/vision/costTier undefined (Google /models does not expose them)', () => {
+    const entry = facts.get('gemini-2.5-flash');
+    expect(entry?.tools).toBeUndefined();
+    expect(entry?.vision).toBeUndefined();
+    expect(entry?.costTier).toBeUndefined();
   });
 });
 

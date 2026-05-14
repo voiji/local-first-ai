@@ -55,6 +55,7 @@
   "peerDependencies": {
     "ai": "^6.0.0",
     "@ai-sdk/anthropic": "^3.0.0",
+    "@ai-sdk/google": "^3.0.0",
     "@ai-sdk/mistral": "^3.0.0",
     "@ai-sdk/openai": "^3.0.0",
     "@ai-sdk/openai-compatible": "^2.0.0",
@@ -66,6 +67,9 @@
   },
   "peerDependenciesMeta": {
     "@ai-sdk/anthropic": {
+      "optional": true
+    },
+    "@ai-sdk/google": {
       "optional": true
     },
     "@ai-sdk/mistral": {
@@ -111,6 +115,7 @@
   },
   "devDependencies": {
     "@ai-sdk/anthropic": "^3.0.75",
+    "@ai-sdk/google": "^3.0.73",
     "@ai-sdk/mistral": "^3.0.36",
     "@ai-sdk/openai": "^3.0.62",
     "@ai-sdk/openai-compatible": "^2.0.47",

@@ -1,0 +1,29 @@
+[
+  {
+    "id": "google/gemini-2.5-pro",
+    "quality": 0.91,
+    "contextWindow": 2097152,
+    "tools": true,
+    "vision": true,
+    "costTier": "high",
+    "typicalFirstTokenMs": 1100
+  },
+  {
+    "id": "google/gemini-2.5-flash",
+    "quality": 0.85,
+    "contextWindow": 1048576,
+    "tools": true,
+    "vision": true,
+    "costTier": "medium",
+    "typicalFirstTokenMs": 600
+  },
+  {
+    "id": "google/gemini-2.0-flash-lite",
+    "quality": 0.72,
+    "contextWindow": 1048576,
+    "tools": true,
+    "vision": true,
+    "costTier": "low",
+    "typicalFirstTokenMs": 400
+  }
+]
