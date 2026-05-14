@@ -1,0 +1,17 @@
+[
+  {
+    "id": "openai/gpt-4o-mini",
+    "quality": 0.78,
+    "typicalFirstTokenMs": 800
+  },
+  {
+    "id": "meta/llama-3.3-70b-instruct",
+    "quality": 0.76,
+    "typicalFirstTokenMs": 900
+  },
+  {
+    "id": "microsoft/phi-4",
+    "quality": 0.7,
+    "typicalFirstTokenMs": 600
+  }
+]

@@ -1,5 +1,7 @@
+import * as v from 'valibot';
 import type { RegistryEntry } from '../registry';
 import { modelIdOrThrow } from '../types/branded';
+import catalogJson from './github-catalog.json';
 import { createOpenAICompatibleAdapter } from './openai-compatible';
 
 /**
@@ -7,79 +9,69 @@ import { createOpenAICompatibleAdapter } from './openai-compatible';
  * a curated catalog of OpenAI / Meta / Mistral / Phi / xAI / Cohere
  * models via OpenAI-wire endpoint at https://models.github.ai/inference.
  *
- * Auth: GitHub personal access token (classic or fine-grained) with
- * the `models` scope, passed as `apiKey` — `createOpenAICompatible`
- * forwards it as `Authorization: Bearer <token>` which matches GitHub
- * Models' expected header.
+ * Catalog is GENERATED — do not hand-edit `github-catalog.json`.
+ * Pipeline:
+ *   src/adapters/github-include.json  (editorial: ids + quality)
+ *   + GitHub /catalog/models           (deterministic: ctx, tools, vision, costTier)
+ *   = src/adapters/github-catalog.json
+ *
+ * Refresh: `bun run refresh-catalogs --provider github`
+ * Verify: `bun run verify-catalogs --provider github`
+ *
+ * Auth at runtime: GitHub personal access token (classic or
+ * fine-grained) with the `models` scope, passed as `apiKey` —
+ * `createOpenAICompatible` forwards it as `Authorization: Bearer
+ * <token>`. The /catalog/models LISTING endpoint is public; the
+ * /inference endpoint requires auth.
  *
  * Rate limits are tier-based (free GitHub vs Copilot Pro) and apply
  * per-minute + per-day per-token. 429s here mean "your account's rate
  * limit hit" not "the model is overloaded globally."
  *
- * Same honest-quality-scoring caveat as other free providers: paid
- * frontier models (when configured) outrank these entries.
+ * Same honest-quality-scoring caveat as other free providers (see
+ * openrouter.ts header for details + escape hatches).
  *
- * Catalog facts (GitHub Models listing):
- *   - openai/gpt-4o-mini: OpenAI's cost-efficient model. Tool calling
- *     native, vision yes. Most-requested entry for general use.
- *   - meta/llama-3.3-70b-instruct: same weights as Cerebras/Groq.
- *     Tool calling native. 128k context.
- *   - microsoft/phi-4: 14B reasoning-tuned, MMLU ~85, surprisingly
- *     strong for its size. Tool calling per Microsoft Phi-4 spec.
- *
- * Note: model id namespace differs from other providers — GitHub
- * Models prefixes with the upstream org (`openai/`, `meta/`,
- * `microsoft/`), so the full smart-llm id is e.g.
- * `github/openai/gpt-4o-mini`. The factory passes the suffix
- * (`openai/gpt-4o-mini`) through verbatim.
+ * Model id namespace differs from other providers — GitHub Models
+ * prefixes with the upstream org (`openai/`, `meta/`, `microsoft/`),
+ * so the full smart-llm id is e.g. `github/openai/gpt-4o-mini`. The
+ * factory passes the suffix through verbatim.
  */
-const catalog: readonly RegistryEntry[] = [
-  {
-    // GPT-4o-mini: OpenAI cost-tier, MMLU ~82. Vision + tools. Strongest
-    // general-purpose entry on GitHub Models for everyday use.
-    id: modelIdOrThrow('github/openai/gpt-4o-mini'),
+
+const CatalogJsonSchema = v.array(
+  v.object({
+    id: v.string(),
+    quality: v.pipe(v.number(), v.minValue(0), v.maxValue(1)),
+    contextWindow: v.number(),
+    tools: v.boolean(),
+    vision: v.boolean(),
+    costTier: v.picklist(['free', 'low', 'medium', 'high']),
+    typicalFirstTokenMs: v.number(),
+  }),
+);
+
+function toEntry(c: v.InferOutput<typeof CatalogJsonSchema>[number]): RegistryEntry {
+  return {
+    id: modelIdOrThrow(c.id),
     provider: 'github',
     local: false,
-    quality: 0.78,
-    capabilities: { tools: true, vision: true, audio: false, json: true, contextWindow: 128_000 },
-    costTier: 'free',
+    quality: c.quality,
+    capabilities: {
+      tools: c.tools,
+      vision: c.vision,
+      audio: false,
+      json: true,
+      contextWindow: c.contextWindow,
+    },
+    costTier: c.costTier,
     frontier: false,
-    typicalFirstTokenMs: 800,
+    typicalFirstTokenMs: c.typicalFirstTokenMs,
     sizeMB: null,
     vramMB: null,
     builtIn: false,
-  },
-  {
-    // Llama-3.3-70B: same Meta weights as elsewhere. Tool calling.
-    id: modelIdOrThrow('github/meta/llama-3.3-70b-instruct'),
-    provider: 'github',
-    local: false,
-    quality: 0.76,
-    capabilities: { tools: true, vision: false, audio: false, json: true, contextWindow: 131_072 },
-    costTier: 'free',
-    frontier: false,
-    typicalFirstTokenMs: 900,
-    sizeMB: null,
-    vramMB: null,
-    builtIn: false,
-  },
-  {
-    // Phi-4 14B: Microsoft's reasoning-tuned small model. MMLU ~85,
-    // strong on math/code given size. Tool calling per Phi-4 spec.
-    // Context 16k — narrower than others; consumer must be aware.
-    id: modelIdOrThrow('github/microsoft/phi-4'),
-    provider: 'github',
-    local: false,
-    quality: 0.7,
-    capabilities: { tools: true, vision: false, audio: false, json: true, contextWindow: 16_000 },
-    costTier: 'free',
-    frontier: false,
-    typicalFirstTokenMs: 600,
-    sizeMB: null,
-    vramMB: null,
-    builtIn: false,
-  },
-];
+  };
+}
+
+const catalog: readonly RegistryEntry[] = v.parse(CatalogJsonSchema, catalogJson).map(toEntry);
 
 export const githubAdapter = createOpenAICompatibleAdapter({
   id: 'github',
