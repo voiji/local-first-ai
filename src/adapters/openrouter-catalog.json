@@ -19,7 +19,7 @@
   },
   {
     "id": "openrouter/meta-llama/llama-3.3-70b-instruct:free",
-    "quality": 0.76,
+    "quality": 0.81,
     "contextWindow": 65536,
     "tools": true,
     "vision": false,

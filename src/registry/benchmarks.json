@@ -1,6 +1,6 @@
 {
-  "generatedAt": "2026-05-07T00:00:00Z",
-  "source": "hand-curated baseline; refresh via `bun run scripts/refresh-benchmarks.ts`",
+  "generatedAt": "2026-05-14T00:00:00Z",
+  "source": "hand-curated baseline; refresh via `bun run scripts/refresh-benchmarks.ts` (HF Open LLM Leaderboard v2)",
   "models": {
     "meta-llama/Llama-3.2-1B-Instruct": {
       "quality": 0.5,
@@ -13,6 +13,14 @@
     "meta-llama/Llama-3.1-8B-Instruct": {
       "quality": 0.72,
       "notes": "baseline before HF Open LLM Leaderboard refresh"
+    },
+    "meta-llama/Llama-3.3-70B-Instruct": {
+      "quality": 0.81,
+      "notes": "baseline; HF Open LLM v2 IFEval ~78, MUSR ~52, BBH ~67. Refresh via script."
+    },
+    "microsoft/phi-4": {
+      "quality": 0.74,
+      "notes": "baseline; 14B reasoning-tuned. HF Open LLM v2 strong on math/reasoning."
     },
     "HuggingFaceTB/SmolLM2-360M-Instruct": {
       "quality": 0.35,

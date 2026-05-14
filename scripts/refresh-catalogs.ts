@@ -49,18 +49,12 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import * as v from 'valibot';
+import { qualityFor } from '../src/registry/quality';
+import { IncludeListSchema, resolveQuality } from './catalog-resolve';
 import { fetchProbeFacts, PROVIDER_PROBES } from './provider-probes';
 
 const REPO_ROOT = resolve(import.meta.dir, '..');
 const ADAPTERS_DIR = resolve(REPO_ROOT, 'src/adapters');
-
-/** Editorial inclusion entry — small, hand-curated config per provider. */
-const IncludeEntrySchema = v.object({
-  id: v.string(),
-  quality: v.pipe(v.number(), v.minValue(0), v.maxValue(1)),
-  typicalFirstTokenMs: v.optional(v.number()),
-});
-const IncludeListSchema = v.array(IncludeEntrySchema);
 
 /**
  * Generated catalog entry — written to <provider>-catalog.json.
@@ -135,7 +129,7 @@ async function generateOne(providerId: string): Promise<GenResult | null> {
     }
     const entry: CatalogEntry = {
       id: `${providerId}/${inc.id}`,
-      quality: inc.quality,
+      quality: resolveQuality(inc, qualityFor),
       contextWindow: remote.contextWindow,
       tools: remote.tools,
       vision: remote.vision ?? false,

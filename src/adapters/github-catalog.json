@@ -10,7 +10,7 @@
   },
   {
     "id": "github/meta/llama-3.3-70b-instruct",
-    "quality": 0.76,
+    "quality": 0.81,
     "contextWindow": 128000,
     "tools": false,
     "vision": false,
@@ -19,7 +19,7 @@
   },
   {
     "id": "github/microsoft/phi-4",
-    "quality": 0.7,
+    "quality": 0.74,
     "contextWindow": 16384,
     "tools": false,
     "vision": false,
