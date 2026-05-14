@@ -259,7 +259,7 @@ function withOverrides(
   const pin = overrides.pin ?? parent.pin;
   if (pin !== undefined) {
     const minted = typeof pin === 'string' ? modelId(pin) : null;
-    const pinId = minted && minted.isOk() ? minted.value : typeof pin === 'string' ? null : pin;
+    const pinId = minted?.isOk() ? minted.value : typeof pin === 'string' ? null : pin;
     if (pinId === null || !ctx.resolved.registry.byId.has(pinId)) {
       throw new MissingPinnedModelError(typeof pin === 'string' ? pin : String(pin));
     }

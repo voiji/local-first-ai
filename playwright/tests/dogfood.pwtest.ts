@@ -27,7 +27,7 @@ test.describe('domain-checker /dogfood smoke', () => {
     // The probe runs onMount; pre block should populate.
     await page.waitForFunction(() => {
       const pre = document.querySelector('pre');
-      return pre !== null && pre.textContent !== null && pre.textContent.includes('hasGPU');
+      return pre?.textContent?.includes('hasGPU') === true;
     });
   });
 });
