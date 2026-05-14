@@ -1,5 +1,6 @@
 import { anthropicAdapter } from './anthropic';
 import { cerebrasAdapter } from './cerebras';
+import { githubAdapter } from './github';
 import { groqAdapter } from './groq';
 import { openaiAdapter } from './openai';
 import { openrouterAdapter } from './openrouter';
@@ -19,6 +20,7 @@ export const ADAPTERS: readonly Adapter[] = [
   openrouterAdapter,
   groqAdapter,
   cerebrasAdapter,
+  githubAdapter,
   webllmAdapter,
   transformersJsAdapter,
   promptApiAdapter,
@@ -28,6 +30,7 @@ export type { Adapter, AdapterBase, CloudAdapter, LocalAdapter } from './types';
 export {
   anthropicAdapter,
   cerebrasAdapter,
+  githubAdapter,
   groqAdapter,
   openaiAdapter,
   openrouterAdapter,

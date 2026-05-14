@@ -19,6 +19,7 @@ export type ProviderName =
   | 'openrouter'
   | 'groq'
   | 'cerebras'
+  | 'github'
   | 'webllm'
   | 'prompt-api'
   | 'transformers-js';

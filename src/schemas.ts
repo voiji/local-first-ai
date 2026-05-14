@@ -16,6 +16,7 @@ export const ConfigSchema = v.object({
     openrouter: v.optional(CloudProviderSchema),
     groq: v.optional(CloudProviderSchema),
     cerebras: v.optional(CloudProviderSchema),
+    github: v.optional(CloudProviderSchema),
     local: v.optional(v.boolean()),
   }),
   privacy: v.optional(v.picklist(['local', 'any'])),

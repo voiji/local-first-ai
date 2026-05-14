@@ -18,6 +18,7 @@ export interface ResolvedConfig {
     openrouter?: ProviderApiConfig;
     groq?: ProviderApiConfig;
     cerebras?: ProviderApiConfig;
+    github?: ProviderApiConfig;
     local?: true;
   };
   privacy: 'local' | 'any';
@@ -25,14 +26,15 @@ export interface ResolvedConfig {
   pin?: string;
 }
 
-const CLOUD_PROVIDERS: readonly ['anthropic', 'openai', 'google', 'openrouter', 'groq', 'cerebras'] = [
+const CLOUD_PROVIDERS: readonly [
   'anthropic',
   'openai',
   'google',
   'openrouter',
   'groq',
   'cerebras',
-];
+  'github',
+] = ['anthropic', 'openai', 'google', 'openrouter', 'groq', 'cerebras', 'github'];
 
 /**
  * Strings that look like API keys but aren't. The router would happily

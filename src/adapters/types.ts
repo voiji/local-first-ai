@@ -9,7 +9,14 @@ import type { ModelId } from '../types/branded';
  * key of `resolved.providers` — the lookup in createProviderClients is
  * type-safe without a cast.
  */
-export type CloudProviderName = 'anthropic' | 'openai' | 'google' | 'openrouter' | 'groq' | 'cerebras';
+export type CloudProviderName =
+  | 'anthropic'
+  | 'openai'
+  | 'google'
+  | 'openrouter'
+  | 'groq'
+  | 'cerebras'
+  | 'github';
 
 /**
  * Local-adapter ids that honor `localWorkers`. Constraining the
