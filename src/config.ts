@@ -20,6 +20,7 @@ export interface ResolvedConfig {
     cerebras?: ProviderApiConfig;
     github?: ProviderApiConfig;
     nvidia?: ProviderApiConfig;
+    sambanova?: ProviderApiConfig;
     local?: true;
   };
   privacy: 'local' | 'any';
@@ -36,7 +37,8 @@ const CLOUD_PROVIDERS: readonly [
   'cerebras',
   'github',
   'nvidia',
-] = ['anthropic', 'openai', 'google', 'openrouter', 'groq', 'cerebras', 'github', 'nvidia'];
+  'sambanova',
+] = ['anthropic', 'openai', 'google', 'openrouter', 'groq', 'cerebras', 'github', 'nvidia', 'sambanova'];
 
 /**
  * Strings that look like API keys but aren't. The router would happily

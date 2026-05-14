@@ -17,7 +17,8 @@ export type CloudProviderName =
   | 'groq'
   | 'cerebras'
   | 'github'
-  | 'nvidia';
+  | 'nvidia'
+  | 'sambanova';
 
 /**
  * Local-adapter ids that honor `localWorkers`. Constraining the

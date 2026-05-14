@@ -21,6 +21,7 @@ export type ProviderName =
   | 'cerebras'
   | 'github'
   | 'nvidia'
+  | 'sambanova'
   | 'webllm'
   | 'prompt-api'
   | 'transformers-js';

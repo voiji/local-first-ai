@@ -6,6 +6,7 @@ import { nvidiaAdapter } from './nvidia';
 import { openaiAdapter } from './openai';
 import { openrouterAdapter } from './openrouter';
 import { promptApiAdapter } from './prompt-api';
+import { sambanovaAdapter } from './sambanova';
 import { transformersJsAdapter } from './transformers-js';
 import type { Adapter } from './types';
 import { webllmAdapter } from './webllm';
@@ -23,6 +24,7 @@ export const ADAPTERS: readonly Adapter[] = [
   cerebrasAdapter,
   githubAdapter,
   nvidiaAdapter,
+  sambanovaAdapter,
   webllmAdapter,
   transformersJsAdapter,
   promptApiAdapter,
@@ -38,6 +40,7 @@ export {
   openaiAdapter,
   openrouterAdapter,
   promptApiAdapter,
+  sambanovaAdapter,
   transformersJsAdapter,
   webllmAdapter,
 };
