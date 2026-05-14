@@ -163,7 +163,9 @@ async function main(): Promise<void> {
       continue;
     }
     if (result.missing.length > 0) {
-      console.log(`MISSING ${result.providerId}: ${result.missing.length} include id${result.missing.length === 1 ? '' : 's'} not found at provider:`);
+      console.log(
+        `MISSING ${result.providerId}: ${result.missing.length} include id${result.missing.length === 1 ? '' : 's'} not found at provider:`,
+      );
       for (const id of result.missing) console.log(`        - ${id}`);
       totalMissing += result.missing.length;
     }
