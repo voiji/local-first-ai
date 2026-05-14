@@ -1,7 +1,14 @@
 import { describe, expect, it } from 'bun:test';
-import { extractGitHub, extractGroq, extractIdsOnly, extractOpenRouter } from '../scripts/provider-probes';
+import {
+  extractGitHub,
+  extractGroq,
+  extractIdsOnly,
+  extractMistral,
+  extractOpenRouter,
+} from '../scripts/provider-probes';
 import githubFixture from './fixtures/github-models.json';
 import groqFixture from './fixtures/groq-models.json';
+import mistralFixture from './fixtures/mistral-models.json';
 import openrouterFixture from './fixtures/openrouter-models.json';
 
 describe('extractOpenRouter', () => {
@@ -121,6 +128,39 @@ describe('extractGroq', () => {
     expect(entry?.tools).toBeUndefined();
     expect(entry?.vision).toBeUndefined();
     expect(entry?.costTier).toBeUndefined();
+  });
+});
+
+describe('extractMistral', () => {
+  const facts = extractMistral(mistralFixture);
+
+  it('returns one entry per non-deprecated model', () => {
+    // Fixture has 4 models; deprecated-old-mistral has deprecation set.
+    expect(facts.size).toBe(3);
+    expect(facts.has('mistral-large-latest')).toBe(true);
+    expect(facts.has('pixtral-large-latest')).toBe(true);
+    expect(facts.has('mistral-small-latest')).toBe(true);
+    expect(facts.has('deprecated-old-mistral')).toBe(false);
+  });
+
+  it('maps max_context_length → contextWindow', () => {
+    expect(facts.get('mistral-large-latest')?.contextWindow).toBe(131_072);
+    expect(facts.get('mistral-small-latest')?.contextWindow).toBe(32_768);
+  });
+
+  it('maps capabilities.function_calling → tools', () => {
+    expect(facts.get('mistral-large-latest')?.tools).toBe(true);
+    expect(facts.get('pixtral-large-latest')?.tools).toBe(true);
+  });
+
+  it('maps capabilities.vision → vision', () => {
+    expect(facts.get('pixtral-large-latest')?.vision).toBe(true);
+    expect(facts.get('mistral-large-latest')?.vision).toBe(false);
+    expect(facts.get('mistral-small-latest')?.vision).toBe(false);
+  });
+
+  it('leaves costTier undefined (Mistral /models does not expose pricing)', () => {
+    for (const id of facts.keys()) expect(facts.get(id)?.costTier).toBeUndefined();
   });
 });
 

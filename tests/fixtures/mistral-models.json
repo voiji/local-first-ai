@@ -1,0 +1,71 @@
+{
+  "object": "list",
+  "data": [
+    {
+      "id": "mistral-large-latest",
+      "object": "model",
+      "created": 1733184000,
+      "owned_by": "mistralai",
+      "name": "Mistral Large",
+      "description": "Top-tier reasoning",
+      "max_context_length": 131072,
+      "aliases": ["mistral-large-2411"],
+      "deprecation": null,
+      "capabilities": {
+        "completion_chat": true,
+        "completion_fim": false,
+        "function_calling": true,
+        "fine_tuning": false,
+        "vision": false
+      }
+    },
+    {
+      "id": "pixtral-large-latest",
+      "object": "model",
+      "created": 1733184000,
+      "owned_by": "mistralai",
+      "name": "Pixtral Large",
+      "description": "Multimodal",
+      "max_context_length": 131072,
+      "deprecation": null,
+      "capabilities": {
+        "completion_chat": true,
+        "completion_fim": false,
+        "function_calling": true,
+        "fine_tuning": false,
+        "vision": true
+      }
+    },
+    {
+      "id": "mistral-small-latest",
+      "object": "model",
+      "created": 1733184000,
+      "owned_by": "mistralai",
+      "name": "Mistral Small",
+      "max_context_length": 32768,
+      "deprecation": null,
+      "capabilities": {
+        "completion_chat": true,
+        "completion_fim": false,
+        "function_calling": true,
+        "fine_tuning": false,
+        "vision": false
+      }
+    },
+    {
+      "id": "deprecated-old-mistral",
+      "object": "model",
+      "created": 1600000000,
+      "owned_by": "mistralai",
+      "max_context_length": 8192,
+      "deprecation": "2025-12-31",
+      "capabilities": {
+        "completion_chat": true,
+        "completion_fim": false,
+        "function_calling": false,
+        "fine_tuning": false,
+        "vision": false
+      }
+    }
+  ]
+}

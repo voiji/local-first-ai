@@ -23,6 +23,7 @@ export type ProviderName =
   | 'nvidia'
   | 'sambanova'
   | 'hyperbolic'
+  | 'mistral'
   | 'webllm'
   | 'prompt-api'
   | 'transformers-js';

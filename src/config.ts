@@ -22,6 +22,7 @@ export interface ResolvedConfig {
     nvidia?: ProviderApiConfig;
     sambanova?: ProviderApiConfig;
     hyperbolic?: ProviderApiConfig;
+    mistral?: ProviderApiConfig;
     local?: true;
   };
   privacy: 'local' | 'any';
@@ -40,7 +41,20 @@ const CLOUD_PROVIDERS: readonly [
   'nvidia',
   'sambanova',
   'hyperbolic',
-] = ['anthropic', 'openai', 'google', 'openrouter', 'groq', 'cerebras', 'github', 'nvidia', 'sambanova', 'hyperbolic'];
+  'mistral',
+] = [
+  'anthropic',
+  'openai',
+  'google',
+  'openrouter',
+  'groq',
+  'cerebras',
+  'github',
+  'nvidia',
+  'sambanova',
+  'hyperbolic',
+  'mistral',
+];
 
 /**
  * Strings that look like API keys but aren't. The router would happily

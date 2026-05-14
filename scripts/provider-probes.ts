@@ -135,6 +135,43 @@ export function extractGroq(raw: unknown): Map<string, RemoteFacts> {
   return out;
 }
 
+// ---- Mistral -------------------------------------------------------------
+// Mistral's /v1/models returns OpenAI-wire shape with rich
+// `capabilities` object exposing function_calling + vision, plus
+// `max_context_length` and `deprecation` (string or null).
+
+const MistralModelSchema = v.object({
+  id: v.string(),
+  max_context_length: v.optional(v.number()),
+  deprecation: v.optional(v.union([v.string(), v.null()])),
+  capabilities: v.optional(
+    v.object({
+      function_calling: v.optional(v.boolean()),
+      vision: v.optional(v.boolean()),
+    }),
+  ),
+});
+const MistralListSchema = v.object({
+  data: v.array(MistralModelSchema),
+});
+
+export function extractMistral(raw: unknown): Map<string, RemoteFacts> {
+  const parsed = v.parse(MistralListSchema, raw);
+  const out = new Map<string, RemoteFacts>();
+  for (const m of parsed.data) {
+    // Skip deprecated models — they're listed but Mistral marks them
+    // for removal. Failover-against-deprecated == failover-against-soon-
+    // to-vanish; better not to route there at all.
+    if (m.deprecation !== undefined && m.deprecation !== null) continue;
+    const facts: RemoteFacts = {};
+    if (m.max_context_length !== undefined) facts.contextWindow = m.max_context_length;
+    if (m.capabilities?.function_calling !== undefined) facts.tools = m.capabilities.function_calling;
+    if (m.capabilities?.vision !== undefined) facts.vision = m.capabilities.vision;
+    out.set(m.id, facts);
+  }
+  return out;
+}
+
 // ---- OpenAI-wire id-only fallback ----------------------------------------
 
 const OpenAIWireListSchema = v.object({
@@ -200,6 +237,12 @@ export const PROVIDER_PROBES: readonly ProviderProbe[] = [
     listingUrl: 'https://api.hyperbolic.xyz/v1/models',
     authEnv: 'HYPERBOLIC_API_KEY',
     extract: extractIdsOnly,
+  },
+  {
+    id: 'mistral',
+    listingUrl: 'https://api.mistral.ai/v1/models',
+    authEnv: 'MISTRAL_API_KEY',
+    extract: extractMistral,
   },
 ];
 
