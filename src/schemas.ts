@@ -14,6 +14,7 @@ export const ConfigSchema = v.object({
     openai: v.optional(CloudProviderSchema),
     google: v.optional(CloudProviderSchema),
     openrouter: v.optional(CloudProviderSchema),
+    groq: v.optional(CloudProviderSchema),
     local: v.optional(v.boolean()),
   }),
   privacy: v.optional(v.picklist(['local', 'any'])),

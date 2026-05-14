@@ -17,6 +17,7 @@ export type ProviderName =
   | 'openai'
   | 'google'
   | 'openrouter'
+  | 'groq'
   | 'webllm'
   | 'prompt-api'
   | 'transformers-js';

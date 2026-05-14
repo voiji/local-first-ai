@@ -1,4 +1,5 @@
 import { anthropicAdapter } from './anthropic';
+import { groqAdapter } from './groq';
 import { openaiAdapter } from './openai';
 import { openrouterAdapter } from './openrouter';
 import { promptApiAdapter } from './prompt-api';
@@ -15,10 +16,19 @@ export const ADAPTERS: readonly Adapter[] = [
   anthropicAdapter,
   openaiAdapter,
   openrouterAdapter,
+  groqAdapter,
   webllmAdapter,
   transformersJsAdapter,
   promptApiAdapter,
 ];
 
 export type { Adapter, AdapterBase, CloudAdapter, LocalAdapter } from './types';
-export { anthropicAdapter, openaiAdapter, openrouterAdapter, promptApiAdapter, transformersJsAdapter, webllmAdapter };
+export {
+  anthropicAdapter,
+  groqAdapter,
+  openaiAdapter,
+  openrouterAdapter,
+  promptApiAdapter,
+  transformersJsAdapter,
+  webllmAdapter,
+};
