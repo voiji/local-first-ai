@@ -1,0 +1,30 @@
+[
+  {
+    "id": "meta-llama/Meta-Llama-3.1-405B-Instruct",
+    "quality": 0.84,
+    "contextWindow": 131072,
+    "tools": true,
+    "vision": false,
+    "costTier": "free",
+    "typicalFirstTokenMs": 2500
+  },
+  {
+    "id": "deepseek-ai/DeepSeek-V3",
+    "quality": 0.82,
+    "contextWindow": 65536,
+    "tools": true,
+    "vision": false,
+    "costTier": "free",
+    "typicalFirstTokenMs": 1200
+  },
+  {
+    "id": "meta-llama/Llama-3.3-70B-Instruct",
+    "baseModelId": "meta-llama/Llama-3.3-70B-Instruct",
+    "quality": 0.76,
+    "contextWindow": 131072,
+    "tools": true,
+    "vision": false,
+    "costTier": "free",
+    "typicalFirstTokenMs": 1000
+  }
+]

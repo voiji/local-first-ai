@@ -1,66 +1,59 @@
+import * as v from 'valibot';
 import type { RegistryEntry } from '../registry';
 import { modelIdOrThrow } from '../types/branded';
+import catalogJson from './hyperbolic-catalog.json';
 import { createOpenAICompatibleAdapter } from './openai-compatible';
 
 /**
- * Hyperbolic — GPU-hosted open-model inference. Free tier per-account
- * monthly quota. OpenAI-wire at https://api.hyperbolic.xyz/v1.
+ * Hyperbolic — GPU-hosted open-model inference. OpenAI-wire at
+ * https://api.hyperbolic.xyz/v1. Free monthly quota. Hosts the
+ * largest open model in the smart-llm catalog (Llama-3.1-405B).
+ *
+ * Catalog GENERATED. Pipeline:
+ *   hyperbolic-include.json (editorial: full facts)
+ *   + Hyperbolic /v1/models (id existence only)
+ *   = hyperbolic-catalog.json
+ *
+ * Refresh: `HYPERBOLIC_API_KEY=... bun run refresh-catalogs --provider hyperbolic`
  *
  * Same honest-quality-scoring caveat as other free providers.
- *
- * Catalog facts (Hyperbolic model listing):
- *   - DeepSeek-V3: tools, ~65k ctx. Same upstream weights as
- *     OpenRouter's deepseek-chat-v3-0324:free.
- *   - Meta-Llama-3.1-405B-Instruct: largest open model freely
- *     hostable. MMLU ~88, Arena ELO ~1310. Tools native.
- *   - Llama-3.3-70B-Instruct: same weights as elsewhere. Tools.
- *   - Qwen2.5-72B-Instruct: tools, 128k.
  */
-const catalog: readonly RegistryEntry[] = [
-  {
-    // Llama-3.1-405B: largest open model. Quality matches frontier
-    // tier on benchmarks but slower TTFT on free hardware.
-    id: modelIdOrThrow('hyperbolic/meta-llama/Meta-Llama-3.1-405B-Instruct'),
+
+const CatalogJsonSchema = v.array(
+  v.object({
+    id: v.string(),
+    quality: v.pipe(v.number(), v.minValue(0), v.maxValue(1)),
+    contextWindow: v.number(),
+    tools: v.boolean(),
+    vision: v.boolean(),
+    costTier: v.picklist(['free', 'low', 'medium', 'high']),
+    typicalFirstTokenMs: v.number(),
+  }),
+);
+
+function toEntry(c: v.InferOutput<typeof CatalogJsonSchema>[number]): RegistryEntry {
+  return {
+    id: modelIdOrThrow(c.id),
     provider: 'hyperbolic',
     local: false,
-    quality: 0.84,
-    capabilities: { tools: true, vision: false, audio: false, json: true, contextWindow: 131_072 },
-    costTier: 'free',
+    quality: c.quality,
+    capabilities: {
+      tools: c.tools,
+      vision: c.vision,
+      audio: false,
+      json: true,
+      contextWindow: c.contextWindow,
+    },
+    costTier: c.costTier,
     frontier: false,
-    typicalFirstTokenMs: 2500,
+    typicalFirstTokenMs: c.typicalFirstTokenMs,
     sizeMB: null,
     vramMB: null,
     builtIn: false,
-  },
-  {
-    // DeepSeek-V3 baseline (non-R1). Same upstream as OpenRouter free.
-    id: modelIdOrThrow('hyperbolic/deepseek-ai/DeepSeek-V3'),
-    provider: 'hyperbolic',
-    local: false,
-    quality: 0.82,
-    capabilities: { tools: true, vision: false, audio: false, json: true, contextWindow: 65_536 },
-    costTier: 'free',
-    frontier: false,
-    typicalFirstTokenMs: 1200,
-    sizeMB: null,
-    vramMB: null,
-    builtIn: false,
-  },
-  {
-    // Llama-3.3-70B baseline.
-    id: modelIdOrThrow('hyperbolic/meta-llama/Llama-3.3-70B-Instruct'),
-    provider: 'hyperbolic',
-    local: false,
-    quality: 0.76,
-    capabilities: { tools: true, vision: false, audio: false, json: true, contextWindow: 131_072 },
-    costTier: 'free',
-    frontier: false,
-    typicalFirstTokenMs: 1000,
-    sizeMB: null,
-    vramMB: null,
-    builtIn: false,
-  },
-];
+  };
+}
+
+const catalog: readonly RegistryEntry[] = v.parse(CatalogJsonSchema, catalogJson).map(toEntry);
 
 export const hyperbolicAdapter = createOpenAICompatibleAdapter({
   id: 'hyperbolic',

@@ -1,0 +1,30 @@
+[
+  {
+    "id": "deepseek-ai/deepseek-r1",
+    "quality": 0.85,
+    "contextWindow": 131072,
+    "tools": false,
+    "vision": false,
+    "costTier": "free",
+    "typicalFirstTokenMs": 1500
+  },
+  {
+    "id": "nvidia/llama-3.3-nemotron-super-49b-v1",
+    "quality": 0.78,
+    "contextWindow": 131072,
+    "tools": true,
+    "vision": false,
+    "costTier": "free",
+    "typicalFirstTokenMs": 900
+  },
+  {
+    "id": "meta/llama-3.3-70b-instruct",
+    "baseModelId": "meta-llama/Llama-3.3-70B-Instruct",
+    "quality": 0.76,
+    "contextWindow": 131072,
+    "tools": true,
+    "vision": false,
+    "costTier": "free",
+    "typicalFirstTokenMs": 800
+  }
+]

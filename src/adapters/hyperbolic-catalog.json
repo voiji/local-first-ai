@@ -1,0 +1,29 @@
+[
+  {
+    "id": "hyperbolic/meta-llama/Meta-Llama-3.1-405B-Instruct",
+    "quality": 0.84,
+    "contextWindow": 131072,
+    "tools": true,
+    "vision": false,
+    "costTier": "free",
+    "typicalFirstTokenMs": 2500
+  },
+  {
+    "id": "hyperbolic/deepseek-ai/DeepSeek-V3",
+    "quality": 0.82,
+    "contextWindow": 65536,
+    "tools": true,
+    "vision": false,
+    "costTier": "free",
+    "typicalFirstTokenMs": 1200
+  },
+  {
+    "id": "hyperbolic/meta-llama/Llama-3.3-70B-Instruct",
+    "quality": 0.81,
+    "contextWindow": 131072,
+    "tools": true,
+    "vision": false,
+    "costTier": "free",
+    "typicalFirstTokenMs": 1000
+  }
+]

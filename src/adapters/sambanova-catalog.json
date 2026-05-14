@@ -1,0 +1,29 @@
+[
+  {
+    "id": "sambanova/DeepSeek-R1",
+    "quality": 0.85,
+    "contextWindow": 131072,
+    "tools": false,
+    "vision": false,
+    "costTier": "free",
+    "typicalFirstTokenMs": 800
+  },
+  {
+    "id": "sambanova/Meta-Llama-3.3-70B-Instruct",
+    "quality": 0.81,
+    "contextWindow": 131072,
+    "tools": true,
+    "vision": false,
+    "costTier": "free",
+    "typicalFirstTokenMs": 400
+  },
+  {
+    "id": "sambanova/Qwen3-32B",
+    "quality": 0.72,
+    "contextWindow": 131072,
+    "tools": true,
+    "vision": false,
+    "costTier": "free",
+    "typicalFirstTokenMs": 350
+  }
+]

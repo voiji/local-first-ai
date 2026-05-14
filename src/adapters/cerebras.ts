@@ -1,75 +1,66 @@
+import * as v from 'valibot';
 import type { RegistryEntry } from '../registry';
 import { modelIdOrThrow } from '../types/branded';
+import catalogJson from './cerebras-catalog.json';
 import { createOpenAICompatibleAdapter } from './openai-compatible';
 
 /**
- * Cerebras — wafer-scale inference silicon, fastest open-model token
- * throughput in production (~2000 tok/s on Llama-3.3-70B as of 2026).
- * Free tier: per-account daily request quota.
+ * Cerebras — wafer-scale RDU inference silicon hosting Llama / Qwen
+ * variants. Fastest open-model throughput in production (~2000 tok/s
+ * on Llama-3.3-70B). Free tier per-account daily quota.
  *
- * Same honest-quality-scoring caveat as OpenRouter/Groq: paid frontier
- * models outrank Cerebras's free entries. Consumer expresses cost
- * preference via `pin` or by configuring only Cerebras.
+ * Catalog is GENERATED. Pipeline:
+ *   src/adapters/cerebras-include.json   (editorial: full facts)
+ *   + Cerebras /v1/models                 (id existence only — listing has
+ *                                          minimal metadata)
+ *   = src/adapters/cerebras-catalog.json
  *
- * Catalog facts (Cerebras Inference API model listing):
- *   - llama-3.3-70b: 128k ctx, native tool calling, ~2000 tok/s.
- *     Same Meta weights as Groq's llama-3.3-70b-versatile but
- *     ~7× faster.
- *   - llama-4-scout-17b-16e-instruct: Llama 4 MoE variant. Tool
- *     calling per Meta Llama 4 spec. Reasoning-tuned.
- *   - qwen-3-32b: 128k ctx, tools. Smaller fallback within Cerebras.
+ * Refresh: `CEREBRAS_API_KEY=... bun run refresh-catalogs --provider cerebras`
  *
- * Quality method: HF Open LLM Leaderboard + LMSYS Arena ELO,
- * normalized [0,1] / averaged.
+ * Cerebras's /models endpoint is auth-required and only exposes ids
+ * (extractIdsOnly), so include.json carries the full fact set
+ * (contextWindow, tools, vision, costTier). Listing fetch verifies
+ * the id still exists.
+ *
+ * Same honest-quality-scoring caveat as other free providers (see
+ * openrouter.ts header).
  */
-const catalog: readonly RegistryEntry[] = [
-  {
-    // Llama-3.3-70B on Cerebras: same weights as Groq, ~7× throughput.
-    // Throughput doesn't affect quality score (benchmarks are identical
-    // upstream) but typicalFirstTokenMs reflects the speed.
-    id: modelIdOrThrow('cerebras/llama-3.3-70b'),
+
+const CatalogJsonSchema = v.array(
+  v.object({
+    id: v.string(),
+    quality: v.pipe(v.number(), v.minValue(0), v.maxValue(1)),
+    contextWindow: v.number(),
+    tools: v.boolean(),
+    vision: v.boolean(),
+    costTier: v.picklist(['free', 'low', 'medium', 'high']),
+    typicalFirstTokenMs: v.number(),
+  }),
+);
+
+function toEntry(c: v.InferOutput<typeof CatalogJsonSchema>[number]): RegistryEntry {
+  return {
+    id: modelIdOrThrow(c.id),
     provider: 'cerebras',
     local: false,
-    quality: 0.76,
-    capabilities: { tools: true, vision: false, audio: false, json: true, contextWindow: 131_072 },
-    costTier: 'free',
+    quality: c.quality,
+    capabilities: {
+      tools: c.tools,
+      vision: c.vision,
+      audio: false,
+      json: true,
+      contextWindow: c.contextWindow,
+    },
+    costTier: c.costTier,
     frontier: false,
-    typicalFirstTokenMs: 150,
+    typicalFirstTokenMs: c.typicalFirstTokenMs,
     sizeMB: null,
     vramMB: null,
     builtIn: false,
-  },
-  {
-    // Llama-4 Scout 17Bx16E (MoE): newer architecture, ~similar quality
-    // to Llama-3.3-70B at much lower active params. Tool calling per
-    // Llama 4 spec.
-    id: modelIdOrThrow('cerebras/llama-4-scout-17b-16e-instruct'),
-    provider: 'cerebras',
-    local: false,
-    quality: 0.74,
-    capabilities: { tools: true, vision: false, audio: false, json: true, contextWindow: 131_072 },
-    costTier: 'free',
-    frontier: false,
-    typicalFirstTokenMs: 130,
-    sizeMB: null,
-    vramMB: null,
-    builtIn: false,
-  },
-  {
-    // Qwen3-32B: smaller, MMLU ~80, ELO ~1240. Tools native.
-    id: modelIdOrThrow('cerebras/qwen-3-32b'),
-    provider: 'cerebras',
-    local: false,
-    quality: 0.72,
-    capabilities: { tools: true, vision: false, audio: false, json: true, contextWindow: 131_072 },
-    costTier: 'free',
-    frontier: false,
-    typicalFirstTokenMs: 130,
-    sizeMB: null,
-    vramMB: null,
-    builtIn: false,
-  },
-];
+  };
+}
+
+const catalog: readonly RegistryEntry[] = v.parse(CatalogJsonSchema, catalogJson).map(toEntry);
 
 export const cerebrasAdapter = createOpenAICompatibleAdapter({
   id: 'cerebras',
