@@ -17,6 +17,7 @@ export interface ResolvedConfig {
     google?: ProviderApiConfig;
     openrouter?: ProviderApiConfig;
     groq?: ProviderApiConfig;
+    cerebras?: ProviderApiConfig;
     local?: true;
   };
   privacy: 'local' | 'any';
@@ -24,12 +25,13 @@ export interface ResolvedConfig {
   pin?: string;
 }
 
-const CLOUD_PROVIDERS: readonly ['anthropic', 'openai', 'google', 'openrouter', 'groq'] = [
+const CLOUD_PROVIDERS: readonly ['anthropic', 'openai', 'google', 'openrouter', 'groq', 'cerebras'] = [
   'anthropic',
   'openai',
   'google',
   'openrouter',
   'groq',
+  'cerebras',
 ];
 
 /**
