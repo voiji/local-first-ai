@@ -1,0 +1,221 @@
+/**
+ * Provider-listing probes shared between verify-catalogs.ts (drift
+ * detector) and refresh-catalogs.ts (catalog generator).
+ *
+ * Each probe owns one provider's:
+ *   - listing URL
+ *   - auth requirement (env var holding API key, or null when public)
+ *   - extractor mapping the provider's response shape to a normalized
+ *     `RemoteFacts` record
+ *
+ * Adding a new provider probe:
+ *   1. Append to PROVIDER_PROBES below with id + listingUrl + authEnv.
+ *   2. Write a Valibot schema for the provider's response shape.
+ *   3. Implement `extract(raw)` that returns Map<suffix, RemoteFacts>
+ *      where `suffix` matches what `provider.languageModel(suffix)`
+ *      would receive at runtime (the part of ModelId AFTER the
+ *      first '/').
+ *   4. Both verify-catalogs and refresh-catalogs pick the new probe
+ *      up automatically.
+ */
+import * as v from 'valibot';
+
+/**
+ * Normalized provider-reported facts about one model. Subset of
+ * RegistryEntry — the parts the provider knows definitively.
+ *
+ * Quality is NOT here — providers don't publish leaderboard rankings.
+ * That stays editorial in include.json + benchmarks.json.
+ */
+export interface RemoteFacts {
+  contextWindow?: number;
+  tools?: boolean;
+  vision?: boolean;
+  costTier?: 'free' | 'low' | 'medium' | 'high';
+}
+
+export interface ProviderProbe {
+  id: string;
+  listingUrl: string;
+  /** Env var holding the API key. `null` when listing is public. */
+  authEnv: string | null;
+  extract(raw: unknown): Map<string, RemoteFacts>;
+}
+
+// ---- OpenRouter ----------------------------------------------------------
+
+const OpenRouterModelSchema = v.object({
+  id: v.string(),
+  context_length: v.optional(v.number()),
+  architecture: v.optional(
+    v.object({
+      input_modalities: v.optional(v.array(v.string())),
+    }),
+  ),
+  supported_parameters: v.optional(v.array(v.string())),
+  pricing: v.optional(
+    v.object({
+      prompt: v.optional(v.string()),
+      completion: v.optional(v.string()),
+    }),
+  ),
+});
+const OpenRouterListSchema = v.object({
+  data: v.array(OpenRouterModelSchema),
+});
+
+function extractOpenRouter(raw: unknown): Map<string, RemoteFacts> {
+  const parsed = v.parse(OpenRouterListSchema, raw);
+  const out = new Map<string, RemoteFacts>();
+  for (const m of parsed.data) {
+    const facts: RemoteFacts = {};
+    if (m.context_length !== undefined) facts.contextWindow = m.context_length;
+    if (m.supported_parameters !== undefined) facts.tools = m.supported_parameters.includes('tools');
+    const modalities = m.architecture?.input_modalities;
+    if (modalities !== undefined) facts.vision = modalities.includes('image');
+    if (m.pricing?.prompt === '0' && m.pricing.completion === '0') facts.costTier = 'free';
+    out.set(m.id, facts);
+  }
+  return out;
+}
+
+// ---- GitHub Models -------------------------------------------------------
+
+const GitHubModelSchema = v.object({
+  id: v.string(),
+  capabilities: v.optional(v.array(v.string())),
+  supported_input_modalities: v.optional(v.array(v.string())),
+  limits: v.optional(
+    v.object({
+      max_input_tokens: v.optional(v.number()),
+    }),
+  ),
+});
+const GitHubListSchema = v.array(GitHubModelSchema);
+
+function extractGitHub(raw: unknown): Map<string, RemoteFacts> {
+  const parsed = v.parse(GitHubListSchema, raw);
+  const out = new Map<string, RemoteFacts>();
+  for (const m of parsed) {
+    const facts: RemoteFacts = {};
+    if (m.limits?.max_input_tokens !== undefined) facts.contextWindow = m.limits.max_input_tokens;
+    if (m.capabilities !== undefined) facts.tools = m.capabilities.includes('tool-calling');
+    if (m.supported_input_modalities !== undefined) facts.vision = m.supported_input_modalities.includes('image');
+    // GitHub Models lists everything as free for the standard tier;
+    // costTier set explicitly so generator doesn't have to default.
+    facts.costTier = 'free';
+    out.set(m.id, facts);
+  }
+  return out;
+}
+
+// ---- OpenAI-wire id-only fallback ----------------------------------------
+
+const OpenAIWireListSchema = v.object({
+  data: v.array(
+    v.object({
+      id: v.string(),
+    }),
+  ),
+});
+
+/**
+ * Default extractor for OpenAI-wire-compatible listings: id existence
+ * only. Providers with richer metadata get their own typed extractor.
+ */
+function extractIdsOnly(raw: unknown): Map<string, RemoteFacts> {
+  const parsed = v.parse(OpenAIWireListSchema, raw);
+  const out = new Map<string, RemoteFacts>();
+  for (const m of parsed.data) out.set(m.id, {});
+  return out;
+}
+
+// ---- Registry ------------------------------------------------------------
+
+export const PROVIDER_PROBES: readonly ProviderProbe[] = [
+  {
+    id: 'openrouter',
+    listingUrl: 'https://openrouter.ai/api/v1/models',
+    authEnv: null,
+    extract: extractOpenRouter,
+  },
+  {
+    id: 'github',
+    listingUrl: 'https://models.github.ai/catalog/models',
+    authEnv: null,
+    extract: extractGitHub,
+  },
+  {
+    id: 'groq',
+    listingUrl: 'https://api.groq.com/openai/v1/models',
+    authEnv: 'GROQ_API_KEY',
+    extract: extractIdsOnly,
+  },
+  {
+    id: 'cerebras',
+    listingUrl: 'https://api.cerebras.ai/v1/models',
+    authEnv: 'CEREBRAS_API_KEY',
+    extract: extractIdsOnly,
+  },
+  {
+    id: 'nvidia',
+    listingUrl: 'https://integrate.api.nvidia.com/v1/models',
+    authEnv: 'NVIDIA_API_KEY',
+    extract: extractIdsOnly,
+  },
+  {
+    id: 'sambanova',
+    listingUrl: 'https://api.sambanova.ai/v1/models',
+    authEnv: 'SAMBANOVA_API_KEY',
+    extract: extractIdsOnly,
+  },
+  {
+    id: 'hyperbolic',
+    listingUrl: 'https://api.hyperbolic.xyz/v1/models',
+    authEnv: 'HYPERBOLIC_API_KEY',
+    extract: extractIdsOnly,
+  },
+];
+
+// ---- Helpers ------------------------------------------------------------
+
+export interface FetchResult {
+  ok: boolean;
+  facts?: Map<string, RemoteFacts>;
+  skipReason?: string;
+  error?: string;
+}
+
+/**
+ * Fetch + extract a provider's listing. Returns a discriminated
+ * result so callers can distinguish "skipped (no auth)" from
+ * "network error" from "successful extraction." Both verify-catalogs
+ * and refresh-catalogs use this; the upstream provider listing is
+ * fetched at most once per script invocation regardless of how many
+ * times the probe is referenced.
+ */
+export async function fetchProbeFacts(probe: ProviderProbe): Promise<FetchResult> {
+  const headers: Record<string, string> = { Accept: 'application/json' };
+  if (probe.authEnv !== null) {
+    const key = process.env[probe.authEnv];
+    if (key === undefined || key.length === 0) {
+      return { ok: false, skipReason: `${probe.authEnv} not set` };
+    }
+    headers.Authorization = `Bearer ${key}`;
+  }
+  let raw: unknown;
+  try {
+    const r = await fetch(probe.listingUrl, { headers });
+    if (!r.ok) {
+      return { ok: false, error: `HTTP ${r.status} ${r.statusText} fetching ${probe.listingUrl}` };
+    }
+    raw = await r.json();
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
+  try {
+    return { ok: true, facts: probe.extract(raw) };
+  } catch (err) {
+    return { ok: false, error: `response shape unexpected — ${err instanceof Error ? err.message : String(err)}` };
+  }
+}
