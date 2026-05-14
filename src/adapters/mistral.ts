@@ -36,6 +36,7 @@ const CatalogJsonSchema = v.array(
     tools: v.boolean(),
     vision: v.boolean(),
     costTier: v.picklist(['free', 'low', 'medium', 'high']),
+    frontier: v.optional(v.boolean(), false),
     typicalFirstTokenMs: v.number(),
   }),
 );
@@ -54,7 +55,7 @@ function toEntry(c: v.InferOutput<typeof CatalogJsonSchema>[number]): RegistryEn
       contextWindow: c.contextWindow,
     },
     costTier: c.costTier,
-    frontier: false,
+    frontier: c.frontier,
     typicalFirstTokenMs: c.typicalFirstTokenMs,
     sizeMB: null,
     vramMB: null,

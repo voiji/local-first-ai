@@ -39,6 +39,17 @@ export interface ProviderProbe {
   listingUrl: string;
   /** Env var holding the API key. `null` when listing is public. */
   authEnv: string | null;
+  /**
+   * Header used to pass the API key. Default `'Authorization'` with
+   * value `Bearer <key>`. Anthropic uses `'x-api-key'` with value `<key>`
+   * (no Bearer prefix); set this field accordingly per provider.
+   */
+  authHeader?: 'Authorization' | 'x-api-key';
+  /**
+   * Additional headers sent on every probe request. Anthropic requires
+   * `'anthropic-version'`; other providers usually leave this empty.
+   */
+  extraHeaders?: Record<string, string>;
   extract(raw: unknown): Map<string, RemoteFacts>;
 }
 
@@ -285,6 +296,17 @@ export const PROVIDER_PROBES: readonly ProviderProbe[] = [
     authEnv: 'GOOGLE_API_KEY',
     extract: extractGoogle,
   },
+  {
+    // Anthropic's /v1/models returns {data: [{id, type, display_name,
+    // created_at}, ...]} with no capability metadata. Uses
+    // x-api-key header (not Bearer) and requires anthropic-version.
+    id: 'anthropic',
+    listingUrl: 'https://api.anthropic.com/v1/models',
+    authEnv: 'ANTHROPIC_API_KEY',
+    authHeader: 'x-api-key',
+    extraHeaders: { 'anthropic-version': '2023-06-01' },
+    extract: extractIdsOnly,
+  },
 ];
 
 // ---- Helpers ------------------------------------------------------------
@@ -305,13 +327,17 @@ export interface FetchResult {
  * times the probe is referenced.
  */
 export async function fetchProbeFacts(probe: ProviderProbe): Promise<FetchResult> {
-  const headers: Record<string, string> = { Accept: 'application/json' };
+  const headers: Record<string, string> = { Accept: 'application/json', ...probe.extraHeaders };
   if (probe.authEnv !== null) {
     const key = process.env[probe.authEnv];
     if (key === undefined || key.length === 0) {
       return { ok: false, skipReason: `${probe.authEnv} not set` };
     }
-    headers.Authorization = `Bearer ${key}`;
+    if (probe.authHeader === 'x-api-key') {
+      headers['x-api-key'] = key;
+    } else {
+      headers.Authorization = `Bearer ${key}`;
+    }
   }
   let raw: unknown;
   try {

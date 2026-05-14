@@ -75,6 +75,7 @@ const CatalogEntrySchema = v.object({
   tools: v.boolean(),
   vision: v.boolean(),
   costTier: v.picklist(['free', 'low', 'medium', 'high']),
+  frontier: v.boolean(),
   typicalFirstTokenMs: v.number(),
 });
 type CatalogEntry = v.InferOutput<typeof CatalogEntrySchema>;
@@ -153,6 +154,7 @@ async function generateOne(providerId: string): Promise<GenResult | null> {
       tools,
       vision: mergeVision(remote, inc),
       costTier,
+      frontier: inc.frontier ?? false,
       typicalFirstTokenMs: inc.typicalFirstTokenMs ?? DEFAULT_TYPICAL_FIRST_TOKEN_MS,
     };
     entries.push(entry);

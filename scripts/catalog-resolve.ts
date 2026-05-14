@@ -55,6 +55,13 @@ export const IncludeEntrySchema = v.pipe(
     tools: v.optional(v.boolean()),
     vision: v.optional(v.boolean()),
     costTier: v.optional(v.picklist(['free', 'low', 'medium', 'high'])),
+    /**
+     * Frontier flag — excludes the model from ambition: 'default' so
+     * consumers explicitly opt into expensive top-tier models. No
+     * provider listing publishes this; it's editorial per release
+     * tier (Claude Opus, GPT-5, Gemini 2.5 Pro). Default false.
+     */
+    frontier: v.optional(v.boolean()),
   }),
   v.check(
     (e) => e.baseModelId !== undefined || e.quality !== undefined,
