@@ -1,0 +1,17 @@
+[
+  {
+    "id": "deepseek/deepseek-v4-flash:free",
+    "quality": 0.84,
+    "typicalFirstTokenMs": 1100
+  },
+  {
+    "id": "nvidia/nemotron-3-super-120b-a12b:free",
+    "quality": 0.8,
+    "typicalFirstTokenMs": 1300
+  },
+  {
+    "id": "meta-llama/llama-3.3-70b-instruct:free",
+    "quality": 0.76,
+    "typicalFirstTokenMs": 1000
+  }
+]

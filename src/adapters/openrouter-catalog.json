@@ -1,0 +1,29 @@
+[
+  {
+    "id": "openrouter/deepseek/deepseek-v4-flash:free",
+    "quality": 0.84,
+    "contextWindow": 256000,
+    "tools": true,
+    "vision": false,
+    "costTier": "free",
+    "typicalFirstTokenMs": 1100
+  },
+  {
+    "id": "openrouter/nvidia/nemotron-3-super-120b-a12b:free",
+    "quality": 0.8,
+    "contextWindow": 262144,
+    "tools": true,
+    "vision": false,
+    "costTier": "free",
+    "typicalFirstTokenMs": 1300
+  },
+  {
+    "id": "openrouter/meta-llama/llama-3.3-70b-instruct:free",
+    "quality": 0.76,
+    "contextWindow": 65536,
+    "tools": true,
+    "vision": false,
+    "costTier": "free",
+    "typicalFirstTokenMs": 1000
+  }
+]

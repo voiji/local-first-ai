@@ -1,6 +1,8 @@
+import * as v from 'valibot';
 import type { RegistryEntry } from '../registry';
 import { modelIdOrThrow } from '../types/branded';
 import { createOpenAICompatibleAdapter } from './openai-compatible';
+import catalogJson from './openrouter-catalog.json';
 
 /**
  * OpenRouter — multi-lab aggregator with OpenAI-wire endpoint and
@@ -9,108 +11,79 @@ import { createOpenAICompatibleAdapter } from './openai-compatible';
  * 429s here mean "this free route exhausted today" not "your account is
  * out of credit."
  *
+ * Catalog is GENERATED — do not hand-edit `openrouter-catalog.json`.
+ * Pipeline:
+ *   src/adapters/openrouter-include.json  (editorial: ids + quality)
+ *   + OpenRouter /api/v1/models           (deterministic: ctx, tools, vision, costTier)
+ *   = src/adapters/openrouter-catalog.json
+ *
+ * Refresh: `bun run refresh-catalogs --provider openrouter`
+ * Verify against current upstream: `bun run verify-catalogs --provider openrouter`
+ *
  * --------------------------------------------------------------------
  * HONEST QUALITY SCORING — implications for routing behaviour
  * --------------------------------------------------------------------
  *
- * Quality numbers below reflect public-benchmark capability (HF Open
- * LLM Leaderboard + LMSYS Arena ELO, normalized [0,1]), NOT editorial
- * preference for free tier. Consequence: when the consumer configures
- * BOTH OpenRouter and Anthropic/OpenAI, paid frontier models (Claude
- * Opus quality 0.94, GPT-5 quality 0.93) outrank every free entry
- * here. The router tries paid first, fails over to free only on paid
- * errors — opposite of "free-first" routing.
+ * Quality numbers in include.json reflect public-benchmark capability
+ * (HF Open LLM Leaderboard + LMSYS Arena ELO, normalized [0,1]), NOT
+ * editorial preference for free tier. Consequence: when the consumer
+ * configures BOTH OpenRouter and Anthropic/OpenAI, paid frontier
+ * models (Claude Opus quality 0.94, GPT-5 quality 0.93) outrank every
+ * free entry here. The router tries paid first, fails over to free
+ * only on paid errors — opposite of "free-first" routing.
  *
  * For free-first behaviour the consumer expresses preference at the
- * config layer, not in the library:
+ * config layer:
  *
  *   1. Pin a specific free model:
- *        config.pin = 'openrouter/deepseek/deepseek-chat-v3-0324:free'
- *      (Disables ranking; only this entry serves the call. If it
- *      errors, the router throws — no failover.)
+ *        config.pin = 'openrouter/deepseek/deepseek-v4-flash:free'
  *
- *   2. Configure ONLY OpenRouter (omit paid providers). Failover stays
- *      within the free catalog until all entries exhaust; cascade ends
- *      with RouterError('all-exhausted').
+ *   2. Configure ONLY OpenRouter (omit paid providers); failover stays
+ *      within the free catalog until exhaustion → RouterError.
  *
  *   3. Two routers in userland — one pinned to free, one fully ranked.
- *      Try free first; on RouterError, retry against the ranked one.
- *      ~5 lines of glue. No library surface.
+ *      Try free first; on RouterError, retry against ranked. ~5 LOC.
  *
  * A library-level `preferFree` toggle is intentionally NOT provided.
  * See docs/patterns/reviewer-driven-trap.md — editorial preferences
  * belong in consumer config, not in the library's surface.
- *
- * --------------------------------------------------------------------
- * Catalog selection
- * --------------------------------------------------------------------
- *
- * Three entries chosen for failover diversity across upstream labs
- * (DeepSeek, Meta, NVIDIA). Library-curated; consumer-supplied
- * catalogs are not (yet) a config surface. If you need a different
- * free model, open an issue with a benchmark citation.
- *
- * Quality method: averaged + clamped to [0,1] across
- *   - HF Open LLM Leaderboard (MMLU, BBH, GSM8K, HellaSwag avg)
- *   - LMSYS Chatbot Arena ELO renormalized: (ELO - 1000) / 500
- * Refresh manually before releases by checking the same sources.
  */
-const catalog: readonly RegistryEntry[] = [
-  {
-    // DeepSeek-V3 0324: strong general + coding. Arena ELO ~1330,
-    // MMLU ~88. Highest free entry, beats Llama-3.3-70B on reasoning.
-    // Tool calling: yes (OpenRouter model card).
-    // Context: 65,536 input / 8,192 output per OpenRouter.
-    id: modelIdOrThrow('openrouter/deepseek/deepseek-chat-v3-0324:free'),
+
+const CatalogJsonSchema = v.array(
+  v.object({
+    id: v.string(),
+    quality: v.pipe(v.number(), v.minValue(0), v.maxValue(1)),
+    contextWindow: v.number(),
+    tools: v.boolean(),
+    vision: v.boolean(),
+    costTier: v.picklist(['free', 'low', 'medium', 'high']),
+    typicalFirstTokenMs: v.number(),
+  }),
+);
+
+function toEntry(c: v.InferOutput<typeof CatalogJsonSchema>[number]): RegistryEntry {
+  return {
+    id: modelIdOrThrow(c.id),
     provider: 'openrouter',
     local: false,
-    quality: 0.82,
-    capabilities: { tools: true, vision: false, audio: false, json: true, contextWindow: 65_536 },
-    costTier: 'free',
+    quality: c.quality,
+    capabilities: {
+      tools: c.tools,
+      vision: c.vision,
+      audio: false,
+      json: true,
+      contextWindow: c.contextWindow,
+    },
+    costTier: c.costTier,
     frontier: false,
-    typicalFirstTokenMs: 1200,
+    typicalFirstTokenMs: c.typicalFirstTokenMs,
     sizeMB: null,
     vramMB: null,
     builtIn: false,
-  },
-  {
-    // Llama-3.3-70B Instruct: well-benchmarked baseline. Arena ELO
-    // ~1290, MMLU ~86. Tool calling: yes (native function calling
-    // since Llama 3.1). Context: 128k per OpenRouter listing.
-    id: modelIdOrThrow('openrouter/meta-llama/llama-3.3-70b-instruct:free'),
-    provider: 'openrouter',
-    local: false,
-    quality: 0.76,
-    capabilities: { tools: true, vision: false, audio: false, json: true, contextWindow: 131_072 },
-    costTier: 'free',
-    frontier: false,
-    typicalFirstTokenMs: 1000,
-    sizeMB: null,
-    vramMB: null,
-    builtIn: false,
-  },
-  {
-    // Nemotron-70B (NVIDIA RLHF'd Llama-3.1): preference-tuned, strong
-    // on Arena (~1270) and instruction-following. Tool calling: marked
-    // conservatively `false` — Nemotron is preference-tuned not
-    // function-call-tuned, and OpenRouter's `supported_parameters` for
-    // this route does NOT list `tools` at time of commit. Tool-using
-    // calls bypass this entry via the capability filter — exactly the
-    // intended behaviour. Verify before flipping to `true`.
-    // Context: 128k per OpenRouter listing.
-    id: modelIdOrThrow('openrouter/nvidia/llama-3.1-nemotron-70b-instruct:free'),
-    provider: 'openrouter',
-    local: false,
-    quality: 0.74,
-    capabilities: { tools: false, vision: false, audio: false, json: true, contextWindow: 131_072 },
-    costTier: 'free',
-    frontier: false,
-    typicalFirstTokenMs: 1100,
-    sizeMB: null,
-    vramMB: null,
-    builtIn: false,
-  },
-];
+  };
+}
+
+const catalog: readonly RegistryEntry[] = v.parse(CatalogJsonSchema, catalogJson).map(toEntry);
 
 export const openrouterAdapter = createOpenAICompatibleAdapter({
   id: 'openrouter',
