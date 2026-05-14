@@ -70,7 +70,7 @@ const catalog: readonly RegistryEntry[] = [
     id: modelIdOrThrow('github/microsoft/phi-4'),
     provider: 'github',
     local: false,
-    quality: 0.70,
+    quality: 0.7,
     capabilities: { tools: true, vision: false, audio: false, json: true, contextWindow: 16_000 },
     costTier: 'free',
     frontier: false,

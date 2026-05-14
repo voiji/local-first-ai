@@ -36,7 +36,7 @@ const catalog: readonly RegistryEntry[] = [
     id: modelIdOrThrow('groq/openai/gpt-oss-120b'),
     provider: 'groq',
     local: false,
-    quality: 0.80,
+    quality: 0.8,
     capabilities: { tools: true, vision: false, audio: false, json: true, contextWindow: 131_072 },
     costTier: 'free',
     frontier: false,
