@@ -18,6 +18,7 @@
  * larger script's filesystem dependencies.
  */
 import * as v from 'valibot';
+import type { RemoteFacts } from './provider-probes';
 
 export const IncludeEntrySchema = v.pipe(
   v.object({
@@ -123,10 +124,97 @@ export function mergeVision(remote: RemoteFactsForMerge, include: IncludeEntry):
   return false;
 }
 
-export function mergeCostTier(remote: RemoteFactsForMerge, include: IncludeEntry): IncludeEntry['costTier'] | null {
+export function mergeCostTier(
+  remote: RemoteFactsForMerge,
+  include: IncludeEntry,
+): 'free' | 'low' | 'medium' | 'high' | null {
   if (remote.costTier !== undefined) return remote.costTier;
   if (include.costTier !== undefined) return include.costTier;
   return null;
+}
+
+/**
+ * Catalog entry written to `<provider>-catalog.json`. Strict output
+ * shape — all fields required so the JSON has consistent structure
+ * for adapters to consume. (Adapters' input schemas in
+ * src/adapters/catalog.ts are lenient — `frontier` is optional there
+ * to tolerate old catalog files written before that field existed.)
+ */
+export const CatalogEntrySchema = v.object({
+  id: v.string(),
+  quality: v.pipe(v.number(), v.minValue(0), v.maxValue(1)),
+  contextWindow: v.number(),
+  tools: v.boolean(),
+  vision: v.boolean(),
+  costTier: v.picklist(['free', 'low', 'medium', 'high']),
+  frontier: v.boolean(),
+  typicalFirstTokenMs: v.number(),
+});
+export type CatalogEntry = v.InferOutput<typeof CatalogEntrySchema>;
+
+const DEFAULT_TYPICAL_FIRST_TOKEN_MS = 1000;
+
+export interface AssembleResult {
+  readonly entries: readonly CatalogEntry[];
+  /** Include ids that the provider listing did not carry. */
+  readonly missing: readonly string[];
+  /** Include ids dropped because no resolution covered a required fact. */
+  readonly skipped: readonly { readonly id: string; readonly reason: string }[];
+}
+
+/**
+ * Pure assembly: take parsed includes + extracted remote facts +
+ * quality lookup, produce the catalog entries plus a report of
+ * missing/skipped ids. No I/O; testable with fixture data.
+ *
+ * Caller (refresh-catalogs.ts) provides the I/O around it: file read
+ * for includes, HTTP for facts, file write for the result. Pulling
+ * the merge logic out into a pure function makes the end-to-end
+ * generator behaviour testable against committed fixtures.
+ */
+export function assembleCatalog(
+  providerId: string,
+  includes: readonly IncludeEntry[],
+  facts: ReadonlyMap<string, RemoteFacts>,
+  qualityLookup: (baseModelId: string) => number | null,
+): AssembleResult {
+  const entries: CatalogEntry[] = [];
+  const missing: string[] = [];
+  const skipped: { id: string; reason: string }[] = [];
+
+  for (const inc of includes) {
+    const remote = facts.get(inc.id);
+    if (remote === undefined) {
+      missing.push(inc.id);
+      continue;
+    }
+    const contextWindow = mergeContextWindow(remote, inc);
+    if (contextWindow === null) {
+      skipped.push({ id: inc.id, reason: 'no contextWindow (listing + include both unset)' });
+      continue;
+    }
+    const tools = mergeTools(remote, inc);
+    if (tools === null) {
+      skipped.push({ id: inc.id, reason: 'no tools (listing + include both unset)' });
+      continue;
+    }
+    const costTier = mergeCostTier(remote, inc);
+    if (costTier === null) {
+      skipped.push({ id: inc.id, reason: 'no costTier (listing + include both unset)' });
+      continue;
+    }
+    entries.push({
+      id: `${providerId}/${inc.id}`,
+      quality: resolveQuality(inc, qualityLookup),
+      contextWindow,
+      tools,
+      vision: mergeVision(remote, inc),
+      costTier,
+      frontier: inc.frontier ?? false,
+      typicalFirstTokenMs: inc.typicalFirstTokenMs ?? DEFAULT_TYPICAL_FIRST_TOKEN_MS,
+    });
+  }
+  return { entries, missing, skipped };
 }
 
 export function resolveQuality(entry: IncludeEntry, lookup: (baseModelId: string) => number | null): number {
