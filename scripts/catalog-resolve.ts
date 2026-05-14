@@ -40,6 +40,21 @@ export const IncludeEntrySchema = v.pipe(
      * publish this. Optional; generator defaults to 1000 when absent.
      */
     typicalFirstTokenMs: v.optional(v.number()),
+    /**
+     * Fact fields BELOW are fallbacks for when the provider's /models
+     * listing doesn't expose them. Provider-supplied values win when
+     * both are present (the listing is more authoritative than
+     * hand-typed values in include.json).
+     *
+     * Required at MERGE time when the corresponding remote fact is
+     * missing — generator skips entries with no resolved value for
+     * the required facts. Optional in the schema because rich
+     * extractors fill them in from /models.
+     */
+    contextWindow: v.optional(v.number()),
+    tools: v.optional(v.boolean()),
+    vision: v.optional(v.boolean()),
+    costTier: v.optional(v.picklist(['free', 'low', 'medium', 'high'])),
   }),
   v.check(
     (e) => e.baseModelId !== undefined || e.quality !== undefined,
@@ -65,6 +80,48 @@ export const IncludeListSchema = v.array(IncludeEntrySchema);
  * pass `qualityFor` directly from src/registry/quality.ts, or pass
  * a plain function backed by a Map for unit testing.
  */
+/**
+ * Per-fact resolution: provider listing wins when present, include.json
+ * literal serves as fallback. Each return is `T | null`; `null` means
+ * the generator should skip this entry because the fact is unresolvable.
+ *
+ * Used for contextWindow, tools, vision, costTier — facts that
+ * could come from either source.
+ */
+export interface RemoteFactsForMerge {
+  contextWindow?: number;
+  tools?: boolean;
+  vision?: boolean;
+  costTier?: 'free' | 'low' | 'medium' | 'high';
+}
+
+export function mergeContextWindow(remote: RemoteFactsForMerge, include: IncludeEntry): number | null {
+  if (remote.contextWindow !== undefined) return remote.contextWindow;
+  if (include.contextWindow !== undefined) return include.contextWindow;
+  return null;
+}
+
+export function mergeTools(remote: RemoteFactsForMerge, include: IncludeEntry): boolean | null {
+  if (remote.tools !== undefined) return remote.tools;
+  if (include.tools !== undefined) return include.tools;
+  return null;
+}
+
+export function mergeVision(remote: RemoteFactsForMerge, include: IncludeEntry): boolean {
+  // Vision defaults to false (most models are text-only); explicit
+  // override required to claim vision support. Mirrors the
+  // "conservative default = cheap mistake" pattern.
+  if (remote.vision !== undefined) return remote.vision;
+  if (include.vision !== undefined) return include.vision;
+  return false;
+}
+
+export function mergeCostTier(remote: RemoteFactsForMerge, include: IncludeEntry): IncludeEntry['costTier'] | null {
+  if (remote.costTier !== undefined) return remote.costTier;
+  if (include.costTier !== undefined) return include.costTier;
+  return null;
+}
+
 export function resolveQuality(entry: IncludeEntry, lookup: (baseModelId: string) => number | null): number {
   if (entry.baseModelId !== undefined) {
     const looked = lookup(entry.baseModelId);

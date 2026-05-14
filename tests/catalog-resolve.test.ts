@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'bun:test';
 import * as v from 'valibot';
-import { IncludeEntrySchema, resolveQuality } from '../scripts/catalog-resolve';
+import {
+  IncludeEntrySchema,
+  mergeContextWindow,
+  mergeCostTier,
+  mergeTools,
+  mergeVision,
+  resolveQuality,
+} from '../scripts/catalog-resolve';
 
 describe('resolveQuality', () => {
   const lookupFrom = (table: Record<string, number>) => (id: string) => table[id] ?? null;
@@ -27,9 +34,9 @@ describe('resolveQuality', () => {
   it('prefers benchmark quality over literal when both are present', () => {
     const lookup = lookupFrom({ 'meta-llama/Llama-3.3-70B-Instruct': 0.81 });
     // include.quality is a fallback, not an override — benchmark wins.
-    expect(
-      resolveQuality({ id: 'x', baseModelId: 'meta-llama/Llama-3.3-70B-Instruct', quality: 0.5 }, lookup),
-    ).toBe(0.81);
+    expect(resolveQuality({ id: 'x', baseModelId: 'meta-llama/Llama-3.3-70B-Instruct', quality: 0.5 }, lookup)).toBe(
+      0.81,
+    );
   });
 
   it('throws when neither baseModelId nor quality resolves to a value', () => {
@@ -49,9 +56,7 @@ describe('IncludeEntrySchema', () => {
   });
 
   it('accepts entry with both baseModelId and quality', () => {
-    expect(() =>
-      v.parse(IncludeEntrySchema, { id: 'foo', baseModelId: 'org/Foo', quality: 0.5 }),
-    ).not.toThrow();
+    expect(() => v.parse(IncludeEntrySchema, { id: 'foo', baseModelId: 'org/Foo', quality: 0.5 })).not.toThrow();
   });
 
   it('rejects entry with neither baseModelId nor quality', () => {
@@ -70,5 +75,96 @@ describe('IncludeEntrySchema', () => {
       typicalFirstTokenMs: 250,
     });
     expect(parsed.typicalFirstTokenMs).toBe(250);
+  });
+
+  it('accepts optional fact overrides (contextWindow, tools, vision, costTier)', () => {
+    const parsed = v.parse(IncludeEntrySchema, {
+      id: 'foo',
+      quality: 0.5,
+      contextWindow: 131072,
+      tools: true,
+      vision: false,
+      costTier: 'free',
+    });
+    expect(parsed.contextWindow).toBe(131_072);
+    expect(parsed.tools).toBe(true);
+    expect(parsed.vision).toBe(false);
+    expect(parsed.costTier).toBe('free');
+  });
+});
+
+describe('mergeContextWindow', () => {
+  const include = (overrides: Record<string, unknown> = {}) =>
+    v.parse(IncludeEntrySchema, { id: 'x', quality: 0.5, ...overrides });
+
+  it('prefers remote when present', () => {
+    expect(mergeContextWindow({ contextWindow: 256_000 }, include({ contextWindow: 64_000 }))).toBe(256_000);
+  });
+
+  it('falls back to include when remote is undefined', () => {
+    expect(mergeContextWindow({}, include({ contextWindow: 131_072 }))).toBe(131_072);
+  });
+
+  it('returns null when neither side provides a value', () => {
+    expect(mergeContextWindow({}, include())).toBeNull();
+  });
+});
+
+describe('mergeTools', () => {
+  const include = (overrides: Record<string, unknown> = {}) =>
+    v.parse(IncludeEntrySchema, { id: 'x', quality: 0.5, ...overrides });
+
+  it('prefers remote (including remote=false overriding include=true)', () => {
+    // Provider listing is more authoritative; if it says NO tool
+    // support, that wins over hand-typed include.tools=true.
+    expect(mergeTools({ tools: false }, include({ tools: true }))).toBe(false);
+    expect(mergeTools({ tools: true }, include({ tools: false }))).toBe(true);
+  });
+
+  it('falls back to include.tools when remote is undefined', () => {
+    expect(mergeTools({}, include({ tools: true }))).toBe(true);
+    expect(mergeTools({}, include({ tools: false }))).toBe(false);
+  });
+
+  it('returns null when neither side provides a value', () => {
+    expect(mergeTools({}, include())).toBeNull();
+  });
+});
+
+describe('mergeVision', () => {
+  const include = (overrides: Record<string, unknown> = {}) =>
+    v.parse(IncludeEntrySchema, { id: 'x', quality: 0.5, ...overrides });
+
+  it('prefers remote when present', () => {
+    expect(mergeVision({ vision: true }, include({ vision: false }))).toBe(true);
+    expect(mergeVision({ vision: false }, include({ vision: true }))).toBe(false);
+  });
+
+  it('falls back to include.vision when remote is undefined', () => {
+    expect(mergeVision({}, include({ vision: true }))).toBe(true);
+  });
+
+  it('defaults to false when neither side provides a value (conservative)', () => {
+    // Marking unknown as `false` excludes the entry from vision-using
+    // requests via capability filter — cheap mistake (extra failover)
+    // beats expensive (route vision call to text-only model).
+    expect(mergeVision({}, include())).toBe(false);
+  });
+});
+
+describe('mergeCostTier', () => {
+  const include = (overrides: Record<string, unknown> = {}) =>
+    v.parse(IncludeEntrySchema, { id: 'x', quality: 0.5, ...overrides });
+
+  it('prefers remote when present', () => {
+    expect(mergeCostTier({ costTier: 'medium' }, include({ costTier: 'free' }))).toBe('medium');
+  });
+
+  it('falls back to include.costTier when remote is undefined', () => {
+    expect(mergeCostTier({}, include({ costTier: 'free' }))).toBe('free');
+  });
+
+  it('returns null when neither side provides a value', () => {
+    expect(mergeCostTier({}, include())).toBeNull();
   });
 });

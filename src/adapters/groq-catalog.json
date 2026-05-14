@@ -1,0 +1,29 @@
+[
+  {
+    "id": "groq/openai/gpt-oss-120b",
+    "quality": 0.8,
+    "contextWindow": 131072,
+    "tools": true,
+    "vision": false,
+    "costTier": "free",
+    "typicalFirstTokenMs": 250
+  },
+  {
+    "id": "groq/llama-3.3-70b-versatile",
+    "quality": 0.81,
+    "contextWindow": 131072,
+    "tools": true,
+    "vision": false,
+    "costTier": "free",
+    "typicalFirstTokenMs": 200
+  },
+  {
+    "id": "groq/qwen/qwen3-32b",
+    "quality": 0.72,
+    "contextWindow": 131072,
+    "tools": true,
+    "vision": false,
+    "costTier": "free",
+    "typicalFirstTokenMs": 180
+  }
+]

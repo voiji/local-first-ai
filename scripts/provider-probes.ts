@@ -109,6 +109,32 @@ export function extractGitHub(raw: unknown): Map<string, RemoteFacts> {
   return out;
 }
 
+// ---- Groq ----------------------------------------------------------------
+// Groq's /openai/v1/models returns OpenAI-wire shape with extra
+// `context_window` and `active` per entry. Tools/vision NOT exposed.
+
+const GroqModelSchema = v.object({
+  id: v.string(),
+  context_window: v.optional(v.number()),
+  active: v.optional(v.boolean()),
+});
+const GroqListSchema = v.object({
+  data: v.array(GroqModelSchema),
+});
+
+export function extractGroq(raw: unknown): Map<string, RemoteFacts> {
+  const parsed = v.parse(GroqListSchema, raw);
+  const out = new Map<string, RemoteFacts>();
+  for (const m of parsed.data) {
+    // Skip inactive entries — they're listed but won't serve requests.
+    if (m.active === false) continue;
+    const facts: RemoteFacts = {};
+    if (m.context_window !== undefined) facts.contextWindow = m.context_window;
+    out.set(m.id, facts);
+  }
+  return out;
+}
+
 // ---- OpenAI-wire id-only fallback ----------------------------------------
 
 const OpenAIWireListSchema = v.object({
@@ -149,7 +175,7 @@ export const PROVIDER_PROBES: readonly ProviderProbe[] = [
     id: 'groq',
     listingUrl: 'https://api.groq.com/openai/v1/models',
     authEnv: 'GROQ_API_KEY',
-    extract: extractIdsOnly,
+    extract: extractGroq,
   },
   {
     id: 'cerebras',

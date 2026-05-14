@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'bun:test';
-import { extractGitHub, extractIdsOnly, extractOpenRouter } from '../scripts/provider-probes';
-import openrouterFixture from './fixtures/openrouter-models.json';
+import { extractGitHub, extractGroq, extractIdsOnly, extractOpenRouter } from '../scripts/provider-probes';
 import githubFixture from './fixtures/github-models.json';
+import groqFixture from './fixtures/groq-models.json';
+import openrouterFixture from './fixtures/openrouter-models.json';
 
 describe('extractOpenRouter', () => {
   const facts = extractOpenRouter(openrouterFixture);
@@ -33,7 +34,7 @@ describe('extractOpenRouter', () => {
     expect(facts.get('meta-llama/llama-3.3-70b-instruct:free')?.costTier).toBe('free');
   });
 
-  it("leaves costTier undefined for non-zero pricing", () => {
+  it('leaves costTier undefined for non-zero pricing', () => {
     const paid = {
       data: [
         {
@@ -88,13 +89,38 @@ describe('extractGitHub', () => {
     expect(facts.get('openai/gpt-4o-mini')?.vision).toBe(true);
   });
 
-  it("infers vision=false when input_modalities[] is text-only", () => {
+  it('infers vision=false when input_modalities[] is text-only', () => {
     expect(facts.get('meta/llama-3.3-70b-instruct')?.vision).toBe(false);
     expect(facts.get('microsoft/phi-4')?.vision).toBe(false);
   });
 
   it("sets costTier='free' unconditionally (GitHub Models standard tier)", () => {
     for (const id of facts.keys()) expect(facts.get(id)?.costTier).toBe('free');
+  });
+});
+
+describe('extractGroq', () => {
+  const facts = extractGroq(groqFixture);
+
+  it('returns one entry per ACTIVE model, skipping inactive', () => {
+    // Fixture has 4 models; the deprecated-old-model has active=false.
+    expect(facts.size).toBe(3);
+    expect(facts.has('llama-3.3-70b-versatile')).toBe(true);
+    expect(facts.has('openai/gpt-oss-120b')).toBe(true);
+    expect(facts.has('qwen/qwen3-32b')).toBe(true);
+    expect(facts.has('deprecated-old-model')).toBe(false);
+  });
+
+  it('maps context_window → contextWindow', () => {
+    expect(facts.get('llama-3.3-70b-versatile')?.contextWindow).toBe(131_072);
+    expect(facts.get('openai/gpt-oss-120b')?.contextWindow).toBe(131_072);
+  });
+
+  it('leaves tools/vision/costTier undefined (Groq does not expose them in /models)', () => {
+    const entry = facts.get('llama-3.3-70b-versatile');
+    expect(entry?.tools).toBeUndefined();
+    expect(entry?.vision).toBeUndefined();
+    expect(entry?.costTier).toBeUndefined();
   });
 });
 

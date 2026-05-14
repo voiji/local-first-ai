@@ -1,0 +1,27 @@
+[
+  {
+    "id": "openai/gpt-oss-120b",
+    "quality": 0.8,
+    "tools": true,
+    "vision": false,
+    "costTier": "free",
+    "typicalFirstTokenMs": 250
+  },
+  {
+    "id": "llama-3.3-70b-versatile",
+    "baseModelId": "meta-llama/Llama-3.3-70B-Instruct",
+    "quality": 0.76,
+    "tools": true,
+    "vision": false,
+    "costTier": "free",
+    "typicalFirstTokenMs": 200
+  },
+  {
+    "id": "qwen/qwen3-32b",
+    "quality": 0.72,
+    "tools": true,
+    "vision": false,
+    "costTier": "free",
+    "typicalFirstTokenMs": 180
+  }
+]

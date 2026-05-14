@@ -1,0 +1,43 @@
+{
+  "object": "list",
+  "data": [
+    {
+      "id": "llama-3.3-70b-versatile",
+      "object": "model",
+      "created": 1733184000,
+      "owned_by": "Meta",
+      "active": true,
+      "context_window": 131072,
+      "public_apps": null,
+      "max_completion_tokens": 32768
+    },
+    {
+      "id": "openai/gpt-oss-120b",
+      "object": "model",
+      "created": 1733184000,
+      "owned_by": "OpenAI",
+      "active": true,
+      "context_window": 131072,
+      "public_apps": null,
+      "max_completion_tokens": 32768
+    },
+    {
+      "id": "qwen/qwen3-32b",
+      "object": "model",
+      "created": 1733184000,
+      "owned_by": "Qwen",
+      "active": true,
+      "context_window": 131072,
+      "public_apps": null,
+      "max_completion_tokens": 32768
+    },
+    {
+      "id": "deprecated-old-model",
+      "object": "model",
+      "created": 1700000000,
+      "owned_by": "Meta",
+      "active": false,
+      "context_window": 8192
+    }
+  ]
+}

@@ -50,7 +50,14 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import * as v from 'valibot';
 import { qualityFor } from '../src/registry/quality';
-import { IncludeListSchema, resolveQuality } from './catalog-resolve';
+import {
+  IncludeListSchema,
+  mergeContextWindow,
+  mergeCostTier,
+  mergeTools,
+  mergeVision,
+  resolveQuality,
+} from './catalog-resolve';
 import { fetchProbeFacts, PROVIDER_PROBES } from './provider-probes';
 
 const REPO_ROOT = resolve(import.meta.dir, '..');
@@ -73,7 +80,6 @@ const CatalogEntrySchema = v.object({
 type CatalogEntry = v.InferOutput<typeof CatalogEntrySchema>;
 
 const DEFAULT_TYPICAL_FIRST_TOKEN_MS = 1000;
-const DEFAULT_COST_TIER: 'free' | 'low' | 'medium' | 'high' = 'free';
 
 interface GenResult {
   providerId: string;
@@ -119,21 +125,34 @@ async function generateOne(providerId: string): Promise<GenResult | null> {
       missing.push(inc.id);
       continue;
     }
-    if (remote.contextWindow === undefined) {
-      console.log(`WARN  ${providerId}: '${inc.id}' provider listing lacks context_length; skipping`);
+    const contextWindow = mergeContextWindow(remote, inc);
+    if (contextWindow === null) {
+      console.log(
+        `WARN  ${providerId}: '${inc.id}' has no contextWindow (provider listing didn't expose it, include.json didn't supply it); skipping`,
+      );
       continue;
     }
-    if (remote.tools === undefined) {
-      console.log(`WARN  ${providerId}: '${inc.id}' provider listing lacks tool-capability; skipping`);
+    const tools = mergeTools(remote, inc);
+    if (tools === null) {
+      console.log(
+        `WARN  ${providerId}: '${inc.id}' has no tools capability (provider listing didn't expose it, include.json didn't supply it); skipping`,
+      );
+      continue;
+    }
+    const costTier = mergeCostTier(remote, inc);
+    if (costTier === null) {
+      console.log(
+        `WARN  ${providerId}: '${inc.id}' has no costTier (provider listing didn't expose pricing, include.json didn't supply it); skipping`,
+      );
       continue;
     }
     const entry: CatalogEntry = {
       id: `${providerId}/${inc.id}`,
       quality: resolveQuality(inc, qualityFor),
-      contextWindow: remote.contextWindow,
-      tools: remote.tools,
-      vision: remote.vision ?? false,
-      costTier: remote.costTier ?? DEFAULT_COST_TIER,
+      contextWindow,
+      tools,
+      vision: mergeVision(remote, inc),
+      costTier,
       typicalFirstTokenMs: inc.typicalFirstTokenMs ?? DEFAULT_TYPICAL_FIRST_TOKEN_MS,
     };
     entries.push(entry);
