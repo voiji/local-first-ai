@@ -1,0 +1,69 @@
+import * as v from 'valibot';
+import type { RegistryEntry } from '../registry';
+import { modelIdOrThrow, type ProviderName } from '../types/branded';
+
+/**
+ * Shared shape of a `<provider>-catalog.json` entry. Every cloud
+ * adapter parses its committed catalog file against this schema and
+ * maps the result into a `RegistryEntry` via `toRegistryEntry`.
+ *
+ * The 11 cloud adapters previously each declared the same schema +
+ * `toEntry` function differing only by `provider` string. Extracting
+ * here keeps every catalog file conformant to the same shape and
+ * means schema evolution touches one file, not eleven.
+ *
+ * Field provenance:
+ *
+ *   Deterministic / provider-listing-derived where available:
+ *     - contextWindow, tools, vision, costTier
+ *   Editorial (provider never publishes these):
+ *     - quality, frontier, typicalFirstTokenMs
+ *   Constant for all cloud:
+ *     - local=false, audio=false, json=true, sizeMB/vramMB=null,
+ *       builtIn=false
+ *
+ * `frontier` defaults to false via Valibot's optional default —
+ * catalog.json files written before frontier was a field still parse
+ * cleanly; new generator output writes it explicit.
+ */
+export const CatalogJsonSchema = v.array(
+  v.object({
+    id: v.string(),
+    quality: v.pipe(v.number(), v.minValue(0), v.maxValue(1)),
+    contextWindow: v.number(),
+    tools: v.boolean(),
+    vision: v.boolean(),
+    costTier: v.picklist(['free', 'low', 'medium', 'high']),
+    frontier: v.optional(v.boolean(), false),
+    typicalFirstTokenMs: v.number(),
+  }),
+);
+
+export type CatalogJsonEntry = v.InferOutput<typeof CatalogJsonSchema>[number];
+
+/**
+ * Map a catalog-json entry to the `RegistryEntry` shape the router
+ * consumes. The only per-adapter variation is `provider` — passed in
+ * by the caller, narrowed to the `ProviderName` brand union.
+ */
+export function toRegistryEntry(c: CatalogJsonEntry, provider: ProviderName): RegistryEntry {
+  return {
+    id: modelIdOrThrow(c.id),
+    provider,
+    local: false,
+    quality: c.quality,
+    capabilities: {
+      tools: c.tools,
+      vision: c.vision,
+      audio: false,
+      json: true,
+      contextWindow: c.contextWindow,
+    },
+    costTier: c.costTier,
+    frontier: c.frontier,
+    typicalFirstTokenMs: c.typicalFirstTokenMs,
+    sizeMB: null,
+    vramMB: null,
+    builtIn: false,
+  };
+}
