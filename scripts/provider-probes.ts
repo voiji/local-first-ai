@@ -307,6 +307,15 @@ export const PROVIDER_PROBES: readonly ProviderProbe[] = [
     extraHeaders: { 'anthropic-version': '2023-06-01' },
     extract: extractIdsOnly,
   },
+  {
+    // OpenAI's /v1/models returns OpenAI-wire shape with id +
+    // created + owned_by, no capabilities. include.json carries
+    // the rest.
+    id: 'openai',
+    listingUrl: 'https://api.openai.com/v1/models',
+    authEnv: 'OPENAI_API_KEY',
+    extract: extractIdsOnly,
+  },
 ];
 
 // ---- Helpers ------------------------------------------------------------

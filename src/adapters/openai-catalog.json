@@ -1,0 +1,42 @@
+[
+  {
+    "id": "openai/gpt-5",
+    "quality": 0.93,
+    "contextWindow": 200000,
+    "tools": true,
+    "vision": true,
+    "costTier": "high",
+    "frontier": true,
+    "typicalFirstTokenMs": 900
+  },
+  {
+    "id": "openai/gpt-5-mini",
+    "quality": 0.86,
+    "contextWindow": 128000,
+    "tools": true,
+    "vision": true,
+    "costTier": "medium",
+    "frontier": false,
+    "typicalFirstTokenMs": 600
+  },
+  {
+    "id": "openai/gpt-4.1",
+    "quality": 0.81,
+    "contextWindow": 128000,
+    "tools": true,
+    "vision": true,
+    "costTier": "medium",
+    "frontier": false,
+    "typicalFirstTokenMs": 550
+  },
+  {
+    "id": "openai/gpt-4.1-mini",
+    "quality": 0.74,
+    "contextWindow": 128000,
+    "tools": true,
+    "vision": false,
+    "costTier": "low",
+    "frontier": false,
+    "typicalFirstTokenMs": 400
+  }
+]
