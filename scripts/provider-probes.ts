@@ -64,7 +64,7 @@ const OpenRouterListSchema = v.object({
   data: v.array(OpenRouterModelSchema),
 });
 
-function extractOpenRouter(raw: unknown): Map<string, RemoteFacts> {
+export function extractOpenRouter(raw: unknown): Map<string, RemoteFacts> {
   const parsed = v.parse(OpenRouterListSchema, raw);
   const out = new Map<string, RemoteFacts>();
   for (const m of parsed.data) {
@@ -93,7 +93,7 @@ const GitHubModelSchema = v.object({
 });
 const GitHubListSchema = v.array(GitHubModelSchema);
 
-function extractGitHub(raw: unknown): Map<string, RemoteFacts> {
+export function extractGitHub(raw: unknown): Map<string, RemoteFacts> {
   const parsed = v.parse(GitHubListSchema, raw);
   const out = new Map<string, RemoteFacts>();
   for (const m of parsed) {
@@ -123,7 +123,7 @@ const OpenAIWireListSchema = v.object({
  * Default extractor for OpenAI-wire-compatible listings: id existence
  * only. Providers with richer metadata get their own typed extractor.
  */
-function extractIdsOnly(raw: unknown): Map<string, RemoteFacts> {
+export function extractIdsOnly(raw: unknown): Map<string, RemoteFacts> {
   const parsed = v.parse(OpenAIWireListSchema, raw);
   const out = new Map<string, RemoteFacts>();
   for (const m of parsed.data) out.set(m.id, {});

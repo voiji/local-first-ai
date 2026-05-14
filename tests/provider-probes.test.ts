@@ -1,0 +1,113 @@
+import { describe, expect, it } from 'bun:test';
+import { extractGitHub, extractIdsOnly, extractOpenRouter } from '../scripts/provider-probes';
+import openrouterFixture from './fixtures/openrouter-models.json';
+import githubFixture from './fixtures/github-models.json';
+
+describe('extractOpenRouter', () => {
+  const facts = extractOpenRouter(openrouterFixture);
+
+  it('returns one entry per fixture model keyed by suffix id', () => {
+    expect(facts.size).toBe(3);
+    expect(facts.has('deepseek/deepseek-v4-flash:free')).toBe(true);
+    expect(facts.has('nvidia/nemotron-3-super-120b-a12b:free')).toBe(true);
+    expect(facts.has('meta-llama/llama-3.3-70b-instruct:free')).toBe(true);
+  });
+
+  it('maps context_length → contextWindow', () => {
+    expect(facts.get('deepseek/deepseek-v4-flash:free')?.contextWindow).toBe(256_000);
+    expect(facts.get('meta-llama/llama-3.3-70b-instruct:free')?.contextWindow).toBe(65_536);
+  });
+
+  it("infers tools=true when supported_parameters[] includes 'tools'", () => {
+    expect(facts.get('deepseek/deepseek-v4-flash:free')?.tools).toBe(true);
+    expect(facts.get('nvidia/nemotron-3-super-120b-a12b:free')?.tools).toBe(true);
+  });
+
+  it("infers vision=false when input_modalities[] excludes 'image'", () => {
+    // All fixture entries are text-only.
+    expect(facts.get('deepseek/deepseek-v4-flash:free')?.vision).toBe(false);
+  });
+
+  it("infers costTier='free' when both prompt and completion pricing are '0'", () => {
+    expect(facts.get('deepseek/deepseek-v4-flash:free')?.costTier).toBe('free');
+    expect(facts.get('meta-llama/llama-3.3-70b-instruct:free')?.costTier).toBe('free');
+  });
+
+  it("leaves costTier undefined for non-zero pricing", () => {
+    const paid = {
+      data: [
+        {
+          id: 'paid/model',
+          context_length: 8000,
+          architecture: { input_modalities: ['text'] },
+          supported_parameters: ['tools'],
+          pricing: { prompt: '0.000001', completion: '0.000002' },
+        },
+      ],
+    };
+    const out = extractOpenRouter(paid);
+    expect(out.get('paid/model')?.costTier).toBeUndefined();
+  });
+
+  it('throws on unexpected response shape', () => {
+    expect(() => extractOpenRouter({ data: [{ id: 42 }] })).toThrow();
+    expect(() => extractOpenRouter({ wrong: 'shape' })).toThrow();
+  });
+});
+
+describe('extractGitHub', () => {
+  const facts = extractGitHub(githubFixture);
+
+  it('returns one entry per fixture model keyed by id', () => {
+    expect(facts.size).toBe(3);
+    expect(facts.has('openai/gpt-4o-mini')).toBe(true);
+    expect(facts.has('meta/llama-3.3-70b-instruct')).toBe(true);
+    expect(facts.has('microsoft/phi-4')).toBe(true);
+  });
+
+  it('maps limits.max_input_tokens → contextWindow', () => {
+    expect(facts.get('openai/gpt-4o-mini')?.contextWindow).toBe(131_072);
+    expect(facts.get('meta/llama-3.3-70b-instruct')?.contextWindow).toBe(128_000);
+    expect(facts.get('microsoft/phi-4')?.contextWindow).toBe(16_384);
+  });
+
+  it("infers tools=true when capabilities[] includes 'tool-calling'", () => {
+    expect(facts.get('openai/gpt-4o-mini')?.tools).toBe(true);
+  });
+
+  it("infers tools=false when capabilities[] lacks 'tool-calling'", () => {
+    // Llama-3.3-70B on GitHub Models is NOT advertised as tool-calling
+    // capable — only `agentsV2` and `streaming`. This is the silent bug
+    // the deterministic pivot caught; tests guard against regression.
+    expect(facts.get('meta/llama-3.3-70b-instruct')?.tools).toBe(false);
+    // Phi-4 has empty capabilities[] → tools also false.
+    expect(facts.get('microsoft/phi-4')?.tools).toBe(false);
+  });
+
+  it("infers vision=true when input_modalities[] includes 'image'", () => {
+    expect(facts.get('openai/gpt-4o-mini')?.vision).toBe(true);
+  });
+
+  it("infers vision=false when input_modalities[] is text-only", () => {
+    expect(facts.get('meta/llama-3.3-70b-instruct')?.vision).toBe(false);
+    expect(facts.get('microsoft/phi-4')?.vision).toBe(false);
+  });
+
+  it("sets costTier='free' unconditionally (GitHub Models standard tier)", () => {
+    for (const id of facts.keys()) expect(facts.get(id)?.costTier).toBe('free');
+  });
+});
+
+describe('extractIdsOnly', () => {
+  it('returns one entry per model with no facts attached', () => {
+    const raw = { data: [{ id: 'foo/bar' }, { id: 'baz/qux' }] };
+    const facts = extractIdsOnly(raw);
+    expect(facts.size).toBe(2);
+    expect(facts.get('foo/bar')).toEqual({});
+    expect(facts.get('baz/qux')).toEqual({});
+  });
+
+  it('throws on missing data[] wrapper', () => {
+    expect(() => extractIdsOnly({ models: [] })).toThrow();
+  });
+});
