@@ -22,9 +22,9 @@ const ONNX_INT8_PENALTY = 0.05;
 function quantQuality(baseModelId: string, penalty: number): { quality: number; qualitySource: QualitySource } {
   const info = qualityInfoFor(baseModelId);
   if (info === null) {
-    throw new Error(
-      `smart-llm/transformers-js: no benchmark entry for '${baseModelId}'. Run 'bun run scripts/refresh-benchmarks.ts' or add it to src/registry/benchmarks.json.`,
-    );
+    // Same as webllm: no benchmark for this base model lands as
+    // 'unknown' rather than throwing. See webllm.ts:quantQuality.
+    return { quality: 0, qualitySource: 'unknown' };
   }
   return {
     quality: Number((info.quality * (1 - penalty)).toFixed(3)),

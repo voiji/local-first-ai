@@ -223,7 +223,16 @@ describe('smartRouter progressive enhancement', () => {
     }
     await wait(30);
 
-    expect(preppedTargets).toEqual([modelIdOrThrow('transformers-js/onnx-community/Qwen3-0.6B-ONNX')]);
+    // Qwen3-0.6B isn't on any public benchmark we wire (HF v2 has no
+    // entry, AA's floor is above sub-1B) — its catalog quality is 0
+    // (qualitySource: 'unknown'). The default device fixture has a 2GB
+    // tab memory budget (FALLBACK_DEVICE_MEMORY_GB × 0.5), which
+    // excludes the larger transformers-js entries (Qwen2.5-1.5B at
+    // 3500 MB peak, Llama-3.2-1B at 3000 MB peak). Remaining eligible:
+    //   - SmolLM2-360M-Instruct (no peakMemoryMB declared → no gate)
+    //   - Qwen3-0.6B (1300 MB peak, fits)
+    // SmolLM2 wins by quality (0.059 > 0).
+    expect(preppedTargets).toEqual([modelIdOrThrow('transformers-js/HuggingFaceTB/SmolLM2-360M-Instruct')]);
   });
 
   it('repeated calls do not re-trigger prep (idempotent first-call wrapper)', async () => {

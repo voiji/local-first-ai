@@ -36,9 +36,11 @@ const Q4F16_1_PENALTY = 0.1;
 function quantQuality(baseModelId: string, penalty: number): { quality: number; qualitySource: QualitySource } {
   const info = qualityInfoFor(baseModelId);
   if (info === null) {
-    throw new Error(
-      `smart-llm/webllm: no benchmark entry for '${baseModelId}'. Run 'bun run scripts/refresh-benchmarks.ts' or add it to src/registry/benchmarks.json.`,
-    );
+    // No benchmark covers this base model. Land in the catalog as
+    // 'unknown' rather than throwing — keeps the entry reachable via
+    // `pin`, lets consumers override via Config.quality. Library no
+    // longer pretends to rate models it can't measure.
+    return { quality: 0, qualitySource: 'unknown' };
   }
   return {
     quality: Number((info.quality * (1 - penalty)).toFixed(3)),

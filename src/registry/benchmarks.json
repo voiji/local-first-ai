@@ -67,11 +67,6 @@
         "mmluPro": 0.014
       }
     },
-    "Qwen/Qwen3-0.6B": {
-      "quality": 0.42,
-      "qualitySource": "editorial",
-      "notes": "baseline before HF Open LLM Leaderboard refresh"
-    },
     "meta-llama/Llama-3.3-70B-Instruct": {
       "quality": 0.852,
       "qualitySource": "hf-blend",
