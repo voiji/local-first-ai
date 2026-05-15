@@ -1,6 +1,7 @@
 [
   {
     "id": "claude-opus-4-7",
+    "aaSlug": "claude-opus-4-7-non-reasoning",
     "quality": 0.94,
     "contextWindow": 200000,
     "tools": true,
@@ -11,6 +12,7 @@
   },
   {
     "id": "claude-sonnet-4-6",
+    "aaSlug": "claude-sonnet-4-6",
     "quality": 0.88,
     "contextWindow": 200000,
     "tools": true,
@@ -20,6 +22,7 @@
   },
   {
     "id": "claude-sonnet-4-5",
+    "aaSlug": "claude-sonnet-4-5",
     "quality": 0.83,
     "contextWindow": 200000,
     "tools": true,
@@ -29,6 +32,7 @@
   },
   {
     "id": "claude-haiku-4-5",
+    "aaSlug": "claude-4-5-haiku",
     "quality": 0.78,
     "contextWindow": 200000,
     "tools": true,

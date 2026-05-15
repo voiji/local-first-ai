@@ -1,17 +1,20 @@
 [
   {
     "id": "openai/gpt-4o-mini",
+    "aaSlug": "gpt-4o-mini",
     "quality": 0.78,
     "typicalFirstTokenMs": 800
   },
   {
     "id": "meta/llama-3.3-70b-instruct",
+    "aaSlug": "llama-3-3-instruct-70b",
     "baseModelId": "meta-llama/Llama-3.3-70B-Instruct",
     "quality": 0.76,
     "typicalFirstTokenMs": 900
   },
   {
     "id": "microsoft/phi-4",
+    "aaSlug": "phi-4",
     "baseModelId": "microsoft/phi-4",
     "quality": 0.7,
     "typicalFirstTokenMs": 600

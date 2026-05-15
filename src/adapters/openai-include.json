@@ -1,6 +1,7 @@
 [
   {
     "id": "gpt-5",
+    "aaSlug": "gpt-5-5-non-reasoning",
     "quality": 0.93,
     "contextWindow": 200000,
     "tools": true,
@@ -11,6 +12,7 @@
   },
   {
     "id": "gpt-5-mini",
+    "aaSlug": "gpt-5-mini",
     "quality": 0.86,
     "contextWindow": 128000,
     "tools": true,
@@ -20,6 +22,7 @@
   },
   {
     "id": "gpt-4.1",
+    "aaSlug": "gpt-4-1",
     "quality": 0.81,
     "contextWindow": 128000,
     "tools": true,
@@ -29,6 +32,7 @@
   },
   {
     "id": "gpt-4.1-mini",
+    "aaSlug": "gpt-4-1-mini",
     "quality": 0.74,
     "contextWindow": 128000,
     "tools": true,
