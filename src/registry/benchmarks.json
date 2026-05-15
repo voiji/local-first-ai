@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-05-15T20:05:09.692Z",
+  "generatedAt": "2026-05-15T20:34:23.857Z",
   "source": "AA Intelligence Index + HF Open LLM Leaderboard v2 (+ Arena TODO)",
   "models": {
     "meta-llama/Llama-3.2-1B-Instruct": {
@@ -71,6 +71,116 @@
       "quality": 0.42,
       "qualitySource": "editorial",
       "notes": "baseline before HF Open LLM Leaderboard refresh"
+    },
+    "deepseek-v4-flash-non-reasoning": {
+      "quality": 0.365,
+      "qualitySource": "aa",
+      "aaIntelligence": 0.365
+    },
+    "nvidia-nemotron-3-super-120b-a12b": {
+      "quality": 0.36,
+      "qualitySource": "aa",
+      "aaIntelligence": 0.36
+    },
+    "llama-3-3-instruct-70b": {
+      "quality": 0.145,
+      "qualitySource": "aa",
+      "aaIntelligence": 0.145
+    },
+    "claude-opus-4-7-non-reasoning": {
+      "quality": 0.518,
+      "qualitySource": "aa",
+      "aaIntelligence": 0.518
+    },
+    "claude-sonnet-4-6": {
+      "quality": 0.444,
+      "qualitySource": "aa",
+      "aaIntelligence": 0.444
+    },
+    "claude-4-5-haiku": {
+      "quality": 0.31,
+      "qualitySource": "aa",
+      "aaIntelligence": 0.31
+    },
+    "gpt-4o-mini": {
+      "quality": 0.126,
+      "qualitySource": "aa",
+      "aaIntelligence": 0.126
+    },
+    "phi-4": {
+      "quality": 0.104,
+      "qualitySource": "aa",
+      "aaIntelligence": 0.104
+    },
+    "deepseek-r1": {
+      "quality": 0.271,
+      "qualitySource": "aa",
+      "aaIntelligence": 0.271
+    },
+    "llama-3-3-nemotron-super-49b": {
+      "quality": 0.143,
+      "qualitySource": "aa",
+      "aaIntelligence": 0.143
+    },
+    "gemini-2-5-pro": {
+      "quality": 0.346,
+      "qualitySource": "aa",
+      "aaIntelligence": 0.346
+    },
+    "gemini-2-5-flash": {
+      "quality": 0.206,
+      "qualitySource": "aa",
+      "aaIntelligence": 0.206
+    },
+    "gemini-2-0-flash-lite-preview": {
+      "quality": 0.145,
+      "qualitySource": "aa",
+      "aaIntelligence": 0.145
+    },
+    "llama-3-1-instruct-405b": {
+      "quality": 0.174,
+      "qualitySource": "aa",
+      "aaIntelligence": 0.174
+    },
+    "gpt-5-5-non-reasoning": {
+      "quality": 0.409,
+      "qualitySource": "aa",
+      "aaIntelligence": 0.409
+    },
+    "gpt-5-mini": {
+      "quality": 0.412,
+      "qualitySource": "aa",
+      "aaIntelligence": 0.412
+    },
+    "gpt-4-1": {
+      "quality": 0.263,
+      "qualitySource": "aa",
+      "aaIntelligence": 0.263
+    },
+    "gpt-4-1-mini": {
+      "quality": 0.229,
+      "qualitySource": "aa",
+      "aaIntelligence": 0.229
+    },
+    "llama-4-scout": {
+      "quality": 0.135,
+      "qualitySource": "aa",
+      "aaIntelligence": 0.135
+    },
+    "gpt-oss-120b": {
+      "quality": 0.333,
+      "qualitySource": "aa",
+      "aaIntelligence": 0.333
+    },
+    "mistral-large-3": {
+      "quality": 0.228,
+      "qualitySource": "aa",
+      "aaIntelligence": 0.228
+    },
+    "mistral-small-4-non-reasoning": {
+      "quality": 0.186,
+      "qualitySource": "aa",
+      "aaIntelligence": 0.186
     }
   }
 }

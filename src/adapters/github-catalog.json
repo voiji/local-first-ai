@@ -1,29 +1,35 @@
 [
   {
     "id": "github/openai/gpt-4o-mini",
-    "quality": 0.78,
+    "quality": 0.126,
+    "qualitySource": "aa",
     "contextWindow": 131072,
     "tools": true,
     "vision": true,
     "costTier": "free",
+    "frontier": false,
     "typicalFirstTokenMs": 800
   },
   {
     "id": "github/meta/llama-3.3-70b-instruct",
-    "quality": 0.81,
+    "quality": 0.145,
+    "qualitySource": "aa",
     "contextWindow": 128000,
     "tools": false,
     "vision": false,
     "costTier": "free",
+    "frontier": false,
     "typicalFirstTokenMs": 900
   },
   {
     "id": "github/microsoft/phi-4",
-    "quality": 0.74,
+    "quality": 0.104,
+    "qualitySource": "aa",
     "contextWindow": 16384,
     "tools": false,
     "vision": false,
     "costTier": "free",
+    "frontier": false,
     "typicalFirstTokenMs": 600
   }
 ]
