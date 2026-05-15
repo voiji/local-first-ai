@@ -1,12 +1,14 @@
 import type { AvailabilitySnapshot } from '../availability';
+import { type QualityFn, type RankContext, resolveScore } from '../quality';
 import type { RegistryEntry } from '../registry';
+import type { RequiredCapabilities } from './capability';
 
 export function rank(entries: readonly RegistryEntry[]): readonly RegistryEntry[] {
   return [...entries].sort((a, b) => b.quality - a.quality);
 }
 
 /**
- * Tier-aware ranking. Within each tier, quality desc (stable on ties).
+ * Tier-aware ranking. Within each tier, score desc (stable on ties).
  *
  *   tier 0 — built-in (browser-shipped engine, zero startup cost):
  *            prompt-api when the browser supports it. Chrome owns the
@@ -28,6 +30,14 @@ export function rank(entries: readonly RegistryEntry[]): readonly RegistryEntry[
  *            tier is exhausted; mostly used by the prep state machine to
  *            pick the upgrade target.
  *
+ * Tier ordering is **structural** and not consumer-overridable. Within
+ * a tier, score is **editorial** — defaults come from `entry.quality`,
+ * but a consumer-supplied `quality` function (carried in `ctx` when
+ * provided) replaces per-entry scores. Returning `null` from the
+ * function falls back to the entry's default. The function-form errors
+ * propagate to the caller — they fail the call rather than being
+ * silently swallowed.
+ *
  * Updates to DESIGN.md§122 (which originally documented three tiers)
  * folded the prompt-api distinction in once Slice 6 wired the engine,
  * and split cached-local on hardware acceleration after the Android
@@ -37,12 +47,15 @@ export function rank(entries: readonly RegistryEntry[]): readonly RegistryEntry[
 export function rankByTier(
   entries: readonly RegistryEntry[],
   availability: AvailabilitySnapshot,
+  required?: RequiredCapabilities,
+  quality?: QualityFn,
 ): readonly RegistryEntry[] {
+  const ctx: RankContext | null = required ? { required, availability } : null;
   return [...entries].sort((a, b) => {
     const ta = tierOf(a, availability);
     const tb = tierOf(b, availability);
     if (ta !== tb) return ta - tb;
-    return b.quality - a.quality;
+    return resolveScore(b, ctx, quality) - resolveScore(a, ctx, quality);
   });
 }
 

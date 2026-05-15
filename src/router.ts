@@ -6,12 +6,19 @@ import type { Health } from './health';
 import { inferCapabilities } from './pipeline/capability';
 import { filterEligible, type PolicyConfig } from './pipeline/policy';
 import { rankByTier } from './pipeline/ranking';
+import type { QualityFn } from './quality';
 import type { Registry, RegistryEntry } from './registry';
 import { streamWithFailover } from './streaming';
 import type { ModelId } from './types/branded';
 
 export interface RouterConfig extends PolicyConfig {
   readonly pin?: ModelId;
+  /**
+   * Consumer-supplied within-tier score override. Pre-normalized in
+   * resolveConfig to a single function form; ranking calls it per
+   * eligible entry per call. Errors propagate as call failures.
+   */
+  readonly quality?: QualityFn;
 }
 
 export interface RouterDeps {
@@ -83,7 +90,7 @@ export function pickCandidates(deps: RouterDeps, options: LanguageModelV3CallOpt
   const allEntries = [...registry.byId.values()];
   const caps = inferCapabilities(options);
   const eligible = filterEligible(caps, config, allEntries);
-  const ranked = rankByTier(eligible, availability);
+  const ranked = rankByTier(eligible, availability, caps, config.quality);
   const t = now();
   return ranked.filter((e) => health.isHealthy(e.id, t) && isAvailable(e, availability));
 }
