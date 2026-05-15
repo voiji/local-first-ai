@@ -1,103 +1,31 @@
 import { createTransformersJS, type TransformersJSProvider } from '@browser-ai/transformers-js';
-import type { QualitySource, RegistryEntry } from '../registry';
-import { qualityInfoFor } from '../registry/quality';
-import { type ModelId, modelIdOrThrow } from '../types/branded';
+import * as v from 'valibot';
+import type { RegistryEntry } from '../registry';
+import type { ModelId } from '../types/branded';
+import { CatalogJsonSchema, toRegistryEntry } from './catalog';
+import catalogJson from './transformers-js-catalog.json';
 import type { BuildContext, LanguageModelBuilder, LocalAdapter } from './types';
 
 /**
- * ONNX runtime ships int8 by default (sometimes fp16) — lighter
- * quantization than webllm's q4f16_1 but still a measurable hit vs
- * the un-quantized base. 5% penalty keeps ranking principled when
- * the same base model appears in both adapters: webllm at 10% always
- * sits below transformers-js, but transformers-js sits below cloud
- * (cloud has no penalty).
+ * Catalog built from the operational seed list in
+ * scripts/refresh-local-catalogs.ts. Quality + qualitySource derived
+ * at refresh time via qualityInfoFor against benchmarks.json; entries
+ * with no benchmark coverage land as qualitySource: 'unknown'.
+ *
+ * Full auto-discovery from HuggingFace's ONNX-community org listing
+ * is deferred (Phase F.2 follow-up) — the listing doesn't publish
+ * structured vramMB / peakMemoryMB the way MLC does for webllm.
+ *
+ * Refresh: `bun run scripts/refresh-local-catalogs.ts`
  */
-const ONNX_INT8_PENALTY = 0.05;
+const parsedCatalog = v.parse(CatalogJsonSchema, catalogJson);
+const catalog: readonly RegistryEntry[] = parsedCatalog.map((e) => toRegistryEntry(e, 'transformers-js'));
 
 /**
- * Resolve `{quality, qualitySource}` for a quantized transformers-js entry.
- * Propagates the benchmark provenance — see webllm.ts:quantQuality for
- * the matching pattern.
- */
-function quantQuality(baseModelId: string, penalty: number): { quality: number; qualitySource: QualitySource } {
-  const info = qualityInfoFor(baseModelId);
-  if (info === null) {
-    // Same as webllm: no benchmark for this base model lands as
-    // 'unknown' rather than throwing. See webllm.ts:quantQuality.
-    return { quality: 0, qualitySource: 'unknown' };
-  }
-  return {
-    quality: Number((info.quality * (1 - penalty)).toFixed(3)),
-    qualitySource: info.qualitySource,
-  };
-}
-
-const catalog: readonly RegistryEntry[] = [
-  {
-    id: modelIdOrThrow('transformers-js/HuggingFaceTB/SmolLM2-360M-Instruct'),
-    provider: 'transformers-js',
-    local: true,
-    ...quantQuality('HuggingFaceTB/SmolLM2-360M-Instruct', ONNX_INT8_PENALTY),
-    capabilities: { tools: false, vision: false, audio: false, json: true, contextWindow: 8_192 },
-    costTier: 'free',
-    frontier: false,
-    typicalFirstTokenMs: 200,
-    sizeMB: 730,
-    vramMB: 800,
-    builtIn: false,
-    slowOnCpu: true,
-  },
-  {
-    id: modelIdOrThrow('transformers-js/onnx-community/Qwen3-0.6B-ONNX'),
-    provider: 'transformers-js',
-    local: true,
-    ...quantQuality('Qwen/Qwen3-0.6B', ONNX_INT8_PENALTY),
-    capabilities: { tools: false, vision: false, audio: false, json: true, contextWindow: 32_768 },
-    costTier: 'free',
-    frontier: false,
-    typicalFirstTokenMs: 250,
-    sizeMB: 600,
-    vramMB: 700,
-    peakMemoryMB: 1300,
-    builtIn: false,
-    slowOnCpu: true,
-  },
-  {
-    id: modelIdOrThrow('transformers-js/onnx-community/Llama-3.2-1B-Instruct'),
-    provider: 'transformers-js',
-    local: true,
-    ...quantQuality('meta-llama/Llama-3.2-1B-Instruct', ONNX_INT8_PENALTY),
-    capabilities: { tools: false, vision: false, audio: false, json: true, contextWindow: 131_072 },
-    costTier: 'free',
-    frontier: false,
-    typicalFirstTokenMs: 350,
-    sizeMB: 1200,
-    vramMB: 1300,
-    peakMemoryMB: 3000,
-    builtIn: false,
-    slowOnCpu: true,
-  },
-  {
-    id: modelIdOrThrow('transformers-js/onnx-community/Qwen2.5-1.5B-Instruct'),
-    provider: 'transformers-js',
-    local: true,
-    ...quantQuality('Qwen/Qwen2.5-1.5B-Instruct', ONNX_INT8_PENALTY),
-    capabilities: { tools: false, vision: false, audio: false, json: true, contextWindow: 32_768 },
-    costTier: 'free',
-    frontier: false,
-    typicalFirstTokenMs: 380,
-    sizeMB: 1500,
-    vramMB: 1600,
-    peakMemoryMB: 3500,
-    builtIn: false,
-    slowOnCpu: true,
-  },
-];
-
-/**
- * Catalog id → HF base model id. Transformers.js entries are typically
- * ONNX-converted versions hosted under `onnx-community/...` or similar
- * orgs; the underlying base model is what HF leaderboard scores.
+ * Catalog id → HF base model id for benchmark lookup. Same convention
+ * as webllm: derive from the catalog id by stripping the provider
+ * prefix and applying ONNX-community naming rules. Kept in sync with
+ * the seed list in scripts/refresh-local-catalogs.ts.
  */
 const BASE_MODEL_BY_CATALOG_ID: ReadonlyMap<string, string> = new Map([
   ['transformers-js/HuggingFaceTB/SmolLM2-360M-Instruct', 'HuggingFaceTB/SmolLM2-360M-Instruct'],

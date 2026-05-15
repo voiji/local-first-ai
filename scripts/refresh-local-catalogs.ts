@@ -39,6 +39,7 @@ import { qualityInfoFor } from '../src/registry/quality';
 
 const REPO_ROOT = resolve(import.meta.dir, '..');
 const WEBLLM_CATALOG_PATH = resolve(REPO_ROOT, 'src/adapters/webllm-catalog.json');
+const TRANSFORMERS_JS_CATALOG_PATH = resolve(REPO_ROOT, 'src/adapters/transformers-js-catalog.json');
 
 /**
  * MLC strips creator from model_id; we restore it via family-prefix
@@ -251,6 +252,105 @@ function toCatalogEntry(c: CandidateEntry): WebllmCatalogEntry {
   };
 }
 
+/**
+ * Transformers-js operational seed list. Each entry pins one HF-hosted
+ * ONNX variant of an instruction-tuned model. The HF ONNX community
+ * org doesn't publish a structured catalog like MLC, so the seed list
+ * is hand-typed for now — full auto-discovery from HF org listings is
+ * Phase F.2 (deferred). Quality + qualitySource get derived per refresh
+ * via baseModelId lookup; operational metadata (sizeMB/vramMB/peakMemoryMB)
+ * is hosting fact about ONNX runtime memory profiles.
+ */
+interface TransformersJsSeed {
+  readonly catalogId: string;
+  readonly baseModelId: string;
+  readonly contextWindow: number;
+  readonly sizeMB: number;
+  readonly vramMB: number;
+  readonly peakMemoryMB?: number;
+}
+
+const TRANSFORMERS_JS_SEEDS: ReadonlyArray<TransformersJsSeed> = [
+  {
+    catalogId: 'transformers-js/HuggingFaceTB/SmolLM2-360M-Instruct',
+    baseModelId: 'HuggingFaceTB/SmolLM2-360M-Instruct',
+    contextWindow: 8_192,
+    sizeMB: 730,
+    vramMB: 800,
+  },
+  {
+    catalogId: 'transformers-js/onnx-community/Qwen3-0.6B-ONNX',
+    baseModelId: 'Qwen/Qwen3-0.6B',
+    contextWindow: 32_768,
+    sizeMB: 600,
+    vramMB: 700,
+    peakMemoryMB: 1300,
+  },
+  {
+    catalogId: 'transformers-js/onnx-community/Llama-3.2-1B-Instruct',
+    baseModelId: 'meta-llama/Llama-3.2-1B-Instruct',
+    contextWindow: 131_072,
+    sizeMB: 1200,
+    vramMB: 1300,
+    peakMemoryMB: 3000,
+  },
+  {
+    catalogId: 'transformers-js/onnx-community/Qwen2.5-1.5B-Instruct',
+    baseModelId: 'Qwen/Qwen2.5-1.5B-Instruct',
+    contextWindow: 32_768,
+    sizeMB: 1500,
+    vramMB: 1600,
+    peakMemoryMB: 3500,
+  },
+];
+
+/**
+ * ONNX int8 quantization penalty vs un-quantized base — typically
+ * 5% accuracy loss. Lighter than webllm's q4f16_1 (10%).
+ */
+const ONNX_INT8_PENALTY = 0.05;
+
+interface TransformersJsCatalogEntry {
+  readonly id: string;
+  readonly quality: number;
+  readonly qualitySource: 'aa' | 'hf-blend' | 'editorial' | 'unknown';
+  readonly contextWindow: number;
+  readonly tools: boolean;
+  readonly vision: boolean;
+  readonly costTier: 'free';
+  readonly frontier: false;
+  readonly typicalFirstTokenMs: number;
+  readonly sizeMB: number;
+  readonly vramMB: number;
+  readonly peakMemoryMB?: number;
+  readonly slowOnCpu: true;
+}
+
+function buildTransformersJsEntry(seed: TransformersJsSeed): TransformersJsCatalogEntry {
+  const info = qualityInfoFor(seed.baseModelId);
+  // Same 'unknown' fallback as webllm: if no benchmark covers, land
+  // in catalog with quality 0 — reachable, never preferred unless
+  // overridden via Config.quality.
+  const quality = info === null ? 0 : Number((info.quality * (1 - ONNX_INT8_PENALTY)).toFixed(3));
+  const qualitySource = info === null ? 'unknown' : info.qualitySource;
+  const entry: TransformersJsCatalogEntry = {
+    id: seed.catalogId,
+    quality,
+    qualitySource,
+    contextWindow: seed.contextWindow,
+    tools: false,
+    vision: false,
+    costTier: 'free',
+    frontier: false,
+    typicalFirstTokenMs: estimateFirstTokenMs(seed.vramMB),
+    sizeMB: seed.sizeMB,
+    vramMB: seed.vramMB,
+    slowOnCpu: true,
+    ...(seed.peakMemoryMB !== undefined && { peakMemoryMB: seed.peakMemoryMB }),
+  };
+  return entry;
+}
+
 async function main(): Promise<void> {
   const dryRun = process.argv.includes('--dry-run');
 
@@ -274,15 +374,30 @@ async function main(): Promise<void> {
   const catalog = picks.map(toCatalogEntry);
   const json = `${JSON.stringify(catalog, null, 2)}\n`;
 
+  const transformersJsCatalog = TRANSFORMERS_JS_SEEDS.map(buildTransformersJsEntry);
+  console.log(`\n[transformers-js] built ${transformersJsCatalog.length} entries from operational seed list:`);
+  for (const e of transformersJsCatalog) {
+    console.log(
+      `  ${e.id.padEnd(60)} vram=${e.vramMB.toString().padStart(5)}MB  quality=${e.quality.toFixed(3)} (${e.qualitySource})`,
+    );
+  }
+  const transformersJsJson = `${JSON.stringify(transformersJsCatalog, null, 2)}\n`;
+
   if (dryRun) {
-    console.log('\n--- DRY RUN ---');
+    console.log('\n--- DRY RUN [webllm] ---');
     console.log(json);
+    console.log('\n--- DRY RUN [transformers-js] ---');
+    console.log(transformersJsJson);
     return;
   }
 
   await writeFile(WEBLLM_CATALOG_PATH, json);
   console.log(`\nWrote ${WEBLLM_CATALOG_PATH}`);
   console.log(`  entries: ${catalog.length}`);
+
+  await writeFile(TRANSFORMERS_JS_CATALOG_PATH, transformersJsJson);
+  console.log(`Wrote ${TRANSFORMERS_JS_CATALOG_PATH}`);
+  console.log(`  entries: ${transformersJsCatalog.length}`);
 }
 
 if (import.meta.main) {
