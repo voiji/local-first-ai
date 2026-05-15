@@ -11,6 +11,7 @@
   },
   {
     "id": "deepseek-ai/DeepSeek-V3",
+    "baseModelId": "deepseek-ai/DeepSeek-V3",
     "quality": 0.82,
     "contextWindow": 65536,
     "tools": true,

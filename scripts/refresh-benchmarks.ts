@@ -85,7 +85,11 @@ interface HFRow {
 
 async function fetchHFPage(offset: number): Promise<{ rows: ReadonlyArray<{ fullname?: string; data: HFRow }> }> {
   const url = `${HF_DATASETS_API}?dataset=${encodeURIComponent(HF_DATASET)}&config=default&split=train&offset=${offset}&length=${HF_PAGE_SIZE}`;
-  for (let attempt = 0; attempt < 4; attempt++) {
+  // HF datasets-server rate-limits aggressively; widen the retry budget
+  // so a transient 429 doesn't bail the whole refresh. 7 attempts with
+  // exponential backoff (1s, 2s, 4s, 8s, 16s, 32s, 64s) = ~127s ceiling
+  // per offset — long enough to wait out most rate-limit windows.
+  for (let attempt = 0; attempt < 7; attempt++) {
     const resp = await fetch(url);
     if (resp.ok) {
       const json = await resp.json();
@@ -366,7 +370,10 @@ async function collectTargets(): Promise<Targets> {
       if (base !== null) hf.add(base);
     }
   }
-  // Cloud include.json files → AA slugs (when present).
+  // Cloud include.json files → AA slugs (preferred source) and HF
+  // base ids (fallback source). Both populate benchmarks.json so the
+  // catalog resolver hits AA first then falls through to HF before the
+  // literal `quality` fallback.
   const adaptersDir = resolve(REPO_ROOT, 'src/adapters');
   const files = await readdir(adaptersDir);
   for (const file of files) {
@@ -376,6 +383,7 @@ async function collectTargets(): Promise<Targets> {
       const parsed = v.parse(IncludeListSchema, JSON.parse(raw));
       for (const entry of parsed) {
         if (entry.aaSlug !== undefined) aa.add(entry.aaSlug);
+        if (entry.baseModelId !== undefined) hf.add(entry.baseModelId);
       }
     } catch (err) {
       console.warn(`[collectTargets] failed to read ${file}: ${err instanceof Error ? err.message : String(err)}`);

@@ -8,12 +8,14 @@
   },
   {
     "id": "pixtral-large-latest",
+    "baseModelId": "mistralai/Pixtral-Large-Instruct-2411",
     "quality": 0.82,
     "costTier": "high",
     "typicalFirstTokenMs": 1000
   },
   {
     "id": "codestral-latest",
+    "baseModelId": "mistralai/Codestral-22B-v0.1",
     "quality": 0.78,
     "costTier": "medium",
     "typicalFirstTokenMs": 600

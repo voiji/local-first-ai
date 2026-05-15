@@ -20,6 +20,7 @@
   },
   {
     "id": "qwen/qwen3-32b",
+    "baseModelId": "Qwen/Qwen3-32B",
     "quality": 0.72,
     "tools": true,
     "vision": false,
