@@ -1,6 +1,6 @@
 # smart-llm
 
-A routing layer for LLM calls that picks the best available model per request from configured cloud providers + local browser inference. Returns a Vercel AI SDK `LanguageModelV3` that drops into `generateText` / `streamText` / `generateObject` unchanged.
+A structural routing layer for LLM calls. Reads each call's shape to pick a capable, healthy model from configured cloud providers + local browser inference, respecting privacy and ambition preferences. Returns a Vercel AI SDK `LanguageModelV3` that drops into `generateText` / `streamText` / `generateObject` unchanged.
 
 ```ts
 import { generateText } from 'ai';
@@ -9,6 +9,23 @@ import { smartRouter } from 'smart-llm';
 const { model } = smartRouter({ providers: { anthropic: env.ANTHROPIC_KEY } });
 const { text } = await generateText({ model, prompt: 'Hello' });
 ```
+
+## What "smart" means here
+
+Smart is structural, not magical per-prompt prediction:
+
+- **Capability-aware** — reads each call's shape (tools, schema, vision content, length) and excludes models that can't serve it.
+- **Policy-aware** — `privacy: 'local'` and `ambition: 'high'` are first-class filters with deterministic semantics.
+- **Tier-aware** — built-in browser engines > cached local + GPU > cloud > slow local > uncached local. Structural; not benchmark-derived.
+- **Failover-aware** — one provider outage is rediscovered once, not per-call. Health state is shared across child routers.
+- **Streaming-coherent** — one assistant message comes from one model. No mid-stream provider swaps.
+- **Quality-overrideable** — within-tier ranking uses editorial defaults that consumers can replace. Defaults are a starting point, not measurement.
+
+The library is **deliberately not**:
+
+- A per-prompt quality predictor (use [NotDiamond](https://www.notdiamond.ai), [RouteLLM](https://github.com/lm-sys/RouteLLM), or `openrouter/auto` — different products that compose with this library's structural pipeline).
+- A custom router trainer (consumer concern; this library provides the override hook).
+- A claim that any default ranking matches your specific workload (it won't; that's what `quality` / `pin` are for).
 
 ## Which config should I use?
 
@@ -38,9 +55,10 @@ smart-llm router (one LanguageModelV3 wrapping many candidates)
     │
     ▼
 1. infer capabilities      tools? vision? json? long context?
-2. eligibility filter      privacy + ambition + capability bits
-3. tier-aware ranking      cached-local > cloud > uncached-local
-4. health filter           skip candidates marked unhealthy this session
+2. eligibility filter      privacy + ambition + capability bits     (structural)
+3. tier-aware ranking      cached-local > cloud > uncached-local    (structural)
+4. within-tier quality     editorial defaults + consumer `quality`  (editorial)
+5. health filter           skip candidates marked unhealthy
     │
     ▼
 walk candidates in order, call doGenerate / doStream
@@ -50,6 +68,8 @@ walk candidates in order, call doGenerate / doStream
     ├── 401/auth   → mark permanently unhealthy, advance
     └── all fail   → throw RouterError(attempts)
 ```
+
+Steps 1–3 and 5 are structural — the library owns them. Step 4 is editorial — the library ships defaults; consumers override via `quality`.
 
 ## Why did it pick X?
 
@@ -173,6 +193,35 @@ await generateText({ model: chat.model, prompt: '...' });
 await generateText({ model: code.model, prompt: '...' });
 ```
 
+## Override paths
+
+Three surfaces, layered:
+
+| Field | Layer | When to use |
+|---|---|---|
+| `pin: ModelId` | hard override (bypasses eligibility + ranking) | "I know exactly which model" — tests, debugging, single-model deployments |
+| `quality` | soft override (within-tier ranking only) | "I have data on which model is better" — eval-data routing, decision trees |
+| `control.candidates` (read-only) | observability | UI / debug — what would the router pick, and why |
+
+Precedence: `pin > quality > defaults`. If `pin` is present and valid, ranking doesn't run. `quality` adjusts within-tier scores; the library still owns eligibility, tier ordering, health, and failover.
+
+Quality defaults are an **editorial baseline** sourced from public benchmarks (Artificial Analysis when available; HF Open LLM Leaderboard otherwise; hand-curated for sub-1B local models). They're a starting point, not measurement. Override when your evals disagree.
+
+The `quality` field accepts either form:
+
+```ts
+// Object form: declarative lookup. Unlisted ids use library defaults.
+smartRouter({ providers, quality: { 'anthropic/claude-sonnet-4-6': 0.95 } });
+
+// Function form: arbitrary logic. Receives entry + call context.
+smartRouter({
+  providers,
+  quality: (entry, ctx) => ctx.required.tools ? myToolsScore(entry) : null,
+});
+```
+
+See `examples/quality-override.ts` for a runnable decision-tree example.
+
 ## Public API surface
 
 ```ts
@@ -186,10 +235,19 @@ interface Config {
     anthropic?:  string | { apiKey: string; baseURL?: string };
     openai?:     string | { apiKey: string; baseURL?: string };
     local?:      boolean;  // enables webllm + prompt-api + transformers-js
+    // ... other providers; see DESIGN.md
   };
   privacy?:  'local' | 'any';      // default: 'any'
   ambition?: 'default' | 'high';   // default: 'default'
-  pin?:      string;
+  pin?:      ModelId;               // hard override; bypasses eligibility + ranking
+  quality?:                         // soft override; replaces within-tier score
+    | Record<ModelId, number>
+    | ((entry: RegistryEntry, ctx: RankContext) => number | null);
+}
+
+interface RankContext {
+  required:     RequiredCapabilities;  // { tools, vision, json, longContext }
+  availability: AvailabilitySnapshot;
 }
 
 interface Control {
@@ -205,19 +263,30 @@ interface Control {
 
 See `docs/DESIGN.md` for the full spec and `examples/` for runnable code per recipe.
 
+## Out of scope for v1
+
+The library deliberately doesn't ship these. Each is real but lives elsewhere or waits for evidence:
+
+- **Per-capability quality scoring** (separate scores for tools / vision / json / longContext). Investigated via `scripts/per-capability-shift.ts`; real signal on local models but no uniform cloud data yet. Deferred until public per-benchmark data covers cloud providers. The `quality` function form covers per-capability needs for consumers with their own evals today.
+- **Cache-aware effective-cost gating.** Within a router instance, smart-llm is already cache-friendly by construction (sticky selection per instance). Effective-cost-with-caching as a first-class filter is a different product; defer until consumer demand surfaces.
+- **Predictive per-prompt routing.** Embedding-based or classifier-based per-prompt model selection. Use [NotDiamond](https://www.notdiamond.ai), [RouteLLM](https://github.com/lm-sys/RouteLLM), or `openrouter/auto` — they compose with this library via the `quality` function form.
+- **Arena ELO live wiring.** The blend formula references Arena but the dataset source has moved repeatedly. Currently stubbed in the refresh script with explicit logging; reactivates when LMSYS publishes a stable contract.
+
 ## Stability
 
 The following are part of the v1 contract; break only at major versions:
 
-- `Config` shape (provider keys, privacy, ambition, pin)
-- `Control` shape (signals + events + with())
-- `candidates` entry shape (`{ id, score, available }`); `score` in [0, 1]
-- The canonical `provider/model-id` format used by `pin` and event payloads
-- `Signal<T>` contract (immutable snapshots; `subscribe` fires on change only)
-- `RouterError.attempts` and `ErrorClass` enum values
-- Streaming first-content-commit semantics
+- `Config` shape (provider keys, `privacy`, `ambition`, `pin`, `quality`).
+- `Control` shape (signals + events + `with()`).
+- `candidates` entry shape (`{ id, score, available }`); `score` in [0, 1], reflects the score the router actually used (post-`quality` override).
+- The canonical `provider/model-id` format (branded `ModelId`).
+- `RankContext` (`{ required, availability }`) and `RequiredCapabilities` (`{ tools, vision, json, longContext }`) when used as inputs to a consumer-supplied `quality` function.
+- `RegistryEntry` shape exported via `smart-llm/registry`, including the `qualitySource` enum (`'aa' | 'hf-blend' | 'editorial'`).
+- `Signal<T>` contract (immutable snapshots; `subscribe` fires on change only).
+- `RouterError.attempts` and `ErrorClass` enum values.
+- Streaming first-content-commit semantics.
 
-The bundled registry updates freely with new models and refined scores; the *shape* of registry entries is internal.
+Quality data is an **editorial baseline** — the bundled registry updates freely with new models and refined scores. The raw multi-source `benchmarks.json` shape is internal; consumers override per-entry quality via the `quality` config field, not by editing registry files.
 
 ## License
 
