@@ -2,85 +2,83 @@
 /**
  * Refresh src/registry/benchmarks.json from public benchmark sources.
  *
- * Sources:
- *   1. HuggingFace Open LLM Leaderboard v2 — composite score across IFEval,
- *      BBH, MATH, GPQA, MUSR, MMLU-PRO. Range 0–100. Public dataset:
- *      https://huggingface.co/datasets/open-llm-leaderboard/contents
+ * Sources, in priority order for the composite `quality` derivation:
  *
- *   2. LMSYS Arena ELO — human-preference rating. Range ~800–1500. NOT yet
- *      wired (the LMSYS leaderboard schema and dataset path keep changing).
- *      Stubbed; revisit when the upstream interface stabilises.
+ *   1. Artificial Analysis (AA) — `aaIntelligence` from their
+ *      /data/llms/models endpoint. Cross-provider Intelligence Index
+ *      (proprietary composite over GPQA Diamond, SciCode, MMMU-Pro,
+ *      Humanity's Last Exam, GDPval-AA, others). Requires AA_API_KEY
+ *      env var; gracefully skipped when absent.
  *
- * Quality blend: 0.6 * normHF + 0.4 * normArena, falling back to whichever
- * source is available. Arena-only blends are slightly de-rated to reflect
- * the weaker signal (style preference vs benchmark accuracy).
+ *   2. HuggingFace Open LLM Leaderboard v2 — `hfAverage` + per-benchmark
+ *      columns into `hfBenchmarks`. Public dataset; no auth required.
+ *      Covers OSS models; misses cloud frontier.
+ *
+ *   3. LMSYS Arena ELO — `arenaElo`. NOT yet wired (dataset path keeps
+ *      moving). Stubbed; reactivation criteria in docs/QUALITY_DATA.md.
+ *
+ * Composite derivation rule (matches DESIGN.md§Behavior§Ranking):
+ *
+ *   - If aaIntelligence present → quality = aaIntelligence, source = 'aa'
+ *   - Else if hfAverage present → quality = hfAverage (or blended with
+ *     arenaElo when both present), source = 'hf-blend'
+ *   - Else → preserve existing editorial entry, source = 'editorial'
  *
  * Usage:
  *   bun run scripts/refresh-benchmarks.ts             # writes JSON
  *   bun run scripts/refresh-benchmarks.ts --dry-run   # prints, doesn't write
+ *
+ * Environment:
+ *   AA_API_KEY — Artificial Analysis API key. Free tier (1000 req/day)
+ *                via https://artificialanalysis.ai/. Optional; if absent
+ *                the script logs `[aa] skipped` and falls back to HF.
  */
 import { readFile, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import * as v from 'valibot';
 import { ADAPTERS } from '../src/adapters';
+import type { QualitySource } from '../src/registry';
 
 const REPO_ROOT = resolve(import.meta.dir, '..');
 const OUTPUT_PATH = resolve(REPO_ROOT, 'src/registry/benchmarks.json');
 
+// --------------------------------------------------------------------------
+// HuggingFace Open LLM Leaderboard v2 (free, public).
+// --------------------------------------------------------------------------
 const HF_DATASETS_API = 'https://datasets-server.huggingface.co/rows';
 const HF_DATASET = 'open-llm-leaderboard/contents';
 const HF_PAGE_SIZE = 100;
 const HF_MAX_PAGES = 100;
+/** HF v2's effective ceiling — top instruction-tuned models top out near 50/100. */
+const HF_TOP_SCORE = 50;
 
 const HFRowSchema = v.object({
   row: v.object({
     fullname: v.optional(v.string()),
     'Average ⬆️': v.optional(v.number()),
+    IFEval: v.optional(v.number()),
+    BBH: v.optional(v.number()),
+    'MATH Lvl 5': v.optional(v.number()),
+    GPQA: v.optional(v.number()),
+    MUSR: v.optional(v.number()),
+    'MMLU-PRO': v.optional(v.number()),
   }),
 });
-const HFPageSchema = v.object({
-  rows: v.array(HFRowSchema),
-});
+const HFPageSchema = v.object({ rows: v.array(HFRowSchema) });
 
-const BenchmarkEntrySchema = v.object({
-  quality: v.pipe(v.number(), v.minValue(0), v.maxValue(1)),
-  hfAverage: v.optional(v.pipe(v.number(), v.minValue(0), v.maxValue(1))),
-  arenaElo: v.optional(v.pipe(v.number(), v.minValue(0))),
-  notes: v.optional(v.string()),
-});
-
-const BenchmarksFileSchema = v.object({
-  generatedAt: v.string(),
-  source: v.optional(v.string()),
-  models: v.record(v.string(), BenchmarkEntrySchema),
-});
-
-interface BenchmarkEntry {
-  quality: number;
-  hfAverage?: number;
-  arenaElo?: number;
-  notes?: string;
+interface HFRow {
+  average?: number;
+  hfBenchmarks?: {
+    ifeval?: number;
+    bbh?: number;
+    math?: number;
+    gpqa?: number;
+    musr?: number;
+    mmluPro?: number;
+  };
 }
 
-interface BenchmarksFile {
-  generatedAt: string;
-  source: string;
-  models: Record<string, BenchmarkEntry>;
-}
-
-function collectTargets(): ReadonlySet<string> {
-  const out = new Set<string>();
-  for (const adapter of ADAPTERS) {
-    if (adapter.kind !== 'local') continue;
-    for (const entry of adapter.catalog) {
-      const base = adapter.baseModelIdFor(entry.id);
-      if (base !== null) out.add(base);
-    }
-  }
-  return out;
-}
-
-async function fetchHFPage(offset: number): Promise<{ rows: ReadonlyArray<{ fullname?: string; avg?: number }> }> {
+async function fetchHFPage(offset: number): Promise<{ rows: ReadonlyArray<{ fullname?: string; data: HFRow }> }> {
   const url = `${HF_DATASETS_API}?dataset=${encodeURIComponent(HF_DATASET)}&config=default&split=train&offset=${offset}&length=${HF_PAGE_SIZE}`;
   for (let attempt = 0; attempt < 4; attempt++) {
     const resp = await fetch(url);
@@ -88,10 +86,21 @@ async function fetchHFPage(offset: number): Promise<{ rows: ReadonlyArray<{ full
       const json = await resp.json();
       const parsed = v.parse(HFPageSchema, json);
       return {
-        rows: parsed.rows.map((r) => ({
-          ...(r.row.fullname !== undefined && { fullname: r.row.fullname }),
-          ...(r.row['Average ⬆️'] !== undefined && { avg: r.row['Average ⬆️'] }),
-        })),
+        rows: parsed.rows.map((r) => {
+          const benchmarks: NonNullable<HFRow['hfBenchmarks']> = {};
+          if (r.row.IFEval !== undefined) benchmarks.ifeval = Number((r.row.IFEval / 100).toFixed(3));
+          if (r.row.BBH !== undefined) benchmarks.bbh = Number((r.row.BBH / 100).toFixed(3));
+          if (r.row['MATH Lvl 5'] !== undefined) benchmarks.math = Number((r.row['MATH Lvl 5'] / 100).toFixed(3));
+          if (r.row.GPQA !== undefined) benchmarks.gpqa = Number((r.row.GPQA / 100).toFixed(3));
+          if (r.row.MUSR !== undefined) benchmarks.musr = Number((r.row.MUSR / 100).toFixed(3));
+          if (r.row['MMLU-PRO'] !== undefined) benchmarks.mmluPro = Number((r.row['MMLU-PRO'] / 100).toFixed(3));
+          const data: HFRow = {};
+          if (r.row['Average ⬆️'] !== undefined) data.average = r.row['Average ⬆️'];
+          if (Object.keys(benchmarks).length > 0) data.hfBenchmarks = benchmarks;
+          const out: { fullname?: string; data: HFRow } = { data };
+          if (r.row.fullname !== undefined) out.fullname = r.row.fullname;
+          return out;
+        }),
       };
     }
     if (resp.status === 429 || resp.status >= 500) {
@@ -105,8 +114,8 @@ async function fetchHFPage(offset: number): Promise<{ rows: ReadonlyArray<{ full
   throw new Error(`HF datasets-server: gave up after retries on offset ${offset}`);
 }
 
-async function fetchHFLeaderboard(targets: ReadonlySet<string>): Promise<Map<string, number>> {
-  const out = new Map<string, number>();
+export async function fetchHFLeaderboard(targets: ReadonlySet<string>): Promise<Map<string, HFRow>> {
+  const out = new Map<string, HFRow>();
   const remaining = new Set(targets);
   for (let page = 0; page < HF_MAX_PAGES && remaining.size > 0; page++) {
     let result: Awaited<ReturnType<typeof fetchHFPage>>;
@@ -118,45 +127,211 @@ async function fetchHFLeaderboard(targets: ReadonlySet<string>): Promise<Map<str
     }
     if (result.rows.length === 0) break;
     for (const row of result.rows) {
-      if (row.fullname === undefined || row.avg === undefined) continue;
-      if (!remaining.has(row.fullname)) continue;
-      out.set(row.fullname, row.avg);
+      if (row.fullname === undefined || !remaining.has(row.fullname)) continue;
+      out.set(row.fullname, row.data);
       remaining.delete(row.fullname);
     }
-    console.log(`[hf] page ${page}: matched ${out.size}/${targets.size}, ${remaining.size} remaining`);
+    if (page % 10 === 9 || remaining.size === 0) {
+      console.log(`[hf] page ${page}: matched ${out.size}/${targets.size}`);
+    }
   }
   if (remaining.size > 0) {
-    console.warn(`[hf] not found in leaderboard: ${[...remaining].join(', ')}`);
+    console.warn(`[hf] not found: ${[...remaining].join(', ')}`);
   }
   return out;
 }
 
+// --------------------------------------------------------------------------
+// Artificial Analysis Intelligence Index.
+// --------------------------------------------------------------------------
+const AA_BASE_URL = 'https://artificialanalysis.ai/api/v2/data/llms/models';
+
+/**
+ * Best-effort schema for AA's `/data/llms/models` response. The exact
+ * field names vary across AA's API revisions; we validate loosely
+ * (Valibot accepts unknown extra keys) and pull the fields we need.
+ * If AA returns a different shape, Valibot reports it clearly on the
+ * first run.
+ */
+const AAModelSchema = v.looseObject({
+  name: v.optional(v.string()),
+  slug: v.optional(v.string()),
+  // Intelligence Index is reported on a 0–100 scale; AA's docs sometimes
+  // call it `intelligence_index` and sometimes `evaluations.intelligence`.
+  // Pull both potential shapes.
+  intelligence_index: v.optional(v.number()),
+  evaluations: v.optional(
+    v.looseObject({
+      intelligence: v.optional(v.number()),
+    }),
+  ),
+});
+const AAResponseSchema = v.union([v.array(AAModelSchema), v.looseObject({ data: v.array(AAModelSchema) })]);
+
+interface AARow {
+  /** Intelligence Index normalized to [0, 1]. */
+  intelligence: number;
+}
+
+function extractAAIntelligence(model: v.InferOutput<typeof AAModelSchema>): number | null {
+  const raw = model.intelligence_index ?? model.evaluations?.intelligence;
+  if (raw === undefined) return null;
+  // AA reports on 0–100; normalize.
+  return Math.max(0, Math.min(1, raw / 100));
+}
+
+export async function fetchAA(
+  targets: ReadonlySet<string>,
+  fetchFn: typeof fetch = fetch,
+): Promise<Map<string, AARow>> {
+  const apiKey = process.env.AA_API_KEY;
+  if (apiKey === undefined || apiKey === '') {
+    console.log('[aa] skipped (no AA_API_KEY env var)');
+    return new Map();
+  }
+
+  const out = new Map<string, AARow>();
+  try {
+    const resp = await fetchFn(AA_BASE_URL, { headers: { 'x-api-key': apiKey } });
+    if (!resp.ok) {
+      console.warn(`[aa] ${resp.status} ${resp.statusText} — falling back to HF only`);
+      return out;
+    }
+    const json = await resp.json();
+    const parsed = v.parse(AAResponseSchema, json);
+    const models = Array.isArray(parsed) ? parsed : parsed.data;
+
+    // Lookup is by both `name` and `slug`. Targets come from
+    // collectTargets() which returns HF base ids like
+    // `meta-llama/Llama-3.2-1B-Instruct`. AA may match either field;
+    // try both, case-insensitive.
+    const targetsLower = new Set([...targets].map((t) => t.toLowerCase()));
+    for (const model of models) {
+      const intelligence = extractAAIntelligence(model);
+      if (intelligence === null) continue;
+      const candidates = [model.name, model.slug].filter((s): s is string => s !== undefined);
+      for (const candidate of candidates) {
+        if (targetsLower.has(candidate.toLowerCase())) {
+          const matched = [...targets].find((t) => t.toLowerCase() === candidate.toLowerCase());
+          if (matched !== undefined) {
+            out.set(matched, { intelligence });
+          }
+        }
+      }
+    }
+    console.log(`[aa] matched ${out.size}/${targets.size}`);
+    if (out.size === 0 && models.length > 0) {
+      console.warn(`[aa] response has ${models.length} models but none matched targets — check naming`);
+      console.warn(
+        `[aa] sample AA names: ${models
+          .slice(0, 5)
+          .map((m) => m.name ?? m.slug)
+          .join(', ')}`,
+      );
+    }
+  } catch (e) {
+    console.warn(`[aa] fetch failed: ${e instanceof Error ? e.message : String(e)}`);
+  }
+  return out;
+}
+
+// --------------------------------------------------------------------------
+// Arena ELO (stubbed — DESIGN.md§Deferred).
+// --------------------------------------------------------------------------
 async function fetchArenaELO(_targets: ReadonlySet<string>): Promise<Map<string, number>> {
-  // LMSYS Arena leaderboard schema and dataset path change often. The
-  // historical path was lmarena-ai/chatbot-arena-leaderboard but that
-  // moved to lmsys-org/, then to a Gradio Space-only API. Wire this when
-  // the upstream stabilises; for now, blend HF-only.
-  console.log('[arena] skipped (no stable public dataset wired)');
+  console.log('[arena] skipped (no stable public dataset wired — see docs/QUALITY_DATA.md)');
   return new Map();
 }
 
+// --------------------------------------------------------------------------
+// Composite derivation.
+// --------------------------------------------------------------------------
+
+export interface SourceInputs {
+  readonly aaIntelligence?: number;
+  readonly hfAverage?: number;
+  readonly arenaElo?: number;
+}
+
+export interface CompositeResult {
+  readonly quality: number;
+  readonly qualitySource: QualitySource;
+}
+
 /**
- * HF Open LLM Leaderboard v2 uses harder benchmarks (IFEval, BBH, MATH,
- * GPQA, MUSR, MMLU-PRO) — top frontier models score ~50/100, not 100/100.
- * Rescale so the practical ceiling maps to 1.0 instead of compressing
- * everything into the bottom half of [0,1].
+ * Derive `{quality, qualitySource}` per the DESIGN.md§Ranking rule.
+ * Pure function — no I/O. Used by the orchestrator and tested
+ * independently.
+ *
+ * AA wins outright when present (it's a calibrated cross-provider
+ * composite). HF blends with Arena when both are present; otherwise
+ * a single-source HF or Arena number is used with a confidence
+ * penalty (-5% for HF-only, -10% for Arena-only) reflecting the
+ * weaker calibration.
  */
-const HF_TOP_SCORE = 50;
+export function compositeFrom(s: SourceInputs): CompositeResult | null {
+  if (s.aaIntelligence !== undefined) {
+    return { quality: Number(s.aaIntelligence.toFixed(3)), qualitySource: 'aa' };
+  }
+  const hf = s.hfAverage !== undefined ? Math.min(1, s.hfAverage / HF_TOP_SCORE) : null;
+  const arena = s.arenaElo !== undefined ? Math.max(0, Math.min(1, (s.arenaElo - 800) / 700)) : null;
+  if (hf !== null && arena !== null) {
+    return { quality: Number((0.6 * hf + 0.4 * arena).toFixed(3)), qualitySource: 'hf-blend' };
+  }
+  if (hf !== null) {
+    // -5% confidence penalty for single-source HF.
+    return { quality: Number((hf * 0.95).toFixed(3)), qualitySource: 'hf-blend' };
+  }
+  if (arena !== null) {
+    // -10% confidence penalty for Arena-only (preference signal weaker
+    // than benchmark accuracy).
+    return { quality: Number((arena * 0.9).toFixed(3)), qualitySource: 'hf-blend' };
+  }
+  return null;
+}
 
-function blendQuality(hfAverage: number | undefined, arenaElo: number | undefined): number {
-  const hf = hfAverage !== undefined ? Math.min(1, hfAverage / HF_TOP_SCORE) : null;
-  // Arena ELO ~800–1500 in practice; clamp+normalize.
-  const arena = arenaElo !== undefined ? Math.max(0, Math.min(1, (arenaElo - 800) / 700)) : null;
+// --------------------------------------------------------------------------
+// File-level types + I/O.
+// --------------------------------------------------------------------------
 
-  if (hf !== null && arena !== null) return Number((0.6 * hf + 0.4 * arena).toFixed(3));
-  if (hf !== null) return Number(hf.toFixed(3));
-  if (arena !== null) return Number((arena * 0.9).toFixed(3));
-  throw new Error('blendQuality requires at least one signal');
+const HFBenchmarksSchema = v.object({
+  ifeval: v.optional(v.pipe(v.number(), v.minValue(0), v.maxValue(1))),
+  bbh: v.optional(v.pipe(v.number(), v.minValue(0), v.maxValue(1))),
+  math: v.optional(v.pipe(v.number(), v.minValue(0), v.maxValue(1))),
+  gpqa: v.optional(v.pipe(v.number(), v.minValue(0), v.maxValue(1))),
+  musr: v.optional(v.pipe(v.number(), v.minValue(0), v.maxValue(1))),
+  mmluPro: v.optional(v.pipe(v.number(), v.minValue(0), v.maxValue(1))),
+});
+
+const BenchmarkEntrySchema = v.object({
+  quality: v.pipe(v.number(), v.minValue(0), v.maxValue(1)),
+  qualitySource: v.optional(v.picklist(['aa', 'hf-blend', 'editorial']), 'editorial'),
+  aaIntelligence: v.optional(v.pipe(v.number(), v.minValue(0), v.maxValue(1))),
+  hfAverage: v.optional(v.pipe(v.number(), v.minValue(0), v.maxValue(1))),
+  hfBenchmarks: v.optional(HFBenchmarksSchema),
+  arenaElo: v.optional(v.pipe(v.number(), v.minValue(0))),
+  notes: v.optional(v.string()),
+});
+
+const BenchmarksFileSchema = v.object({
+  generatedAt: v.string(),
+  source: v.optional(v.string()),
+  models: v.record(v.string(), BenchmarkEntrySchema),
+});
+
+type BenchmarkEntry = v.InferOutput<typeof BenchmarkEntrySchema>;
+type BenchmarksFile = v.InferOutput<typeof BenchmarksFileSchema>;
+
+function collectTargets(): ReadonlySet<string> {
+  const out = new Set<string>();
+  for (const adapter of ADAPTERS) {
+    if (adapter.kind !== 'local') continue;
+    for (const entry of adapter.catalog) {
+      const base = adapter.baseModelIdFor(entry.id);
+      if (base !== null) out.add(base);
+    }
+  }
+  return out;
 }
 
 async function readExistingBenchmarks(): Promise<Record<string, BenchmarkEntry>> {
@@ -169,17 +344,34 @@ async function readExistingBenchmarks(): Promise<Record<string, BenchmarkEntry>>
   }
 }
 
-function buildBenchmarks(
-  targets: ReadonlySet<string>,
-  hf: ReadonlyMap<string, number>,
-  arena: ReadonlyMap<string, number>,
-  existing: Record<string, BenchmarkEntry>,
-): BenchmarksFile {
+interface BuildInputs {
+  readonly targets: ReadonlySet<string>;
+  readonly aa: ReadonlyMap<string, AARow>;
+  readonly hf: ReadonlyMap<string, HFRow>;
+  readonly arena: ReadonlyMap<string, number>;
+  readonly existing: Record<string, BenchmarkEntry>;
+}
+
+export function buildBenchmarks(inputs: BuildInputs): BenchmarksFile {
+  const { targets, aa, hf, arena, existing } = inputs;
   const models: Record<string, BenchmarkEntry> = {};
   for (const id of targets) {
-    const hfAvg = hf.get(id);
-    const arenaScore = arena.get(id);
-    if (hfAvg === undefined && arenaScore === undefined) {
+    const aaRow = aa.get(id);
+    const hfRow = hf.get(id);
+    const arenaElo = arena.get(id);
+
+    // compositeFrom takes hfAverage on its raw 0–100 scale and normalizes
+    // internally (HF_TOP_SCORE ceiling). Don't pre-divide here — that
+    // produced a double-normalization bug where Llama-3.1-8B came out at
+    // quality 0.005 instead of ~0.226. Stored field is still /100
+    // normalized to satisfy the [0,1] schema constraint.
+    const composite = compositeFrom({
+      ...(aaRow !== undefined && { aaIntelligence: aaRow.intelligence }),
+      ...(hfRow?.average !== undefined && { hfAverage: hfRow.average }),
+      ...(arenaElo !== undefined && { arenaElo }),
+    });
+
+    if (composite === null) {
       const prev = existing[id];
       if (prev) {
         console.warn(`[preserve] ${id} — no fresh benchmark signal; keeping existing entry`);
@@ -189,19 +381,27 @@ function buildBenchmarks(
       }
       continue;
     }
+
     const entry: BenchmarkEntry = {
-      quality: blendQuality(hfAvg, arenaScore),
-      ...(hfAvg !== undefined && { hfAverage: Number((hfAvg / 100).toFixed(3)) }),
-      ...(arenaScore !== undefined && { arenaElo: arenaScore }),
+      quality: composite.quality,
+      qualitySource: composite.qualitySource,
+      ...(aaRow !== undefined && { aaIntelligence: Number(aaRow.intelligence.toFixed(3)) }),
+      ...(hfRow?.average !== undefined && { hfAverage: Number((hfRow.average / 100).toFixed(3)) }),
+      ...(hfRow?.hfBenchmarks !== undefined && { hfBenchmarks: hfRow.hfBenchmarks }),
+      ...(arenaElo !== undefined && { arenaElo }),
     };
     models[id] = entry;
   }
   return {
     generatedAt: new Date().toISOString(),
-    source: 'HuggingFace Open LLM Leaderboard v2 + (Arena ELO TODO)',
+    source: 'AA Intelligence Index + HF Open LLM Leaderboard v2 (+ Arena TODO)',
     models,
   };
 }
+
+// --------------------------------------------------------------------------
+// Orchestrator + CLI.
+// --------------------------------------------------------------------------
 
 async function main(): Promise<void> {
   const dryRun = process.argv.includes('--dry-run');
@@ -210,9 +410,17 @@ async function main(): Promise<void> {
   for (const t of targets) console.log(`  - ${t}`);
 
   const existing = await readExistingBenchmarks();
-  const hf = await fetchHFLeaderboard(targets);
-  const arena = await fetchArenaELO(targets);
-  const out = buildBenchmarks(targets, hf, arena, existing);
+  const [aa, hf, arena] = await Promise.all([fetchAA(targets), fetchHFLeaderboard(targets), fetchArenaELO(targets)]);
+  const out = buildBenchmarks({ targets, aa, hf, arena, existing });
+
+  // Summary log: provenance distribution across the refreshed set.
+  const sourceCount: Record<QualitySource, number> = { aa: 0, 'hf-blend': 0, editorial: 0 };
+  for (const entry of Object.values(out.models)) {
+    sourceCount[entry.qualitySource]++;
+  }
+  console.log(
+    `\nProvenance: aa=${sourceCount.aa}  hf-blend=${sourceCount['hf-blend']}  editorial=${sourceCount.editorial}`,
+  );
 
   if (dryRun) {
     console.log('\n--- DRY RUN ---');
@@ -225,7 +433,9 @@ async function main(): Promise<void> {
   console.log(`  models: ${Object.keys(out.models).length}`);
 }
 
-main().catch((e: unknown) => {
-  console.error(e);
-  process.exit(1);
-});
+if (import.meta.main) {
+  main().catch((e: unknown) => {
+    console.error(e);
+    process.exit(1);
+  });
+}
