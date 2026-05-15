@@ -27,6 +27,10 @@
  * Usage:
  *   bun run scripts/refresh-benchmarks.ts             # writes JSON
  *   bun run scripts/refresh-benchmarks.ts --dry-run   # prints, doesn't write
+ *   bun run scripts/refresh-benchmarks.ts --dump-aa   # diagnostic: dumps
+ *                                                       first 50 AA records
+ *                                                       with names + slugs
+ *                                                       (needs AA_API_KEY)
  *
  * Environment:
  *   AA_API_KEY — Artificial Analysis API key. Free tier (1000 req/day)
@@ -403,7 +407,65 @@ export function buildBenchmarks(inputs: BuildInputs): BenchmarksFile {
 // Orchestrator + CLI.
 // --------------------------------------------------------------------------
 
+async function dumpAA(): Promise<void> {
+  const apiKey = process.env.AA_API_KEY;
+  if (apiKey === undefined || apiKey === '') {
+    console.error('[dump-aa] AA_API_KEY env var is required');
+    process.exit(1);
+  }
+  console.log(`[dump-aa] GET ${AA_BASE_URL}`);
+  const resp = await fetch(AA_BASE_URL, { headers: { 'x-api-key': apiKey } });
+  if (!resp.ok) {
+    console.error(`[dump-aa] ${resp.status} ${resp.statusText}`);
+    const body = await resp.text();
+    console.error(`[dump-aa] body: ${body.slice(0, 500)}`);
+    process.exit(1);
+  }
+  const json = await resp.json();
+
+  // First — print the raw top-level shape so we know whether it's an
+  // array, { data: [...] }, or something else.
+  const topKeys = Array.isArray(json) ? `<array of ${json.length}>` : Object.keys(json).join(', ');
+  console.log(`[dump-aa] top-level: ${topKeys}`);
+
+  // Parse loosely.
+  const parsed = v.parse(AAResponseSchema, json);
+  const models = Array.isArray(parsed) ? parsed : parsed.data;
+  console.log(`[dump-aa] total models: ${models.length}`);
+  console.log('');
+
+  // Print first 50 with all extracted fields. Also peek at the first
+  // raw record to see what other fields exist that the schema didn't
+  // capture (slug variations, provider info, etc.). Narrow via
+  // Valibot rather than casting to satisfy the no-cast rule.
+  const RawEnvelope = v.union([v.array(v.unknown()), v.looseObject({ data: v.array(v.unknown()) })]);
+  const rawParsed = v.parse(RawEnvelope, json);
+  const raw = Array.isArray(rawParsed) ? rawParsed : rawParsed.data;
+  if (raw.length > 0) {
+    console.log('[dump-aa] first raw record (all keys):');
+    console.log(JSON.stringify(raw[0], null, 2));
+    console.log('');
+  }
+
+  console.log('[dump-aa] first 50 parsed records:');
+  console.log('idx  intelligence  name / slug');
+  console.log('---  ------------  -----------');
+  for (let i = 0; i < Math.min(50, models.length); i++) {
+    const m = models[i];
+    if (m === undefined) continue;
+    const intel = extractAAIntelligence(m);
+    const intelStr = intel === null ? '  -  ' : intel.toFixed(3);
+    const name = m.name ?? '(no name)';
+    const slug = m.slug !== undefined ? ` [slug: ${m.slug}]` : '';
+    console.log(`${String(i).padStart(3)}  ${intelStr}        ${name}${slug}`);
+  }
+}
+
 async function main(): Promise<void> {
+  if (process.argv.includes('--dump-aa')) {
+    await dumpAA();
+    return;
+  }
   const dryRun = process.argv.includes('--dry-run');
   const targets = collectTargets();
   console.log(`Refreshing benchmarks for ${targets.size} base models:`);
