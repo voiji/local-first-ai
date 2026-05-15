@@ -1,6 +1,27 @@
 import { ADAPTERS } from '../adapters';
 import type { ModelId, ProviderName } from '../types/branded';
 
+/**
+ * Provenance of the `quality` field on a catalog entry. Public API:
+ * consumers may read `entry.qualitySource` inside a custom `quality`
+ * function to react to the provenance (e.g. distrust editorial entries
+ * and supply their own number).
+ *
+ *   'aa'         — Artificial Analysis Intelligence Index (cross-provider,
+ *                  refreshed via scripts/refresh-benchmarks.ts). Most cloud
+ *                  and ≥1B open-weight entries land here after Phase D.
+ *   'hf-blend'   — Composite derived from HuggingFace Open LLM Leaderboard v2
+ *                  per-benchmark scores. Used for OSS models when AA
+ *                  doesn't cover them.
+ *   'editorial'  — Hand-curated. Used for sub-1B local models below
+ *                  AA's coverage floor, and as the default for cloud
+ *                  catalog entries before the AA refresh runs.
+ *
+ * Stability: adding a new value is a minor-version change; renaming or
+ * removing an existing value is major. See DESIGN.md§Public-API stability.
+ */
+export type QualitySource = 'aa' | 'hf-blend' | 'editorial';
+
 export interface RegistryEntry {
   /** Canonical id, format `provider/model-id`. Branded — mint via modelIdOrThrow(). */
   id: ModelId;
@@ -8,8 +29,10 @@ export interface RegistryEntry {
   provider: ProviderName;
   /** True for in-process/local engines (webllm). */
   local: boolean;
-  /** Quality score in [0, 1]; sourced per docs/DESIGN_DECISIONS.md. */
+  /** Quality score in [0, 1]; sourced per `qualitySource`. */
   quality: number;
+  /** Provenance of the `quality` field — see {@link QualitySource}. */
+  qualitySource: QualitySource;
   /** Capability bits. */
   capabilities: {
     tools: boolean;

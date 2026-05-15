@@ -44,7 +44,7 @@ export { type ProbeBrowserOpts, probeBrowser } from './probes/browser';
 export { type CacheProbe, type CacheProbeOpts, createCacheProbe } from './probes/cache';
 export { type DeviceCapabilities, NO_DEVICE, type ProbeOpts, probeDevice } from './probes/device';
 export type { QualityConfig, QualityFn, RankContext } from './quality';
-export type { RegistryEntry } from './registry';
+export type { QualitySource, RegistryEntry } from './registry';
 export { type ModelId, modelId, modelIdOrThrow, type ProviderName } from './types/branded';
 
 const SESSION_HEALTH_KEY = 'smart-llm:health:v1';
