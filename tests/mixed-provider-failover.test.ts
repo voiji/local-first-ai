@@ -154,6 +154,7 @@ describe('mixed-provider failover cascade', () => {
       provider: 'anthropic',
       local: false,
       quality: lowestFreeQuality - 0.1,
+      qualitySource: 'editorial',
       capabilities: { tools: true, vision: true, audio: false, json: true, contextWindow: 200_000 },
       costTier: 'medium',
       frontier: false,

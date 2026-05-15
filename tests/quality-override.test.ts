@@ -20,6 +20,7 @@ const entry = (id: string, quality: number, overrides: Partial<RegistryEntry> = 
   sizeMB: null,
   vramMB: null,
   builtIn: false,
+  qualitySource: 'editorial',
   ...overrides,
 });
 
