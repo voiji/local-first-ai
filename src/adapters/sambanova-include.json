@@ -2,7 +2,6 @@
   {
     "id": "DeepSeek-R1",
     "aaSlug": "deepseek-r1",
-    "quality": 0.85,
     "contextWindow": 131072,
     "tools": false,
     "vision": false,
@@ -13,7 +12,6 @@
     "id": "Meta-Llama-3.3-70B-Instruct",
     "aaSlug": "llama-3-3-instruct-70b",
     "baseModelId": "meta-llama/Llama-3.3-70B-Instruct",
-    "quality": 0.76,
     "contextWindow": 131072,
     "tools": true,
     "vision": false,
@@ -23,7 +21,6 @@
   {
     "id": "Qwen3-32B",
     "baseModelId": "Qwen/Qwen3-32B",
-    "quality": 0.72,
     "contextWindow": 131072,
     "tools": true,
     "vision": false,

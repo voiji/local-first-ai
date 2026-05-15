@@ -2,7 +2,6 @@
   {
     "id": "deepseek-ai/deepseek-r1",
     "aaSlug": "deepseek-r1",
-    "quality": 0.85,
     "contextWindow": 131072,
     "tools": false,
     "vision": false,
@@ -12,7 +11,6 @@
   {
     "id": "nvidia/llama-3.3-nemotron-super-49b-v1",
     "aaSlug": "llama-3-3-nemotron-super-49b",
-    "quality": 0.78,
     "contextWindow": 131072,
     "tools": true,
     "vision": false,
@@ -23,7 +21,6 @@
     "id": "meta/llama-3.3-70b-instruct",
     "aaSlug": "llama-3-3-instruct-70b",
     "baseModelId": "meta-llama/Llama-3.3-70B-Instruct",
-    "quality": 0.76,
     "contextWindow": 131072,
     "tools": true,
     "vision": false,

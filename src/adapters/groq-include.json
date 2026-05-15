@@ -2,7 +2,6 @@
   {
     "id": "openai/gpt-oss-120b",
     "aaSlug": "gpt-oss-120b",
-    "quality": 0.8,
     "tools": true,
     "vision": false,
     "costTier": "free",
@@ -12,7 +11,6 @@
     "id": "llama-3.3-70b-versatile",
     "aaSlug": "llama-3-3-instruct-70b",
     "baseModelId": "meta-llama/Llama-3.3-70B-Instruct",
-    "quality": 0.76,
     "tools": true,
     "vision": false,
     "costTier": "free",
@@ -21,7 +19,6 @@
   {
     "id": "qwen/qwen3-32b",
     "baseModelId": "Qwen/Qwen3-32B",
-    "quality": 0.72,
     "tools": true,
     "vision": false,
     "costTier": "free",

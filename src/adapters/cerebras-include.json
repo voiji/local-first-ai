@@ -3,7 +3,6 @@
     "id": "llama-3.3-70b",
     "aaSlug": "llama-3-3-instruct-70b",
     "baseModelId": "meta-llama/Llama-3.3-70B-Instruct",
-    "quality": 0.76,
     "contextWindow": 131072,
     "tools": true,
     "vision": false,
@@ -13,7 +12,6 @@
   {
     "id": "llama-4-scout-17b-16e-instruct",
     "aaSlug": "llama-4-scout",
-    "quality": 0.74,
     "contextWindow": 131072,
     "tools": true,
     "vision": false,
@@ -23,7 +21,6 @@
   {
     "id": "qwen-3-32b",
     "baseModelId": "Qwen/Qwen3-32B",
-    "quality": 0.72,
     "contextWindow": 131072,
     "tools": true,
     "vision": false,

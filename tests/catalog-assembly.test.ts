@@ -57,10 +57,13 @@ describe('assembleCatalog end-to-end via openrouter fixture + include', () => {
     expect(llama?.quality).toBe(0.81);
   });
 
-  it('falls back to include.quality literal when benchmark lookup misses', () => {
-    // DeepSeek V4 has no baseModelId match in the mock lookup; literal 0.84 wins.
+  it("falls through to qualitySource: 'unknown' when no benchmark resolves and no literal is set", () => {
+    // DeepSeek V4 has no baseModelId match in the mock lookup, and the
+    // include.json no longer carries a literal quality fallback after
+    // the Phase G editorial sweep. The entry lands as 'unknown'.
     const deepseek = result.entries.find((e) => e.id.endsWith('deepseek-v4-flash:free'));
-    expect(deepseek?.quality).toBe(0.84);
+    expect(deepseek?.quality).toBe(0);
+    expect(deepseek?.qualitySource).toBe('unknown');
   });
 
   it('uses include.typicalFirstTokenMs when supplied', () => {
