@@ -5,6 +5,7 @@ import {
   MissingPinnedModelError,
   NoProvidersError,
 } from './errors';
+import { normalizeQuality, type QualityFn } from './quality';
 import { buildRegistry, type Registry } from './registry';
 import { type Config, ConfigSchema, type ProviderApiConfig } from './schemas';
 import { modelId } from './types/branded';
@@ -28,6 +29,12 @@ export interface ResolvedConfig {
   privacy: 'local' | 'any';
   ambition: 'default' | 'high';
   pin?: string;
+  /**
+   * Consumer-supplied per-entry quality score, normalized to a single
+   * function form. `undefined` means "use bundled defaults" — the
+   * library reads `entry.quality` at the ranking step.
+   */
+  quality?: QualityFn;
 }
 
 const CLOUD_PROVIDERS: readonly [
@@ -141,7 +148,11 @@ export function resolveConfig(input: Config): ResolvedConfig {
     }
   }
 
-  return cfg.pin !== undefined
-    ? { registry, providers, privacy, ambition, pin: cfg.pin }
-    : { registry, providers, privacy, ambition };
+  const quality = normalizeQuality(cfg.quality);
+  const base = { registry, providers, privacy, ambition };
+  return {
+    ...base,
+    ...(cfg.pin !== undefined && { pin: cfg.pin }),
+    ...(quality !== undefined && { quality }),
+  };
 }
