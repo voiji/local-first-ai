@@ -9,18 +9,24 @@ import type { ModelId, ProviderName } from '../types/branded';
  *
  *   'aa'         — Artificial Analysis Intelligence Index (cross-provider,
  *                  refreshed via scripts/refresh-benchmarks.ts). Most cloud
- *                  and ≥1B open-weight entries land here after Phase D.
+ *                  and ≥1B open-weight entries land here.
  *   'hf-blend'   — Composite derived from HuggingFace Open LLM Leaderboard v2
  *                  per-benchmark scores. Used for OSS models when AA
  *                  doesn't cover them.
- *   'editorial'  — Hand-curated. Used for sub-1B local models below
- *                  AA's coverage floor, and as the default for cloud
- *                  catalog entries before the AA refresh runs.
+ *   'editorial'  — Hand-curated literal in include.json. Reserved for
+ *                  provider-hosting facts (the rare case where a maintainer
+ *                  knows something the benchmarks don't); should be a
+ *                  vanishingly small share of the registry.
+ *   'unknown'    — No benchmark or editorial value resolved. Entry is in
+ *                  the catalog but has quality 0 — never preferred in
+ *                  ranking unless the consumer overrides via Config.quality.
+ *                  Acts as a "callable via `pin`, not ranked" slot for
+ *                  models the library can't yet quality-rate.
  *
  * Stability: adding a new value is a minor-version change; renaming or
  * removing an existing value is major. See DESIGN.md§Public-API stability.
  */
-export type QualitySource = 'aa' | 'hf-blend' | 'editorial';
+export type QualitySource = 'aa' | 'hf-blend' | 'editorial' | 'unknown';
 
 export interface RegistryEntry {
   /** Canonical id, format `provider/model-id`. Branded — mint via modelIdOrThrow(). */

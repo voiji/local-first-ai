@@ -5,7 +5,7 @@ import { CatalogJsonSchema } from '../src/adapters/catalog';
 import type { QualitySource } from '../src/registry';
 import { qualityInfoFor } from '../src/registry/quality';
 
-const VALID_SOURCES: ReadonlyArray<QualitySource> = ['aa', 'hf-blend', 'editorial'];
+const VALID_SOURCES: ReadonlyArray<QualitySource> = ['aa', 'hf-blend', 'editorial', 'unknown'];
 
 describe('qualitySource provenance', () => {
   it('every adapter catalog entry has a valid qualitySource', () => {
@@ -57,8 +57,13 @@ describe('CatalogJsonSchema accepts qualitySource', () => {
     expect(parsed[0]?.qualitySource).toBe('hf-blend');
   });
 
-  it('rejects invalid qualitySource value', () => {
-    expect(() => v.parse(CatalogJsonSchema, [{ ...validEntry, qualitySource: 'unknown' }])).toThrow();
+  it("accepts 'unknown' qualitySource (sentinel for no-benchmark entries)", () => {
+    const parsed = v.parse(CatalogJsonSchema, [{ ...validEntry, qualitySource: 'unknown' }]);
+    expect(parsed[0]?.qualitySource).toBe('unknown');
+  });
+
+  it('rejects out-of-set qualitySource value', () => {
+    expect(() => v.parse(CatalogJsonSchema, [{ ...validEntry, qualitySource: 'made-up-source' }])).toThrow();
   });
 });
 

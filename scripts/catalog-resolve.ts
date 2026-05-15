@@ -73,10 +73,6 @@ export const IncludeEntrySchema = v.pipe(
      */
     frontier: v.optional(v.boolean()),
   }),
-  v.check(
-    (e) => e.aaSlug !== undefined || e.baseModelId !== undefined || e.quality !== undefined,
-    'include entry must have at least one of `aaSlug`, `baseModelId`, or `quality`',
-  ),
 );
 
 export type IncludeEntry = v.InferOutput<typeof IncludeEntrySchema>;
@@ -161,7 +157,7 @@ export const CatalogEntrySchema = v.object({
    * Mirrors RegistryEntry.qualitySource for tag-stable provenance
    * surfaced through `control.candidates` and consumer `quality` fns.
    */
-  qualitySource: v.picklist(['aa', 'hf-blend', 'editorial']),
+  qualitySource: v.picklist(['aa', 'hf-blend', 'editorial', 'unknown']),
   contextWindow: v.number(),
   tools: v.boolean(),
   vision: v.boolean(),
@@ -350,12 +346,14 @@ export interface ResolvedQuality {
  *   1. aaSlug      → benchmarks.json hit, source = 'aa'
  *   2. baseModelId → benchmarks.json hit, source = 'hf-blend'
  *   3. literal     → editorial number from include.json, source = 'editorial'
+ *   4. fallthrough → { quality: 0, qualitySource: 'unknown' }
  *
- * AA wins outright because it's the calibrated cross-provider composite.
- * HF base-model lookup is the open-weight fallback. The literal is the
- * last-resort editorial value. Throws when none of the three resolves —
- * the schema's `v.check` should make that unreachable, but the throw
- * surfaces logic errors during refresh-script changes.
+ * AA wins outright (calibrated cross-provider composite). HF base-model
+ * lookup is the open-weight fallback. The literal is reserved for
+ * provider-hosting facts no benchmark can know. When all three miss,
+ * the entry lands as `'unknown'` with quality 0 — still in the catalog
+ * (so `pin` can reach it), but ranked dead-last unless the consumer
+ * overrides via Config.quality. Never throws.
  */
 export function resolveQuality(entry: IncludeEntry, lookup: (key: string) => number | null): ResolvedQuality {
   if (entry.aaSlug !== undefined) {
@@ -367,7 +365,5 @@ export function resolveQuality(entry: IncludeEntry, lookup: (key: string) => num
     if (hf !== null) return { quality: hf, qualitySource: 'hf-blend' };
   }
   if (entry.quality !== undefined) return { quality: entry.quality, qualitySource: 'editorial' };
-  throw new Error(
-    `cannot resolve quality for '${entry.id}': aaSlug '${entry.aaSlug ?? '(unset)'}' / baseModelId '${entry.baseModelId ?? '(unset)'}' not in benchmarks and no literal quality provided`,
-  );
+  return { quality: 0, qualitySource: 'unknown' };
 }

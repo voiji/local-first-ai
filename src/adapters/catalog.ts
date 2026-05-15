@@ -36,7 +36,7 @@ export const CatalogJsonSchema = v.array(
      * Phase D AA refresh writes this field explicit when AA data lands
      * for an entry.
      */
-    qualitySource: v.optional(v.picklist(['aa', 'hf-blend', 'editorial']), 'editorial'),
+    qualitySource: v.optional(v.picklist(['aa', 'hf-blend', 'editorial', 'unknown']), 'editorial'),
     contextWindow: v.number(),
     tools: v.boolean(),
     vision: v.boolean(),

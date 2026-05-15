@@ -352,7 +352,7 @@ const HFBenchmarksSchema = v.object({
 
 const BenchmarkEntrySchema = v.object({
   quality: v.pipe(v.number(), v.minValue(0), v.maxValue(1)),
-  qualitySource: v.optional(v.picklist(['aa', 'hf-blend', 'editorial']), 'editorial'),
+  qualitySource: v.optional(v.picklist(['aa', 'hf-blend', 'editorial', 'unknown']), 'editorial'),
   aaIntelligence: v.optional(v.pipe(v.number(), v.minValue(0), v.maxValue(1))),
   /**
    * USD per 1M tokens, AA's blended 3:1 (input:output) composite.
@@ -589,12 +589,12 @@ async function main(): Promise<void> {
   const out = buildBenchmarks({ targets: allTargets, aa, hf, arena, existing });
 
   // Summary log: provenance distribution across the refreshed set.
-  const sourceCount: Record<QualitySource, number> = { aa: 0, 'hf-blend': 0, editorial: 0 };
+  const sourceCount: Record<QualitySource, number> = { aa: 0, 'hf-blend': 0, editorial: 0, unknown: 0 };
   for (const entry of Object.values(out.models)) {
     sourceCount[entry.qualitySource]++;
   }
   console.log(
-    `\nProvenance: aa=${sourceCount.aa}  hf-blend=${sourceCount['hf-blend']}  editorial=${sourceCount.editorial}`,
+    `\nProvenance: aa=${sourceCount.aa}  hf-blend=${sourceCount['hf-blend']}  editorial=${sourceCount.editorial}  unknown=${sourceCount.unknown}`,
   );
 
   if (dryRun) {

@@ -70,8 +70,18 @@ describe('resolveQuality', () => {
     );
   });
 
-  it('throws when neither aaSlug, baseModelId, nor quality resolves to a value', () => {
-    expect(() => resolveQuality({ id: 'x', baseModelId: 'unknown/model' }, () => null)).toThrow();
+  it("returns { quality: 0, qualitySource: 'unknown' } when nothing resolves (never throws)", () => {
+    expect(resolveQuality({ id: 'x', baseModelId: 'unknown/model' }, () => null)).toEqual({
+      quality: 0,
+      qualitySource: 'unknown',
+    });
+  });
+
+  it("bare entry with nothing set returns the 'unknown' sentinel", () => {
+    expect(resolveQuality({ id: 'unmapped' }, () => null)).toEqual({
+      quality: 0,
+      qualitySource: 'unknown',
+    });
   });
 });
 
@@ -88,8 +98,8 @@ describe('IncludeEntrySchema', () => {
     expect(() => v.parse(IncludeEntrySchema, { id: 'foo', baseModelId: 'org/Foo', quality: 0.5 })).not.toThrow();
   });
 
-  it('rejects entry with neither baseModelId nor quality', () => {
-    expect(() => v.parse(IncludeEntrySchema, { id: 'foo' })).toThrow();
+  it("accepts entry with no quality sources (will resolve to qualitySource: 'unknown')", () => {
+    expect(() => v.parse(IncludeEntrySchema, { id: 'foo' })).not.toThrow();
   });
 
   it('rejects entry with quality out of [0, 1]', () => {
