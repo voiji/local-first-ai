@@ -118,7 +118,10 @@ describe('control.current fallback prefers loadable over ranked[0]', () => {
         },
       },
     );
-    expect(r.control.current.get().id).toBe('webllm/Llama-3.1-8B-Instruct-q4f16_1-MLC-1k');
+    // HF Open LLM v2 ranks Llama-3.2-3B above Llama-3.1-8B-1k on the
+    // current benchmarks.json — ranked[0] tracks the leaderboard, not
+    // model size.
+    expect(r.control.current.get().id).toBe('webllm/Llama-3.2-3B-Instruct-q4f16_1-MLC');
   });
 });
 

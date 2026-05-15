@@ -4,7 +4,11 @@ import type { AvailabilitySnapshot } from '../src/availability';
 import type { UpgradeEvent } from '../src/events';
 import { type ModelId, modelIdOrThrow } from '../src/types/branded';
 
-const TARGET = modelIdOrThrow('webllm/Llama-3.1-8B-Instruct-q4f16_1-MLC-1k');
+// HF Open LLM v2 ranks Llama-3.2-3B (newer post-training) above
+// Llama-3.1-8B (older-gen larger). Prep targets the highest-quality
+// uncached webllm entry — which is the 3B variant on the current
+// benchmarks. Update if a future refresh shifts the leader.
+const TARGET = modelIdOrThrow('webllm/Llama-3.2-3B-Instruct-q4f16_1-MLC');
 
 const wait = (ms: number) => new Promise<void>((res) => setTimeout(res, ms));
 
