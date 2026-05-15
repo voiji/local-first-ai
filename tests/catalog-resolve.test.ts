@@ -17,31 +17,60 @@ describe('resolveQuality', () => {
       'meta-llama/Llama-3.3-70B-Instruct': 0.81,
       'Qwen/Qwen3-32B': 0.74,
     });
-    expect(resolveQuality({ id: 'x', baseModelId: 'meta-llama/Llama-3.3-70B-Instruct' }, lookup)).toBe(0.81);
-    expect(resolveQuality({ id: 'y', baseModelId: 'Qwen/Qwen3-32B' }, lookup)).toBe(0.74);
+    expect(resolveQuality({ id: 'x', baseModelId: 'meta-llama/Llama-3.3-70B-Instruct' }, lookup)).toEqual({
+      quality: 0.81,
+      qualitySource: 'hf-blend',
+    });
+    expect(resolveQuality({ id: 'y', baseModelId: 'Qwen/Qwen3-32B' }, lookup)).toEqual({
+      quality: 0.74,
+      qualitySource: 'hf-blend',
+    });
+  });
+
+  it('aaSlug hit beats baseModelId hit (AA wins over HF)', () => {
+    const lookup = lookupFrom({
+      'claude-opus-4-7-non-reasoning': 0.52,
+      'anthropic/Claude-Opus-4-7': 0.94, // hypothetical HF base id
+    });
+    expect(
+      resolveQuality(
+        { id: 'claude-opus-4-7', aaSlug: 'claude-opus-4-7-non-reasoning', baseModelId: 'anthropic/Claude-Opus-4-7' },
+        lookup,
+      ),
+    ).toEqual({ quality: 0.52, qualitySource: 'aa' });
+  });
+
+  it('falls through aaSlug → baseModelId when AA lookup misses', () => {
+    const lookup = lookupFrom({ 'meta-llama/Llama-3.3-70B-Instruct': 0.81 });
+    expect(
+      resolveQuality({ id: 'llama', aaSlug: 'not-on-aa', baseModelId: 'meta-llama/Llama-3.3-70B-Instruct' }, lookup),
+    ).toEqual({ quality: 0.81, qualitySource: 'hf-blend' });
   });
 
   it('falls back to include.quality literal when baseModelId is not in benchmarks', () => {
     const lookup = lookupFrom({});
-    expect(resolveQuality({ id: 'x', baseModelId: 'unknown/model', quality: 0.75 }, lookup)).toBe(0.75);
+    expect(resolveQuality({ id: 'x', baseModelId: 'unknown/model', quality: 0.75 }, lookup)).toEqual({
+      quality: 0.75,
+      qualitySource: 'editorial',
+    });
   });
 
   it('uses include.quality literal when no baseModelId is specified', () => {
     const lookup = lookupFrom({ 'some/model': 0.99 });
-    expect(resolveQuality({ id: 'x', quality: 0.6 }, lookup)).toBe(0.6);
+    expect(resolveQuality({ id: 'x', quality: 0.6 }, lookup)).toEqual({
+      quality: 0.6,
+      qualitySource: 'editorial',
+    });
   });
 
   it('prefers benchmark quality over literal when both are present', () => {
     const lookup = lookupFrom({ 'meta-llama/Llama-3.3-70B-Instruct': 0.81 });
-    // include.quality is a fallback, not an override — benchmark wins.
-    expect(resolveQuality({ id: 'x', baseModelId: 'meta-llama/Llama-3.3-70B-Instruct', quality: 0.5 }, lookup)).toBe(
-      0.81,
+    expect(resolveQuality({ id: 'x', baseModelId: 'meta-llama/Llama-3.3-70B-Instruct', quality: 0.5 }, lookup)).toEqual(
+      { quality: 0.81, qualitySource: 'hf-blend' },
     );
   });
 
-  it('throws when neither baseModelId nor quality resolves to a value', () => {
-    // Schema would normally prevent this, but guard the invariant
-    // in the resolver itself.
+  it('throws when neither aaSlug, baseModelId, nor quality resolves to a value', () => {
     expect(() => resolveQuality({ id: 'x', baseModelId: 'unknown/model' }, () => null)).toThrow();
   });
 });

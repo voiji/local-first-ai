@@ -18,6 +18,7 @@
  * larger script's filesystem dependencies.
  */
 import * as v from 'valibot';
+import type { QualitySource } from '../src/registry';
 import type { RemoteFacts } from './provider-probes';
 
 export const IncludeEntrySchema = v.pipe(
@@ -25,15 +26,23 @@ export const IncludeEntrySchema = v.pipe(
     /** Suffix the provider's /models listing uses (e.g. 'deepseek/deepseek-v4-flash:free'). */
     id: v.string(),
     /**
+     * Artificial Analysis slug for this model (e.g. 'claude-opus-4-7-non-reasoning').
+     * Highest-priority quality source — AA's Intelligence Index is a
+     * calibrated cross-provider composite. Optional; when omitted or
+     * the lookup misses, resolveQuality falls through to baseModelId
+     * then to the literal `quality` below.
+     */
+    aaSlug: v.optional(v.string()),
+    /**
      * HuggingFace base model id. Used to look up quality in
-     * benchmarks.json. Optional — when omitted, falls back to the
-     * `quality` literal below.
+     * benchmarks.json. Optional — when omitted or its lookup misses,
+     * falls back to the `quality` literal below.
      */
     baseModelId: v.optional(v.string()),
     /**
-     * Editorial quality literal in [0, 1]. Optional when baseModelId
-     * resolves via benchmarks.json. Required when baseModelId is
-     * absent or its lookup misses — otherwise resolveQuality throws.
+     * Editorial quality literal in [0, 1]. Optional when aaSlug or
+     * baseModelId resolves via benchmarks.json. Required when neither
+     * upstream lookup hits — otherwise resolveQuality throws.
      */
     quality: v.optional(v.pipe(v.number(), v.minValue(0), v.maxValue(1))),
     /**
@@ -65,8 +74,8 @@ export const IncludeEntrySchema = v.pipe(
     frontier: v.optional(v.boolean()),
   }),
   v.check(
-    (e) => e.baseModelId !== undefined || e.quality !== undefined,
-    'include entry must have at least one of `baseModelId` or `quality`',
+    (e) => e.aaSlug !== undefined || e.baseModelId !== undefined || e.quality !== undefined,
+    'include entry must have at least one of `aaSlug`, `baseModelId`, or `quality`',
   ),
 );
 
@@ -143,6 +152,16 @@ export function mergeCostTier(
 export const CatalogEntrySchema = v.object({
   id: v.string(),
   quality: v.pipe(v.number(), v.minValue(0), v.maxValue(1)),
+  /**
+   * Provenance of the `quality` field. Written by assembleCatalog
+   * based on which lookup path resolved the score:
+   *   'aa'         — aaSlug hit benchmarks.json
+   *   'hf-blend'   — baseModelId hit benchmarks.json
+   *   'editorial'  — fell through to the literal `quality` in include.json
+   * Mirrors RegistryEntry.qualitySource for tag-stable provenance
+   * surfaced through `control.candidates` and consumer `quality` fns.
+   */
+  qualitySource: v.picklist(['aa', 'hf-blend', 'editorial']),
   contextWindow: v.number(),
   tools: v.boolean(),
   vision: v.boolean(),
@@ -203,9 +222,11 @@ export function assembleCatalog(
       skipped.push({ id: inc.id, reason: 'no costTier (listing + include both unset)' });
       continue;
     }
+    const { quality: resolvedQuality, qualitySource } = resolveQuality(inc, qualityLookup);
     entries.push({
       id: `${providerId}/${inc.id}`,
-      quality: resolveQuality(inc, qualityLookup),
+      quality: resolvedQuality,
+      qualitySource,
       contextWindow,
       tools,
       vision: mergeVision(remote, inc),
@@ -217,13 +238,34 @@ export function assembleCatalog(
   return { entries, missing, skipped };
 }
 
-export function resolveQuality(entry: IncludeEntry, lookup: (baseModelId: string) => number | null): number {
-  if (entry.baseModelId !== undefined) {
-    const looked = lookup(entry.baseModelId);
-    if (looked !== null) return looked;
+export interface ResolvedQuality {
+  readonly quality: number;
+  readonly qualitySource: QualitySource;
+}
+
+/**
+ * Resolve `{quality, qualitySource}` for one include entry. Precedence:
+ *   1. aaSlug      → benchmarks.json hit, source = 'aa'
+ *   2. baseModelId → benchmarks.json hit, source = 'hf-blend'
+ *   3. literal     → editorial number from include.json, source = 'editorial'
+ *
+ * AA wins outright because it's the calibrated cross-provider composite.
+ * HF base-model lookup is the open-weight fallback. The literal is the
+ * last-resort editorial value. Throws when none of the three resolves —
+ * the schema's `v.check` should make that unreachable, but the throw
+ * surfaces logic errors during refresh-script changes.
+ */
+export function resolveQuality(entry: IncludeEntry, lookup: (key: string) => number | null): ResolvedQuality {
+  if (entry.aaSlug !== undefined) {
+    const aa = lookup(entry.aaSlug);
+    if (aa !== null) return { quality: aa, qualitySource: 'aa' };
   }
-  if (entry.quality !== undefined) return entry.quality;
+  if (entry.baseModelId !== undefined) {
+    const hf = lookup(entry.baseModelId);
+    if (hf !== null) return { quality: hf, qualitySource: 'hf-blend' };
+  }
+  if (entry.quality !== undefined) return { quality: entry.quality, qualitySource: 'editorial' };
   throw new Error(
-    `cannot resolve quality for '${entry.id}': baseModelId '${entry.baseModelId ?? '(unset)'}' not in benchmarks and no literal quality provided`,
+    `cannot resolve quality for '${entry.id}': aaSlug '${entry.aaSlug ?? '(unset)'}' / baseModelId '${entry.baseModelId ?? '(unset)'}' not in benchmarks and no literal quality provided`,
   );
 }

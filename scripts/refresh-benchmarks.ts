@@ -37,11 +37,12 @@
  *                via https://artificialanalysis.ai/. Optional; if absent
  *                the script logs `[aa] skipped` and falls back to HF.
  */
-import { readFile, writeFile } from 'node:fs/promises';
+import { readdir, readFile, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import * as v from 'valibot';
 import { ADAPTERS } from '../src/adapters';
 import type { QualitySource } from '../src/registry';
+import { IncludeListSchema } from './catalog-resolve';
 
 const REPO_ROOT = resolve(import.meta.dir, '..');
 const OUTPUT_PATH = resolve(REPO_ROOT, 'src/registry/benchmarks.json');
@@ -160,15 +161,18 @@ const AA_BASE_URL = 'https://artificialanalysis.ai/api/v2/data/llms/models';
 const AAModelSchema = v.looseObject({
   name: v.optional(v.string()),
   slug: v.optional(v.string()),
-  // Intelligence Index is reported on a 0–100 scale; AA's docs sometimes
-  // call it `intelligence_index` and sometimes `evaluations.intelligence`.
-  // Pull both potential shapes.
-  intelligence_index: v.optional(v.number()),
+  // AA's actual field path (verified 2026-05-15 via --dump-aa). The
+  // composite is on a 0–100 scale (top frontier models ~60–70 at time
+  // of writing). Older shapes (`intelligence_index` top-level,
+  // `evaluations.intelligence`) are kept as fallbacks in case AA
+  // restructures.
   evaluations: v.optional(
     v.looseObject({
-      intelligence: v.optional(v.number()),
+      artificial_analysis_intelligence_index: v.optional(v.nullable(v.number())),
+      intelligence: v.optional(v.nullable(v.number())),
     }),
   ),
+  intelligence_index: v.optional(v.nullable(v.number())),
 });
 const AAResponseSchema = v.union([v.array(AAModelSchema), v.looseObject({ data: v.array(AAModelSchema) })]);
 
@@ -178,9 +182,12 @@ interface AARow {
 }
 
 function extractAAIntelligence(model: v.InferOutput<typeof AAModelSchema>): number | null {
-  const raw = model.intelligence_index ?? model.evaluations?.intelligence;
-  if (raw === undefined) return null;
-  // AA reports on 0–100; normalize.
+  const raw =
+    model.evaluations?.artificial_analysis_intelligence_index ??
+    model.evaluations?.intelligence ??
+    model.intelligence_index;
+  if (raw === undefined || raw === null) return null;
+  // AA reports the composite on 0–100; normalize to [0, 1] for storage.
   return Math.max(0, Math.min(1, raw / 100));
 }
 
@@ -326,16 +333,55 @@ const BenchmarksFileSchema = v.object({
 type BenchmarkEntry = v.InferOutput<typeof BenchmarkEntrySchema>;
 type BenchmarksFile = v.InferOutput<typeof BenchmarksFileSchema>;
 
-function collectTargets(): ReadonlySet<string> {
-  const out = new Set<string>();
+/**
+ * Targets the refresh fetches benchmark data for. Two sources:
+ *
+ *   1. Local adapters → HuggingFace base model ids (e.g.
+ *      `meta-llama/Llama-3.2-1B-Instruct`). Looked up by HF base id
+ *      against the HF Open LLM Leaderboard.
+ *   2. Cloud `*-include.json` → `aaSlug` fields (e.g.
+ *      `claude-opus-4-7-non-reasoning`). Looked up by slug against AA's
+ *      /data/llms/models. Cloud entries without an aaSlug stay
+ *      editorial — present in catalog JSON with the hand-curated
+ *      `quality` literal.
+ *
+ * benchmarks.json indexes both namespaces in one map keyed by the
+ * lookup string. qualityFor returns the score regardless of which
+ * source populated the entry; resolveQuality in catalog-resolve.ts
+ * picks the right key per include entry.
+ */
+interface Targets {
+  readonly hf: ReadonlySet<string>;
+  readonly aa: ReadonlySet<string>;
+}
+
+async function collectTargets(): Promise<Targets> {
+  const hf = new Set<string>();
+  const aa = new Set<string>();
+  // Local adapters → HF base ids.
   for (const adapter of ADAPTERS) {
     if (adapter.kind !== 'local') continue;
     for (const entry of adapter.catalog) {
       const base = adapter.baseModelIdFor(entry.id);
-      if (base !== null) out.add(base);
+      if (base !== null) hf.add(base);
     }
   }
-  return out;
+  // Cloud include.json files → AA slugs (when present).
+  const adaptersDir = resolve(REPO_ROOT, 'src/adapters');
+  const files = await readdir(adaptersDir);
+  for (const file of files) {
+    if (!file.endsWith('-include.json')) continue;
+    try {
+      const raw = await readFile(resolve(adaptersDir, file), 'utf-8');
+      const parsed = v.parse(IncludeListSchema, JSON.parse(raw));
+      for (const entry of parsed) {
+        if (entry.aaSlug !== undefined) aa.add(entry.aaSlug);
+      }
+    } catch (err) {
+      console.warn(`[collectTargets] failed to read ${file}: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+  return { hf, aa };
 }
 
 async function readExistingBenchmarks(): Promise<Record<string, BenchmarkEntry>> {
@@ -447,10 +493,11 @@ async function dumpAA(): Promise<void> {
     console.log('');
   }
 
-  console.log('[dump-aa] first 50 parsed records:');
+  const limit = process.argv.includes('--all') ? models.length : 50;
+  console.log(`[dump-aa] ${process.argv.includes('--all') ? 'all' : 'first 50'} parsed records:`);
   console.log('idx  intelligence  name / slug');
   console.log('---  ------------  -----------');
-  for (let i = 0; i < Math.min(50, models.length); i++) {
+  for (let i = 0; i < Math.min(limit, models.length); i++) {
     const m = models[i];
     if (m === undefined) continue;
     const intel = extractAAIntelligence(m);
@@ -467,13 +514,25 @@ async function main(): Promise<void> {
     return;
   }
   const dryRun = process.argv.includes('--dry-run');
-  const targets = collectTargets();
-  console.log(`Refreshing benchmarks for ${targets.size} base models:`);
-  for (const t of targets) console.log(`  - ${t}`);
+  const { hf: hfTargets, aa: aaTargets } = await collectTargets();
+  console.log(`Refreshing benchmarks: ${hfTargets.size} HF target(s), ${aaTargets.size} AA target(s):`);
+  console.log('  HF:');
+  for (const t of hfTargets) console.log(`    - ${t}`);
+  console.log('  AA:');
+  for (const t of aaTargets) console.log(`    - ${t}`);
 
+  // benchmarks.json is one map keyed by either an HF base id or an
+  // AA slug — they live in disjoint namespaces (HF uses provider/Camel-
+  // Case-Model-Name; AA uses lowercase-kebab-slug). Union both target
+  // sets for buildBenchmarks; the per-source fetchers query their own.
+  const allTargets = new Set([...hfTargets, ...aaTargets]);
   const existing = await readExistingBenchmarks();
-  const [aa, hf, arena] = await Promise.all([fetchAA(targets), fetchHFLeaderboard(targets), fetchArenaELO(targets)]);
-  const out = buildBenchmarks({ targets, aa, hf, arena, existing });
+  const [aa, hf, arena] = await Promise.all([
+    fetchAA(aaTargets),
+    fetchHFLeaderboard(hfTargets),
+    fetchArenaELO(allTargets),
+  ]);
+  const out = buildBenchmarks({ targets: allTargets, aa, hf, arena, existing });
 
   // Summary log: provenance distribution across the refreshed set.
   const sourceCount: Record<QualitySource, number> = { aa: 0, 'hf-blend': 0, editorial: 0 };
