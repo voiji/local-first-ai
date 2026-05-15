@@ -173,6 +173,58 @@ export type CatalogEntry = v.InferOutput<typeof CatalogEntrySchema>;
 
 const DEFAULT_TYPICAL_FIRST_TOKEN_MS = 1000;
 
+/**
+ * Derive costTier from a blended price-per-1M-tokens figure (USD).
+ * Bands are uniformly applied across providers — picked so the
+ * distribution roughly matches the existing editorial flagging:
+ *
+ *   <  $0.50  → 'free'   (free tiers + ultra-cheap)
+ *   <  $2.00  → 'low'    (mini / nano / haiku class)
+ *   <  $8.00  → 'medium' (sonnet / flash / standard)
+ *   >= $8.00  → 'high'   (opus / pro / frontier-class)
+ *
+ * The thresholds themselves are editorial (someone has to pick
+ * numbers), but they're one set documented in one place and applied
+ * uniformly — better than per-model hand-tagging.
+ */
+export function costTierFromPrice(pricePerMTok: number): 'free' | 'low' | 'medium' | 'high' {
+  if (pricePerMTok < 0.5) return 'free';
+  if (pricePerMTok < 2) return 'low';
+  if (pricePerMTok < 8) return 'medium';
+  return 'high';
+}
+
+/**
+ * Derive `frontier` from costTier: only 'high'-tier models are
+ * frontier (i.e. excluded from `ambition: 'default'`). The flag's
+ * purpose is cost protection — consumers shouldn't accidentally hit
+ * top-tier prices without opting in via `ambition: 'high'`. Tying
+ * frontier to cost rather than intelligence makes the meaning
+ * concrete and the derivation deterministic.
+ */
+export function frontierFromCostTier(tier: 'free' | 'low' | 'medium' | 'high'): boolean {
+  return tier === 'high';
+}
+
+/**
+ * Convert AA's median time-to-first-token (seconds) to milliseconds.
+ * Rounds to the nearest integer ms for stable JSON output.
+ *
+ * Returns null when the AA value reflects reasoning-mode latency
+ * (> AA_TTFT_CEILING_MS). For reasoning models AA's median includes
+ * the entire thinking preamble before any visible token; for routing
+ * purposes that's misleading — the consumer's actual call may or may
+ * not invoke reasoning. Caller falls back to include.json editorial
+ * when this returns null.
+ */
+const AA_TTFT_CEILING_MS = 5_000;
+export function typicalFirstTokenMsFromSeconds(seconds: number): number | null {
+  const ms = Math.round(seconds * 1000);
+  if (ms > AA_TTFT_CEILING_MS) return null;
+  if (ms <= 0) return null;
+  return ms;
+}
+
 export interface AssembleResult {
   readonly entries: readonly CatalogEntry[];
   /** Include ids that the provider listing did not carry. */
@@ -182,20 +234,34 @@ export interface AssembleResult {
 }
 
 /**
+ * AA facts looked up by the same key as quality (aaSlug for cloud,
+ * HF base id for local). Catalog assembly threads this in to derive
+ * costTier + frontier + typicalFirstTokenMs from measured AA data
+ * when available, instead of include.json editorial.
+ */
+export type AaFactsLookup = (key: string) => { pricePerMTok?: number; timeToFirstTokenSeconds?: number } | null;
+
+/**
  * Pure assembly: take parsed includes + extracted remote facts +
- * quality lookup, produce the catalog entries plus a report of
- * missing/skipped ids. No I/O; testable with fixture data.
+ * quality + AA-facts lookups, produce the catalog entries plus a
+ * report of missing/skipped ids. No I/O; testable with fixture data.
  *
  * Caller (refresh-catalogs.ts) provides the I/O around it: file read
- * for includes, HTTP for facts, file write for the result. Pulling
- * the merge logic out into a pure function makes the end-to-end
- * generator behaviour testable against committed fixtures.
+ * for includes, HTTP for facts, file write for the result.
+ *
+ * Derivation precedence per field:
+ *   quality      → resolveQuality (aaSlug → baseModelId → literal)
+ *   costTier     → AA pricing if aaSlug hit → provider listing → include
+ *   frontier     → derived from costTier === 'high' (always derived)
+ *   typicalMs    → AA time-to-first-token if aaSlug hit → include literal
+ *   contextWindow / tools / vision → provider listing → include literal
  */
 export function assembleCatalog(
   providerId: string,
   includes: readonly IncludeEntry[],
   facts: ReadonlyMap<string, RemoteFacts>,
-  qualityLookup: (baseModelId: string) => number | null,
+  qualityLookup: (key: string) => number | null,
+  aaFactsLookup: AaFactsLookup = () => null,
 ): AssembleResult {
   const entries: CatalogEntry[] = [];
   const missing: string[] = [];
@@ -217,11 +283,47 @@ export function assembleCatalog(
       skipped.push({ id: inc.id, reason: 'no tools (listing + include both unset)' });
       continue;
     }
-    const costTier = mergeCostTier(remote, inc);
+
+    // AA facts looked up via aaSlug (when the include carries one) —
+    // gives us deterministic costTier + frontier + typicalFirstTokenMs
+    // for models where the provider doesn't publish prices.
+    const aaFacts = inc.aaSlug !== undefined ? aaFactsLookup(inc.aaSlug) : null;
+
+    // costTier precedence: provider listing / include hosting facts win
+    // over AA's base-model pricing. Reason: AA prices reflect what the
+    // model typically costs across providers, but a specific provider
+    // may host the same model free (GitHub Models for devs, Cerebras
+    // free tier, OpenRouter `:free` routes). That's a hosting fact only
+    // the provider/maintainer knows, and it correctly overrides AA's
+    // generic estimate. AA fallback only kicks in when neither the
+    // listing nor the include declares costTier.
+    let costTier = mergeCostTier(remote, inc);
+    if (costTier === null && aaFacts?.pricePerMTok !== undefined) {
+      costTier = costTierFromPrice(aaFacts.pricePerMTok);
+    }
     if (costTier === null) {
-      skipped.push({ id: inc.id, reason: 'no costTier (listing + include both unset)' });
+      skipped.push({ id: inc.id, reason: 'no costTier (listing + include + AA all unset)' });
       continue;
     }
+
+    // frontier is always derived from costTier — single uniform rule,
+    // no per-model hand-flagging. include.json's `frontier` is now
+    // ignored (will be dropped from the schema in stage 4).
+    const frontier = frontierFromCostTier(costTier);
+
+    let typicalFirstTokenMs: number;
+    const aaTtft =
+      aaFacts?.timeToFirstTokenSeconds !== undefined
+        ? typicalFirstTokenMsFromSeconds(aaFacts.timeToFirstTokenSeconds)
+        : null;
+    if (aaTtft !== null) {
+      typicalFirstTokenMs = aaTtft;
+    } else if (inc.typicalFirstTokenMs !== undefined) {
+      typicalFirstTokenMs = inc.typicalFirstTokenMs;
+    } else {
+      typicalFirstTokenMs = DEFAULT_TYPICAL_FIRST_TOKEN_MS;
+    }
+
     const { quality: resolvedQuality, qualitySource } = resolveQuality(inc, qualityLookup);
     entries.push({
       id: `${providerId}/${inc.id}`,
@@ -231,8 +333,8 @@ export function assembleCatalog(
       tools,
       vision: mergeVision(remote, inc),
       costTier,
-      frontier: inc.frontier ?? false,
-      typicalFirstTokenMs: inc.typicalFirstTokenMs ?? DEFAULT_TYPICAL_FIRST_TOKEN_MS,
+      frontier,
+      typicalFirstTokenMs,
     });
   }
   return { entries, missing, skipped };

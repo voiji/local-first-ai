@@ -165,11 +165,10 @@ const AA_BASE_URL = 'https://artificialanalysis.ai/api/v2/data/llms/models';
 const AAModelSchema = v.looseObject({
   name: v.optional(v.string()),
   slug: v.optional(v.string()),
-  // AA's actual field path (verified 2026-05-15 via --dump-aa). The
-  // composite is on a 0–100 scale (top frontier models ~60–70 at time
-  // of writing). Older shapes (`intelligence_index` top-level,
-  // `evaluations.intelligence`) are kept as fallbacks in case AA
-  // restructures.
+  // AA's actual field paths (verified via --dump-aa). The composite is on
+  // a 0–100 scale (top frontier models ~60–70 at time of writing).
+  // Older shapes (`intelligence_index` top-level, `evaluations.intelligence`)
+  // kept as fallbacks in case AA restructures.
   evaluations: v.optional(
     v.looseObject({
       artificial_analysis_intelligence_index: v.optional(v.nullable(v.number())),
@@ -177,12 +176,34 @@ const AAModelSchema = v.looseObject({
     }),
   ),
   intelligence_index: v.optional(v.nullable(v.number())),
+  // Pricing: USD per 1M tokens. `price_1m_blended_3_to_1` is AA's
+  // composite (3:1 input:output blend) used to derive costTier bands.
+  pricing: v.optional(
+    v.looseObject({
+      price_1m_blended_3_to_1: v.optional(v.nullable(v.number())),
+      price_1m_input_tokens: v.optional(v.nullable(v.number())),
+      price_1m_output_tokens: v.optional(v.nullable(v.number())),
+    }),
+  ),
+  // Median time to first token in seconds — used to derive
+  // typicalFirstTokenMs.
+  median_time_to_first_token_seconds: v.optional(v.nullable(v.number())),
 });
 const AAResponseSchema = v.union([v.array(AAModelSchema), v.looseObject({ data: v.array(AAModelSchema) })]);
 
 interface AARow {
   /** Intelligence Index normalized to [0, 1]. */
   intelligence: number;
+  /**
+   * AA's blended price per 1M tokens (3:1 input:output mix). USD.
+   * Used to derive costTier bands in catalog assembly.
+   */
+  pricePerMTok?: number;
+  /**
+   * Median time-to-first-token in seconds — used to derive
+   * typicalFirstTokenMs (× 1000) in catalog assembly.
+   */
+  timeToFirstTokenSeconds?: number;
 }
 
 function extractAAIntelligence(model: v.InferOutput<typeof AAModelSchema>): number | null {
@@ -193,6 +214,17 @@ function extractAAIntelligence(model: v.InferOutput<typeof AAModelSchema>): numb
   if (raw === undefined || raw === null) return null;
   // AA reports the composite on 0–100; normalize to [0, 1] for storage.
   return Math.max(0, Math.min(1, raw / 100));
+}
+
+function extractAARow(model: v.InferOutput<typeof AAModelSchema>): AARow | null {
+  const intelligence = extractAAIntelligence(model);
+  if (intelligence === null) return null;
+  const row: AARow = { intelligence };
+  const price = model.pricing?.price_1m_blended_3_to_1;
+  if (price !== undefined && price !== null && price >= 0) row.pricePerMTok = price;
+  const ttft = model.median_time_to_first_token_seconds;
+  if (ttft !== undefined && ttft !== null && ttft >= 0) row.timeToFirstTokenSeconds = ttft;
+  return row;
 }
 
 export async function fetchAA(
@@ -222,14 +254,14 @@ export async function fetchAA(
     // try both, case-insensitive.
     const targetsLower = new Set([...targets].map((t) => t.toLowerCase()));
     for (const model of models) {
-      const intelligence = extractAAIntelligence(model);
-      if (intelligence === null) continue;
+      const row = extractAARow(model);
+      if (row === null) continue;
       const candidates = [model.name, model.slug].filter((s): s is string => s !== undefined);
       for (const candidate of candidates) {
         if (targetsLower.has(candidate.toLowerCase())) {
           const matched = [...targets].find((t) => t.toLowerCase() === candidate.toLowerCase());
           if (matched !== undefined) {
-            out.set(matched, { intelligence });
+            out.set(matched, row);
           }
         }
       }
@@ -322,6 +354,16 @@ const BenchmarkEntrySchema = v.object({
   quality: v.pipe(v.number(), v.minValue(0), v.maxValue(1)),
   qualitySource: v.optional(v.picklist(['aa', 'hf-blend', 'editorial']), 'editorial'),
   aaIntelligence: v.optional(v.pipe(v.number(), v.minValue(0), v.maxValue(1))),
+  /**
+   * USD per 1M tokens, AA's blended 3:1 (input:output) composite.
+   * Used by catalog assembly to derive costTier bands.
+   */
+  aaPricePerMTok: v.optional(v.pipe(v.number(), v.minValue(0))),
+  /**
+   * Median time-to-first-token in seconds, from AA. Used by catalog
+   * assembly to derive typicalFirstTokenMs (× 1000).
+   */
+  aaTimeToFirstTokenSeconds: v.optional(v.pipe(v.number(), v.minValue(0))),
   hfAverage: v.optional(v.pipe(v.number(), v.minValue(0), v.maxValue(1))),
   hfBenchmarks: v.optional(HFBenchmarksSchema),
   arenaElo: v.optional(v.pipe(v.number(), v.minValue(0))),
@@ -444,6 +486,10 @@ export function buildBenchmarks(inputs: BuildInputs): BenchmarksFile {
       quality: composite.quality,
       qualitySource: composite.qualitySource,
       ...(aaRow !== undefined && { aaIntelligence: Number(aaRow.intelligence.toFixed(3)) }),
+      ...(aaRow?.pricePerMTok !== undefined && { aaPricePerMTok: aaRow.pricePerMTok }),
+      ...(aaRow?.timeToFirstTokenSeconds !== undefined && {
+        aaTimeToFirstTokenSeconds: aaRow.timeToFirstTokenSeconds,
+      }),
       ...(hfRow?.average !== undefined && { hfAverage: Number((hfRow.average / 100).toFixed(3)) }),
       ...(hfRow?.hfBenchmarks !== undefined && { hfBenchmarks: hfRow.hfBenchmarks }),
       ...(arenaElo !== undefined && { arenaElo }),

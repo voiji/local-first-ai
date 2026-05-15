@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-05-15T21:26:25.140Z",
+  "generatedAt": "2026-05-15T22:20:10.324Z",
   "source": "AA Intelligence Index + HF Open LLM Leaderboard v2 (+ Arena TODO)",
   "models": {
     "meta-llama/Llama-3.2-1B-Instruct": {
@@ -114,112 +114,156 @@
     "deepseek-v4-flash-non-reasoning": {
       "quality": 0.365,
       "qualitySource": "aa",
-      "aaIntelligence": 0.365
+      "aaIntelligence": 0.365,
+      "aaPricePerMTok": 0.175,
+      "aaTimeToFirstTokenSeconds": 0.922
     },
     "nvidia-nemotron-3-super-120b-a12b": {
       "quality": 0.36,
       "qualitySource": "aa",
-      "aaIntelligence": 0.36
+      "aaIntelligence": 0.36,
+      "aaPricePerMTok": 0.412,
+      "aaTimeToFirstTokenSeconds": 0.971
     },
     "llama-3-3-instruct-70b": {
       "quality": 0.145,
       "qualitySource": "aa",
-      "aaIntelligence": 0.145
+      "aaIntelligence": 0.145,
+      "aaPricePerMTok": 0.616,
+      "aaTimeToFirstTokenSeconds": 0.609
     },
     "claude-opus-4-7-non-reasoning": {
       "quality": 0.518,
       "qualitySource": "aa",
-      "aaIntelligence": 0.518
+      "aaIntelligence": 0.518,
+      "aaPricePerMTok": 10.938,
+      "aaTimeToFirstTokenSeconds": 1.598
     },
     "claude-sonnet-4-6": {
       "quality": 0.444,
       "qualitySource": "aa",
-      "aaIntelligence": 0.444
+      "aaIntelligence": 0.444,
+      "aaPricePerMTok": 6.563,
+      "aaTimeToFirstTokenSeconds": 1.089
     },
     "claude-4-5-haiku": {
       "quality": 0.31,
       "qualitySource": "aa",
-      "aaIntelligence": 0.31
+      "aaIntelligence": 0.31,
+      "aaPricePerMTok": 2.188,
+      "aaTimeToFirstTokenSeconds": 0.565
     },
     "gpt-4o-mini": {
       "quality": 0.126,
       "qualitySource": "aa",
-      "aaIntelligence": 0.126
+      "aaIntelligence": 0.126,
+      "aaPricePerMTok": 0.262,
+      "aaTimeToFirstTokenSeconds": 0.598
     },
     "phi-4": {
       "quality": 0.104,
       "qualitySource": "aa",
-      "aaIntelligence": 0.104
+      "aaIntelligence": 0.104,
+      "aaPricePerMTok": 0.219,
+      "aaTimeToFirstTokenSeconds": 0.495
     },
     "deepseek-r1": {
       "quality": 0.271,
       "qualitySource": "aa",
-      "aaIntelligence": 0.271
+      "aaIntelligence": 0.271,
+      "aaPricePerMTok": 2.063,
+      "aaTimeToFirstTokenSeconds": 0
     },
     "llama-3-3-nemotron-super-49b": {
       "quality": 0.143,
       "qualitySource": "aa",
-      "aaIntelligence": 0.143
+      "aaIntelligence": 0.143,
+      "aaPricePerMTok": 0,
+      "aaTimeToFirstTokenSeconds": 0
     },
     "gemini-2-5-pro": {
       "quality": 0.346,
       "qualitySource": "aa",
-      "aaIntelligence": 0.346
+      "aaIntelligence": 0.346,
+      "aaPricePerMTok": 3.438,
+      "aaTimeToFirstTokenSeconds": 15.702
     },
     "gemini-2-5-flash": {
       "quality": 0.206,
       "qualitySource": "aa",
-      "aaIntelligence": 0.206
+      "aaIntelligence": 0.206,
+      "aaPricePerMTok": 0.85,
+      "aaTimeToFirstTokenSeconds": 0.524
     },
     "gemini-2-0-flash-lite-preview": {
       "quality": 0.145,
       "qualitySource": "aa",
-      "aaIntelligence": 0.145
+      "aaIntelligence": 0.145,
+      "aaPricePerMTok": 0,
+      "aaTimeToFirstTokenSeconds": 0
     },
     "llama-3-1-instruct-405b": {
       "quality": 0.174,
       "qualitySource": "aa",
-      "aaIntelligence": 0.174
+      "aaIntelligence": 0.174,
+      "aaPricePerMTok": 3.688,
+      "aaTimeToFirstTokenSeconds": 0.62
     },
     "gpt-5-5-non-reasoning": {
       "quality": 0.409,
       "qualitySource": "aa",
-      "aaIntelligence": 0.409
+      "aaIntelligence": 0.409,
+      "aaPricePerMTok": 11.25,
+      "aaTimeToFirstTokenSeconds": 0.862
     },
     "gpt-5-mini": {
       "quality": 0.412,
       "qualitySource": "aa",
-      "aaIntelligence": 0.412
+      "aaIntelligence": 0.412,
+      "aaPricePerMTok": 0.688,
+      "aaTimeToFirstTokenSeconds": 96.49
     },
     "gpt-4-1": {
       "quality": 0.263,
       "qualitySource": "aa",
-      "aaIntelligence": 0.263
+      "aaIntelligence": 0.263,
+      "aaPricePerMTok": 3.5,
+      "aaTimeToFirstTokenSeconds": 0.639
     },
     "gpt-4-1-mini": {
       "quality": 0.229,
       "qualitySource": "aa",
-      "aaIntelligence": 0.229
+      "aaIntelligence": 0.229,
+      "aaPricePerMTok": 0.7,
+      "aaTimeToFirstTokenSeconds": 0.544
     },
     "llama-4-scout": {
       "quality": 0.135,
       "qualitySource": "aa",
-      "aaIntelligence": 0.135
+      "aaIntelligence": 0.135,
+      "aaPricePerMTok": 0.292,
+      "aaTimeToFirstTokenSeconds": 0.56
     },
     "gpt-oss-120b": {
       "quality": 0.333,
       "qualitySource": "aa",
-      "aaIntelligence": 0.333
+      "aaIntelligence": 0.333,
+      "aaPricePerMTok": 0.262,
+      "aaTimeToFirstTokenSeconds": 0.553
     },
     "mistral-large-3": {
       "quality": 0.228,
       "qualitySource": "aa",
-      "aaIntelligence": 0.228
+      "aaIntelligence": 0.228,
+      "aaPricePerMTok": 0.75,
+      "aaTimeToFirstTokenSeconds": 0.573
     },
     "mistral-small-4-non-reasoning": {
       "quality": 0.186,
       "qualitySource": "aa",
-      "aaIntelligence": 0.186
+      "aaIntelligence": 0.186,
+      "aaPricePerMTok": 0.262,
+      "aaTimeToFirstTokenSeconds": 0.495
     }
   }
 }

@@ -8,7 +8,7 @@
     "vision": false,
     "costTier": "free",
     "frontier": false,
-    "typicalFirstTokenMs": 1100
+    "typicalFirstTokenMs": 922
   },
   {
     "id": "openrouter/nvidia/nemotron-3-super-120b-a12b:free",
@@ -19,7 +19,7 @@
     "vision": false,
     "costTier": "free",
     "frontier": false,
-    "typicalFirstTokenMs": 1300
+    "typicalFirstTokenMs": 971
   },
   {
     "id": "openrouter/meta-llama/llama-3.3-70b-instruct:free",
@@ -30,6 +30,6 @@
     "vision": false,
     "costTier": "free",
     "frontier": false,
-    "typicalFirstTokenMs": 1000
+    "typicalFirstTokenMs": 609
   }
 ]

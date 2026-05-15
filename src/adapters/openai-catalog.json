@@ -8,7 +8,7 @@
     "vision": true,
     "costTier": "high",
     "frontier": true,
-    "typicalFirstTokenMs": 900
+    "typicalFirstTokenMs": 862
   },
   {
     "id": "openai/gpt-5-mini",
@@ -30,7 +30,7 @@
     "vision": true,
     "costTier": "medium",
     "frontier": false,
-    "typicalFirstTokenMs": 550
+    "typicalFirstTokenMs": 639
   },
   {
     "id": "openai/gpt-4.1-mini",
@@ -41,6 +41,6 @@
     "vision": false,
     "costTier": "low",
     "frontier": false,
-    "typicalFirstTokenMs": 400
+    "typicalFirstTokenMs": 544
   }
 ]

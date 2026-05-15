@@ -29,7 +29,7 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import * as v from 'valibot';
-import { qualityFor } from '../src/registry/quality';
+import { aaFactsFor, qualityFor } from '../src/registry/quality';
 import { type AssembleResult, assembleCatalog, IncludeListSchema } from './catalog-resolve';
 import { fetchProbeFacts, PROVIDER_PROBES } from './provider-probes';
 
@@ -70,7 +70,7 @@ async function generateOne(providerId: string): Promise<GenResult | null> {
   }
   if (fetched.facts === undefined) return { providerId, entries: [], missing: [], skipped: [] };
 
-  const result = assembleCatalog(providerId, includes, fetched.facts, qualityFor);
+  const result = assembleCatalog(providerId, includes, fetched.facts, qualityFor, aaFactsFor);
   for (const s of result.skipped) {
     console.log(`WARN  ${providerId}: '${s.id}' skipped — ${s.reason}`);
   }

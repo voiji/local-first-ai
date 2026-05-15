@@ -7,7 +7,7 @@
     "tools": true,
     "vision": true,
     "costTier": "high",
-    "frontier": false,
+    "frontier": true,
     "typicalFirstTokenMs": 1100
   },
   {
@@ -19,7 +19,7 @@
     "vision": true,
     "costTier": "medium",
     "frontier": false,
-    "typicalFirstTokenMs": 600
+    "typicalFirstTokenMs": 524
   },
   {
     "id": "google/gemini-2.0-flash-lite",

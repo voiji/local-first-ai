@@ -28,6 +28,16 @@ const ModelEntrySchema = v.object({
   qualitySource: v.optional(v.picklist(['aa', 'hf-blend', 'editorial']), 'editorial'),
   /** Artificial Analysis Intelligence Index, normalized to [0, 1]. */
   aaIntelligence: v.optional(v.pipe(v.number(), v.minValue(0), v.maxValue(1))),
+  /**
+   * USD per 1M tokens — AA's blended 3:1 (input:output) composite.
+   * Read by catalog assembly to derive costTier bands.
+   */
+  aaPricePerMTok: v.optional(v.pipe(v.number(), v.minValue(0))),
+  /**
+   * Median time-to-first-token in seconds, from AA. Read by catalog
+   * assembly to derive typicalFirstTokenMs (× 1000).
+   */
+  aaTimeToFirstTokenSeconds: v.optional(v.pipe(v.number(), v.minValue(0))),
   /** HF Open LLM Leaderboard v2 Average ⬆️, normalized to [0, 1]. */
   hfAverage: v.optional(v.pipe(v.number(), v.minValue(0), v.maxValue(1))),
   /** Per-benchmark HF v2 scores — kept for future per-capability work. */
@@ -51,11 +61,35 @@ interface QualityInfo {
   readonly qualitySource: QualitySource;
 }
 
+/**
+ * Programmatic facts AA publishes per model: blended price per 1M
+ * tokens (USD) and median time-to-first-token (seconds). Catalog
+ * assembly derives costTier + frontier + typicalFirstTokenMs from
+ * these when present, falling back to include.json editorial values
+ * otherwise.
+ */
+export interface AaFacts {
+  readonly pricePerMTok?: number;
+  readonly timeToFirstTokenSeconds?: number;
+}
+
 const QUALITY_INFO_BY_BASE_MODEL: ReadonlyMap<string, QualityInfo> = new Map(
   Object.entries(parsed.models).map(([id, entry]) => [
     id,
     { quality: entry.quality, qualitySource: entry.qualitySource },
   ]),
+);
+
+const AA_FACTS_BY_BASE_MODEL: ReadonlyMap<string, AaFacts> = new Map(
+  Object.entries(parsed.models)
+    .filter(([, entry]) => entry.aaPricePerMTok !== undefined || entry.aaTimeToFirstTokenSeconds !== undefined)
+    .map(([id, entry]) => {
+      const facts: { pricePerMTok?: number; timeToFirstTokenSeconds?: number } = {};
+      if (entry.aaPricePerMTok !== undefined) facts.pricePerMTok = entry.aaPricePerMTok;
+      if (entry.aaTimeToFirstTokenSeconds !== undefined)
+        facts.timeToFirstTokenSeconds = entry.aaTimeToFirstTokenSeconds;
+      return [id, facts];
+    }),
 );
 
 /**
@@ -79,6 +113,17 @@ export function qualityFor(baseModelId: string): number | null {
  */
 export function qualityInfoFor(baseModelId: string): QualityInfo | null {
   return QUALITY_INFO_BY_BASE_MODEL.get(baseModelId) ?? null;
+}
+
+/**
+ * AA facts (price, time-to-first-token) for a benchmarks-keyed id —
+ * AA slug for cloud entries, HF base id for local entries. Returns
+ * null when the id isn't AA-covered. Used by catalog assembly to
+ * derive costTier + frontier + typicalFirstTokenMs deterministically
+ * from AA's measured data rather than maintainer editorial.
+ */
+export function aaFactsFor(id: string): AaFacts | null {
+  return AA_FACTS_BY_BASE_MODEL.get(id) ?? null;
 }
 
 export const benchmarksGeneratedAt: string = parsed.generatedAt;
