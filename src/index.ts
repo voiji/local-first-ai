@@ -11,6 +11,7 @@ import type { RequiredCapabilities } from './pipeline/capability';
 import { filterEligible } from './pipeline/policy';
 import { rankByTier } from './pipeline/ranking';
 import { createPrepare, type Prepare, type PrepareDeps, type PrepareStatus } from './prepare';
+import { normalizeQuality, type QualityFn, type RankContext, resolveScore } from './quality';
 import type { RegistryEntry } from './registry';
 import { createRouter, type RouterConfig } from './router';
 import type { Config } from './schemas';
@@ -38,9 +39,12 @@ export {
   RouterError,
 } from './errors';
 export type { AttemptEvent, EventEmitter, UpgradeEvent } from './events';
+export type { RequiredCapabilities } from './pipeline/capability';
 export { type ProbeBrowserOpts, probeBrowser } from './probes/browser';
 export { type CacheProbe, type CacheProbeOpts, createCacheProbe } from './probes/cache';
 export { type DeviceCapabilities, NO_DEVICE, type ProbeOpts, probeDevice } from './probes/device';
+export type { QualityConfig, QualityFn, RankContext } from './quality';
+export type { RegistryEntry } from './registry';
 export { type ModelId, modelId, modelIdOrThrow, type ProviderName } from './types/branded';
 
 const SESSION_HEALTH_KEY = 'smart-llm:health:v1';
@@ -252,9 +256,17 @@ function withOverrides(
   parent: RouterConfig,
   overrides: Partial<Config>,
 ): { model: LanguageModelV3; control: Control } {
+  // When `quality` appears in overrides we normalize it fresh; when it
+  // doesn't, the child inherits the parent's (already-normalized) form.
+  // Explicitly clearing via `quality: undefined` falls through to the
+  // parent — Partial<Config> has no "delete" semantic. Consumers needing
+  // a no-override child today should not pass quality on the parent.
+  const childQuality: QualityFn | undefined =
+    overrides.quality !== undefined ? normalizeQuality(overrides.quality) : parent.quality;
   const merged: RouterConfig = {
     privacy: overrides.privacy ?? parent.privacy,
     ambition: overrides.ambition ?? parent.ambition,
+    ...(childQuality !== undefined && { quality: childQuality }),
   };
   const pin = overrides.pin ?? parent.pin;
   if (pin !== undefined) {
@@ -384,7 +396,11 @@ function resolveModel(builders: Builders, entry: RegistryEntry, ctx: BuildContex
 }
 
 function buildRouterConfig(resolved: ResolvedConfig): RouterConfig {
-  const base: RouterConfig = { privacy: resolved.privacy, ambition: resolved.ambition };
+  const base: RouterConfig = {
+    privacy: resolved.privacy,
+    ambition: resolved.ambition,
+    ...(resolved.quality !== undefined && { quality: resolved.quality }),
+  };
   if (resolved.pin === undefined) return base;
   const minted = modelId(resolved.pin);
   return minted.isOk() ? { ...base, pin: minted.value } : base;
@@ -402,11 +418,16 @@ function buildControl(deps: BuildControlDeps): Control {
 
   const recompute = (): { candidates: readonly ControlCandidate[]; current: ControlCurrent } => {
     const eligible = filterEligible(NO_CAPS, config, allEntries);
-    const ranked = rankByTier(eligible, availability);
+    const ranked = rankByTier(eligible, availability, NO_CAPS, config.quality);
+    // Candidates is a default-view UI signal: scores reflect the
+    // override resolved against NO_CAPS (no specific call). Per-call
+    // ranking may differ when the consumer's quality function reads
+    // ctx.required — that's expected and documented.
+    const ctx: RankContext = { required: NO_CAPS, availability };
     const now = Date.now();
     const cs: readonly ControlCandidate[] = ranked.map((e) => ({
       id: e.id,
-      score: e.quality,
+      score: resolveScore(e, ctx, config.quality),
       available: health.isHealthy(e.id, now) && isAvailable(e, availability),
     }));
     // Pin overrides selection — the router proceeds against a pinned

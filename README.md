@@ -177,6 +177,31 @@ const { model } = smartRouter({
 });
 ```
 
+### Quality override — object form
+
+```ts
+const { model } = smartRouter({
+  providers: { anthropic: env.ANTHROPIC_KEY, openai: env.OPENAI_KEY },
+  quality: {
+    'anthropic/claude-sonnet-4-6': 0.97,  // your eval bumps Sonnet
+    'openai/gpt-4.1':              0.65,  // your eval drops GPT-4.1
+  },
+});
+```
+
+### Quality override — function form (decision tree)
+
+```ts
+const { model } = smartRouter({
+  providers: { anthropic: env.ANTHROPIC_KEY, openai: env.OPENAI_KEY },
+  quality: (entry, ctx) => {
+    if (ctx.required.tools) return entry.provider === 'anthropic' ? 0.95 : 0.7;
+    if (ctx.required.json)  return entry.provider === 'openai'    ? 0.95 : 0.75;
+    return null;  // bare call — let library defaults rank
+  },
+});
+```
+
 ### Specialized routers sharing health
 
 ```ts
