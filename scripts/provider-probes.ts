@@ -42,9 +42,10 @@ export interface ProviderProbe {
   /**
    * Header used to pass the API key. Default `'Authorization'` with
    * value `Bearer <key>`. Anthropic uses `'x-api-key'` with value `<key>`
-   * (no Bearer prefix); set this field accordingly per provider.
+   * (no Bearer prefix); Google uses `'x-goog-api-key'` for the public
+   * generativelanguage endpoint. Set this field accordingly per provider.
    */
-  authHeader?: 'Authorization' | 'x-api-key';
+  authHeader?: 'Authorization' | 'x-api-key' | 'x-goog-api-key';
   /**
    * Additional headers sent on every probe request. Anthropic requires
    * `'anthropic-version'`; other providers usually leave this empty.
@@ -291,9 +292,13 @@ export const PROVIDER_PROBES: readonly ProviderProbe[] = [
     extract: extractMistral,
   },
   {
+    // Google's public generativelanguage endpoint expects the API key
+    // via x-goog-api-key header (or ?key= query string); it rejects
+    // Bearer auth with 401.
     id: 'google',
     listingUrl: 'https://generativelanguage.googleapis.com/v1beta/models',
     authEnv: 'GOOGLE_API_KEY',
+    authHeader: 'x-goog-api-key',
     extract: extractGoogle,
   },
   {
@@ -342,8 +347,8 @@ export async function fetchProbeFacts(probe: ProviderProbe): Promise<FetchResult
     if (key === undefined || key.length === 0) {
       return { ok: false, skipReason: `${probe.authEnv} not set` };
     }
-    if (probe.authHeader === 'x-api-key') {
-      headers['x-api-key'] = key;
+    if (probe.authHeader === 'x-api-key' || probe.authHeader === 'x-goog-api-key') {
+      headers[probe.authHeader] = key;
     } else {
       headers.Authorization = `Bearer ${key}`;
     }

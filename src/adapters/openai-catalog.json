@@ -1,7 +1,8 @@
 [
   {
     "id": "openai/gpt-5",
-    "quality": 0.93,
+    "quality": 0.409,
+    "qualitySource": "aa",
     "contextWindow": 200000,
     "tools": true,
     "vision": true,
@@ -11,7 +12,8 @@
   },
   {
     "id": "openai/gpt-5-mini",
-    "quality": 0.86,
+    "quality": 0.412,
+    "qualitySource": "aa",
     "contextWindow": 128000,
     "tools": true,
     "vision": true,
@@ -21,7 +23,8 @@
   },
   {
     "id": "openai/gpt-4.1",
-    "quality": 0.81,
+    "quality": 0.263,
+    "qualitySource": "aa",
     "contextWindow": 128000,
     "tools": true,
     "vision": true,
@@ -31,7 +34,8 @@
   },
   {
     "id": "openai/gpt-4.1-mini",
-    "quality": 0.74,
+    "quality": 0.229,
+    "qualitySource": "aa",
     "contextWindow": 128000,
     "tools": true,
     "vision": false,
