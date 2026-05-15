@@ -43,6 +43,18 @@ export const CatalogJsonSchema = v.array(
     costTier: v.picklist(['free', 'low', 'medium', 'high']),
     frontier: v.optional(v.boolean(), false),
     typicalFirstTokenMs: v.number(),
+    /**
+     * Local-engine fields — required for local catalogs (webllm,
+     * transformers-js), absent for cloud catalogs. Validated as
+     * optional here so the same schema serves both shapes; the
+     * adapter's `kind` carries the discriminator and toRegistryEntry
+     * propagates null for cloud.
+     */
+    sizeMB: v.optional(v.pipe(v.number(), v.minValue(0))),
+    vramMB: v.optional(v.pipe(v.number(), v.minValue(0))),
+    peakMemoryMB: v.optional(v.pipe(v.number(), v.minValue(0))),
+    slowOnCpu: v.optional(v.boolean()),
+    builtIn: v.optional(v.boolean(), false),
   }),
 );
 
@@ -51,13 +63,16 @@ export type CatalogJsonEntry = v.InferOutput<typeof CatalogJsonSchema>[number];
 /**
  * Map a catalog-json entry to the `RegistryEntry` shape the router
  * consumes. The only per-adapter variation is `provider` — passed in
- * by the caller, narrowed to the `ProviderName` brand union.
+ * by the caller, narrowed to the `ProviderName` brand union. The
+ * `local` flag mirrors whether sizeMB/vramMB are populated (a cheap
+ * structural signal; cloud entries always lack both).
  */
 export function toRegistryEntry(c: CatalogJsonEntry, provider: ProviderName): RegistryEntry {
+  const local = c.sizeMB !== undefined || c.vramMB !== undefined;
   return {
     id: modelIdOrThrow(c.id),
     provider,
-    local: false,
+    local,
     quality: c.quality,
     qualitySource: c.qualitySource,
     capabilities: {
@@ -70,8 +85,10 @@ export function toRegistryEntry(c: CatalogJsonEntry, provider: ProviderName): Re
     costTier: c.costTier,
     frontier: c.frontier,
     typicalFirstTokenMs: c.typicalFirstTokenMs,
-    sizeMB: null,
-    vramMB: null,
-    builtIn: false,
+    sizeMB: c.sizeMB ?? null,
+    vramMB: c.vramMB ?? null,
+    ...(c.peakMemoryMB !== undefined && { peakMemoryMB: c.peakMemoryMB }),
+    ...(c.slowOnCpu !== undefined && { slowOnCpu: c.slowOnCpu }),
+    builtIn: c.builtIn,
   };
 }
