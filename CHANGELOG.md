@@ -56,18 +56,42 @@ example.
 Every `RegistryEntry` now carries:
 
 ```ts
-qualitySource: 'aa' | 'hf-blend' | 'editorial';
+qualitySource: 'aa' | 'hf-blend' | 'editorial' | 'unknown';
 ```
 
-- `'aa'` — sourced from Artificial Analysis Intelligence Index.
-- `'hf-blend'` — derived from HuggingFace Open LLM Leaderboard v2
-  (and Arena ELO once that source is rewired — see deferrals).
-- `'editorial'` — hand-curated (sub-1B local entries below AA's
-  coverage floor, and any cloud catalog entry that hasn't been
-  AA-refreshed yet).
+- `'aa'` — Artificial Analysis Intelligence Index.
+- `'hf-blend'` — HuggingFace Open LLM Leaderboard v2 composite.
+- `'editorial'` — Hand-curated literal in include.json. Reserved for
+  provider-hosting facts no benchmark can know. v1.0 ships with **zero**
+  such entries.
+- `'unknown'` — No benchmark covers the model. Quality is 0; entry is
+  reachable via `pin` and overrideable via `Config.quality`, but ranks
+  dead-last by default.
 
-Consumers can read `entry.qualitySource` from a `quality` function to
-react to provenance.
+The library never assigns hand-typed quality numbers — every value
+comes from a public benchmark source or is explicitly marked as
+unknown. Consumers running their own evals supply their numbers via
+`Config.quality` (the only editorial path in the design).
+
+### Derived: `costTier`, `frontier`, `typicalFirstTokenMs`
+
+Beyond `quality`, three previously-editorial catalog fields are now
+derived from AA measurements (or provider-hosting facts where they
+override):
+
+- `costTier` — from AA's blended pricing via bands (`< $0.50 = free`,
+  `< $2 = low`, `< $8 = medium`, `≥ $8 = high`). Provider-hosting
+  facts in include.json override (e.g. GitHub Models is free to devs).
+- `frontier` — derived from `costTier === 'high'`. Single uniform rule
+  replaces per-model hand-flagging.
+- `typicalFirstTokenMs` — from AA's median time-to-first-token, capped
+  at 5,000 ms (caps reasoning-mode skew where AA's median includes
+  the entire thinking preamble).
+
+These derivations are documented in `scripts/catalog-resolve.ts` and
+`docs/QUALITY_DATA.md`. Band thresholds and the cap are editorial
+choices applied uniformly — better than per-model intuition scattered
+across 11 include.json files.
 
 ### Added: multi-source benchmark data
 

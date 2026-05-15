@@ -230,7 +230,7 @@ Three surfaces, layered:
 
 Precedence: `pin > quality > defaults`. If `pin` is present and valid, ranking doesn't run. `quality` adjusts within-tier scores; the library still owns eligibility, tier ordering, health, and failover.
 
-Quality defaults are an **editorial baseline** sourced from public benchmarks (Artificial Analysis when available; HF Open LLM Leaderboard otherwise; hand-curated for sub-1B local models). They're a starting point, not measurement. Override when your evals disagree.
+Quality defaults are **benchmark-derived** — Artificial Analysis Intelligence Index when available, HF Open LLM Leaderboard v2 otherwise. Models no benchmark covers land as `qualitySource: 'unknown'` with `quality: 0` (still reachable via `pin`, but ranked dead-last). The library never assigns hand-typed quality numbers — if you want different rankings for your workload, run your own evals and pass them via `quality`.
 
 The `quality` field accepts either form:
 

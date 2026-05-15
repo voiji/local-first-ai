@@ -173,13 +173,18 @@ Within each tier, higher quality score wins. Tier ordering itself is **structura
 
 **Quality score derivation:**
 
-Default within-tier score is the catalog entry's `quality` field, sourced as follows:
+Default within-tier score is the catalog entry's `quality` field, sourced from **public benchmarks**, never from maintainer judgment:
 
 - **AA Intelligence Index** when the model is covered by Artificial Analysis (cross-provider, frontier + popular open weights) — `qualitySource: 'aa'`.
-- **HF Open LLM Leaderboard v2 composite** when AA doesn't cover but HF does (mid-size open weights) — `qualitySource: 'hf-blend'`.
-- **Hand-curated editorial value** when neither source applies (sub-1B local models, brand-new releases before benchmark coverage) — `qualitySource: 'editorial'`.
+- **HF Open LLM Leaderboard v2 composite** when AA doesn't cover but HF does (open-weight instruction-tuned models) — `qualitySource: 'hf-blend'`.
+- **`qualitySource: 'unknown'`** with `quality: 0` when no benchmark resolves. Entry stays in the catalog (reachable via `pin`, overrideable via `Config.quality`), but ranks dead-last by default. The library does not assign hand-typed numbers to models it can't measure.
+- `qualitySource: 'editorial'` is reserved for the rare case where a maintainer documents a provider-hosting fact no benchmark can know; the v1 library ships with zero such entries.
 
-Editorial entries sit on an approximate scale — they're not directly comparable to AA Intelligence Index numbers on a single normalized axis. The mismatch is small in practice (tiny models rarely compete head-to-head with mid-size in within-tier ranking) and explicit (provenance field per entry; refresh script logs source distribution).
+**Other catalog fields derive from measured data where possible:**
+
+- `costTier`: include.json hosting fact → provider listing → AA price band (`< $0.50/M = free`, `< $2 = low`, `< $8 = medium`, `≥ $8 = high`). Include.json wins because hosting facts (e.g. GitHub Models is free to developers) override AA's generic pricing.
+- `frontier`: always derived from `costTier === 'high'`. Single uniform rule; no per-model hand-flagging. Tying frontier to cost rather than intelligence makes the "don't accidentally pay top-tier prices" guardrail concrete.
+- `typicalFirstTokenMs`: AA's `median_time_to_first_token_seconds × 1000` when present and `≤ 5_000` ms (caps reasoning-mode skew). Falls back to include literal, then default 1000.
 
 **Consumer override:**
 
@@ -435,6 +440,6 @@ These are part of the v1 contract; break only at major versions:
 - `RankContext` shape (`{ required, availability }`) when used as input to a consumer-supplied `quality` function.
 - `RequiredCapabilities` enum keys (`tools`, `vision`, `json`, `longContext`). Adding a new boolean key in a minor version requires the field to default to `false` for old consumer functions.
 - `AvailabilitySnapshot` shape (re-exported from `smart-llm` for `quality` function typing). Adding optional fields in minor versions is allowed; renames or required-field additions are major.
-- The `RegistryEntry` shape exported via `smart-llm/registry` and supplied to `quality` function calls, including the `qualitySource` enum (`'aa' | 'hf-blend' | 'editorial'`). Adding a new source value is a minor-version change; renaming or removing an existing value is major.
+- The `RegistryEntry` shape exported via `smart-llm/registry` and supplied to `quality` function calls, including the `qualitySource` enum (`'aa' | 'hf-blend' | 'editorial' | 'unknown'`). Adding a new source value is a minor-version change; renaming or removing an existing value is major. `'unknown'` is the sentinel for entries no benchmark covers — quality is 0, ranking is dead-last unless the consumer overrides.
 
 The bundled registry (`smart-llm/registry`) updates freely with new models and refined scores. Catalog JSON shape is internal except for the fields exposed via `RegistryEntry`. The `benchmarks.json` raw-source store is internal — its shape may evolve without notice as new sources are added.

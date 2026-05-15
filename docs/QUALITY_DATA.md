@@ -39,13 +39,28 @@ The confidence penalties (`-5%`, `-10%`) reflect single-source calibration weakn
 
 ## Provenance — `qualitySource`
 
-Every `RegistryEntry` carries a `qualitySource: 'aa' | 'hf-blend' | 'editorial'` field. Consumers can read it from a `quality` function to react to provenance:
+Every `RegistryEntry` carries a `qualitySource: 'aa' | 'hf-blend' | 'editorial' | 'unknown'` field. Consumers can read it from a `quality` function to react to provenance:
 
 ```ts
-quality: (entry) => entry.qualitySource === 'editorial' ? null : useDefault(entry)
+quality: (entry) => entry.qualitySource === 'unknown' ? null : null
 ```
 
+- `'aa'` — Artificial Analysis Intelligence Index. Most cloud + ≥1B open-weight entries.
+- `'hf-blend'` — HuggingFace Open LLM Leaderboard v2 composite. Open-weight fallback.
+- `'editorial'` — Hand-curated literal. **Reserved for provider-hosting facts no benchmark can know.** The v1 library ships with zero such entries — every quality value is benchmark-derived.
+- `'unknown'` — Sentinel for entries no benchmark covers (e.g. brand-new models, niche specialty variants). Quality is 0; the entry is reachable via `pin` and overrideable via `Config.quality`, but the library does not pretend to rank it.
+
 Stability: adding a new source value is a minor-version change; renaming or removing an existing value is major. See DESIGN.md§Public-API stability.
+
+## Derived non-quality fields
+
+Beyond `quality`, several catalog fields are derived from AA measurements where possible (single source-of-truth applied uniformly, instead of per-model maintainer flagging):
+
+- **`costTier`** — From AA's `pricing.price_1m_blended_3_to_1` (USD/1M tokens, 3:1 input:output blend) via bands: `< $0.50 = free`, `< $2 = low`, `< $8 = medium`, `≥ $8 = high`. Provider-hosting facts in include.json override (e.g. GitHub Models is free for devs regardless of the underlying model's typical price).
+- **`frontier`** — Derived from `costTier === 'high'`. Single uniform rule replaces per-model hand-flagging.
+- **`typicalFirstTokenMs`** — From AA's `median_time_to_first_token_seconds × 1000`, capped at 5,000 ms. Values above the cap (reasoning-mode models include thinking time in AA's median) fall back to the include literal or default 1,000.
+
+Band thresholds and the cap are editorial choices but applied uniformly, documented in one place (`scripts/catalog-resolve.ts`), and observable in the source — better than per-model judgment scattered across 11 include.json files.
 
 ## Refresh workflow
 
