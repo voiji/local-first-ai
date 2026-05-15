@@ -1,6 +1,6 @@
 import { createTransformersJS, type TransformersJSProvider } from '@browser-ai/transformers-js';
-import type { RegistryEntry } from '../registry';
-import { qualityFor } from '../registry/quality';
+import type { QualitySource, RegistryEntry } from '../registry';
+import { qualityInfoFor } from '../registry/quality';
 import { type ModelId, modelIdOrThrow } from '../types/branded';
 import type { BuildContext, LanguageModelBuilder, LocalAdapter } from './types';
 
@@ -14,14 +14,22 @@ import type { BuildContext, LanguageModelBuilder, LocalAdapter } from './types';
  */
 const ONNX_INT8_PENALTY = 0.05;
 
-function quantQuality(baseModelId: string, penalty: number): number {
-  const base = qualityFor(baseModelId);
-  if (base === null) {
+/**
+ * Resolve `{quality, qualitySource}` for a quantized transformers-js entry.
+ * Propagates the benchmark provenance — see webllm.ts:quantQuality for
+ * the matching pattern.
+ */
+function quantQuality(baseModelId: string, penalty: number): { quality: number; qualitySource: QualitySource } {
+  const info = qualityInfoFor(baseModelId);
+  if (info === null) {
     throw new Error(
       `smart-llm/transformers-js: no benchmark entry for '${baseModelId}'. Run 'bun run scripts/refresh-benchmarks.ts' or add it to src/registry/benchmarks.json.`,
     );
   }
-  return Number((base * (1 - penalty)).toFixed(3));
+  return {
+    quality: Number((info.quality * (1 - penalty)).toFixed(3)),
+    qualitySource: info.qualitySource,
+  };
 }
 
 const catalog: readonly RegistryEntry[] = [
@@ -29,7 +37,7 @@ const catalog: readonly RegistryEntry[] = [
     id: modelIdOrThrow('transformers-js/HuggingFaceTB/SmolLM2-360M-Instruct'),
     provider: 'transformers-js',
     local: true,
-    quality: quantQuality('HuggingFaceTB/SmolLM2-360M-Instruct', ONNX_INT8_PENALTY),
+    ...quantQuality('HuggingFaceTB/SmolLM2-360M-Instruct', ONNX_INT8_PENALTY),
     capabilities: { tools: false, vision: false, audio: false, json: true, contextWindow: 8_192 },
     costTier: 'free',
     frontier: false,
@@ -43,7 +51,7 @@ const catalog: readonly RegistryEntry[] = [
     id: modelIdOrThrow('transformers-js/onnx-community/Qwen3-0.6B-ONNX'),
     provider: 'transformers-js',
     local: true,
-    quality: quantQuality('Qwen/Qwen3-0.6B', ONNX_INT8_PENALTY),
+    ...quantQuality('Qwen/Qwen3-0.6B', ONNX_INT8_PENALTY),
     capabilities: { tools: false, vision: false, audio: false, json: true, contextWindow: 32_768 },
     costTier: 'free',
     frontier: false,
@@ -58,7 +66,7 @@ const catalog: readonly RegistryEntry[] = [
     id: modelIdOrThrow('transformers-js/onnx-community/Llama-3.2-1B-Instruct'),
     provider: 'transformers-js',
     local: true,
-    quality: quantQuality('meta-llama/Llama-3.2-1B-Instruct', ONNX_INT8_PENALTY),
+    ...quantQuality('meta-llama/Llama-3.2-1B-Instruct', ONNX_INT8_PENALTY),
     capabilities: { tools: false, vision: false, audio: false, json: true, contextWindow: 131_072 },
     costTier: 'free',
     frontier: false,
@@ -73,7 +81,7 @@ const catalog: readonly RegistryEntry[] = [
     id: modelIdOrThrow('transformers-js/onnx-community/Qwen2.5-1.5B-Instruct'),
     provider: 'transformers-js',
     local: true,
-    quality: quantQuality('Qwen/Qwen2.5-1.5B-Instruct', ONNX_INT8_PENALTY),
+    ...quantQuality('Qwen/Qwen2.5-1.5B-Instruct', ONNX_INT8_PENALTY),
     capabilities: { tools: false, vision: false, audio: false, json: true, contextWindow: 32_768 },
     costTier: 'free',
     frontier: false,

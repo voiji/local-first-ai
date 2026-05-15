@@ -30,6 +30,13 @@ export const CatalogJsonSchema = v.array(
   v.object({
     id: v.string(),
     quality: v.pipe(v.number(), v.minValue(0), v.maxValue(1)),
+    /**
+     * Provenance of `quality`. Optional in the JSON so existing catalog
+     * files parse without modification; defaults to `'editorial'`. The
+     * Phase D AA refresh writes this field explicit when AA data lands
+     * for an entry.
+     */
+    qualitySource: v.optional(v.picklist(['aa', 'hf-blend', 'editorial']), 'editorial'),
     contextWindow: v.number(),
     tools: v.boolean(),
     vision: v.boolean(),
@@ -52,6 +59,7 @@ export function toRegistryEntry(c: CatalogJsonEntry, provider: ProviderName): Re
     provider,
     local: false,
     quality: c.quality,
+    qualitySource: c.qualitySource,
     capabilities: {
       tools: c.tools,
       vision: c.vision,

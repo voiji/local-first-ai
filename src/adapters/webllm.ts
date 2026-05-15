@@ -1,7 +1,7 @@
 import { createWebLLM, type WebLLMProvider } from '@browser-ai/web-llm';
 import { getGPU } from '../dom-glue';
-import type { RegistryEntry } from '../registry';
-import { qualityFor } from '../registry/quality';
+import type { QualitySource, RegistryEntry } from '../registry';
+import { qualityInfoFor } from '../registry/quality';
 import { type ModelId, modelIdOrThrow } from '../types/branded';
 import type { BuildContext, LanguageModelBuilder, LocalAdapter } from './types';
 
@@ -25,14 +25,25 @@ export function buildWebllmSettings(ctx: BuildContext): { worker: Worker } | und
  */
 const Q4F16_1_PENALTY = 0.1;
 
-function quantQuality(baseModelId: string, penalty: number): number {
-  const base = qualityFor(baseModelId);
-  if (base === null) {
+/**
+ * Resolve `{quality, qualitySource}` for a quantized webllm entry.
+ * Looks up the un-quantized base in benchmarks.json, applies the
+ * quantization penalty, and propagates the provenance source from the
+ * benchmark data — so a webllm catalog entry built from AA-sourced
+ * data inherits `qualitySource: 'aa'`, an HF-sourced base inherits
+ * `'hf-blend'`, and a hand-curated base inherits `'editorial'`.
+ */
+function quantQuality(baseModelId: string, penalty: number): { quality: number; qualitySource: QualitySource } {
+  const info = qualityInfoFor(baseModelId);
+  if (info === null) {
     throw new Error(
       `smart-llm/webllm: no benchmark entry for '${baseModelId}'. Run 'bun run scripts/refresh-benchmarks.ts' or add it to src/registry/benchmarks.json.`,
     );
   }
-  return Number((base * (1 - penalty)).toFixed(3));
+  return {
+    quality: Number((info.quality * (1 - penalty)).toFixed(3)),
+    qualitySource: info.qualitySource,
+  };
 }
 
 const catalog: readonly RegistryEntry[] = [
@@ -40,7 +51,7 @@ const catalog: readonly RegistryEntry[] = [
     id: modelIdOrThrow('webllm/Llama-3.2-1B-Instruct-q4f16_1-MLC'),
     provider: 'webllm',
     local: true,
-    quality: quantQuality('meta-llama/Llama-3.2-1B-Instruct', Q4F16_1_PENALTY),
+    ...quantQuality('meta-llama/Llama-3.2-1B-Instruct', Q4F16_1_PENALTY),
     capabilities: { tools: true, vision: false, audio: false, json: true, contextWindow: 8_192 },
     costTier: 'free',
     frontier: false,
@@ -53,7 +64,7 @@ const catalog: readonly RegistryEntry[] = [
     id: modelIdOrThrow('webllm/Qwen2.5-1.5B-Instruct-q4f16_1-MLC'),
     provider: 'webllm',
     local: true,
-    quality: quantQuality('Qwen/Qwen2.5-1.5B-Instruct', Q4F16_1_PENALTY),
+    ...quantQuality('Qwen/Qwen2.5-1.5B-Instruct', Q4F16_1_PENALTY),
     capabilities: { tools: true, vision: false, audio: false, json: true, contextWindow: 32_768 },
     costTier: 'free',
     frontier: false,
@@ -66,7 +77,7 @@ const catalog: readonly RegistryEntry[] = [
     id: modelIdOrThrow('webllm/Llama-3.2-3B-Instruct-q4f16_1-MLC'),
     provider: 'webllm',
     local: true,
-    quality: quantQuality('meta-llama/Llama-3.2-3B-Instruct', Q4F16_1_PENALTY),
+    ...quantQuality('meta-llama/Llama-3.2-3B-Instruct', Q4F16_1_PENALTY),
     capabilities: { tools: true, vision: false, audio: false, json: true, contextWindow: 8_192 },
     costTier: 'free',
     frontier: false,
@@ -79,7 +90,7 @@ const catalog: readonly RegistryEntry[] = [
     id: modelIdOrThrow('webllm/Llama-3.1-8B-Instruct-q4f16_1-MLC-1k'),
     provider: 'webllm',
     local: true,
-    quality: quantQuality('meta-llama/Llama-3.1-8B-Instruct', Q4F16_1_PENALTY),
+    ...quantQuality('meta-llama/Llama-3.1-8B-Instruct', Q4F16_1_PENALTY),
     capabilities: { tools: true, vision: false, audio: false, json: true, contextWindow: 1_024 },
     costTier: 'free',
     frontier: false,

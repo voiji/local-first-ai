@@ -9,6 +9,8 @@ const catalog: readonly RegistryEntry[] = [
     provider: 'prompt-api',
     local: true,
     quality: 0.4,
+    // Gemini Nano isn't on AA or HF leaderboards; quality is hand-curated.
+    qualitySource: 'editorial',
     capabilities: { tools: false, vision: false, audio: false, json: false, contextWindow: 4_000 },
     costTier: 'free',
     frontier: false,
