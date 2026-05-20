@@ -5,20 +5,32 @@ Routing library producing a Vercel AI SDK `LanguageModelV3` that picks the best 
 ## Read these first
 
 1. **`AGENTS.md`** — five-rule code policy (no casts outside dom-glue, parse-don't-validate, Result-typed pipeline, branded IDs, dom-glue for DOM globals). CI enforces.
-2. **`docs/DESIGN.md`** — locked architecture (Vercel AI SDK shape, three-zone safety model, capability inference, eligibility/policy/ranking pipeline). Source of truth for design questions.
-3. **`docs/IMPLEMENTATION_PLAN.md`** — multi-slice build plan. The "Progress" header at the top tells you where we are.
-4. **`docs/sessions/SESSION_1_LESSONS.md`** — process lessons from the Day-0 → Hour-4 build. Read before starting Slice 1+. Especially the "Pre-Slice-1 reading" section.
+2. **`docs/DESIGN.md`** — locked architecture (Vercel AI SDK shape, structural-vs-editorial split, capability inference, eligibility/policy/ranking pipeline). Source of truth for design questions.
+3. **`docs/IMPLEMENTATION_PLAN.md`** — slice + phase build log. "Progress" header at top tells you where we are.
+4. **`docs/QUALITY_DATA.md`** — multi-source benchmark recipe + refresh workflow (3 scripts, in order: `refresh-benchmarks` → `refresh-catalogs` → `refresh-local-catalogs`). Env-var notes for AA / provider keys.
+5. **`docs/sessions/SESSION_1_LESSONS.md`** — process lessons from Day-0 → Hour-4. Especially the "Pre-Slice-1 reading" section.
 
 ## Current state
 
-SESSION_1 (Day 0 + Hours 1–4 + inserted Hour 2.5) complete. **Slice 1 is next.**
+1.0.0 staged in `package.json`; all CI green. Phases A–G + F.1/F.2 landed:
+- A/B: structural-vs-editorial reframe + `Config.quality` polymorphic override
+- C/D/D.2: multi-source registry (AA + HF) + refresh-script orchestrator
+- E: version bump + CHANGELOG
+- G: `qualitySource: 'unknown'` sentinel; editorial removed from include.json
+- F.1/F.2: webllm catalog auto-curated from MLC; transformers-js catalog refactored to JSON
 
-Slice 1 wires real `@ai-sdk/anthropic` and `@ai-sdk/openai` providers behind the routing pipeline:
-- Capability inference from `doGenerate` options shape
-- Eligibility filtering (privacy, ambition, capabilities)
-- Ranking by quality score
-- Failover on provider error
-- A passing failover test against two real cloud providers
+Library defaults are benchmark-only — every catalog `quality` traces to AA or HF v2 (or `'unknown'` when no benchmark covers). `npm publish` ready when you decide.
+
+## Refresh workflow (when registry data ages)
+
+```sh
+bun run scripts/refresh-benchmarks.ts        # AA + HF → benchmarks.json
+bun run scripts/refresh-catalogs.ts          # provider /models + benchmarks → cloud catalogs (needs provider API keys)
+bun run scripts/refresh-local-catalogs.ts    # MLC + benchmarks → webllm + transformers-js catalogs
+bun run ci
+```
+
+Full notes in `docs/QUALITY_DATA.md`.
 
 ## Project conventions (quick reference)
 

@@ -66,28 +66,54 @@ Band thresholds and the cap are editorial choices but applied uniformly, documen
 
 Manual on release, not on CI (the AA endpoint may rate-limit and CI shouldn't burn the daily 1000-request budget).
 
+Three scripts, run in order. Each consumes the output of the previous.
+
 ```sh
-# Set AA key (optional — script gracefully skips if absent).
-export AA_API_KEY='ak-…'
+# 0. Set env vars in .env (auto-loaded by bun).
+# AA_API_KEY — Artificial Analysis (free tier, 1000 req/day).
+# Cloud provider keys for refresh-catalogs.ts — needed only for
+# providers whose /models listing requires auth:
+#   ANTHROPIC_API_KEY, OPENAI_API_KEY, GOOGLE_API_KEY, GROQ_API_KEY,
+#   CEREBRAS_API_KEY, NVIDIA_API_KEY, SAMBANOVA_API_KEY,
+#   HYPERBOLIC_API_KEY, MISTRAL_API_KEY
+# (openrouter + github need no auth.)
 
-# Preview the refresh; prints what would change without writing.
-bun run scripts/refresh-benchmarks.ts --dry-run
+# 1. Pull benchmark sources (AA + HF) into benchmarks.json.
+bun run scripts/refresh-benchmarks.ts --dry-run   # preview
+bun run scripts/refresh-benchmarks.ts             # write
 
-# Live refresh — rewrites src/registry/benchmarks.json.
-bun run scripts/refresh-benchmarks.ts
+# 2. Rebuild cloud catalog JSONs from provider listings + benchmarks.
+#    Each provider requires its API key; missing-key providers SKIP.
+bun run scripts/refresh-catalogs.ts --dry-run
+bun run scripts/refresh-catalogs.ts
 
-# Verify provenance.
-bun test tests/quality-source.test.ts
+# 3. Rebuild local catalog JSONs from MLC prebuiltAppConfig + seed list.
+#    No external auth; reads only from benchmarks.json + the bundled
+#    @mlc-ai/web-llm export. Phase F.1.
+bun run scripts/refresh-local-catalogs.ts --dry-run
+bun run scripts/refresh-local-catalogs.ts
+
+# 4. Verify.
 bun run ci
 ```
 
-The script logs a one-line provenance summary at the end:
+Each script logs a one-line provenance summary at the end:
 
 ```
-Provenance: aa=5  hf-blend=2  editorial=1
+Provenance: aa=22  hf-blend=8  editorial=0  unknown=0
 ```
 
-If a model that was previously `hf-blend` becomes `aa` after a refresh, local-adapter catalog entries (webllm / transformers-js) automatically inherit the new source — they look up via `qualityInfoFor()` at module load.
+If a model that was previously `hf-blend` becomes `aa` after a refresh, local-adapter catalog entries (webllm / transformers-js) automatically inherit the new source on the next `refresh-local-catalogs` run.
+
+### Diagnostic flags
+
+- `bun run scripts/refresh-benchmarks.ts --dump-aa` — fetches AA, prints first raw record + first 50 parsed records with `{ intelligence, name, slug }`. Use to discover AA's response shape when wiring new providers / when AA changes its schema.
+
+### Env-var notes
+
+- `OPENAI_API_KEY` is the canonical name. If your `.env` carries `OPEN_API_KEY` instead, bridge it ad-hoc:
+  `export OPENAI_API_KEY=$(grep -oE 'OPEN_API_KEY=[^[:space:]]+' .env | cut -d= -f2)`
+- `GOOGLE_API_KEY` goes via `x-goog-api-key` header for `generativelanguage.googleapis.com`. The probe already sets this; don't try Bearer auth.
 
 ## Per-source notes
 
