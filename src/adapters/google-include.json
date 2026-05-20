@@ -1,26 +1,14 @@
 [
   {
     "id": "gemini-2.5-pro",
-    "aaSlug": "gemini-2-5-pro",
-    "tools": true,
-    "vision": true,
-    "costTier": "high",
-    "typicalFirstTokenMs": 1100
+    "aaSlug": "gemini-2-5-pro"
   },
   {
     "id": "gemini-2.5-flash",
-    "aaSlug": "gemini-2-5-flash",
-    "tools": true,
-    "vision": true,
-    "costTier": "medium",
-    "typicalFirstTokenMs": 600
+    "aaSlug": "gemini-2-5-flash"
   },
   {
     "id": "gemini-2.0-flash-lite",
-    "aaSlug": "gemini-2-0-flash-lite-preview",
-    "tools": true,
-    "vision": true,
-    "costTier": "low",
-    "typicalFirstTokenMs": 400
+    "aaSlug": "gemini-2-0-flash-lite-preview"
   }
 ]

@@ -1,38 +1,18 @@
 [
   {
     "id": "gpt-5",
-    "aaSlug": "gpt-5-5-non-reasoning",
-    "contextWindow": 200000,
-    "tools": true,
-    "vision": true,
-    "costTier": "high",
-    "typicalFirstTokenMs": 900
+    "aaSlug": "gpt-5-5-non-reasoning"
   },
   {
     "id": "gpt-5-mini",
-    "aaSlug": "gpt-5-mini",
-    "contextWindow": 128000,
-    "tools": true,
-    "vision": true,
-    "costTier": "medium",
-    "typicalFirstTokenMs": 600
+    "aaSlug": "gpt-5-mini"
   },
   {
     "id": "gpt-4.1",
-    "aaSlug": "gpt-4-1",
-    "contextWindow": 128000,
-    "tools": true,
-    "vision": true,
-    "costTier": "medium",
-    "typicalFirstTokenMs": 550
+    "aaSlug": "gpt-4-1"
   },
   {
     "id": "gpt-4.1-mini",
-    "aaSlug": "gpt-4-1-mini",
-    "contextWindow": 128000,
-    "tools": true,
-    "vision": false,
-    "costTier": "low",
-    "typicalFirstTokenMs": 400
+    "aaSlug": "gpt-4-1-mini"
   }
 ]

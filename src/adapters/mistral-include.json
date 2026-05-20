@@ -1,26 +1,18 @@
 [
   {
     "id": "mistral-large-latest",
-    "aaSlug": "mistral-large-3",
-    "costTier": "high",
-    "typicalFirstTokenMs": 900
+    "aaSlug": "mistral-large-3"
   },
   {
     "id": "pixtral-large-latest",
-    "baseModelId": "mistralai/Pixtral-Large-Instruct-2411",
-    "costTier": "high",
-    "typicalFirstTokenMs": 1000
+    "baseModelId": "mistralai/Pixtral-Large-Instruct-2411"
   },
   {
     "id": "codestral-latest",
-    "baseModelId": "mistralai/Codestral-22B-v0.1",
-    "costTier": "medium",
-    "typicalFirstTokenMs": 600
+    "baseModelId": "mistralai/Codestral-22B-v0.1"
   },
   {
     "id": "mistral-small-latest",
-    "aaSlug": "mistral-small-4-non-reasoning",
-    "costTier": "low",
-    "typicalFirstTokenMs": 500
+    "aaSlug": "mistral-small-4-non-reasoning"
   }
 ]

@@ -2,29 +2,14 @@
   {
     "id": "llama-3.3-70b",
     "aaSlug": "llama-3-3-instruct-70b",
-    "baseModelId": "meta-llama/Llama-3.3-70B-Instruct",
-    "contextWindow": 131072,
-    "tools": true,
-    "vision": false,
-    "costTier": "free",
-    "typicalFirstTokenMs": 150
+    "baseModelId": "meta-llama/Llama-3.3-70B-Instruct"
   },
   {
     "id": "llama-4-scout-17b-16e-instruct",
-    "aaSlug": "llama-4-scout",
-    "contextWindow": 131072,
-    "tools": true,
-    "vision": false,
-    "costTier": "free",
-    "typicalFirstTokenMs": 130
+    "aaSlug": "llama-4-scout"
   },
   {
     "id": "qwen-3-32b",
-    "baseModelId": "Qwen/Qwen3-32B",
-    "contextWindow": 131072,
-    "tools": true,
-    "vision": false,
-    "costTier": "free",
-    "typicalFirstTokenMs": 130
+    "baseModelId": "Qwen/Qwen3-32B"
   }
 ]

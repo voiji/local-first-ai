@@ -1,27 +1,15 @@
 [
   {
     "id": "openai/gpt-oss-120b",
-    "aaSlug": "gpt-oss-120b",
-    "tools": true,
-    "vision": false,
-    "costTier": "free",
-    "typicalFirstTokenMs": 250
+    "aaSlug": "gpt-oss-120b"
   },
   {
     "id": "llama-3.3-70b-versatile",
     "aaSlug": "llama-3-3-instruct-70b",
-    "baseModelId": "meta-llama/Llama-3.3-70B-Instruct",
-    "tools": true,
-    "vision": false,
-    "costTier": "free",
-    "typicalFirstTokenMs": 200
+    "baseModelId": "meta-llama/Llama-3.3-70B-Instruct"
   },
   {
     "id": "qwen/qwen3-32b",
-    "baseModelId": "Qwen/Qwen3-32B",
-    "tools": true,
-    "vision": false,
-    "costTier": "free",
-    "typicalFirstTokenMs": 180
+    "baseModelId": "Qwen/Qwen3-32B"
   }
 ]
