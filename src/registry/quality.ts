@@ -1,6 +1,12 @@
 import * as v from 'valibot';
+// Benchmarks live OUTSIDE src/ so they never enter the tsup entry tree —
+// the published package excludes data/ via package.json `files`, and
+// runtime code never imports this module (the catalogs already bake
+// quality + qualitySource per row at refresh time). Importing JSON from
+// a sibling directory keeps the resolver simple while making the
+// physical separation explicit.
+import benchmarks from '../../data/benchmarks.json';
 import type { QualitySource } from '.';
-import benchmarks from './benchmarks.json';
 
 /**
  * Per-benchmark raw scores from HuggingFace Open LLM Leaderboard v2.
@@ -114,6 +120,14 @@ export function qualityFor(baseModelId: string): number | null {
 export function qualityInfoFor(baseModelId: string): QualityInfo | null {
   return QUALITY_INFO_BY_BASE_MODEL.get(baseModelId) ?? null;
 }
+
+/**
+ * Every HF base model id with benchmark coverage. The refresh-local-
+ * catalogs script uses this as the discovery universe: each adapter
+ * iterates these ids and emits an entry for each it can serve.
+ * Ordering is `benchmarks.json` insertion order (mostly quality-desc).
+ */
+export const benchmarkedBaseModelIds: readonly string[] = [...QUALITY_INFO_BY_BASE_MODEL.keys()];
 
 /**
  * AA facts (price, time-to-first-token) for a benchmarks-keyed id —

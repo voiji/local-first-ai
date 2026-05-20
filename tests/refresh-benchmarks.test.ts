@@ -42,7 +42,6 @@ describe('compositeFrom — derivation rule', () => {
 describe('buildBenchmarks — orchestration', () => {
   it('emits AA-sourced entry with all raw fields when AA present', () => {
     const out = buildBenchmarks({
-      targets: new Set(['meta-llama/Llama-3.2-1B-Instruct']),
       aa: new Map([['meta-llama/Llama-3.2-1B-Instruct', { intelligence: 0.06 }]]),
       hf: new Map([
         [
@@ -66,7 +65,6 @@ describe('buildBenchmarks — orchestration', () => {
 
   it('emits hf-blend entry when AA absent but HF present', () => {
     const out = buildBenchmarks({
-      targets: new Set(['Qwen/Qwen2.5-1.5B-Instruct']),
       aa: new Map(),
       hf: new Map([['Qwen/Qwen2.5-1.5B-Instruct', { average: 18.4 }]]),
       arena: new Map(),
@@ -83,7 +81,6 @@ describe('buildBenchmarks — orchestration', () => {
 
   it('preserves existing editorial entry when no sources match', () => {
     const out = buildBenchmarks({
-      targets: new Set(['custom/no-sources']),
       aa: new Map(),
       hf: new Map(),
       arena: new Map(),
@@ -102,7 +99,6 @@ describe('buildBenchmarks — orchestration', () => {
 
   it('skips unknown target with no sources and no existing entry', () => {
     const out = buildBenchmarks({
-      targets: new Set(['nonexistent/model']),
       aa: new Map(),
       hf: new Map(),
       arena: new Map(),
@@ -113,7 +109,6 @@ describe('buildBenchmarks — orchestration', () => {
 
   it('provenance distribution is observable from the output', () => {
     const out = buildBenchmarks({
-      targets: new Set(['a/aa-sourced', 'b/hf-sourced']),
       aa: new Map([['a/aa-sourced', { intelligence: 0.9 }]]),
       hf: new Map([['b/hf-sourced', { average: 30 }]]),
       arena: new Map(),

@@ -24,11 +24,14 @@ Library defaults are benchmark-only — every catalog `quality` traces to AA or 
 ## Refresh workflow (when registry data ages)
 
 ```sh
-bun run scripts/refresh-benchmarks.ts        # AA + HF → benchmarks.json
+bun run scripts/refresh-benchmarks.ts        # full crawl: every AA + every HF v2 model → data/benchmarks.json + data/benchmarks.lock
 bun run scripts/refresh-catalogs.ts          # provider /models + benchmarks → cloud catalogs (needs provider API keys)
-bun run scripts/refresh-local-catalogs.ts    # MLC + benchmarks → webllm + transformers-js catalogs
-bun run ci
+bun run scripts/refresh-local-catalogs.ts    # iterate benchmarks.json; intersect with MLC + onnx-community → webllm + transformers-js catalogs
+bun run verify-local-catalogs                # drift detector: HEADs each local catalog repo, fails on 307/404
+bun run ci                                   # lint + tsc + tests + build + check-bundle (guards against accidentally bundling benchmarks)
 ```
+
+`data/` is outside the published package — `package.json`'s `files` field whitelists only `dist/`. `benchmarks.json` (~1.5 MB) stays in the repo for refresh reproducibility but never ships to consumers. `check-bundle` enforces this on every CI run.
 
 Full notes in `docs/QUALITY_DATA.md`.
 

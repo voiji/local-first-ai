@@ -1,7 +1,8 @@
 [
   {
-    "id": "transformers-js/HuggingFaceTB/SmolLM2-360M-Instruct",
-    "quality": 0.056,
+    "id": "transformers-js/onnx-community/SmolLM2-360M-Instruct-ONNX",
+    "baseModelId": "HuggingFaceTB/SmolLM2-360M-Instruct",
+    "quality": 0.147,
     "qualitySource": "hf-blend",
     "contextWindow": 8192,
     "tools": false,
@@ -9,27 +10,14 @@
     "costTier": "free",
     "frontier": false,
     "typicalFirstTokenMs": 250,
-    "sizeMB": 730,
-    "vramMB": 800,
+    "sizeMB": 260,
+    "vramMB": 286,
+    "peakMemoryMB": 1088,
     "slowOnCpu": true
   },
   {
-    "id": "transformers-js/onnx-community/Qwen3-0.6B-ONNX",
-    "quality": 0,
-    "qualitySource": "unknown",
-    "contextWindow": 32768,
-    "tools": false,
-    "vision": false,
-    "costTier": "free",
-    "frontier": false,
-    "typicalFirstTokenMs": 250,
-    "sizeMB": 600,
-    "vramMB": 700,
-    "slowOnCpu": true,
-    "peakMemoryMB": 1300
-  },
-  {
-    "id": "transformers-js/onnx-community/Llama-3.2-1B-Instruct",
+    "id": "transformers-js/onnx-community/Llama-3.2-1B-Instruct-ONNX",
+    "baseModelId": "meta-llama/Llama-3.2-1B-Instruct",
     "quality": 0.26,
     "qualitySource": "hf-blend",
     "contextWindow": 131072,
@@ -38,13 +26,14 @@
     "costTier": "free",
     "frontier": false,
     "typicalFirstTokenMs": 300,
-    "sizeMB": 1200,
-    "vramMB": 1300,
-    "slowOnCpu": true,
-    "peakMemoryMB": 3000
+    "sizeMB": 1039,
+    "vramMB": 1143,
+    "peakMemoryMB": 3237,
+    "slowOnCpu": true
   },
   {
     "id": "transformers-js/onnx-community/Qwen2.5-1.5B-Instruct",
+    "baseModelId": "Qwen/Qwen2.5-1.5B-Instruct",
     "quality": 0.332,
     "qualitySource": "hf-blend",
     "contextWindow": 32768,
@@ -53,9 +42,25 @@
     "costTier": "free",
     "frontier": false,
     "typicalFirstTokenMs": 300,
-    "sizeMB": 1500,
-    "vramMB": 1600,
-    "slowOnCpu": true,
-    "peakMemoryMB": 3500
+    "sizeMB": 1165,
+    "vramMB": 1282,
+    "peakMemoryMB": 3574,
+    "slowOnCpu": true
+  },
+  {
+    "id": "transformers-js/onnx-community/Phi-4-mini-instruct-ONNX-GQA",
+    "baseModelId": "microsoft/Phi-4-mini-instruct",
+    "quality": 0.531,
+    "qualitySource": "hf-blend",
+    "contextWindow": 131072,
+    "tools": false,
+    "vision": false,
+    "costTier": "free",
+    "frontier": false,
+    "typicalFirstTokenMs": 600,
+    "sizeMB": 2926,
+    "vramMB": 3219,
+    "peakMemoryMB": 8905,
+    "slowOnCpu": true
   }
 ]

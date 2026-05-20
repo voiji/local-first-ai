@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import { smartRouter } from '../src';
+import transformersJsCatalogJson from '../src/adapters/transformers-js-catalog.json';
+import webllmCatalogJson from '../src/adapters/webllm-catalog.json';
 import { MissingPinnedModelError } from '../src/errors';
 
 describe('control.with(overrides)', () => {
@@ -118,10 +120,13 @@ describe('control.current fallback prefers loadable over ranked[0]', () => {
         },
       },
     );
-    // HF Open LLM v2 ranks Llama-3.2-3B above Llama-3.1-8B-1k on the
-    // current benchmarks.json — ranked[0] tracks the leaderboard, not
-    // model size.
-    expect(r.control.current.get().id).toBe('webllm/Llama-3.2-3B-Instruct-q4f16_1-MLC');
+    // ranked[0] is the highest-quality local entry from either runtime
+    // (webllm + transformers-js). Whichever the current refresh produces
+    // as top by quality should win — tied to benchmarks.json, not to a
+    // specific runtime.
+    const topLocal = [...webllmCatalogJson, ...transformersJsCatalogJson].sort((a, b) => b.quality - a.quality)[0];
+    if (topLocal === undefined) throw new Error('local catalogs empty — refresh-local-catalogs');
+    expect(r.control.current.get().id).toBe(topLocal.id);
   });
 });
 

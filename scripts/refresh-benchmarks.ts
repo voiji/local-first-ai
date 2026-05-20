@@ -37,15 +37,14 @@
  *                via https://artificialanalysis.ai/. Optional; if absent
  *                the script logs `[aa] skipped` and falls back to HF.
  */
-import { readdir, readFile, writeFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import * as v from 'valibot';
-import { ADAPTERS } from '../src/adapters';
 import type { QualitySource } from '../src/registry';
-import { IncludeListSchema } from './catalog-resolve';
 
 const REPO_ROOT = resolve(import.meta.dir, '..');
-const OUTPUT_PATH = resolve(REPO_ROOT, 'src/registry/benchmarks.json');
+const OUTPUT_PATH = resolve(REPO_ROOT, 'data/benchmarks.json');
+const LOCK_PATH = resolve(REPO_ROOT, 'data/benchmarks.lock');
 
 // --------------------------------------------------------------------------
 // HuggingFace Open LLM Leaderboard v2 (free, public).
@@ -123,10 +122,14 @@ async function fetchHFPage(offset: number): Promise<{ rows: ReadonlyArray<{ full
   throw new Error(`HF datasets-server: gave up after retries on offset ${offset}`);
 }
 
-export async function fetchHFLeaderboard(targets: ReadonlySet<string>): Promise<Map<string, HFRow>> {
+/**
+ * Walk every page of HF v2. No target filter — benchmarks.json is the
+ * full HF leaderboard universe. Returns a map keyed by HF's `fullname`
+ * (e.g. `meta-llama/Llama-3.2-1B-Instruct`).
+ */
+export async function fetchHFLeaderboard(): Promise<Map<string, HFRow>> {
   const out = new Map<string, HFRow>();
-  const remaining = new Set(targets);
-  for (let page = 0; page < HF_MAX_PAGES && remaining.size > 0; page++) {
+  for (let page = 0; page < HF_MAX_PAGES; page++) {
     let result: Awaited<ReturnType<typeof fetchHFPage>>;
     try {
       result = await fetchHFPage(page * HF_PAGE_SIZE);
@@ -136,17 +139,14 @@ export async function fetchHFLeaderboard(targets: ReadonlySet<string>): Promise<
     }
     if (result.rows.length === 0) break;
     for (const row of result.rows) {
-      if (row.fullname === undefined || !remaining.has(row.fullname)) continue;
+      if (row.fullname === undefined) continue;
       out.set(row.fullname, row.data);
-      remaining.delete(row.fullname);
     }
-    if (page % 10 === 9 || remaining.size === 0) {
-      console.log(`[hf] page ${page}: matched ${out.size}/${targets.size}`);
+    if (page % 10 === 9) {
+      console.log(`[hf] page ${page}: cumulative ${out.size} rows`);
     }
   }
-  if (remaining.size > 0) {
-    console.warn(`[hf] not found: ${[...remaining].join(', ')}`);
-  }
+  console.log(`[hf] fetched ${out.size} rows total`);
   return out;
 }
 
@@ -227,65 +227,61 @@ function extractAARow(model: v.InferOutput<typeof AAModelSchema>): AARow | null 
   return row;
 }
 
-export async function fetchAA(
-  targets: ReadonlySet<string>,
-  fetchFn: typeof fetch = fetch,
-): Promise<Map<string, AARow>> {
+/**
+ * Pull every model AA covers. No target filter — benchmarks.json is
+ * the full AA universe. Keys are AA's `slug` (preferred — kebab-case,
+ * canonical) with a fallback to `name` when slug is absent. Consumers
+ * can look up by either.
+ */
+export async function fetchAA(fetchFn: typeof fetch = fetch): Promise<{
+  readonly rows: Map<string, AARow>;
+  readonly responseChecksum?: string;
+  readonly fetchedAt?: string;
+}> {
   const apiKey = process.env.AA_API_KEY;
   if (apiKey === undefined || apiKey === '') {
     console.log('[aa] skipped (no AA_API_KEY env var)');
-    return new Map();
+    return { rows: new Map() };
   }
 
   const out = new Map<string, AARow>();
   try {
+    const fetchedAt = new Date().toISOString();
     const resp = await fetchFn(AA_BASE_URL, { headers: { 'x-api-key': apiKey } });
     if (!resp.ok) {
       console.warn(`[aa] ${resp.status} ${resp.statusText} — falling back to HF only`);
-      return out;
+      return { rows: out };
     }
-    const json = await resp.json();
+    const bodyText = await resp.text();
+    const responseChecksum = await sha256(bodyText);
+    const json = JSON.parse(bodyText);
     const parsed = v.parse(AAResponseSchema, json);
     const models = Array.isArray(parsed) ? parsed : parsed.data;
 
-    // Lookup is by both `name` and `slug`. Targets come from
-    // collectTargets() which returns HF base ids like
-    // `meta-llama/Llama-3.2-1B-Instruct`. AA may match either field;
-    // try both, case-insensitive.
-    const targetsLower = new Set([...targets].map((t) => t.toLowerCase()));
     for (const model of models) {
       const row = extractAARow(model);
       if (row === null) continue;
-      const candidates = [model.name, model.slug].filter((s): s is string => s !== undefined);
-      for (const candidate of candidates) {
-        if (targetsLower.has(candidate.toLowerCase())) {
-          const matched = [...targets].find((t) => t.toLowerCase() === candidate.toLowerCase());
-          if (matched !== undefined) {
-            out.set(matched, row);
-          }
-        }
-      }
+      const key = model.slug ?? model.name;
+      if (key === undefined) continue;
+      out.set(key, row);
     }
-    console.log(`[aa] matched ${out.size}/${targets.size}`);
-    if (out.size === 0 && models.length > 0) {
-      console.warn(`[aa] response has ${models.length} models but none matched targets — check naming`);
-      console.warn(
-        `[aa] sample AA names: ${models
-          .slice(0, 5)
-          .map((m) => m.name ?? m.slug)
-          .join(', ')}`,
-      );
-    }
+    console.log(`[aa] fetched ${out.size} of ${models.length} models with intelligence scores`);
+    return { rows: out, responseChecksum, fetchedAt };
   } catch (e) {
     console.warn(`[aa] fetch failed: ${e instanceof Error ? e.message : String(e)}`);
+    return { rows: out };
   }
-  return out;
+}
+
+async function sha256(s: string): Promise<string> {
+  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s));
+  return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('');
 }
 
 // --------------------------------------------------------------------------
 // Arena ELO (stubbed — DESIGN.md§Deferred).
 // --------------------------------------------------------------------------
-async function fetchArenaELO(_targets: ReadonlySet<string>): Promise<Map<string, number>> {
+async function fetchArenaELO(): Promise<Map<string, number>> {
   console.log('[arena] skipped (no stable public dataset wired — see docs/QUALITY_DATA.md)');
   return new Map();
 }
@@ -396,44 +392,6 @@ type BenchmarksFile = v.InferOutput<typeof BenchmarksFileSchema>;
  * source populated the entry; resolveQuality in catalog-resolve.ts
  * picks the right key per include entry.
  */
-interface Targets {
-  readonly hf: ReadonlySet<string>;
-  readonly aa: ReadonlySet<string>;
-}
-
-async function collectTargets(): Promise<Targets> {
-  const hf = new Set<string>();
-  const aa = new Set<string>();
-  // Local adapters → HF base ids.
-  for (const adapter of ADAPTERS) {
-    if (adapter.kind !== 'local') continue;
-    for (const entry of adapter.catalog) {
-      const base = adapter.baseModelIdFor(entry.id);
-      if (base !== null) hf.add(base);
-    }
-  }
-  // Cloud include.json files → AA slugs (preferred source) and HF
-  // base ids (fallback source). Both populate benchmarks.json so the
-  // catalog resolver hits AA first then falls through to HF before the
-  // literal `quality` fallback.
-  const adaptersDir = resolve(REPO_ROOT, 'src/adapters');
-  const files = await readdir(adaptersDir);
-  for (const file of files) {
-    if (!file.endsWith('-include.json')) continue;
-    try {
-      const raw = await readFile(resolve(adaptersDir, file), 'utf-8');
-      const parsed = v.parse(IncludeListSchema, JSON.parse(raw));
-      for (const entry of parsed) {
-        if (entry.aaSlug !== undefined) aa.add(entry.aaSlug);
-        if (entry.baseModelId !== undefined) hf.add(entry.baseModelId);
-      }
-    } catch (err) {
-      console.warn(`[collectTargets] failed to read ${file}: ${err instanceof Error ? err.message : String(err)}`);
-    }
-  }
-  return { hf, aa };
-}
-
 async function readExistingBenchmarks(): Promise<Record<string, BenchmarkEntry>> {
   try {
     const raw = await readFile(OUTPUT_PATH, 'utf8');
@@ -445,7 +403,6 @@ async function readExistingBenchmarks(): Promise<Record<string, BenchmarkEntry>>
 }
 
 interface BuildInputs {
-  readonly targets: ReadonlySet<string>;
   readonly aa: ReadonlyMap<string, AARow>;
   readonly hf: ReadonlyMap<string, HFRow>;
   readonly arena: ReadonlyMap<string, number>;
@@ -453,9 +410,13 @@ interface BuildInputs {
 }
 
 export function buildBenchmarks(inputs: BuildInputs): BenchmarksFile {
-  const { targets, aa, hf, arena, existing } = inputs;
+  const { aa, hf, arena, existing } = inputs;
   const models: Record<string, BenchmarkEntry> = {};
-  for (const id of targets) {
+  // Universe = union of every id AA returned, every id HF returned, and
+  // every existing entry (to preserve editorial fallbacks). No external
+  // target list — benchmarks.json IS the universe.
+  const ids = new Set<string>([...aa.keys(), ...hf.keys(), ...arena.keys(), ...Object.keys(existing)]);
+  for (const id of ids) {
     const aaRow = aa.get(id);
     const hfRow = hf.get(id);
     const arenaElo = arena.get(id);
@@ -568,25 +529,12 @@ async function main(): Promise<void> {
     return;
   }
   const dryRun = process.argv.includes('--dry-run');
-  const { hf: hfTargets, aa: aaTargets } = await collectTargets();
-  console.log(`Refreshing benchmarks: ${hfTargets.size} HF target(s), ${aaTargets.size} AA target(s):`);
-  console.log('  HF:');
-  for (const t of hfTargets) console.log(`    - ${t}`);
-  console.log('  AA:');
-  for (const t of aaTargets) console.log(`    - ${t}`);
+  console.log('Refreshing benchmarks (full crawl: every AA model + every HF v2 row)…');
 
-  // benchmarks.json is one map keyed by either an HF base id or an
-  // AA slug — they live in disjoint namespaces (HF uses provider/Camel-
-  // Case-Model-Name; AA uses lowercase-kebab-slug). Union both target
-  // sets for buildBenchmarks; the per-source fetchers query their own.
-  const allTargets = new Set([...hfTargets, ...aaTargets]);
   const existing = await readExistingBenchmarks();
-  const [aa, hf, arena] = await Promise.all([
-    fetchAA(aaTargets),
-    fetchHFLeaderboard(hfTargets),
-    fetchArenaELO(allTargets),
-  ]);
-  const out = buildBenchmarks({ targets: allTargets, aa, hf, arena, existing });
+  const startedAt = new Date().toISOString();
+  const [aaResult, hf, arena] = await Promise.all([fetchAA(), fetchHFLeaderboard(), fetchArenaELO()]);
+  const out = buildBenchmarks({ aa: aaResult.rows, hf, arena, existing });
 
   // Summary log: provenance distribution across the refreshed set.
   const sourceCount: Record<QualitySource, number> = { aa: 0, 'hf-blend': 0, editorial: 0, unknown: 0 };
@@ -594,18 +542,47 @@ async function main(): Promise<void> {
     sourceCount[entry.qualitySource]++;
   }
   console.log(
-    `\nProvenance: aa=${sourceCount.aa}  hf-blend=${sourceCount['hf-blend']}  editorial=${sourceCount.editorial}  unknown=${sourceCount.unknown}`,
+    `\nProvenance: aa=${sourceCount.aa}  hf-blend=${sourceCount['hf-blend']}  editorial=${sourceCount.editorial}  unknown=${sourceCount.unknown}  total=${Object.keys(out.models).length}`,
   );
 
+  const outputJson = `${JSON.stringify(out, null, 2)}\n`;
+  const outputChecksum = await sha256(outputJson);
+
+  const lock = {
+    version: 1,
+    generatedAt: out.generatedAt,
+    startedAt,
+    sources: {
+      aa: {
+        endpoint: AA_BASE_URL,
+        modelCount: aaResult.rows.size,
+        ...(aaResult.responseChecksum !== undefined && { responseChecksum: aaResult.responseChecksum }),
+        ...(aaResult.fetchedAt !== undefined && { fetchedAt: aaResult.fetchedAt }),
+      },
+      hf: {
+        dataset: HF_DATASET,
+        endpoint: HF_DATASETS_API,
+        rowCount: hf.size,
+      },
+    },
+    outputChecksum,
+  };
+  const lockJson = `${JSON.stringify(lock, null, 2)}\n`;
+
   if (dryRun) {
-    console.log('\n--- DRY RUN ---');
-    console.log(JSON.stringify(out, null, 2));
+    console.log('\n--- DRY RUN [benchmarks.json head] ---');
+    console.log(outputJson.slice(0, 2000));
+    console.log('\n--- DRY RUN [benchmarks.lock] ---');
+    console.log(lockJson);
     return;
   }
 
-  await writeFile(OUTPUT_PATH, `${JSON.stringify(out, null, 2)}\n`);
+  await writeFile(OUTPUT_PATH, outputJson);
   console.log(`\nWrote ${OUTPUT_PATH}`);
   console.log(`  models: ${Object.keys(out.models).length}`);
+  await writeFile(LOCK_PATH, lockJson);
+  console.log(`Wrote ${LOCK_PATH}`);
+  console.log(`  outputChecksum: ${outputChecksum.slice(0, 16)}…`);
 }
 
 if (import.meta.main) {

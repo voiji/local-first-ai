@@ -83,7 +83,7 @@ describe('isAvailable', () => {
 
   describe('transformers-js memory gate', () => {
     const tjsEntry = (peakMemoryMB: number | undefined): RegistryEntry => ({
-      id: modelIdOrThrow('transformers-js/onnx-community/Llama-3.2-1B-Instruct'),
+      id: modelIdOrThrow('transformers-js/onnx-community/Llama-3.2-1B-Instruct-ONNX'),
       provider: 'transformers-js',
       local: true,
       quality: 0.475,

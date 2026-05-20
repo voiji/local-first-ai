@@ -13,15 +13,21 @@ describe('local adapter catalog quality is derived from qualityFor()', () => {
     expect(entry.quality).toBeGreaterThan(0);
   });
 
-  test("transformers-js Qwen3-0.6B lands as 'unknown' (no public benchmark covers it)", () => {
-    // Qwen/Qwen3-0.6B isn't on HF Open LLM Leaderboard v2 and AA's
-    // coverage floor sits above sub-1B models. The catalog entry exists
-    // (reachable via pin, overrideable via Config.quality) but quality
-    // is 0 — the library doesn't pretend to rate it.
-    const entry = transformersJsAdapter.catalog.find((e) => e.id === 'transformers-js/onnx-community/Qwen3-0.6B-ONNX');
-    if (!entry) throw new Error('transformers-js catalog missing Qwen3-0.6B entry');
-    expect(entry.quality).toBe(0);
-    expect(entry.qualitySource).toBe('unknown');
+  test('refresh-local-catalogs gates strictly on benchmark coverage — no catalog entry has qualitySource: unknown', () => {
+    // The crawler in scripts/refresh-local-catalogs.ts filters
+    // candidates through qualityInfoFor() before any catalog entry is
+    // written. A model without an AA or HF v2 score doesn't enter the
+    // catalog. The 'unknown' QualitySource sentinel stays in the type
+    // (consumers can still pin arbitrary base ids via Config.quality)
+    // but no auto-curated catalog row uses it.
+    for (const entry of transformersJsAdapter.catalog) {
+      expect(entry.qualitySource).not.toBe('unknown');
+      expect(entry.quality).toBeGreaterThan(0);
+    }
+    for (const entry of webllmAdapter.catalog) {
+      expect(entry.qualitySource).not.toBe('unknown');
+      expect(entry.quality).toBeGreaterThan(0);
+    }
   });
 
   test('Qwen2.5-1.5B outranks Llama-3.2-1B in same-VRAM-class routing', () => {

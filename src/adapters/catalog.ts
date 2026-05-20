@@ -55,6 +55,13 @@ export const CatalogJsonSchema = v.array(
     peakMemoryMB: v.optional(v.pipe(v.number(), v.minValue(0))),
     slowOnCpu: v.optional(v.boolean()),
     builtIn: v.optional(v.boolean(), false),
+    /**
+     * HuggingFace base model id (creator/name) — present on local-engine
+     * catalogs where the catalog id is the runtime artifact (ONNX
+     * mirror, MLC quantization) and the base model id is needed
+     * separately for benchmark lookup. Cloud catalogs omit it.
+     */
+    baseModelId: v.optional(v.string()),
   }),
 );
 

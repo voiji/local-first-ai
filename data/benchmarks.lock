@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "generatedAt": "2026-05-20T13:12:30.608Z",
+  "startedAt": "2026-05-20T13:12:16.719Z",
+  "sources": {
+    "aa": {
+      "endpoint": "https://artificialanalysis.ai/api/v2/data/llms/models",
+      "modelCount": 510,
+      "responseChecksum": "b84b1a8efaf9967c59b872334de8634826f9ecf559e0d5264aced8f6324cbb94",
+      "fetchedAt": "2026-05-20T13:12:16.720Z"
+    },
+    "hf": {
+      "dataset": "open-llm-leaderboard/contents",
+      "endpoint": "https://datasets-server.huggingface.co/rows",
+      "rowCount": 4497
+    }
+  },
+  "outputChecksum": "f7d197c8612fec44412ccc34b865947e15c7e0f0f388bc1a68dac5cc0e59febc"
+}

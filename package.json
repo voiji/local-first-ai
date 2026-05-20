@@ -109,8 +109,10 @@
     "lint:no-cast": "bun run scripts/check-no-cast.ts",
     "refresh-benchmarks": "bun run scripts/refresh-benchmarks.ts",
     "verify-catalogs": "bun run scripts/verify-catalogs.ts",
+    "verify-local-catalogs": "bun run scripts/verify-local-catalogs.ts",
     "refresh-catalogs": "bun run scripts/refresh-catalogs.ts",
-    "ci": "bun run lint && bun run typecheck && bun run test && bun run build",
+    "ci": "bun run lint && bun run typecheck && bun run test && bun run build && bun run check-bundle",
+    "check-bundle": "bun run scripts/check-bundle.ts",
     "prepublishOnly": "bun run ci && bun run test:install"
   },
   "devDependencies": {

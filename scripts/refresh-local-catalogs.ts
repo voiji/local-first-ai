@@ -1,41 +1,60 @@
 #!/usr/bin/env bun
 /**
- * Auto-curate src/adapters/webllm-catalog.json from MLC's published
- * model catalog.
+ * Auto-curate src/adapters/{webllm,transformers-js}-catalog.json by
+ * iterating `benchmarks.json` as the model universe and asking each
+ * adapter "can you serve this base id?".
  *
- * Phase F.1 of the "kill editorial" effort. Cloud catalogs already
- * derive from provider listings + AA + HF. Local catalogs were the
- * last bastion of hand-picked TS arrays in webllm.ts / transformers-js.ts.
- * This script replaces the webllm picks with auto-discovery driven by
- * MLC's `prebuiltAppConfig` export.
+ * `benchmarks.json` is the single source of truth for "models the
+ * library knows about". Each adapter pipeline emits at most one entry
+ * per benchmarked base id:
  *
- * Pipeline per local provider:
- *   1. Pull candidate model records from the upstream catalog.
- *   2. Filter: q4f16_1 quantization, instruction-tuned, non-vision.
- *   3. Map each MLC model_id → HF base model id via the family-prefix
- *      → creator-slug convention (NAMING_MAP). Drop entries with no
- *      mapped creator (we can't look them up against benchmarks).
- *   4. Resolve quality via qualityFor(baseModelId). Drop entries with
- *      no benchmark coverage — keeps the catalog deterministic.
- *   5. Group by VRAM tier; pick highest-quality per tier.
- *   6. Emit catalog JSON in the same shape as cloud catalogs (vis-a-vis
- *      CatalogJsonSchema in src/adapters/catalog.ts), plus the local-
- *      specific fields (sizeMB, vramMB, peakMemoryMB, slowOnCpu).
+ *   webllm: build an inverse index of MLC's `prebuiltAppConfig` keyed
+ *     by derived baseModelId, then for each benchmarked base id pick
+ *     the smallest-VRAM matching MLC variant. Skip when MLC has no
+ *     match. Group picks by VRAM tier; emit highest-quality per tier.
  *
- * transformers-js auto-curation is Phase F.2 (deferred — the HF ONNX
- * community org listing is less structured than MLC's prebuiltAppConfig,
- * and we'd need to derive vramMB / peakMemoryMB heuristically from
- * model file size + ONNX runtime memory model).
+ *   transformers-js: for each benchmarked base id, probe HF for a
+ *     canonical ONNX mirror (follow 307s; try `-ONNX` suffix, no-suffix,
+ *     upstream-baseId variants). Inspect repo for architecture +
+ *     onnx file size; derive operational metadata via a GQA-aware
+ *     KV-cache formula + calibrated activation overhead. Group picks
+ *     by VRAM tier; emit highest-quality per tier.
+ *
+ * Output shape matches CatalogJsonSchema in src/adapters/catalog.ts
+ * plus the local-specific fields (sizeMB, vramMB, peakMemoryMB,
+ * slowOnCpu, baseModelId).
  *
  * Usage:
  *   bun run scripts/refresh-local-catalogs.ts           # writes JSON
  *   bun run scripts/refresh-local-catalogs.ts --dry-run # prints, doesn't write
+ *
+ * Adding a new model to the library = add its base id to
+ * benchmarks.json (run refresh-benchmarks). If MLC or onnx-community
+ * has it, it appears in the relevant catalog automatically on the
+ * next refresh.
  */
 import { writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import type { ModelRecord } from '@mlc-ai/web-llm';
 import { prebuiltAppConfig } from '@mlc-ai/web-llm';
-import { qualityInfoFor } from '../src/registry/quality';
+import * as v from 'valibot';
+import { benchmarkedBaseModelIds, qualityInfoFor } from '../src/registry/quality';
+
+const HfTreeEntrySchema = v.object({
+  type: v.picklist(['file', 'directory']),
+  path: v.string(),
+  size: v.optional(v.number()),
+});
+const HfTreeSchema = v.array(HfTreeEntrySchema);
+
+const HfModelConfigSchema = v.object({
+  hidden_size: v.number(),
+  num_hidden_layers: v.number(),
+  num_attention_heads: v.number(),
+  num_key_value_heads: v.optional(v.number()),
+  head_dim: v.optional(v.number()),
+  max_position_embeddings: v.number(),
+});
 
 const REPO_ROOT = resolve(import.meta.dir, '..');
 const WEBLLM_CATALOG_PATH = resolve(REPO_ROOT, 'src/adapters/webllm-catalog.json');
@@ -88,34 +107,21 @@ function deriveBaseModelId(mlcModelId: string): string | null {
 }
 
 /**
- * Bands picked to match the spread MLC publishes — at time of writing
- * there are clusters around ~800 MB (small mobile), ~1.6 GB (small),
- * ~2.2 GB (mid), ~4.5 GB (large), ~5+ GB (very large). Finer bands at
- * the small end give mobile-class devices a real choice; coarser
- * bands at the large end avoid near-duplicates.
+ * Bands picked to match the spread published by upstreams (MLC's
+ * prebuiltAppConfig + onnx-community's transformers.js exports) — at
+ * time of writing there are clusters around ~300 MB (mobile-class),
+ * ~800 MB / ~1.1 GB (small), ~1.6 GB (small-mid), ~2.2 GB (mid), ~4.5 GB
+ * (large), ~5+ GB (very large). Finer bands at the small end give
+ * mobile-class devices a real choice; coarser bands at the large end
+ * avoid near-duplicates. Both refresh pipelines share these tiers.
  */
 const VRAM_TIERS: ReadonlyArray<{ name: string; maxMB: number }> = [
-  { name: 'sub-1.2GB', maxMB: 1200 },
+  { name: 'sub-500MB', maxMB: 500 },
+  { name: '500MB-1.2GB', maxMB: 1200 },
   { name: '1.2-2GB', maxMB: 2000 },
   { name: '2-3.5GB', maxMB: 3500 },
   { name: '3.5-8GB', maxMB: 8000 },
 ];
-
-/**
- * Dedupe candidates by HF base model id — keeping the smaller-VRAM
- * variant when MLC ships multiple (typical: `-MLC` 4k-context and
- * `-MLC-1k` short-context of the same base model, both ~same quality
- * but different memory profiles). Smaller-VRAM is more portable;
- * larger-VRAM consumers can still reach it via pin.
- */
-function dedupeByBase(candidates: readonly CandidateEntry[]): CandidateEntry[] {
-  const byBase = new Map<string, CandidateEntry>();
-  for (const c of candidates) {
-    const prev = byBase.get(c.baseModelId);
-    if (prev === undefined || c.vramMB < prev.vramMB) byBase.set(c.baseModelId, c);
-  }
-  return [...byBase.values()];
-}
 
 interface CandidateEntry {
   readonly mlcModelId: string;
@@ -127,41 +133,55 @@ interface CandidateEntry {
   readonly lowResourceRequired: boolean;
 }
 
-function collectCandidates(records: readonly ModelRecord[]): CandidateEntry[] {
-  const out: CandidateEntry[] = [];
+/**
+ * Build an inverse index from baseModelId → MLC records that match it
+ * (q4f16_1, instruction-tuned, non-specialty, vram declared). A base
+ * model can have multiple MLC variants (e.g. `-MLC` 4k-context and
+ * `-MLC-1k` short-context); both go in the bucket. Caller picks one
+ * per bucket downstream (smallest VRAM first).
+ */
+function indexMlcByBaseModel(records: readonly ModelRecord[]): Map<string, ModelRecord[]> {
+  const out = new Map<string, ModelRecord[]>();
   for (const r of records) {
-    // q4f16_1 only (consistent quantization quality vs base).
     if (!r.model_id.includes('q4f16_1')) continue;
-    // Instruction-tuned only — the catalog routes chat/instruct calls.
     if (!/(-Instruct-|-instruct-|-it-)/.test(r.model_id)) continue;
-    // Drop vision variants — current routing doesn't differentiate
-    // vision-capable local models. Add when capability inference + tier
-    // ordering wire vision.
     if (/-vision-/i.test(r.model_id) || /-vl-/i.test(r.model_id)) continue;
-    // Math / coder specialisations are pulled from the same base
-    // models; AA / HF score them under the base. Skip to avoid duplicate
-    // catalog entries pointing at the same baseModelId.
     if (/-Math-/i.test(r.model_id) || /-Coder-/i.test(r.model_id)) continue;
-    // Must have a vram figure to tier by.
     if (typeof r.vram_required_MB !== 'number') continue;
-
     const baseModelId = deriveBaseModelId(r.model_id);
     if (baseModelId === null) continue;
-
-    const info = qualityInfoFor(baseModelId);
-    if (info === null) continue; // no benchmark coverage → drop
-
-    out.push({
-      mlcModelId: r.model_id,
-      baseModelId,
-      quality: info.quality,
-      qualitySource: info.qualitySource,
-      vramMB: r.vram_required_MB,
-      contextWindow: r.overrides?.context_window_size ?? 4096,
-      lowResourceRequired: r.low_resource_required === true,
-    });
+    const bucket = out.get(baseModelId) ?? [];
+    bucket.push(r);
+    out.set(baseModelId, bucket);
   }
   return out;
+}
+
+/**
+ * Resolve a benchmark base id to a webllm candidate entry. Returns
+ * null when no MLC record matches the base id — meaning MLC doesn't
+ * ship a quantized variant of this base model (yet). Picks the
+ * smallest-VRAM MLC variant when multiple exist, since smaller-VRAM
+ * is more portable; larger-VRAM consumers can still reach a specific
+ * model_id via pin.
+ */
+function resolveWebllmCandidate(baseModelId: string, mlcIndex: Map<string, ModelRecord[]>): CandidateEntry | null {
+  const records = mlcIndex.get(baseModelId);
+  if (records === undefined || records.length === 0) return null;
+  const info = qualityInfoFor(baseModelId);
+  if (info === null) return null; // benchmarks.json was the iteration source, so this should never hit
+  records.sort((a, b) => (a.vram_required_MB ?? 0) - (b.vram_required_MB ?? 0));
+  const chosen = records[0];
+  if (chosen === undefined || typeof chosen.vram_required_MB !== 'number') return null;
+  return {
+    mlcModelId: chosen.model_id,
+    baseModelId,
+    quality: info.quality,
+    qualitySource: info.qualitySource,
+    vramMB: chosen.vram_required_MB,
+    contextWindow: chosen.overrides?.context_window_size ?? 4096,
+    lowResourceRequired: chosen.low_resource_required === true,
+  };
 }
 
 /**
@@ -253,65 +273,234 @@ function toCatalogEntry(c: CandidateEntry): WebllmCatalogEntry {
 }
 
 /**
- * Transformers-js operational seed list. Each entry pins one HF-hosted
- * ONNX variant of an instruction-tuned model. The HF ONNX community
- * org doesn't publish a structured catalog like MLC, so the seed list
- * is hand-typed for now — full auto-discovery from HF org listings is
- * Phase F.2 (deferred). Quality + qualitySource get derived per refresh
- * via baseModelId lookup; operational metadata (sizeMB/vramMB/peakMemoryMB)
- * is hosting fact about ONNX runtime memory profiles.
+ * ONNX-mirror naming conventions used to extract baseModelId from an
+ * onnx-community repo when the `base_model:` tag is absent. Applied to
+ * the local repo name (after stripping the `onnx-community/` prefix
+ * and the runtime suffix).
  */
-interface TransformersJsSeed {
-  readonly catalogId: string;
-  readonly baseModelId: string;
-  readonly contextWindow: number;
-  readonly sizeMB: number;
-  readonly vramMB: number;
-  readonly peakMemoryMB?: number;
-}
-
-const TRANSFORMERS_JS_SEEDS: ReadonlyArray<TransformersJsSeed> = [
-  {
-    catalogId: 'transformers-js/HuggingFaceTB/SmolLM2-360M-Instruct',
-    baseModelId: 'HuggingFaceTB/SmolLM2-360M-Instruct',
-    contextWindow: 8_192,
-    sizeMB: 730,
-    vramMB: 800,
-  },
-  {
-    catalogId: 'transformers-js/onnx-community/Qwen3-0.6B-ONNX',
-    baseModelId: 'Qwen/Qwen3-0.6B',
-    contextWindow: 32_768,
-    sizeMB: 600,
-    vramMB: 700,
-    peakMemoryMB: 1300,
-  },
-  {
-    catalogId: 'transformers-js/onnx-community/Llama-3.2-1B-Instruct',
-    baseModelId: 'meta-llama/Llama-3.2-1B-Instruct',
-    contextWindow: 131_072,
-    sizeMB: 1200,
-    vramMB: 1300,
-    peakMemoryMB: 3000,
-  },
-  {
-    catalogId: 'transformers-js/onnx-community/Qwen2.5-1.5B-Instruct',
-    baseModelId: 'Qwen/Qwen2.5-1.5B-Instruct',
-    contextWindow: 32_768,
-    sizeMB: 1500,
-    vramMB: 1600,
-    peakMemoryMB: 3500,
-  },
-];
+const ONNX_RUNTIME_SUFFIX = /(?:-ONNX(?:-GQA|-MHA)?|-onnx-web(?:-gqa)?|-GENAI-ONNX)$/i;
 
 /**
- * ONNX int8 quantization penalty vs un-quantized base — typically
+ * Repos with these tokens in their name aren't browser-loadable
+ * (DirectML, GenAI-INT4 are Microsoft Windows runtimes) or are
+ * specializations we don't surface (Coder, Math, VL). Spam / scratch
+ * variants get filtered by the canonical-name check.
+ */
+const NAME_DENY = /(DirectML|GenAI-INT|Gensyn|gensyn|swarm|VL|Vision|Embedding|TinyStories)/i;
+
+const HfSearchEntrySchema = v.object({
+  id: v.string(),
+  tags: v.optional(v.array(v.string()), []),
+});
+const HfSearchSchema = v.array(HfSearchEntrySchema);
+
+interface ResolvedOnnxRepo {
+  readonly catalogPath: string; // e.g. "onnx-community/Llama-3.2-1B-Instruct-ONNX"
+  readonly config: HfModelConfig;
+  readonly onnxBytes: number; // smallest q4-class ONNX variant
+}
+
+interface HfModelConfig {
+  readonly hidden_size: number;
+  readonly num_hidden_layers: number;
+  readonly num_attention_heads: number;
+  readonly num_key_value_heads: number;
+  readonly head_dim: number;
+  readonly max_position_embeddings: number;
+}
+
+interface HfTreeEntry {
+  readonly type: 'file' | 'directory';
+  readonly path: string;
+  readonly size?: number;
+}
+
+async function hfGet(path: string): Promise<Response> {
+  const res = await fetch(`https://huggingface.co${path}`, { redirect: 'follow' });
+  if (!res.ok) throw new Error(`HF GET ${path} → ${res.status}`);
+  return res;
+}
+
+/**
+ * Build a one-shot lookup table from baseModelId → canonical
+ * onnx-community repo path. Single HF search query (~500 results)
+ * vs HEAD-per-benchmark-id (~5000 × 3 = 15000 calls). Same end
+ * result; orders-of-magnitude faster + within HF rate limits.
+ *
+ * Extracts baseModelId from the `base_model:` tag (when present) or
+ * derives it from the repo name via NAMING_MAP — fallback used by a
+ * minority of mirrors that don't carry the tag (e.g. SmolLM2-ONNX).
+ *
+ * Dedupes by baseModelId: when multiple variants exist (e.g.
+ * `*-ONNX`, `*-onnx-web`, `*-onnx-web-gqa`), prefer the canonical
+ * `-ONNX` suffix.
+ */
+async function buildOnnxCommunityIndex(): Promise<Map<string, string>> {
+  const url = '/api/models?author=onnx-community&library=transformers.js&limit=500';
+  const raw = await (await hfGet(url)).json();
+  const list = v.parse(HfSearchSchema, raw);
+  const byBase = new Map<string, string>();
+  for (const m of list) {
+    if (NAME_DENY.test(m.id)) continue;
+    const baseModelId = extractBaseModelIdFromSearch(m);
+    if (baseModelId === null) continue;
+    // Canonical-mirror check: the local repo name (sans runtime
+    // suffix) must match the base model's name. Filters out
+    // derivative variants like `onnx-community/gemma-2-2b-jpn-it`
+    // which lists `google/gemma-2-2b-it` as its base_model but is a
+    // Japanese fine-tune, not a canonical mirror.
+    const localName = suffixOf(m.id).replace(ONNX_RUNTIME_SUFFIX, '');
+    if (localName !== suffixOf(baseModelId)) continue;
+    const prev = byBase.get(baseModelId);
+    if (prev === undefined || onnxVariantRank(m.id) < onnxVariantRank(prev)) {
+      byBase.set(baseModelId, m.id);
+    }
+  }
+  return byBase;
+}
+
+function suffixOf(idOrPath: string): string {
+  const slash = idOrPath.indexOf('/');
+  return slash === -1 ? idOrPath : idOrPath.slice(slash + 1);
+}
+
+function extractBaseModelIdFromSearch(entry: v.InferOutput<typeof HfSearchEntrySchema>): string | null {
+  for (const tag of entry.tags) {
+    if (tag.startsWith('base_model:quantized:')) continue;
+    if (tag.startsWith('base_model:')) return tag.slice('base_model:'.length);
+  }
+  const slash = entry.id.indexOf('/');
+  if (slash === -1) return null;
+  const localName = entry.id.slice(slash + 1).replace(ONNX_RUNTIME_SUFFIX, '');
+  for (const { pattern, creator } of NAMING_MAP) {
+    if (pattern.test(localName)) return `${creator}/${localName}`;
+  }
+  return null;
+}
+
+function onnxVariantRank(canonicalId: string): number {
+  if (/-ONNX$/i.test(canonicalId)) return 0;
+  if (/-onnx-web-gqa$/i.test(canonicalId)) return 1;
+  if (/-onnx-web$/i.test(canonicalId)) return 2;
+  return 3;
+}
+
+/**
+ * Walk an HF repo tree (recursing one level into `onnx/`) and return
+ * the smallest q4-class ONNX variant total bytes — what transformers-js
+ * actually loads in a browser. Variants ranked: model_q4f16 (smallest,
+ * default) > model_q4 > model_fp16 > model.
+ */
+async function findSmallestOnnxBytes(repoPath: string): Promise<number> {
+  const variants: ReadonlyArray<{ prefix: string; rank: number }> = [
+    { prefix: 'model_q4f16', rank: 1 },
+    { prefix: 'model_q4', rank: 2 },
+    { prefix: 'model_fp16', rank: 3 },
+    { prefix: 'model', rank: 4 },
+  ];
+  const tree = await collectTree(repoPath);
+  const sizesByVariant = new Map<string, number>();
+  for (const f of tree) {
+    if (f.type !== 'file' || f.size === undefined) continue;
+    const name = f.path.replace(/^onnx\//, '');
+    if (!name.endsWith('.onnx') && !name.includes('.onnx_data') && !name.includes('.onnx_data_')) continue;
+    for (const v of variants) {
+      if (name === `${v.prefix}.onnx` || name.startsWith(`${v.prefix}.onnx_data`)) {
+        sizesByVariant.set(v.prefix, (sizesByVariant.get(v.prefix) ?? 0) + f.size);
+        break;
+      }
+    }
+  }
+  for (const v of variants) {
+    const total = sizesByVariant.get(v.prefix);
+    if (total !== undefined && total > 0) return total;
+  }
+  throw new Error(`No ONNX variant found under ${repoPath}/onnx`);
+}
+
+async function collectTree(repoPath: string): Promise<readonly HfTreeEntry[]> {
+  const topRaw = await (await hfGet(`/api/models/${repoPath}/tree/main`)).json();
+  const top = v.parse(HfTreeSchema, topRaw);
+  const out: HfTreeEntry[] = [...top];
+  for (const e of top) {
+    if (e.type === 'directory' && e.path === 'onnx') {
+      const onnxRaw = await (await hfGet(`/api/models/${repoPath}/tree/main/onnx`)).json();
+      out.push(...v.parse(HfTreeSchema, onnxRaw));
+    }
+  }
+  return out;
+}
+
+/**
+ * Inspect a known-canonical onnx-community repo. Fetches config.json
+ * for architecture fields and walks the file tree to find the smallest
+ * q4-class ONNX variant size. Throws if the repo doesn't have the
+ * expected transformers.js layout (no /onnx subdir with quantized
+ * weights, or config.json missing required fields).
+ */
+async function inspectRepo(canonicalPath: string): Promise<ResolvedOnnxRepo> {
+  const configRes = await hfGet(`/${canonicalPath}/resolve/main/config.json`);
+  const configRaw = await configRes.json();
+  const parsed = v.parse(HfModelConfigSchema, configRaw);
+  // num_key_value_heads absent → no GQA, KV uses full attention heads.
+  // head_dim absent → derive from hidden_size / num_attention_heads
+  // (the convention every transformers config follows when head_dim
+  // isn't published explicit).
+  const num_key_value_heads = parsed.num_key_value_heads ?? parsed.num_attention_heads;
+  const head_dim = parsed.head_dim ?? Math.floor(parsed.hidden_size / parsed.num_attention_heads);
+  const onnxBytes = await findSmallestOnnxBytes(canonicalPath);
+  return {
+    catalogPath: canonicalPath,
+    config: {
+      hidden_size: parsed.hidden_size,
+      num_hidden_layers: parsed.num_hidden_layers,
+      num_attention_heads: parsed.num_attention_heads,
+      num_key_value_heads,
+      head_dim,
+      max_position_embeddings: parsed.max_position_embeddings,
+    },
+    onnxBytes,
+  };
+}
+
+/**
+ * ONNX q4f16 quantization penalty vs un-quantized base — typically
  * 5% accuracy loss. Lighter than webllm's q4f16_1 (10%).
  */
-const ONNX_INT8_PENALTY = 0.05;
+const ONNX_Q4F16_PENALTY = 0.05;
+
+/**
+ * Routing-time context assumption used to derive peakMemoryMB. KV-cache
+ * scales linearly with sequence length; routing decisions use this
+ * mid-range value rather than each model's declared
+ * `max_position_embeddings` (which can be 131k+, producing
+ * unrepresentative 10+ GB peaks). Consumers asking for longer contexts
+ * still pass the contextWindow gate; the peak-memory gate then drives
+ * the routing decision against the device budget.
+ */
+const ROUTING_EFFECTIVE_CTX = 4096;
+
+/**
+ * Bytes per fp16 element — used for KV-cache size estimation.
+ * transformers.js loads q4f16 by default, which keeps KV in fp16
+ * regardless of weight quantization.
+ */
+const FP16_BYTES = 2;
+
+/**
+ * Activation overhead multiplier — empirical. ONNX runtime in-browser
+ * holds dequantized weights for matmul scratch plus per-layer
+ * intermediate states; on the calibration pair (Llama-3.2-1B and
+ * Qwen2.5-1.5B at 4096 ctx) a ~1.8x weights-size activation budget
+ * matches measured peaks (3173/3574 MB vs hand-measured 3000/3500 MB
+ * — slight over-estimate, in the safe direction).
+ */
+const ACTIVATION_MULT = 1.8;
+const PEAK_RUNTIME_BASE_MB = 200;
 
 interface TransformersJsCatalogEntry {
   readonly id: string;
+  readonly baseModelId: string;
   readonly quality: number;
   readonly qualitySource: 'aa' | 'hf-blend' | 'editorial' | 'unknown';
   readonly contextWindow: number;
@@ -322,48 +511,105 @@ interface TransformersJsCatalogEntry {
   readonly typicalFirstTokenMs: number;
   readonly sizeMB: number;
   readonly vramMB: number;
-  readonly peakMemoryMB?: number;
+  readonly peakMemoryMB: number;
   readonly slowOnCpu: true;
 }
 
-function buildTransformersJsEntry(seed: TransformersJsSeed): TransformersJsCatalogEntry {
-  const info = qualityInfoFor(seed.baseModelId);
+/**
+ * Pick the highest-quality transformers-js candidate per VRAM tier —
+ * exact mirror of webllm's pickPerTier rule. Keeps the catalog small
+ * and meaningful: one "best" choice per memory bracket. Same VRAM_TIERS
+ * constant feeds both pipelines so the picks line up between
+ * runtimes.
+ */
+interface InspectedCandidate {
+  readonly entry: TransformersJsCatalogEntry;
+  readonly baseModelId: string;
+}
+
+function pickTransformersJsPerTier(inspected: readonly InspectedCandidate[]): InspectedCandidate[] {
+  const picks: InspectedCandidate[] = [];
+  let prevMax = 0;
+  for (const tier of VRAM_TIERS) {
+    const inBand = inspected.filter((c) => c.entry.vramMB > prevMax && c.entry.vramMB <= tier.maxMB);
+    if (inBand.length > 0) {
+      inBand.sort((a, b) => b.entry.quality - a.entry.quality || a.entry.vramMB - b.entry.vramMB);
+      const top = inBand[0];
+      if (top !== undefined) picks.push(top);
+    }
+    prevMax = tier.maxMB;
+  }
+  return picks;
+}
+
+function buildTransformersJsEntry(baseModelId: string, resolved: ResolvedOnnxRepo): TransformersJsCatalogEntry {
+  const info = qualityInfoFor(baseModelId);
   // Same 'unknown' fallback as webllm: if no benchmark covers, land
   // in catalog with quality 0 — reachable, never preferred unless
   // overridden via Config.quality.
-  const quality = info === null ? 0 : Number((info.quality * (1 - ONNX_INT8_PENALTY)).toFixed(3));
+  const quality = info === null ? 0 : Number((info.quality * (1 - ONNX_Q4F16_PENALTY)).toFixed(3));
   const qualitySource = info === null ? 'unknown' : info.qualitySource;
-  const entry: TransformersJsCatalogEntry = {
-    id: seed.catalogId,
+  const sizeMB = Math.round(resolved.onnxBytes / 1024 / 1024);
+  // KV cache is GQA-aware — modern Llama / Qwen models share K and V
+  // across attention heads, so num_key_value_heads (not
+  // num_attention_heads) drives the cache size.
+  const kvCacheMB = Math.round(
+    (2 *
+      resolved.config.num_hidden_layers *
+      resolved.config.num_key_value_heads *
+      resolved.config.head_dim *
+      ROUTING_EFFECTIVE_CTX *
+      FP16_BYTES) /
+      1024 /
+      1024,
+  );
+  const activationsMB = Math.round(sizeMB * ACTIVATION_MULT);
+  const peakMemoryMB = sizeMB + activationsMB + kvCacheMB + PEAK_RUNTIME_BASE_MB;
+  const vramMB = Math.round(sizeMB * 1.1);
+  return {
+    id: `transformers-js/${resolved.catalogPath}`,
+    baseModelId,
     quality,
     qualitySource,
-    contextWindow: seed.contextWindow,
+    contextWindow: resolved.config.max_position_embeddings,
     tools: false,
     vision: false,
     costTier: 'free',
     frontier: false,
-    typicalFirstTokenMs: estimateFirstTokenMs(seed.vramMB),
-    sizeMB: seed.sizeMB,
-    vramMB: seed.vramMB,
+    typicalFirstTokenMs: estimateFirstTokenMs(vramMB),
+    sizeMB,
+    vramMB,
+    peakMemoryMB,
     slowOnCpu: true,
-    ...(seed.peakMemoryMB !== undefined && { peakMemoryMB: seed.peakMemoryMB }),
   };
-  return entry;
 }
 
 async function main(): Promise<void> {
   const dryRun = process.argv.includes('--dry-run');
 
-  const rawCandidates = collectCandidates(prebuiltAppConfig.model_list);
-  const candidates = dedupeByBase(rawCandidates);
-  console.log(`[webllm] discovered ${rawCandidates.length} MLC candidates; ${candidates.length} unique base models:`);
-  for (const c of candidates) {
+  console.log(
+    `Iterating ${benchmarkedBaseModelIds.length} benchmarked base models from benchmarks.json — each adapter emits one entry per id it can serve.`,
+  );
+
+  // webllm: for each benchmarked base id, look up the smallest-VRAM
+  // matching MLC variant. Skip if MLC doesn't ship a quantized
+  // variant of this base model.
+  const mlcIndex = indexMlcByBaseModel(prebuiltAppConfig.model_list);
+  const webllmCandidates: CandidateEntry[] = [];
+  for (const baseId of benchmarkedBaseModelIds) {
+    const c = resolveWebllmCandidate(baseId, mlcIndex);
+    if (c !== null) webllmCandidates.push(c);
+  }
+  console.log(
+    `\n[webllm] ${webllmCandidates.length} of ${benchmarkedBaseModelIds.length} benchmarked base ids match an MLC variant:`,
+  );
+  for (const c of webllmCandidates) {
     console.log(
       `  ${c.mlcModelId.padEnd(60)} vram=${c.vramMB.toFixed(0).padStart(5)}MB  quality=${c.quality.toFixed(3)} (${c.qualitySource})`,
     );
   }
 
-  const picks = pickPerTier(candidates);
+  const picks = pickPerTier(webllmCandidates);
   console.log(`\n[webllm] picked ${picks.length} entries (one per VRAM tier):`);
   for (const p of picks) {
     console.log(
@@ -374,13 +620,37 @@ async function main(): Promise<void> {
   const catalog = picks.map(toCatalogEntry);
   const json = `${JSON.stringify(catalog, null, 2)}\n`;
 
-  const transformersJsCatalog = TRANSFORMERS_JS_SEEDS.map(buildTransformersJsEntry);
-  console.log(`\n[transformers-js] built ${transformersJsCatalog.length} entries from operational seed list:`);
-  for (const e of transformersJsCatalog) {
+  // transformers-js: build a one-shot index of onnx-community's
+  // transformers.js-tagged models, then look up each benchmarked base
+  // id. The intersection is small (~tens of entries today) but the
+  // index avoids HEAD-per-id over a 5000-entry universe.
+  console.log('\n[transformers-js] fetching onnx-community index from HF…');
+  const onnxIndex = await buildOnnxCommunityIndex();
+  console.log(`[transformers-js] index has ${onnxIndex.size} unique base models; intersecting with benchmarks…`);
+  const inspected: InspectedCandidate[] = [];
+  for (const baseId of benchmarkedBaseModelIds) {
+    const canonicalPath = onnxIndex.get(baseId);
+    if (canonicalPath === undefined) continue;
+    try {
+      const resolved = await inspectRepo(canonicalPath);
+      const entry = buildTransformersJsEntry(baseId, resolved);
+      inspected.push({ entry, baseModelId: baseId });
+      console.log(
+        `  ${baseId.padEnd(40)} → ${entry.id.padEnd(60)}  vram=${entry.vramMB.toString().padStart(5)}MB  peak=${entry.peakMemoryMB.toString().padStart(5)}MB  ctx=${entry.contextWindow}  quality=${entry.quality.toFixed(3)} (${entry.qualitySource})`,
+      );
+    } catch (e) {
+      console.log(`  SKIP  ${canonicalPath}: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  }
+
+  const transformersJsPicks = pickTransformersJsPerTier(inspected);
+  console.log(`\n[transformers-js] picked ${transformersJsPicks.length} entries (one per VRAM tier):`);
+  for (const p of transformersJsPicks) {
     console.log(
-      `  ${e.id.padEnd(60)} vram=${e.vramMB.toString().padStart(5)}MB  quality=${e.quality.toFixed(3)} (${e.qualitySource})`,
+      `  ${p.entry.id.padEnd(60)} vram=${p.entry.vramMB.toString().padStart(5)}MB peak=${p.entry.peakMemoryMB.toString().padStart(5)}MB quality=${p.entry.quality.toFixed(3)}`,
     );
   }
+  const transformersJsCatalog = transformersJsPicks.map((p) => p.entry);
   const transformersJsJson = `${JSON.stringify(transformersJsCatalog, null, 2)}\n`;
 
   if (dryRun) {

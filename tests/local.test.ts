@@ -1,10 +1,19 @@
 import { describe, expect, it } from 'bun:test';
 import { smartRouter } from '../src';
+import webllmCatalogJson from '../src/adapters/webllm-catalog.json';
 import type { AvailabilitySnapshot } from '../src/availability';
 import { modelIdOrThrow } from '../src/types/branded';
 
-const SMALL_MODEL = modelIdOrThrow('webllm/Llama-3.2-1B-Instruct-q4f16_1-MLC');
-const BIG_MODEL = modelIdOrThrow('webllm/Llama-3.1-8B-Instruct-q4f16_1-MLC-1k');
+// Catalog-derived: smallest + biggest webllm entries. The IDs shift
+// across refreshes; test asserts behaviour not specific model names.
+const sortedByVram = [...webllmCatalogJson].sort((a, b) => (a.vramMB ?? 0) - (b.vramMB ?? 0));
+const smallestEntry = sortedByVram[0];
+const biggestEntry = sortedByVram[sortedByVram.length - 1];
+if (smallestEntry === undefined || biggestEntry === undefined) {
+  throw new Error('webllm catalog empty — refresh-local-catalogs');
+}
+const SMALL_MODEL = modelIdOrThrow(smallestEntry.id);
+const BIG_MODEL = modelIdOrThrow(biggestEntry.id);
 
 const fullDevice = { hasGPU: true, gpuMaxBuffer: 8_000_000_000 } as const;
 const tinyDevice = { hasGPU: true, gpuMaxBuffer: 100_000_000 } as const;
@@ -62,7 +71,10 @@ describe('smartRouter with local: true', () => {
   describe('control.current', () => {
     it('falls back to highest-ranked entry even when none available (snapshot for UI)', () => {
       const r = smartRouter({ providers: { local: true } });
-      expect(r.control.current.get().provider).toBe('webllm');
+      // ranked[0] is the catalog's quality-top local entry; provider
+      // is whichever runtime currently leads the leaderboard (varies
+      // with refreshed benchmark data).
+      expect(['webllm', 'transformers-js']).toContain(r.control.current.get().provider);
     });
 
     it('names the highest-ranked AVAILABLE entry when probe + cache succeed', () => {

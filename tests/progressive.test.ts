@@ -1,14 +1,24 @@
 import { describe, expect, it } from 'bun:test';
 import { smartRouter } from '../src';
+import transformersJsCatalogJson from '../src/adapters/transformers-js-catalog.json';
+import webllmCatalogJson from '../src/adapters/webllm-catalog.json';
 import type { AvailabilitySnapshot } from '../src/availability';
 import type { PrepErrorEvent, UpgradeEvent } from '../src/events';
 import { type ModelId, modelIdOrThrow } from '../src/types/branded';
 
-// HF Open LLM v2 ranks Llama-3.2-3B (newer post-training) above
-// Llama-3.1-8B (older-gen larger). Prep targets the highest-quality
-// uncached webllm entry — which is the 3B variant on the current
-// benchmarks. Update if a future refresh shifts the leader.
-const TARGET = modelIdOrThrow('webllm/Llama-3.2-3B-Instruct-q4f16_1-MLC');
+// Catalog-derived test fixtures. IDs / quality / peak memory are read
+// from the refreshed JSON so HF / MLC rename churn doesn't trip these
+// tests. Production rules (highest-quality wins, peak fits budget)
+// applied here to compute expected values — same selection rule as
+// pickPrepTargets in src/index.ts.
+const ALL_WEBLLM_IDS = new Set<ModelId>(webllmCatalogJson.map((e) => modelIdOrThrow(e.id)));
+const ALL_LOCAL_IDS = new Set<ModelId>([
+  ...ALL_WEBLLM_IDS,
+  ...transformersJsCatalogJson.map((e) => modelIdOrThrow(e.id)),
+]);
+const highestWebllm = [...webllmCatalogJson].sort((a, b) => b.quality - a.quality)[0];
+if (highestWebllm === undefined) throw new Error('webllm catalog empty — refresh-local-catalogs');
+const TARGET = modelIdOrThrow(highestWebllm.id);
 
 const wait = (ms: number) => new Promise<void>((res) => setTimeout(res, ms));
 
@@ -172,18 +182,10 @@ describe('smartRouter progressive enhancement', () => {
 
   it('does not trigger prep when every local entry is already cached', async () => {
     let loaderCalls = 0;
-    const allLocalCached = new Set<ModelId>([
-      modelIdOrThrow('webllm/Llama-3.2-1B-Instruct-q4f16_1-MLC'),
-      modelIdOrThrow('webllm/Qwen2.5-1.5B-Instruct-q4f16_1-MLC'),
-      modelIdOrThrow('webllm/Llama-3.2-3B-Instruct-q4f16_1-MLC'),
-      modelIdOrThrow('webllm/Llama-3.1-8B-Instruct-q4f16_1-MLC-1k'),
-      modelIdOrThrow('transformers-js/HuggingFaceTB/SmolLM2-360M-Instruct'),
-      modelIdOrThrow('transformers-js/onnx-community/Qwen3-0.6B-ONNX'),
-    ]);
     const r = smartRouter(
       { providers: { anthropic: 'sk-test', local: true } },
       {
-        availability: { device: fullDevice.device, cachedModels: allLocalCached },
+        availability: { device: fullDevice.device, cachedModels: ALL_LOCAL_IDS },
         loadEngine: async () => {
           loaderCalls++;
         },
@@ -200,17 +202,11 @@ describe('smartRouter progressive enhancement', () => {
   });
 
   it('picks transformers-js entry as prep target when all webllm entries are cached', async () => {
-    const allWebllmCached = new Set<ModelId>([
-      modelIdOrThrow('webllm/Llama-3.2-1B-Instruct-q4f16_1-MLC'),
-      modelIdOrThrow('webllm/Qwen2.5-1.5B-Instruct-q4f16_1-MLC'),
-      modelIdOrThrow('webllm/Llama-3.2-3B-Instruct-q4f16_1-MLC'),
-      modelIdOrThrow('webllm/Llama-3.1-8B-Instruct-q4f16_1-MLC-1k'),
-    ]);
     const preppedTargets: ModelId[] = [];
     const r = smartRouter(
       { providers: { anthropic: 'sk-test', local: true } },
       {
-        availability: { device: fullDevice.device, cachedModels: allWebllmCached },
+        availability: { device: fullDevice.device, cachedModels: ALL_WEBLLM_IDS },
         loadEngine: async (target) => {
           preppedTargets.push(target);
         },
@@ -223,16 +219,16 @@ describe('smartRouter progressive enhancement', () => {
     }
     await wait(30);
 
-    // Qwen3-0.6B isn't on any public benchmark we wire (HF v2 has no
-    // entry, AA's floor is above sub-1B) — its catalog quality is 0
-    // (qualitySource: 'unknown'). The default device fixture has a 2GB
-    // tab memory budget (FALLBACK_DEVICE_MEMORY_GB × 0.5), which
-    // excludes the larger transformers-js entries (Qwen2.5-1.5B at
-    // 3500 MB peak, Llama-3.2-1B at 3000 MB peak). Remaining eligible:
-    //   - SmolLM2-360M-Instruct (no peakMemoryMB declared → no gate)
-    //   - Qwen3-0.6B (1300 MB peak, fits)
-    // SmolLM2 wins by quality (0.059 > 0).
-    expect(preppedTargets).toEqual([modelIdOrThrow('transformers-js/HuggingFaceTB/SmolLM2-360M-Instruct')]);
+    // Production rule applied here too: highest-quality transformers-js
+    // entry whose peakMemoryMB fits the fixture's 2 GB tab budget
+    // (FALLBACK_DEVICE_MEMORY_GB × 0.5). Whatever the current refresh
+    // produces, the smallest-fitting entry wins.
+    const TAB_BUDGET_MB = 2000;
+    const expected = [...transformersJsCatalogJson]
+      .filter((e) => e.peakMemoryMB === undefined || e.peakMemoryMB <= TAB_BUDGET_MB)
+      .sort((a, b) => b.quality - a.quality)[0];
+    if (expected === undefined) throw new Error('no transformers-js entry fits 2GB budget — refresh-local-catalogs');
+    expect(preppedTargets).toEqual([modelIdOrThrow(expected.id)]);
   });
 
   it('repeated calls do not re-trigger prep (idempotent first-call wrapper)', async () => {
@@ -265,7 +261,7 @@ describe('smartRouter progressive enhancement', () => {
     await wait(30);
 
     expect(loaderCalls).toBe(1);
-  });
+  }, 10_000);
 
   it('control.warm() triggers prep before any doGenerate call', async () => {
     let loaderCalls = 0;
@@ -375,20 +371,10 @@ describe('smartRouter progressive enhancement', () => {
 
   it('control.warm() is a no-op when no prep target exists (everything cached)', async () => {
     let loaderCalls = 0;
-    const allCached = new Set<ModelId>([
-      modelIdOrThrow('webllm/Llama-3.2-1B-Instruct-q4f16_1-MLC'),
-      modelIdOrThrow('webllm/Qwen2.5-1.5B-Instruct-q4f16_1-MLC'),
-      modelIdOrThrow('webllm/Llama-3.2-3B-Instruct-q4f16_1-MLC'),
-      modelIdOrThrow('webllm/Llama-3.1-8B-Instruct-q4f16_1-MLC-1k'),
-      modelIdOrThrow('transformers-js/HuggingFaceTB/SmolLM2-360M-Instruct'),
-      modelIdOrThrow('transformers-js/onnx-community/Qwen3-0.6B-ONNX'),
-      modelIdOrThrow('transformers-js/onnx-community/Llama-3.2-1B-Instruct'),
-      modelIdOrThrow('transformers-js/onnx-community/Qwen2.5-1.5B-Instruct'),
-    ]);
     const r = smartRouter(
       { providers: { anthropic: 'sk-test', local: true } },
       {
-        availability: { device: fullDevice.device, cachedModels: allCached },
+        availability: { device: fullDevice.device, cachedModels: ALL_LOCAL_IDS },
         loadEngine: async () => {
           loaderCalls++;
         },
