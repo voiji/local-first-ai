@@ -1,4 +1,4 @@
-import type { LanguageModelV3, LanguageModelV3StreamPart } from '@ai-sdk/provider';
+import type { LanguageModelV3 } from '@ai-sdk/provider';
 import { ADAPTERS } from './adapters';
 import type { BuildContext, LanguageModelBuilder, LocalAdapterId } from './adapters/types';
 import { type AvailabilitySnapshot, canLoad, isAvailable, NO_AVAILABILITY } from './availability';
@@ -11,6 +11,7 @@ import type { RequiredCapabilities } from './pipeline/capability';
 import { filterEligible } from './pipeline/policy';
 import { rankByTier } from './pipeline/ranking';
 import { pickPrepTargets } from './prep-targets';
+import { wrapWithPrepTrigger } from './prep-trigger';
 import { createPrepare, type Prepare, type PrepareDeps, type PrepareStatus } from './prepare';
 import { normalizeQuality, type QualityFn, type RankContext, resolveScore } from './quality';
 import type { RegistryEntry } from './registry';
@@ -361,65 +362,6 @@ function defaultEngineLoader(
       abortSignal: signal,
     });
     onProgress(1);
-  };
-}
-
-function wrapWithPrepTrigger(
-  base: LanguageModelV3,
-  prepare: Prepare,
-  target: RegistryEntry,
-  mode: 'sequential' | 'concurrent',
-): LanguageModelV3 {
-  let triggered = false;
-  const trigger = (): void => {
-    if (triggered) return;
-    triggered = true;
-    prepare.start(target.id);
-  };
-  return {
-    specificationVersion: base.specificationVersion,
-    provider: base.provider,
-    modelId: base.modelId,
-    supportedUrls: base.supportedUrls,
-    doGenerate: async (opts) => {
-      if (mode === 'concurrent') trigger();
-      try {
-        return await base.doGenerate(opts);
-      } finally {
-        // Sequential: prep fires AFTER active call settles (success or
-        // failure). Finally ensures it runs even on rejection — a failed
-        // first call still wants a prep upgrade for the next attempt.
-        if (mode === 'sequential') trigger();
-      }
-    },
-    doStream: async (opts) => {
-      if (mode === 'concurrent') trigger();
-      const result = await base.doStream(opts);
-      if (mode !== 'sequential') return result;
-      // Sequential streaming: trigger on stream completion, not on
-      // doStream's return — the real bandwidth/CPU contention is
-      // during chunk delivery. Wrap via ReadableStream so both clean
-      // close (reader.read → done) and consumer cancellation fire
-      // the trigger — otherwise an abandoned stream would leave prep
-      // stuck waiting for a second call.
-      const reader = result.stream.getReader();
-      const wrapped = new ReadableStream<LanguageModelV3StreamPart>({
-        async pull(controller) {
-          const { value, done } = await reader.read();
-          if (done) {
-            controller.close();
-            trigger();
-            return;
-          }
-          controller.enqueue(value);
-        },
-        cancel(reason) {
-          trigger();
-          return reader.cancel(reason);
-        },
-      });
-      return { ...result, stream: wrapped };
-    },
   };
 }
 

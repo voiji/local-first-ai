@@ -1,0 +1,192 @@
+import { describe, expect, it } from 'bun:test';
+import type { LanguageModelV3, LanguageModelV3StreamPart } from '@ai-sdk/provider';
+import { wrapWithPrepTrigger } from '../src/prep-trigger';
+import type { Prepare, PrepareStatus } from '../src/prepare';
+import type { RegistryEntry } from '../src/registry';
+import { createSignal } from '../src/signal';
+import { type ModelId, modelIdOrThrow } from '../src/types/branded';
+
+const TARGET: RegistryEntry = {
+  id: modelIdOrThrow('webllm/test-model'),
+  provider: 'webllm',
+  local: true,
+  quality: 0.5,
+  qualitySource: 'editorial',
+  capabilities: { tools: true, vision: false, audio: false, json: true, contextWindow: 8192 },
+  costTier: 'free',
+  frontier: false,
+  typicalFirstTokenMs: 300,
+  sizeMB: 800,
+  vramMB: 900,
+  builtIn: false,
+};
+
+interface FakePrepare {
+  readonly prepare: Prepare;
+  readonly started: ModelId[];
+}
+
+function makeFakePrepare(): FakePrepare {
+  const started: ModelId[] = [];
+  const status = createSignal<PrepareStatus>({ state: 'idle' });
+  return {
+    started,
+    prepare: {
+      start: (target) => {
+        started.push(target);
+      },
+      exhaust: () => {},
+      abort: () => {},
+      status,
+    },
+  };
+}
+
+interface FakeBase {
+  readonly model: LanguageModelV3;
+  readonly cancelObserved: { reason: unknown | null };
+}
+
+function makeFakeBase(parts: LanguageModelV3StreamPart[]): FakeBase {
+  const cancelObserved: { reason: unknown | null } = { reason: null };
+  let underlyingCanceled = false;
+  return {
+    cancelObserved,
+    model: {
+      specificationVersion: 'v3',
+      provider: 'fake',
+      modelId: 'fake',
+      supportedUrls: {},
+      doGenerate: () => Promise.reject(new Error('doGenerate not used in this test')),
+      doStream: async () => {
+        let i = 0;
+        return {
+          stream: new ReadableStream<LanguageModelV3StreamPart>({
+            pull(controller) {
+              if (underlyingCanceled) {
+                controller.close();
+                return;
+              }
+              if (i < parts.length) {
+                const part = parts[i++];
+                if (part !== undefined) controller.enqueue(part);
+              } else {
+                controller.close();
+              }
+            },
+            cancel(reason) {
+              underlyingCanceled = true;
+              cancelObserved.reason = reason;
+            },
+          }),
+          request: { body: undefined },
+          response: { headers: {} },
+        };
+      },
+    },
+  };
+}
+
+const callOptions = () => ({
+  prompt: [{ role: 'user' as const, content: [{ type: 'text' as const, text: 'hi' }] }],
+});
+
+describe('wrapWithPrepTrigger — doStream', () => {
+  it('sequential: trigger does NOT fire after doStream returns but before stream is read', async () => {
+    const fake = makeFakePrepare();
+    const base = makeFakeBase([
+      { type: 'text-start', id: '0' },
+      { type: 'text-delta', id: '0', delta: 'a' },
+      { type: 'text-end', id: '0' },
+    ]);
+    const wrapped = wrapWithPrepTrigger(base.model, fake.prepare, TARGET, 'sequential');
+
+    const result = await wrapped.doStream(callOptions());
+    // The doStream promise resolved, but the consumer hasn't read
+    // the stream yet — trigger must still be silent.
+    expect(fake.started).toEqual([]);
+    // Cleanup so the test doesn't leak a held reader.
+    await result.stream.cancel();
+  });
+
+  it('sequential: trigger fires AFTER the stream is fully consumed', async () => {
+    const fake = makeFakePrepare();
+    const base = makeFakeBase([
+      { type: 'text-start', id: '0' },
+      { type: 'text-delta', id: '0', delta: 'hello' },
+      { type: 'text-delta', id: '0', delta: ' world' },
+      { type: 'text-end', id: '0' },
+    ]);
+    const wrapped = wrapWithPrepTrigger(base.model, fake.prepare, TARGET, 'sequential');
+
+    const result = await wrapped.doStream(callOptions());
+    const reader = result.stream.getReader();
+    const received: string[] = [];
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      if (value.type === 'text-delta') received.push(value.delta);
+    }
+    expect(received).toEqual(['hello', ' world']);
+    expect(fake.started).toEqual([TARGET.id]);
+  });
+
+  it('sequential: trigger fires on consumer cancellation, even mid-stream', async () => {
+    const fake = makeFakePrepare();
+    const base = makeFakeBase([
+      { type: 'text-start', id: '0' },
+      { type: 'text-delta', id: '0', delta: 'a' },
+      { type: 'text-delta', id: '0', delta: 'b' },
+      { type: 'text-delta', id: '0', delta: 'c' },
+    ]);
+    const wrapped = wrapWithPrepTrigger(base.model, fake.prepare, TARGET, 'sequential');
+
+    const result = await wrapped.doStream(callOptions());
+    const reader = result.stream.getReader();
+    await reader.read(); // text-start
+    await reader.read(); // first delta
+    await reader.cancel('consumer-cancel');
+    expect(fake.started).toEqual([TARGET.id]);
+    // Cancel must propagate to the underlying stream too — otherwise
+    // the provider keeps generating tokens we'll never read.
+    expect(base.cancelObserved.reason).toBe('consumer-cancel');
+  });
+
+  it("concurrent: trigger fires synchronously on doStream's first call (sub-microtask)", async () => {
+    const fake = makeFakePrepare();
+    const base = makeFakeBase([{ type: 'text-end', id: '0' }]);
+    const wrapped = wrapWithPrepTrigger(base.model, fake.prepare, TARGET, 'concurrent');
+
+    const streamPromise = wrapped.doStream(callOptions());
+    // Concurrent mode flips trigger BEFORE the await yields, so the
+    // synchronous tick after the call sees prep already started.
+    expect(fake.started).toEqual([TARGET.id]);
+    // Drain so the test doesn't leak the stream.
+    const result = await streamPromise;
+    await result.stream.cancel();
+  });
+
+  it('idempotent: trigger fires once across many doStream / doGenerate calls', async () => {
+    const fake = makeFakePrepare();
+    const base = makeFakeBase([{ type: 'text-end', id: '0' }]);
+    const wrapped = wrapWithPrepTrigger(base.model, fake.prepare, TARGET, 'sequential');
+
+    // First stream consumed → trigger fires.
+    const r1 = await wrapped.doStream(callOptions());
+    const reader1 = r1.stream.getReader();
+    while (!(await reader1.read()).done) {
+      /* drain */
+    }
+    expect(fake.started).toEqual([TARGET.id]);
+
+    // Second call would re-trigger if not idempotent — but trigger has
+    // already fired once. doStream's wrapper still runs but skips the
+    // start.
+    const r2 = await wrapped.doStream(callOptions());
+    const reader2 = r2.stream.getReader();
+    while (!(await reader2.read()).done) {
+      /* drain */
+    }
+    expect(fake.started).toEqual([TARGET.id]); // still only one entry
+  });
+});
