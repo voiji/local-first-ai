@@ -4,6 +4,7 @@ import type { BuildContext, LanguageModelBuilder, LocalAdapterId } from './adapt
 import { type AvailabilitySnapshot, canLoad, isAvailable, NO_AVAILABILITY } from './availability';
 import { type ResolvedConfig, resolveConfig } from './config';
 import { type CrossTab, withCrossTab } from './cross-tab';
+import { getNavigatorConnection } from './dom-glue';
 import { MissingPinnedModelError } from './errors';
 import {
   type AttemptEvent,
@@ -185,6 +186,24 @@ export interface SmartRouterOptions {
   readonly prepMode?: 'sequential' | 'concurrent' | 'off';
 
   /**
+   * Auto-skip prep when the browser reports a constrained network
+   * connection — `navigator.connection.effectiveType` of `'2g'` /
+   * `'slow-2g'` / `'3g'`, or `saveData === true`. Treats prepMode as
+   * `'off'` for this session regardless of its declared value;
+   * emits `'prep-deferred'` with `reason: 'network'` once at
+   * `smartRouter()` init so a UI can explain the skip.
+   *
+   * Default: `true`. Set `false` to opt out — useful for desktop
+   * apps that have already vetted the connection or rely on
+   * cross-tab sharing of an existing download.
+   *
+   * Browsers without `navigator.connection` (Safari, Firefox) skip
+   * the check — the gate only fires when the browser exposes the
+   * signal AND reports a constrained state.
+   */
+  readonly prepRespectsConnection?: boolean;
+
+  /**
    * Web Workers for off-main-thread local inference, keyed by adapter
    * id. Currently honored:
    *
@@ -219,6 +238,21 @@ interface RouterCtx {
   readonly workers?: Readonly<Partial<Record<LocalAdapterId, Worker>>>;
 }
 
+/**
+ * `true` when the browser reports the user is on a constrained
+ * connection — 2g/slow-2g/3g effective type, or saveData explicitly
+ * toggled on. Returns `false` on browsers without
+ * `navigator.connection` (Safari, Firefox) so they don't accidentally
+ * skip prep without a signal.
+ */
+function isNetworkConstrained(): boolean {
+  const conn = getNavigatorConnection();
+  if (conn.isErr()) return false;
+  const { effectiveType, saveData } = conn.value;
+  if (saveData === true) return true;
+  return effectiveType === 'slow-2g' || effectiveType === '2g' || effectiveType === '3g';
+}
+
 export function smartRouter(
   input: Config,
   opts: SmartRouterOptions = {},
@@ -245,7 +279,18 @@ export function smartRouter(
     hasGPU: liveAvailability.device.hasGPU,
     ...(opts.localWorkers && { workers: opts.localWorkers }),
   };
-  const prepMode = opts.prepMode ?? 'sequential';
+  const declaredPrepMode = opts.prepMode ?? 'sequential';
+  const respectsConnection = opts.prepRespectsConnection ?? true;
+  // Connection-aware gate: when the browser reports a constrained
+  // network and the consumer hasn't opted out, treat prepMode as
+  // 'off' for this session. Emit prep-deferred(reason: 'network')
+  // so a UI can explain the skip rather than show a stuck
+  // "preparing…" indicator.
+  const networkConstrained = respectsConnection && isNetworkConstrained();
+  const prepMode: 'sequential' | 'concurrent' | 'off' = networkConstrained ? 'off' : declaredPrepMode;
+  if (networkConstrained && prepTarget !== undefined && declaredPrepMode !== 'off') {
+    events.emitPrepDeferred({ target: prepTarget.id, reason: 'network' });
+  }
   const prepare =
     prepMode !== 'off' && prepTarget !== undefined
       ? buildPrepare(builders, resolved.registry.byId, opts, prepBuildCtx)

@@ -113,6 +113,28 @@ interface UnhandledRejectionTarget {
  * listener does not call `event.preventDefault()` — the rejection
  * still surfaces to other handlers and the dev console.
  */
+/**
+ * Subset of `NetworkInformation` we read. Both fields are
+ * widely supported in Chromium browsers; absent in Safari/Firefox
+ * (those return Result.err('unavailable')).
+ *
+ *   `effectiveType` — 'slow-2g' | '2g' | '3g' | '4g'. Real-time
+ *     estimate of round-trip time + downlink, normalized to
+ *     legacy cellular tiers regardless of underlying link type.
+ *   `saveData`      — user-toggled Data Saver flag. When true,
+ *     consumer apps should defer non-essential downloads.
+ */
+export interface MinimalConnection {
+  readonly effectiveType?: 'slow-2g' | '2g' | '3g' | '4g';
+  readonly saveData?: boolean;
+}
+
+export function getNavigatorConnection(): Result<MinimalConnection, 'unavailable'> {
+  if (typeof navigator === 'undefined') return Result.err('unavailable');
+  const conn = (navigator as Navigator & { connection?: MinimalConnection }).connection;
+  return conn ? Result.ok(conn) : Result.err('unavailable');
+}
+
 export function addUnhandledRejectionListener(
   handler: (ev: MinimalUnhandledRejectionEvent) => void,
 ): Result<() => void, 'unavailable'> {
