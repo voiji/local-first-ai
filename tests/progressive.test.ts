@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import { smartRouter } from '../src';
 import type { AvailabilitySnapshot } from '../src/availability';
-import type { UpgradeEvent } from '../src/events';
+import type { PrepErrorEvent, UpgradeEvent } from '../src/events';
 import { type ModelId, modelIdOrThrow } from '../src/types/branded';
 
 // HF Open LLM v2 ranks Llama-3.2-3B (newer post-training) above
@@ -304,6 +304,73 @@ describe('smartRouter progressive enhancement', () => {
     r.control.warm();
     await wait(30);
     expect(loaderCalls).toBe(1);
+  });
+
+  it('rotates to next prep target after first fails; prep-error fires with final=false', async () => {
+    const tried: ModelId[] = [];
+    const prepErrors: PrepErrorEvent[] = [];
+    const upgrades: UpgradeEvent[] = [];
+    const r = smartRouter(
+      { providers: { anthropic: 'sk-test', local: true } },
+      {
+        availability: fullDevice,
+        loadEngine: async (id, _signal, onProgress) => {
+          tried.push(id);
+          if (tried.length === 1) throw new Error('first target boom');
+          onProgress(1);
+        },
+      },
+    );
+    r.control.on('prep-error', (e) => prepErrors.push(e));
+    r.control.on('upgrade', (e) => upgrades.push(e));
+
+    try {
+      await r.model.doGenerate(callOptions());
+    } catch {
+      /* ignored */
+    }
+    await wait(80);
+
+    expect(tried.length).toBeGreaterThanOrEqual(2);
+    expect(prepErrors).toHaveLength(1);
+    expect(prepErrors[0]?.final).toBe(false);
+    expect(prepErrors[0]?.id).toBe(tried[0] as string);
+    expect(upgrades).toHaveLength(1);
+    expect(upgrades[0]?.to).toBe(tried[1] as string);
+  });
+
+  it('emits prep-error with final=true after every candidate fails', async () => {
+    const tried: ModelId[] = [];
+    const prepErrors: PrepErrorEvent[] = [];
+    const r = smartRouter(
+      { providers: { anthropic: 'sk-test', local: true } },
+      {
+        availability: fullDevice,
+        loadEngine: async (id) => {
+          tried.push(id);
+          throw new Error(`${id} boom`);
+        },
+      },
+    );
+    r.control.on('prep-error', (e) => prepErrors.push(e));
+
+    try {
+      await r.model.doGenerate(callOptions());
+    } catch {
+      /* ignored */
+    }
+    await wait(200);
+
+    expect(prepErrors.length).toBeGreaterThanOrEqual(1);
+    const last = prepErrors[prepErrors.length - 1];
+    expect(last?.final).toBe(true);
+    // No target was tried twice — health filter prevents re-selection.
+    const uniqueTried = new Set(tried);
+    expect(uniqueTried.size).toBe(tried.length);
+    // Every non-final prep-error has final=false.
+    for (let i = 0; i < prepErrors.length - 1; i++) {
+      expect(prepErrors[i]?.final).toBe(false);
+    }
   });
 
   it('control.warm() is a no-op when no prep target exists (everything cached)', async () => {

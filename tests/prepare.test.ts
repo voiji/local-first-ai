@@ -119,4 +119,94 @@ describe('createPrepare', () => {
     expect(() => prep.abort()).not.toThrow();
     expect(prep.status.get()).toEqual({ state: 'idle' });
   });
+
+  it('downgraded payload carries the classified error on async reject', async () => {
+    const deps: PrepareDeps = {
+      budgetMs: 60_000,
+      loadEngine: () => Promise.reject(new Error('out of memory')),
+    };
+    const prep = createPrepare(deps);
+    prep.start(TARGET);
+    await wait(20);
+    const s = prep.status.get();
+    expect(s.state).toBe('downgraded');
+    if (s.state === 'downgraded') {
+      expect(s.reason).toBe('error');
+      expect(s.error).toBeDefined();
+      expect(s.error?.cause).toBeInstanceOf(Error);
+    }
+  });
+
+  it('downgraded payload carries the classified error on sync throw inside loadEngine', async () => {
+    const deps: PrepareDeps = {
+      budgetMs: 60_000,
+      loadEngine: () => {
+        throw new Error('synchronous boom');
+      },
+    };
+    const prep = createPrepare(deps);
+    prep.start(TARGET);
+    await wait(20);
+    const s = prep.status.get();
+    expect(s.state).toBe('downgraded');
+    if (s.state === 'downgraded') {
+      expect(s.reason).toBe('error');
+      expect(s.error?.cause).toBeInstanceOf(Error);
+    }
+  });
+
+  it('classifies status codes carried on the rejected error', async () => {
+    const err = Object.assign(new Error('quota exceeded'), { status: 429 });
+    const deps: PrepareDeps = {
+      budgetMs: 60_000,
+      loadEngine: () => Promise.reject(err),
+    };
+    const prep = createPrepare(deps);
+    prep.start(TARGET);
+    await wait(20);
+    const s = prep.status.get();
+    if (s.state === 'downgraded') {
+      expect(s.error?.kind).toBe('rate-limit');
+      expect(s.error?.status).toBe(429);
+    }
+  });
+
+  it("exhaust() flips a downgraded/error state to 'all-exhausted'", async () => {
+    const deps: PrepareDeps = {
+      budgetMs: 60_000,
+      loadEngine: () => Promise.reject(new Error('boom')),
+    };
+    const prep = createPrepare(deps);
+    prep.start(TARGET);
+    await wait(20);
+    expect(prep.status.get()).toMatchObject({ state: 'downgraded', reason: 'error' });
+    prep.exhaust();
+    const after = prep.status.get();
+    expect(after.state).toBe('downgraded');
+    if (after.state === 'downgraded') expect(after.reason).toBe('all-exhausted');
+  });
+
+  it('catches mid-prep unhandledrejection and fails the prep with classification', async () => {
+    const deps: PrepareDeps = {
+      budgetMs: 60_000,
+      loadEngine() {
+        // Never settles — let the listener be the only path to failure.
+        return new Promise<void>(() => {});
+      },
+    };
+    const prep = createPrepare(deps);
+    prep.start(TARGET);
+    await wait(5);
+    const ev = Object.assign(new Event('unhandledrejection'), {
+      reason: new Error('Response constructor: cannot create Response larger than 2 GB'),
+    });
+    globalThis.dispatchEvent(ev);
+    await wait(20);
+    const s = prep.status.get();
+    expect(s.state).toBe('downgraded');
+    if (s.state === 'downgraded') {
+      expect(s.reason).toBe('error');
+      expect(s.error?.cause).toBeInstanceOf(Error);
+    }
+  });
 });
