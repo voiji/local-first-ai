@@ -86,3 +86,43 @@ export function getBroadcastChannelCtor(): Result<MinimalBroadcastChannelCtor, '
 }
 
 export type { MinimalBroadcastChannel, MinimalBroadcastChannelCtor, MinimalLockManager };
+
+/**
+ * Minimal shape of a `PromiseRejectionEvent`. Enough for smart-llm's
+ * prep loop to read `.reason` — we don't need `.promise` or DOM
+ * event-target identity.
+ */
+export interface MinimalUnhandledRejectionEvent {
+  readonly reason: unknown;
+}
+
+interface UnhandledRejectionTarget {
+  addEventListener(type: 'unhandledrejection', listener: (e: MinimalUnhandledRejectionEvent) => void): void;
+  removeEventListener(type: 'unhandledrejection', listener: (e: MinimalUnhandledRejectionEvent) => void): void;
+}
+
+/**
+ * Attaches an `unhandledrejection` listener to `globalThis` (browser
+ * window or Node's `process`-equivalent global). Returns a removal
+ * function on success; `'unavailable'` on runtimes without the global
+ * EventTarget surface (some Node versions, edge runtimes).
+ *
+ * Used by the prep loop to catch fire-and-forget rejections from
+ * provider adapters whose internal async work escapes the awaited
+ * promise chain (e.g. transformers.js + Firefox Cache API). The
+ * listener does not call `event.preventDefault()` — the rejection
+ * still surfaces to other handlers and the dev console.
+ */
+export function addUnhandledRejectionListener(
+  handler: (ev: MinimalUnhandledRejectionEvent) => void,
+): Result<() => void, 'unavailable'> {
+  if (typeof globalThis === 'undefined') return Result.err('unavailable');
+  const target = globalThis as Partial<UnhandledRejectionTarget>;
+  const add = target.addEventListener;
+  const remove = target.removeEventListener;
+  if (typeof add !== 'function' || typeof remove !== 'function') return Result.err('unavailable');
+  add.call(globalThis, 'unhandledrejection', handler);
+  return Result.ok(() => {
+    remove.call(globalThis, 'unhandledrejection', handler);
+  });
+}

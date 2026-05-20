@@ -1,13 +1,26 @@
+import { addUnhandledRejectionListener } from './dom-glue';
+import { type ClassifiedError, classifyError } from './errors';
 import { createSignal, type Signal } from './signal';
 import type { ModelId } from './types/branded';
 
-export type DowngradeReason = 'budget' | 'aborted' | 'error';
+export type DowngradeReason = 'budget' | 'aborted' | 'error' | 'all-exhausted';
 
 export type PrepareStatus =
   | { readonly state: 'idle' }
   | { readonly state: 'preparing'; readonly target: ModelId; readonly progress: number }
   | { readonly state: 'ready'; readonly target: ModelId }
-  | { readonly state: 'downgraded'; readonly target: ModelId; readonly reason: DowngradeReason };
+  | {
+      readonly state: 'downgraded';
+      readonly target: ModelId;
+      readonly reason: DowngradeReason;
+      /**
+       * Set when `reason === 'error'` (the loader rejected or a sync
+       * throw escaped). Carries the classification used by the rotation
+       * driver to call `health.mark()`. Absent for `budget` / `aborted`
+       * / `all-exhausted` — those are operational, not error states.
+       */
+      readonly error?: ClassifiedError;
+    };
 
 export interface PrepareDeps {
   /**
@@ -22,6 +35,12 @@ export interface PrepareDeps {
 
 export interface Prepare {
   start(target: ModelId): void;
+  /**
+   * Mark the current `downgraded`/`error` state as terminal — the
+   * rotation driver has exhausted its candidate list. No-op outside
+   * `downgraded` state.
+   */
+  exhaust(): void;
   abort(): void;
   readonly status: Signal<PrepareStatus>;
 }
@@ -33,14 +52,33 @@ export function createPrepare(deps: PrepareDeps): Prepare {
   let abortCtrl: AbortController | null = null;
   let timer: ReturnType<typeof setTimeout> | null = null;
   let abortReason: DowngradeReason | null = null;
+  let rejectionUnsub: (() => void) | null = null;
 
   const cleanup = (): void => {
     if (timer !== null) {
       clearTimeout(timer);
       timer = null;
     }
+    if (rejectionUnsub !== null) {
+      rejectionUnsub();
+      rejectionUnsub = null;
+    }
     abortCtrl = null;
     abortReason = null;
+  };
+
+  const fail = (target: ModelId, signal: AbortSignal, err: unknown): void => {
+    const reason = abortReason;
+    const wasAborted = signal.aborted;
+    cleanup();
+    const s = status.get();
+    if (s.state !== 'preparing' || s.target !== target) return;
+    if (wasAborted) {
+      status.set({ state: 'downgraded', target, reason: reason ?? 'aborted' });
+      return;
+    }
+    const classified = classifyError(err);
+    status.set({ state: 'downgraded', target, reason: 'error', error: classified });
   };
 
   const start = (target: ModelId): void => {
@@ -57,13 +95,32 @@ export function createPrepare(deps: PrepareDeps): Prepare {
 
     const signal = abortCtrl.signal;
 
-    deps
-      .loadEngine(target, signal, (p) => {
+    // Catch fire-and-forget rejections that escape the provider's
+    // awaited promise chain. Scoped to the in-flight target — once
+    // cleanup runs, the listener detaches.
+    const rejectionResult = addUnhandledRejectionListener((ev) => {
+      const cur = status.get();
+      if (cur.state !== 'preparing' || cur.target !== target) return;
+      fail(target, signal, ev.reason);
+    });
+    if (rejectionResult.isOk()) rejectionUnsub = rejectionResult.value;
+
+    // Defensive: a non-`async` loadEngine that synchronously throws
+    // during invocation would otherwise blow past .then/.catch.
+    let chain: Promise<void>;
+    try {
+      chain = deps.loadEngine(target, signal, (p) => {
         const s = status.get();
         if (s.state === 'preparing' && s.target === target) {
           status.set({ state: 'preparing', target, progress: p });
         }
-      })
+      });
+    } catch (err) {
+      fail(target, signal, err);
+      return;
+    }
+
+    chain
       .then(() => {
         const reason = abortReason;
         const wasAborted = signal.aborted;
@@ -77,13 +134,13 @@ export function createPrepare(deps: PrepareDeps): Prepare {
           status.set({ state: 'ready', target });
         }
       })
-      .catch(() => {
-        const reason = abortReason;
-        cleanup();
-        const s = status.get();
-        if (s.state !== 'preparing' || s.target !== target) return;
-        status.set({ state: 'downgraded', target, reason: reason ?? 'error' });
-      });
+      .catch((err) => fail(target, signal, err));
+  };
+
+  const exhaust = (): void => {
+    const s = status.get();
+    if (s.state !== 'downgraded') return;
+    status.set({ state: 'downgraded', target: s.target, reason: 'all-exhausted' });
   };
 
   const abort = (): void => {
@@ -92,5 +149,5 @@ export function createPrepare(deps: PrepareDeps): Prepare {
     abortCtrl?.abort();
   };
 
-  return { start, abort, status };
+  return { start, exhaust, abort, status };
 }

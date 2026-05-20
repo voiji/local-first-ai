@@ -1,3 +1,5 @@
+import type { ClassifiedError } from './errors';
+
 export interface UpgradeEvent {
   readonly from: string;
   readonly to: string;
@@ -9,6 +11,17 @@ export interface AttemptEvent {
   readonly error?: unknown;
 }
 
+export interface PrepErrorEvent {
+  readonly id: string;
+  readonly error: ClassifiedError;
+  /**
+   * `true` when no further prep targets remain — the rotation driver
+   * has exhausted its candidate list and prep is terminal. `false`
+   * when a fallback target is about to be tried.
+   */
+  readonly final: boolean;
+}
+
 /**
  * Event-name → payload type. Add a key here to make the new event
  * automatically available via the unified `on(event, handler)` overload
@@ -17,6 +30,7 @@ export interface AttemptEvent {
 export type EventMap = {
   upgrade: UpgradeEvent;
   attempt: AttemptEvent;
+  'prep-error': PrepErrorEvent;
 };
 
 export interface EventEmitter {
@@ -29,6 +43,7 @@ export interface EventEmitter {
   onAttempt(handler: (e: AttemptEvent) => void): () => void;
   emitUpgrade(payload: UpgradeEvent): void;
   emitAttempt(payload: AttemptEvent): void;
+  emitPrepError(payload: PrepErrorEvent): void;
 }
 
 type Subs = {
@@ -39,6 +54,7 @@ export function createEvents(): EventEmitter {
   const subs: Subs = {
     upgrade: new Set(),
     attempt: new Set(),
+    'prep-error': new Set(),
   };
 
   const fire = <E extends keyof EventMap>(set: Set<(e: EventMap[E]) => void>, payload: EventMap[E]): void => {
@@ -72,6 +88,9 @@ export function createEvents(): EventEmitter {
     },
     emitAttempt(payload) {
       this.emit('attempt', payload);
+    },
+    emitPrepError(payload) {
+      this.emit('prep-error', payload);
     },
   };
 }
