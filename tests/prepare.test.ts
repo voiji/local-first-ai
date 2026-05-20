@@ -187,6 +187,14 @@ describe('createPrepare', () => {
   });
 
   it('catches mid-prep unhandledrejection and fails the prep with classification', async () => {
+    // Guard: runtime must expose globalThis.addEventListener +
+    // dispatchEvent for this test to mean anything. dom-glue returns
+    // Result.err on runtimes that don't, and prep silently skips the
+    // listener — which would false-green this test as a pass without
+    // ever exercising the listener path.
+    expect(typeof globalThis.addEventListener).toBe('function');
+    expect(typeof globalThis.dispatchEvent).toBe('function');
+
     const deps: PrepareDeps = {
       budgetMs: 60_000,
       loadEngine() {

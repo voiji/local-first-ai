@@ -32,6 +32,33 @@
  * benchmarks.json (run refresh-benchmarks). If MLC or onnx-community
  * has it, it appears in the relevant catalog automatically on the
  * next refresh.
+ *
+ * ## Editorial surface — single-file audit
+ *
+ * Per-model editorial: ZERO. Every model decision derives from
+ * benchmarks.json ∩ upstream-runtime-catalog.
+ *
+ * Global constants (knobs applied uniformly):
+ *   - NAMING_MAP: MLC slug → HF base id reverse mapping (16 family
+ *     prefixes). Required because MLC strips creator from model_id.
+ *   - VRAM_TIERS: 5 bands shared by both pipelines. Caps "one per
+ *     band" so the catalog stays small and meaningful.
+ *   - ONNX_RUNTIME_SUFFIX: regex of HF mirror variant suffixes
+ *     (-ONNX, -onnx-web, -onnx-web-gqa, -ONNX-GQA, -ONNX-MHA,
+ *     -GENAI-ONNX). Used by buildOnnxCommunityIndex's canonical-
+ *     mirror check.
+ *   - Q4F16_1_PENALTY (webllm) / ONNX_Q4F16_PENALTY (transformers-js):
+ *     accuracy loss vs un-quantized base. 10% / 5%. Empirical from
+ *     MLC + transformers.js literature.
+ *   - ROUTING_EFFECTIVE_CTX = 4096: context size assumed when
+ *     deriving peakMemoryMB. Higher requested contexts use the
+ *     context-aware gate at routing time (kvBytesPerCtxToken).
+ *   - ACTIVATION_MULT = 1.8, PEAK_RUNTIME_BASE_MB = 200: empirical
+ *     calibration of ONNX runtime memory overhead. Calibrated on
+ *     Llama-3.2-1B + Qwen2.5-1.5B at 4096 ctx.
+ *
+ * Everything else is structural (HF API shape, MLC catalog shape,
+ * benchmark coverage, fit gates). Auditable at a glance.
  */
 import { writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';

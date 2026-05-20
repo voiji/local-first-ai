@@ -17,11 +17,12 @@ import type { ModelId, ProviderName } from '../types/branded';
  *                  provider-hosting facts (the rare case where a maintainer
  *                  knows something the benchmarks don't); should be a
  *                  vanishingly small share of the registry.
- *   'unknown'    — No benchmark or editorial value resolved. Entry is in
- *                  the catalog but has quality 0 — never preferred in
- *                  ranking unless the consumer overrides via Config.quality.
- *                  Acts as a "callable via `pin`, not ranked" slot for
- *                  models the library can't yet quality-rate.
+ *   'unknown'    — Reserved for future use. Auto-curation no longer
+ *                  emits this — refresh-local-catalogs gates strictly
+ *                  on benchmark coverage, so every catalog entry has
+ *                  a real quality + source. Kept in the type for
+ *                  forward compatibility (hand-curated forks may need
+ *                  to model "callable via `pin`, not ranked").
  *
  * Stability: adding a new value is a minor-version change; renaming or
  * removing an existing value is major. See DESIGN.md§Public-API stability.
