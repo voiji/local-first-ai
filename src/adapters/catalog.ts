@@ -53,6 +53,26 @@ export const CatalogJsonSchema = v.array(
     sizeMB: v.optional(v.pipe(v.number(), v.minValue(0))),
     vramMB: v.optional(v.pipe(v.number(), v.minValue(0))),
     peakMemoryMB: v.optional(v.pipe(v.number(), v.minValue(0))),
+    /**
+     * Provenance of `peakMemoryMB`. `'extrapolated'` — computed from
+     * an architecture formula (GQA-aware KV cache + activation
+     * multiplier). `'measured'` — taken from a real device run.
+     * Auto-curated local catalogs emit `'extrapolated'`; consumers
+     * with real measurements can override. Absent on cloud entries.
+     */
+    peakMemoryConfidence: v.optional(v.picklist(['measured', 'extrapolated'])),
+    /**
+     * KV-cache bytes per token of context. Set on entries derived
+     * from an architecture-readable runtime (transformers-js: from
+     * config.json's num_layers × num_kv_heads × head_dim × fp16).
+     * Used by the context-aware memory gate to scale peakMemoryMB
+     * for requests larger than the routing-time baseline (4096
+     * tokens). Absent on entries where the runtime doesn't expose
+     * arch fields (webllm reads MLC's prebuiltAppConfig which lacks
+     * them); the gate falls back to baseline peakMemoryMB in that
+     * case.
+     */
+    kvBytesPerCtxToken: v.optional(v.pipe(v.number(), v.minValue(0))),
     slowOnCpu: v.optional(v.boolean()),
     builtIn: v.optional(v.boolean(), false),
     /**
@@ -95,6 +115,8 @@ export function toRegistryEntry(c: CatalogJsonEntry, provider: ProviderName): Re
     sizeMB: c.sizeMB ?? null,
     vramMB: c.vramMB ?? null,
     ...(c.peakMemoryMB !== undefined && { peakMemoryMB: c.peakMemoryMB }),
+    ...(c.peakMemoryConfidence !== undefined && { peakMemoryConfidence: c.peakMemoryConfidence }),
+    ...(c.kvBytesPerCtxToken !== undefined && { kvBytesPerCtxToken: c.kvBytesPerCtxToken }),
     ...(c.slowOnCpu !== undefined && { slowOnCpu: c.slowOnCpu }),
     builtIn: c.builtIn,
   };

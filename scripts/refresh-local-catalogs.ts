@@ -534,6 +534,8 @@ interface TransformersJsCatalogEntry {
   readonly sizeMB: number;
   readonly vramMB: number;
   readonly peakMemoryMB: number;
+  readonly peakMemoryConfidence: 'extrapolated';
+  readonly kvBytesPerCtxToken: number;
   readonly slowOnCpu: true;
 }
 
@@ -574,17 +576,13 @@ function buildTransformersJsEntry(baseModelId: string, resolved: ResolvedOnnxRep
   const sizeMB = Math.round(resolved.onnxBytes / 1024 / 1024);
   // KV cache is GQA-aware — modern Llama / Qwen models share K and V
   // across attention heads, so num_key_value_heads (not
-  // num_attention_heads) drives the cache size.
-  const kvCacheMB = Math.round(
-    (2 *
-      resolved.config.num_hidden_layers *
-      resolved.config.num_key_value_heads *
-      resolved.config.head_dim *
-      ROUTING_EFFECTIVE_CTX *
-      FP16_BYTES) /
-      1024 /
-      1024,
-  );
+  // num_attention_heads) drives the cache size. Bytes-per-token is
+  // stored on the catalog entry for the routing-time context-aware
+  // gate; multiplied by ROUTING_EFFECTIVE_CTX here for the baseline
+  // peakMemoryMB.
+  const kvBytesPerCtxToken =
+    2 * resolved.config.num_hidden_layers * resolved.config.num_key_value_heads * resolved.config.head_dim * FP16_BYTES;
+  const kvCacheMB = Math.round((kvBytesPerCtxToken * ROUTING_EFFECTIVE_CTX) / 1024 / 1024);
   const activationsMB = Math.round(sizeMB * ACTIVATION_MULT);
   const peakMemoryMB = sizeMB + activationsMB + kvCacheMB + PEAK_RUNTIME_BASE_MB;
   const vramMB = Math.round(sizeMB * 1.1);
@@ -602,6 +600,8 @@ function buildTransformersJsEntry(baseModelId: string, resolved: ResolvedOnnxRep
     sizeMB,
     vramMB,
     peakMemoryMB,
+    peakMemoryConfidence: 'extrapolated',
+    kvBytesPerCtxToken,
     slowOnCpu: true,
   };
 }

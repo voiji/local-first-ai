@@ -65,8 +65,29 @@ export interface RegistryEntry {
    * typically needs ~2-3× the on-disk model size during init; webllm's
    * MLC runtime is more memory-efficient. Optional: when undefined, no
    * memory gate applies (e.g. small models that don't OOM anywhere).
+   * Baseline assumes the routing-time effective context window
+   * (4096 tokens); context-aware gating extends it per call.
    */
   peakMemoryMB?: number;
+  /**
+   * Provenance of `peakMemoryMB`. `'extrapolated'` — derived from an
+   * architecture formula at refresh time (the auto-curation default).
+   * `'measured'` — taken from a real device run (consumer override
+   * path; not yet wired to any production source). Consumers writing
+   * custom `quality` functions can read this to discount entries
+   * whose memory budget is a heuristic rather than a measurement.
+   */
+  peakMemoryConfidence?: 'measured' | 'extrapolated';
+  /**
+   * KV-cache bytes per token. Set on entries whose upstream exposes
+   * architecture fields (transformers-js: from each repo's
+   * config.json). Routing-time peakMemoryMB assumes a 4096-token
+   * baseline; for larger requested contexts the gate adds
+   * `kvBytesPerCtxToken × (tokens − 4096)` bytes. Absent entries
+   * (e.g. webllm whose MLC catalog lacks arch fields) keep the
+   * baseline gate.
+   */
+  kvBytesPerCtxToken?: number;
   /**
    * `true` when the engine is shipped by the browser itself (Chrome's
    * Built-in AI / Gemini Nano via Prompt API, Apple Intelligence APIs

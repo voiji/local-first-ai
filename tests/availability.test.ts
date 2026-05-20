@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'bun:test';
-import { type AvailabilitySnapshot, canLoad, isAvailable, NO_AVAILABILITY } from '../src/availability';
+import {
+  type AvailabilitySnapshot,
+  canLoad,
+  fitsMemoryBudgetAtCtx,
+  isAvailable,
+  NO_AVAILABILITY,
+} from '../src/availability';
 import { NO_DEVICE } from '../src/probes/device';
 import type { RegistryEntry } from '../src/registry';
 import { modelIdOrThrow } from '../src/types/branded';
@@ -150,6 +156,58 @@ describe('isAvailable', () => {
       // tabBudgetMB=1500 says no.
       expect(isAvailable(tjsEntry(3000), av)).toBe(false);
       expect(isAvailable(tjsEntry(1200), av)).toBe(true);
+    });
+  });
+
+  describe('context-aware memory gate', () => {
+    // ~32 KB/token, similar to Llama-3.2-1B (2 × 16 layers × 8 KV heads × 64 head_dim × 2 fp16 bytes).
+    const baseEntry: RegistryEntry = {
+      id: modelIdOrThrow('transformers-js/onnx-community/Llama-3.2-1B-Instruct-ONNX'),
+      provider: 'transformers-js',
+      local: true,
+      quality: 0.26,
+      qualitySource: 'hf-blend',
+      capabilities: { tools: false, vision: false, audio: false, json: true, contextWindow: 131_072 },
+      costTier: 'free',
+      frontier: false,
+      typicalFirstTokenMs: 300,
+      sizeMB: 1039,
+      vramMB: 1143,
+      peakMemoryMB: 3237,
+      kvBytesPerCtxToken: 32_768,
+      builtIn: false,
+    };
+    // 8 GB system budget (16 GB × 0.5).
+    const av: AvailabilitySnapshot = {
+      device: { hasGPU: true, gpuMaxBuffer: 8_000_000_000, memoryGB: 16 },
+      cachedModels: new Set(),
+      transformersJs: true,
+    };
+
+    it('matches baseline fitsMemoryBudget at exactly 4096 tokens', () => {
+      expect(fitsMemoryBudgetAtCtx(baseEntry, av, 4096)).toBe(true);
+      expect(fitsMemoryBudgetAtCtx(baseEntry, av, 0)).toBe(true);
+    });
+
+    it('tightens as requested context grows; rejects when KV delta pushes peak over budget', () => {
+      // Δ at 200k tokens: 32768 × (200000 − 4096) bytes ≈ 6121 MB extra
+      // peak ≈ 3237 + 6121 = 9358 MB > 8192 MB budget
+      expect(fitsMemoryBudgetAtCtx(baseEntry, av, 200_000)).toBe(false);
+      // Δ at 50k tokens: 32768 × (50000 − 4096) ≈ 1435 MB extra → ~4672 MB total, still fits
+      expect(fitsMemoryBudgetAtCtx(baseEntry, av, 50_000)).toBe(true);
+    });
+
+    it('falls back to baseline behavior when kvBytesPerCtxToken is absent', () => {
+      const { kvBytesPerCtxToken, ...rest } = baseEntry;
+      void kvBytesPerCtxToken;
+      // Without per-token scaling, any context size sees the same baseline gate.
+      expect(fitsMemoryBudgetAtCtx(rest, av, 200_000)).toBe(true);
+    });
+
+    it('passes when entry has no peakMemoryMB declared', () => {
+      const { peakMemoryMB, ...rest } = baseEntry;
+      void peakMemoryMB;
+      expect(fitsMemoryBudgetAtCtx(rest, av, 1_000_000)).toBe(true);
     });
   });
 });

@@ -13,6 +13,8 @@
     "sizeMB": 260,
     "vramMB": 286,
     "peakMemoryMB": 1088,
+    "peakMemoryConfidence": "extrapolated",
+    "kvBytesPerCtxToken": 40960,
     "slowOnCpu": true
   },
   {
@@ -29,6 +31,8 @@
     "sizeMB": 1039,
     "vramMB": 1143,
     "peakMemoryMB": 3237,
+    "peakMemoryConfidence": "extrapolated",
+    "kvBytesPerCtxToken": 32768,
     "slowOnCpu": true
   },
   {
@@ -45,6 +49,8 @@
     "sizeMB": 1165,
     "vramMB": 1282,
     "peakMemoryMB": 3574,
+    "peakMemoryConfidence": "extrapolated",
+    "kvBytesPerCtxToken": 28672,
     "slowOnCpu": true
   },
   {
@@ -61,6 +67,8 @@
     "sizeMB": 2926,
     "vramMB": 3219,
     "peakMemoryMB": 8905,
+    "peakMemoryConfidence": "extrapolated",
+    "kvBytesPerCtxToken": 131072,
     "slowOnCpu": true
   }
 ]

@@ -1,5 +1,5 @@
 import type { LanguageModelV3, LanguageModelV3CallOptions, LanguageModelV3GenerateResult } from '@ai-sdk/provider';
-import { type AvailabilitySnapshot, isAvailable, NO_AVAILABILITY } from './availability';
+import { type AvailabilitySnapshot, fitsMemoryBudgetAtCtx, isAvailable, NO_AVAILABILITY } from './availability';
 import { type AttemptRecord, classifyError, RouterError } from './errors';
 import type { EventEmitter } from './events';
 import type { Health } from './health';
@@ -92,5 +92,33 @@ export function pickCandidates(deps: RouterDeps, options: LanguageModelV3CallOpt
   const eligible = filterEligible(caps, config, allEntries);
   const ranked = rankByTier(eligible, availability, caps, config.quality);
   const t = now();
-  return ranked.filter((e) => health.isHealthy(e.id, t) && isAvailable(e, availability));
+  const ctxTokens = estimateRequestedTokens(options);
+  return ranked.filter(
+    (e) =>
+      health.isHealthy(e.id, t) && isAvailable(e, availability) && fitsMemoryBudgetAtCtx(e, availability, ctxTokens),
+  );
+}
+
+/**
+ * Rough token-count estimate for the call's prompt + expected output.
+ * Used by the context-aware memory gate to scale per-entry
+ * peakMemoryMB for requests larger than the 4096-token baseline.
+ * Heuristic — 4 chars/token is the GPT-tokenizer rule of thumb;
+ * exact tokenization isn't needed since the gate has 30% slack on
+ * the formula side. Output budget defaults to 1024 when unspecified.
+ */
+function estimateRequestedTokens(options: LanguageModelV3CallOptions): number {
+  let inputChars = 0;
+  for (const msg of options.prompt) {
+    if (typeof msg.content === 'string') {
+      inputChars += msg.content.length;
+      continue;
+    }
+    for (const part of msg.content) {
+      if (part.type === 'text') inputChars += part.text.length;
+    }
+  }
+  const inputTokens = Math.ceil(inputChars / 4);
+  const outputTokens = options.maxOutputTokens ?? 1024;
+  return inputTokens + outputTokens;
 }
