@@ -1,7 +1,7 @@
 import type { LanguageModelV3, LanguageModelV3StreamPart } from '@ai-sdk/provider';
 import { ADAPTERS } from './adapters';
 import type { BuildContext, LanguageModelBuilder, LocalAdapterId } from './adapters/types';
-import { type AvailabilitySnapshot, canLoad, fitsMemoryBudget, isAvailable, NO_AVAILABILITY } from './availability';
+import { type AvailabilitySnapshot, canLoad, isAvailable, NO_AVAILABILITY } from './availability';
 import { type ResolvedConfig, resolveConfig } from './config';
 import { type CrossTab, withCrossTab } from './cross-tab';
 import { MissingPinnedModelError } from './errors';
@@ -10,6 +10,7 @@ import { createHealth, createSessionHealthStorage, type Health } from './health'
 import type { RequiredCapabilities } from './pipeline/capability';
 import { filterEligible } from './pipeline/policy';
 import { rankByTier } from './pipeline/ranking';
+import { pickPrepTargets } from './prep-targets';
 import { createPrepare, type Prepare, type PrepareDeps, type PrepareStatus } from './prepare';
 import { normalizeQuality, type QualityFn, type RankContext, resolveScore } from './quality';
 import type { RegistryEntry } from './registry';
@@ -89,12 +90,14 @@ export interface Control {
   readonly candidates: Signal<readonly ControlCandidate[]>;
   with(overrides: Partial<Config>): { model: LanguageModelV3; control: Control };
   /**
-   * Trigger the background prep download immediately. By default prep
-   * fires lazily on the first `doGenerate` call; calling `warm()` on
-   * mount lets the download race the user's first prompt instead of
-   * blocking it. Idempotent — repeated calls do nothing once prep has
-   * started. No-op when no prep target was selected (everything
-   * already cached, or the device can't load any uncached entry).
+   * Trigger the background prep download immediately. Bypasses the
+   * `prepMode` setting — `warm()` is the explicit consumer-driven
+   * trigger, so it starts prep right away even when prepMode is
+   * `'sequential'` (which would otherwise defer prep until the first
+   * call settles). Idempotent — repeated calls do nothing once prep
+   * has started. No-op when no prep target was selected (everything
+   * already cached, the device can't load any uncached entry, or
+   * `prepMode: 'off'`).
    */
   warm(): void;
   /**
@@ -325,36 +328,6 @@ function withOverrides(
     return buildModelAndControl(ctx, { ...merged, pin: pinId });
   }
   return buildModelAndControl(ctx, merged);
-}
-
-/**
- * Quality-desc ordered list of prep candidates — uncached, non-built-in
- * local entries that fit the GPU buffer + memory budget. The router
- * consumes the head first; the prep rotation driver pops the next one
- * when a target downgrades with `reason: 'error'`. Transport-agnostic —
- * both webllm and transformers-js entries are eligible. Built-in
- * engines (prompt-api / Gemini Nano) need no prep so they're excluded.
- *
- * Health filtering is NOT applied here — health is dynamic and
- * checked at each rotation step against the live `health.isHealthy()`
- * gate. Static gates (cached / fits-GPU / fits-memory) live here.
- *
- * GPU gate stays: when the device has no WebGPU, no entry preps even
- * if the adapter could run WASM-only. That decision is deliberate;
- * revisit when we need transformers-js prep on no-GPU devices.
- */
-function pickPrepTargets(
-  byId: ReadonlyMap<ModelId, RegistryEntry>,
-  availability: AvailabilitySnapshot,
-): readonly RegistryEntry[] {
-  if (!availability.device.hasGPU) return [];
-  const candidates = [...byId.values()]
-    .filter((e) => e.local && !e.builtIn)
-    .filter((e) => !availability.cachedModels.has(e.id))
-    .filter((e) => e.vramMB === null || availability.device.gpuMaxBuffer >= e.vramMB * 1024 * 1024)
-    .filter((e) => fitsMemoryBudget(e, availability));
-  candidates.sort((a, b) => b.quality - a.quality);
-  return candidates;
 }
 
 function buildPrepare(

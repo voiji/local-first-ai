@@ -1,24 +1,19 @@
 import { describe, expect, it } from 'bun:test';
+import * as v from 'valibot';
 import { smartRouter } from '../src';
+import { CatalogJsonSchema, toRegistryEntry } from '../src/adapters/catalog';
 import transformersJsCatalogJson from '../src/adapters/transformers-js-catalog.json';
 import webllmCatalogJson from '../src/adapters/webllm-catalog.json';
 import type { AvailabilitySnapshot } from '../src/availability';
 import type { PrepErrorEvent, UpgradeEvent } from '../src/events';
+import { pickPrepTargets } from '../src/prep-targets';
 import { type ModelId, modelIdOrThrow } from '../src/types/branded';
 
-// Catalog-derived test fixtures. IDs / quality / peak memory are read
-// from the refreshed JSON so HF / MLC rename churn doesn't trip these
-// tests. Production rules (highest-quality wins, peak fits budget)
-// applied here to compute expected values — same selection rule as
-// pickPrepTargets in src/index.ts.
 const ALL_WEBLLM_IDS = new Set<ModelId>(webllmCatalogJson.map((e) => modelIdOrThrow(e.id)));
 const ALL_LOCAL_IDS = new Set<ModelId>([
   ...ALL_WEBLLM_IDS,
   ...transformersJsCatalogJson.map((e) => modelIdOrThrow(e.id)),
 ]);
-const highestWebllm = [...webllmCatalogJson].sort((a, b) => b.quality - a.quality)[0];
-if (highestWebllm === undefined) throw new Error('webllm catalog empty — refresh-local-catalogs');
-const TARGET = modelIdOrThrow(highestWebllm.id);
 
 const wait = (ms: number) => new Promise<void>((res) => setTimeout(res, ms));
 
@@ -35,6 +30,23 @@ const fullDevice: AvailabilitySnapshot = {
   device: { hasGPU: true, gpuMaxBuffer: 8_000_000_000, memoryGB: 16 },
   cachedModels: new Set<ModelId>(),
 };
+
+// TARGET derives from production's selection rule — pickPrepTargets[0]
+// against our fullDevice fixture. This is what the router will actually
+// pick on first call; identical to the rule used by smartRouter.
+// Previously TARGET picked the highest-quality WEBLLM entry, which
+// worked accidentally (transformers-js entries exceeded the memory
+// gate today). A future refresh shrinking a transformers-js peak would
+// have flipped production but left the fixture stale — fragile.
+const allEntries = [
+  ...v.parse(CatalogJsonSchema, webllmCatalogJson).map((e) => toRegistryEntry(e, 'webllm')),
+  ...v.parse(CatalogJsonSchema, transformersJsCatalogJson).map((e) => toRegistryEntry(e, 'transformers-js')),
+];
+const byId = new Map(allEntries.map((e) => [e.id, e]));
+const prodPrepTargets = pickPrepTargets(byId, fullDevice);
+const firstPrepTarget = prodPrepTargets[0];
+if (firstPrepTarget === undefined) throw new Error('no prep target for fullDevice — refresh-local-catalogs');
+const TARGET = firstPrepTarget.id;
 
 describe('smartRouter progressive enhancement', () => {
   it('cold start → fallback serves first call → prep ready → upgrade fires → current swaps', async () => {
