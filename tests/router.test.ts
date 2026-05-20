@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import type { LanguageModelV3, LanguageModelV3CallOptions, LanguageModelV3GenerateResult } from '@ai-sdk/provider';
 import { APICallError } from '@ai-sdk/provider';
+import type { AvailabilitySnapshot } from '../src/availability';
 import { RouterError } from '../src/errors';
 import { createHealth } from '../src/health';
 import type { Registry, RegistryEntry } from '../src/registry';
@@ -259,6 +260,84 @@ describe('createRouter', () => {
     it('throws "not implemented" until S1.7 lands', async () => {
       const r = createRouter(baseDeps({ registry: buildRegistry([entry('anthropic/x')]) }));
       await expect(r.doStream(callOptions())).rejects.toThrow();
+    });
+  });
+
+  describe('loadable fallback (Bug 2: first-call chicken-and-egg)', () => {
+    it('returns uncached webllm when canLoad passes and nothing is currently available', async () => {
+      // Fresh device: webllm entry exists, GPU fits, but cache empty.
+      // No cloud, no transformers-js. Without the loadable fallback,
+      // pickCandidates would return [] and runFailover would throw
+      // no-eligible-candidates on the very first call.
+      const webllmEntry = entry('webllm/test-1b', {
+        provider: 'webllm',
+        local: true,
+        sizeMB: 800,
+        vramMB: 900,
+        capabilities: { tools: true, vision: false, audio: false, json: true, contextWindow: 8192 },
+      });
+      const models = new Map<ModelId, LanguageModelV3>([
+        [webllmEntry.id, fakeModel(() => Promise.resolve(okResult('webllm-served')))],
+      ]);
+      const availability: AvailabilitySnapshot = {
+        device: { hasGPU: true, gpuMaxBuffer: 4_000_000_000, memoryGB: 16 },
+        cachedModels: new Set(),
+        transformersJs: false,
+        promptApi: false,
+      };
+      const r = createRouter(
+        baseDeps({
+          registry: buildRegistry([webllmEntry]),
+          models,
+          availability,
+        }),
+      );
+
+      // First call: cache empty → no isAvailable matches → fallback
+      // to canLoad picks the webllm entry. MLC would fetch in
+      // production; here our fakeModel just returns the result.
+      const result = await r.doGenerate(callOptions());
+      expect(result.content[0]).toEqual({ type: 'text', text: 'webllm-served' });
+    });
+
+    it('prefers cached entry over loadable when both qualify', async () => {
+      const cached = entry('webllm/cached', {
+        provider: 'webllm',
+        local: true,
+        quality: 0.5,
+        sizeMB: 800,
+        vramMB: 900,
+      });
+      const uncached = entry('webllm/uncached', {
+        provider: 'webllm',
+        local: true,
+        quality: 0.9, // higher quality but uncached
+        sizeMB: 800,
+        vramMB: 900,
+      });
+      const models = new Map<ModelId, LanguageModelV3>([
+        [cached.id, fakeModel(() => Promise.resolve(okResult('from-cached')))],
+        [uncached.id, fakeModel(() => Promise.resolve(okResult('from-uncached')))],
+      ]);
+      const availability: AvailabilitySnapshot = {
+        device: { hasGPU: true, gpuMaxBuffer: 4_000_000_000, memoryGB: 16 },
+        cachedModels: new Set([cached.id]),
+        transformersJs: false,
+        promptApi: false,
+      };
+      const r = createRouter(
+        baseDeps({
+          registry: buildRegistry([cached, uncached]),
+          models,
+          availability,
+        }),
+      );
+
+      const result = await r.doGenerate(callOptions());
+      // cached entry served despite lower quality — isAvailable
+      // path wins; loadable fallback only fires when isAvailable
+      // returns [].
+      expect(result.content[0]).toEqual({ type: 'text', text: 'from-cached' });
     });
   });
 

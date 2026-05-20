@@ -1,5 +1,11 @@
 import type { LanguageModelV3, LanguageModelV3CallOptions, LanguageModelV3GenerateResult } from '@ai-sdk/provider';
-import { type AvailabilitySnapshot, fitsMemoryBudgetAtCtx, isAvailable, NO_AVAILABILITY } from './availability';
+import {
+  type AvailabilitySnapshot,
+  canLoad,
+  fitsMemoryBudgetAtCtx,
+  isAvailable,
+  NO_AVAILABILITY,
+} from './availability';
 import { type AttemptRecord, classifyError, RouterError } from './errors';
 import type { EventEmitter } from './events';
 import type { Health } from './health';
@@ -93,10 +99,20 @@ export function pickCandidates(deps: RouterDeps, options: LanguageModelV3CallOpt
   const ranked = rankByTier(eligible, availability, caps, config.quality);
   const t = now();
   const ctxTokens = estimateRequestedTokens(options);
-  return ranked.filter(
-    (e) =>
-      health.isHealthy(e.id, t) && isAvailable(e, availability) && fitsMemoryBudgetAtCtx(e, availability, ctxTokens),
-  );
+  const healthyAndFits = (e: RegistryEntry): boolean =>
+    health.isHealthy(e.id, t) && fitsMemoryBudgetAtCtx(e, availability, ctxTokens);
+  const currentlyAvailable = ranked.filter((e) => healthyAndFits(e) && isAvailable(e, availability));
+  if (currentlyAvailable.length > 0) return currentlyAvailable;
+  // Loadable fallback: nothing is immediately servable (no cached
+  // webllm, no transformers-js / prompt-api flags, no cloud match).
+  // Fall through to entries that CAN be loaded — MLC fetches + caches
+  // on its first doGenerate, paying the download cost once. Without
+  // this fallback, a fresh-profile user with only `local: true`
+  // configured sees RouterError no-eligible-candidates on their very
+  // first call (control.current would have happily reported the
+  // uncached webllm as "ready" via the canLoad fallback in
+  // buildControl — chicken-and-egg).
+  return ranked.filter((e) => healthyAndFits(e) && canLoad(e, availability));
 }
 
 /**
