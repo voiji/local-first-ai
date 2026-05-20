@@ -82,7 +82,9 @@ interface HFRow {
   };
 }
 
-async function fetchHFPage(offset: number): Promise<{ rows: ReadonlyArray<{ fullname?: string; data: HFRow }> }> {
+async function fetchHFPage(
+  offset: number,
+): Promise<{ rows: ReadonlyArray<{ fullname?: string; data: HFRow }>; bodyText: string }> {
   const url = `${HF_DATASETS_API}?dataset=${encodeURIComponent(HF_DATASET)}&config=default&split=train&offset=${offset}&length=${HF_PAGE_SIZE}`;
   // HF datasets-server rate-limits aggressively; widen the retry budget
   // so a transient 429 doesn't bail the whole refresh. 7 attempts with
@@ -91,9 +93,11 @@ async function fetchHFPage(offset: number): Promise<{ rows: ReadonlyArray<{ full
   for (let attempt = 0; attempt < 7; attempt++) {
     const resp = await fetch(url);
     if (resp.ok) {
-      const json = await resp.json();
+      const bodyText = await resp.text();
+      const json = JSON.parse(bodyText);
       const parsed = v.parse(HFPageSchema, json);
       return {
+        bodyText,
         rows: parsed.rows.map((r) => {
           const benchmarks: NonNullable<HFRow['hfBenchmarks']> = {};
           if (r.row.IFEval !== undefined) benchmarks.ifeval = Number((r.row.IFEval / 100).toFixed(3));
@@ -125,18 +129,28 @@ async function fetchHFPage(offset: number): Promise<{ rows: ReadonlyArray<{ full
 /**
  * Walk every page of HF v2. No target filter — benchmarks.json is the
  * full HF leaderboard universe. Returns a map keyed by HF's `fullname`
- * (e.g. `meta-llama/Llama-3.2-1B-Instruct`).
+ * (e.g. `meta-llama/Llama-3.2-1B-Instruct`), plus a sha256 over the
+ * concatenated raw page bodies for the benchmarks.lock drift trail.
  */
-export async function fetchHFLeaderboard(): Promise<Map<string, HFRow>> {
+export async function fetchHFLeaderboard(): Promise<{
+  readonly rows: Map<string, HFRow>;
+  readonly responseChecksum?: string;
+  readonly fetchedAt?: string;
+}> {
   const out = new Map<string, HFRow>();
+  const fetchedAt = new Date().toISOString();
+  const bodyChunks: string[] = [];
   for (let page = 0; page < HF_MAX_PAGES; page++) {
     let result: Awaited<ReturnType<typeof fetchHFPage>>;
     try {
       result = await fetchHFPage(page * HF_PAGE_SIZE);
     } catch (e) {
       console.warn(`[hf] page ${page} fetch failed: ${e instanceof Error ? e.message : String(e)}`);
-      break;
+      // Bail on the lock checksum too — a partial crawl would write a
+      // checksum that doesn't represent any reproducible snapshot.
+      return { rows: out };
     }
+    bodyChunks.push(result.bodyText);
     if (result.rows.length === 0) break;
     for (const row of result.rows) {
       if (row.fullname === undefined) continue;
@@ -147,7 +161,8 @@ export async function fetchHFLeaderboard(): Promise<Map<string, HFRow>> {
     }
   }
   console.log(`[hf] fetched ${out.size} rows total`);
-  return out;
+  const responseChecksum = await sha256(bodyChunks.join('\n'));
+  return { rows: out, responseChecksum, fetchedAt };
 }
 
 // --------------------------------------------------------------------------
@@ -533,8 +548,8 @@ async function main(): Promise<void> {
 
   const existing = await readExistingBenchmarks();
   const startedAt = new Date().toISOString();
-  const [aaResult, hf, arena] = await Promise.all([fetchAA(), fetchHFLeaderboard(), fetchArenaELO()]);
-  const out = buildBenchmarks({ aa: aaResult.rows, hf, arena, existing });
+  const [aaResult, hfResult, arena] = await Promise.all([fetchAA(), fetchHFLeaderboard(), fetchArenaELO()]);
+  const out = buildBenchmarks({ aa: aaResult.rows, hf: hfResult.rows, arena, existing });
 
   // Summary log: provenance distribution across the refreshed set.
   const sourceCount: Record<QualitySource, number> = { aa: 0, 'hf-blend': 0, editorial: 0, unknown: 0 };
@@ -562,7 +577,9 @@ async function main(): Promise<void> {
       hf: {
         dataset: HF_DATASET,
         endpoint: HF_DATASETS_API,
-        rowCount: hf.size,
+        rowCount: hfResult.rows.size,
+        ...(hfResult.responseChecksum !== undefined && { responseChecksum: hfResult.responseChecksum }),
+        ...(hfResult.fetchedAt !== undefined && { fetchedAt: hfResult.fetchedAt }),
       },
     },
     outputChecksum,

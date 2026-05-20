@@ -106,6 +106,13 @@ const BASELINE_CTX_TOKENS = 4096;
  *
  * Used by pickCandidates / pickPrepTargets when the call's prompt
  * length is known.
+ *
+ * Known gap: webllm entries lack kvBytesPerCtxToken because MLC's
+ * prebuiltAppConfig doesn't expose architecture fields (num_layers,
+ * num_kv_heads, head_dim). They route under baseline-only gating —
+ * a long-context request that would OOM on webllm is currently
+ * undetected here. Closing the gap would mean fetching each MLC
+ * model's HF config.json separately at refresh time; not yet wired.
  */
 export function fitsMemoryBudgetAtCtx(entry: RegistryEntry, av: AvailabilitySnapshot, ctxTokens: number): boolean {
   if (entry.peakMemoryMB === undefined) return true;

@@ -65,6 +65,7 @@ const baseDeps = (overrides: Partial<RouterDeps> & { models?: Map<ModelId, Langu
     registry,
     health: overrides.health ?? createHealth(),
     config: overrides.config ?? { privacy: 'any', ambition: 'high' },
+    ...(overrides.availability !== undefined && { availability: overrides.availability }),
     now: overrides.now ?? (() => 0),
     resolveModel: (e) => {
       const m = models.get(e.id);
@@ -258,6 +259,82 @@ describe('createRouter', () => {
     it('throws "not implemented" until S1.7 lands', async () => {
       const r = createRouter(baseDeps({ registry: buildRegistry([entry('anthropic/x')]) }));
       await expect(r.doStream(callOptions())).rejects.toThrow();
+    });
+  });
+
+  describe('context-aware memory gate (pickCandidates wiring)', () => {
+    // Guards the wiring, not the math (math tested in availability.test.ts).
+    // A transformers-js entry that fits at the 4096 baseline but exceeds
+    // the budget once KV scales should be returned for short prompts and
+    // dropped for long ones.
+    const tjsTight = entry('transformers-js/onnx-community/Tight-Model-ONNX', {
+      provider: 'transformers-js',
+      local: true,
+      sizeMB: 1000,
+      vramMB: 1100,
+      // Fits 8 GB budget at baseline (3500 < 8192). At 50k tokens with
+      // ~32 KB/token KV (Llama-3.2-1B class), delta ≈ 1438 MB → peak ≈
+      // 4938 MB, still fits. At 200k tokens, delta ≈ 6121 MB → peak ≈
+      // 9621 MB, exceeds 8 GB.
+      peakMemoryMB: 3500,
+      kvBytesPerCtxToken: 32_768,
+      capabilities: { tools: false, vision: false, audio: false, json: true, contextWindow: 200_000 },
+    });
+    const cloud = entry('anthropic/sonnet', { provider: 'anthropic' });
+
+    const availability = {
+      device: { hasGPU: true, gpuMaxBuffer: 8_000_000_000, memoryGB: 16 },
+      cachedModels: new Set([tjsTight.id]),
+      transformersJs: true,
+    };
+
+    const shortPrompt = (): LanguageModelV3CallOptions => ({
+      prompt: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }],
+    });
+    const longPrompt = (): LanguageModelV3CallOptions => ({
+      // ~200k characters → ~50k tokens estimated → peak still fits
+      prompt: [{ role: 'user', content: [{ type: 'text', text: 'x'.repeat(200_000) }] }],
+    });
+    const veryLongPrompt = (): LanguageModelV3CallOptions => ({
+      // ~800k characters → ~200k tokens → peak overflows
+      prompt: [{ role: 'user', content: [{ type: 'text', text: 'x'.repeat(800_000) }] }],
+    });
+
+    const setup = () => {
+      const models = new Map<ModelId, LanguageModelV3>();
+      models.set(
+        tjsTight.id,
+        fakeModel(() => Promise.resolve(okResult('local'))),
+      );
+      models.set(
+        cloud.id,
+        fakeModel(() => Promise.resolve(okResult('cloud'))),
+      );
+      return createRouter(
+        baseDeps({
+          registry: buildRegistry([tjsTight, cloud]),
+          models,
+          availability,
+        }),
+      );
+    };
+
+    it('routes to the local entry for short prompts (within budget at any ctx)', async () => {
+      const r = setup();
+      const result = await r.doGenerate(shortPrompt());
+      expect(result.content[0]).toEqual({ type: 'text', text: 'local' });
+    });
+
+    it('still routes locally when the requested context fits the per-token gate', async () => {
+      const r = setup();
+      const result = await r.doGenerate(longPrompt());
+      expect(result.content[0]).toEqual({ type: 'text', text: 'local' });
+    });
+
+    it('skips local + falls through to cloud when context-aware gate trips', async () => {
+      const r = setup();
+      const result = await r.doGenerate(veryLongPrompt());
+      expect(result.content[0]).toEqual({ type: 'text', text: 'cloud' });
     });
   });
 });

@@ -104,8 +104,20 @@ export function pickCandidates(deps: RouterDeps, options: LanguageModelV3CallOpt
  * Used by the context-aware memory gate to scale per-entry
  * peakMemoryMB for requests larger than the 4096-token baseline.
  * Heuristic — 4 chars/token is the GPT-tokenizer rule of thumb;
- * exact tokenization isn't needed since the gate has 30% slack on
+ * exact tokenization isn't needed since the gate has ~30% slack on
  * the formula side. Output budget defaults to 1024 when unspecified.
+ *
+ * Known imprecision: char-to-token ratios vary by language. English
+ * and code average ~4 chars/token. Chinese / Japanese / Korean
+ * average ~1-2 chars/token under most BPE tokenizers, so this
+ * heuristic UNDERESTIMATES actual tokens by 2-4×. Per-call memory
+ * gate is correspondingly loose for non-Latin-script users — a long
+ * Chinese prompt may pass the gate then OOM at runtime where the
+ * gate said it'd fit. Acceptable today because the catalog formula
+ * itself has 30% slack + 200 MB base buffer; revisit if real-world
+ * reports surface. Replacing with a proper tokenizer would import
+ * the gpt-tokenizer (or similar) at routing time — heavyweight for
+ * a gate.
  */
 function estimateRequestedTokens(options: LanguageModelV3CallOptions): number {
   let inputChars = 0;
