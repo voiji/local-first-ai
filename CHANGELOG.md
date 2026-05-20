@@ -1,5 +1,190 @@
 # Changelog
 
+## 1.1.0
+
+A safety + determinism pass. Two behavioral defaults change — both bug
+fixes, both observable to consumers — alongside a structural split of
+benchmark data and a stricter editorial floor on cloud catalogs.
+
+### Default behavior change: prep no longer races the active call
+
+`smartRouter()` accepts a new option:
+
+```ts
+smartRouter(config, {
+  prepMode: 'sequential' | 'concurrent' | 'off',  // default 'sequential'
+});
+```
+
+Previous default behavior was `'concurrent'` — the prep download
+fired in parallel with the first `doGenerate` / `doStream`. On
+constrained devices (50 Mbps home connection, 8 GB RAM laptop), a
+700 MB webllm load + 3 GB transformers-js prep raced the same pipe
+and the same memory budget; active generation slowed or OOMed.
+
+`'sequential'` defers prep until the first call settles:
+
+- For `doGenerate`: prep fires in `finally` (runs on success OR
+  rejection — a failed first call still gets a prep upgrade for the
+  next attempt).
+- For `doStream`: prep fires on the wrapped stream's clean close OR
+  consumer cancellation — the real bandwidth/CPU contention is
+  during chunk delivery, not at doStream's initial Promise resolution.
+
+`control.warm()` bypasses `prepMode` since it IS the explicit
+consumer-driven trigger. `'off'` disables prep entirely (also makes
+`warm()` a no-op).
+
+**Migration:** consumers relying on the previous racing behavior set
+`prepMode: 'concurrent'` explicitly.
+
+### Default behavior change: prep skipped on constrained connections
+
+```ts
+smartRouter(config, {
+  prepRespectsConnection: true,  // default
+});
+```
+
+When the browser exposes `navigator.connection` and reports
+`effectiveType` of `'2g' | 'slow-2g' | '3g'`, OR `saveData === true`,
+prep is skipped entirely for the session. Emits `'prep-deferred'`
+with `reason: 'network'` once at init so a UI can explain the skip.
+
+Set `prepRespectsConnection: false` to opt out — useful for desktop
+apps with already-vetted connections or cross-tab deployments where
+one tab is already downloading.
+
+Safari and Firefox don't expose `navigator.connection`; they don't
+trip the gate (need an explicit signal, not the absence of one).
+
+### Added: `prep-deferred` event
+
+```ts
+control.on('prep-deferred', ({ target, reason }) => {
+  // reason: 'sequential' | 'network' | 'off'
+});
+```
+
+Fires once per session when prep is deferred or skipped for a
+reason a consumer's UI might want to surface. Lets a "preparing…"
+indicator stay accurate when the actual download hasn't started yet.
+
+### Catalog assembly: benchmark-driven discovery, full AA+HF crawl
+
+`data/benchmarks.json` is now the single source of truth for every
+model the library knows about. The refresh pipeline:
+
+```sh
+bun run refresh-benchmarks        # full crawl: every AA + every HF v2 model
+bun run refresh-catalogs          # provider /models + benchmarks → cloud catalogs
+bun run refresh-local-catalogs    # benchmarks ∩ MLC / onnx-community → local catalogs
+bun run verify-benchmarks         # offline integrity check vs data/benchmarks.lock
+bun run verify-local-catalogs     # HEAD each local catalog repo
+```
+
+`data/benchmarks.json` (~1.5 MB, ~5000 entries) lives outside `src/`
+so tsup tree-shaking + `package.json`'s `files` whitelist both keep
+it out of the published bundle. `data/benchmarks.lock` records AA +
+HF response checksums + output checksum for reproducible refreshes.
+`bun run ci` runs `verify-benchmarks` to catch hand-edits.
+
+`scripts/check-bundle.ts` (new) scans `dist/index.js` for benchmark
+field markers (`aaIntelligence`, `hfAverage`, ...) and fails CI on
+match — guards against future imports that would accidentally bundle
+the data.
+
+### Catalog assembly: context-aware memory gate
+
+Local catalog entries now carry `kvBytesPerCtxToken` derived from
+each model's `config.json` (GQA-aware: `2 × num_layers × num_kv_heads
+× head_dim × fp16_bytes`). The router's per-call gate
+(`fitsMemoryBudgetAtCtx`) scales `peakMemoryMB` by the KV-cache
+delta between the requested context and the routing-time baseline
+(4096 tokens). Long-context requests automatically gate out
+big-context models on memory-constrained devices.
+
+Webllm entries lack `kvBytesPerCtxToken` (MLC's prebuiltAppConfig
+doesn't expose architecture fields) and fall back to baseline-only
+gating. Documented known gap.
+
+### Catalog assembly: provenance fields
+
+Local entries now carry `peakMemoryConfidence: 'extrapolated' |
+'measured'`. Auto-curated entries land as `'extrapolated'` (formula-
+derived); reserved for future measured-by-real-device values.
+Consumers writing custom `quality` functions can discount entries
+whose memory budget is a heuristic.
+
+### Cloud `*-include.json` shrunk to {id, aaSlug, baseModelId?}
+
+Every derivable capability field (`contextWindow`, `tools`, `vision`,
+`costTier`, `typicalFirstTokenMs`, `frontier`) is now expected to
+derive from AA (`aaPricePerMTok` → costTier, `aaTimeToFirstTokenSeconds`
+→ typicalFirstTokenMs) or provider `/models` listings. Per-cloud-entry
+editorial is exactly two strings.
+
+The committed cloud catalogs are unchanged by this commit — verifying
+that the stripped include.json + provider listings still produce
+identical catalogs requires per-provider API keys. A `refresh-catalogs
+--dry-run` mock-mode test (`tests/refresh-catalogs.test.ts`) uses the
+committed catalogs to verify the assembly logic without network. See
+CLAUDE.md "Follow-up to verify in a session with provider API keys"
+for the live-refresh validation step.
+
+### Local catalog discovery is fully benchmark-driven
+
+`scripts/refresh-local-catalogs.ts` now iterates `benchmarkedBaseModelIds`
+as the universe and asks each adapter "can you serve this?". webllm
+checks MLC's `prebuiltAppConfig`; transformers-js queries HF's
+onnx-community index (one search query, cached as a Map). Per-model
+editorial: zero. Catalog grows automatically when a new model gets
+benchmark coverage AND a runtime mirror.
+
+VRAM_TIERS shared between pipelines; added a `sub-500MB` band so
+mobile-class models (SmolLM2-360M at 376 MB) get picked up.
+
+### Prep robustness
+
+- `prepare.start` now catches sync throws + listens for
+  `unhandledrejection` while in flight (transformers.js + Firefox
+  Cache API quirk: the failure surfaced as `Uncaught (in promise)`
+  with no library-level signal).
+- `PrepareStatus.downgraded` carries the classified error.
+- Prep rotation: on failure, the rotation driver pops the next
+  candidate from `pickPrepTargets`, marks the failed entry unhealthy,
+  and emits `'prep-error'` with a `final` flag. Health-aware filter
+  prevents re-selection.
+- `'all-exhausted'` is a new `DowngradeReason` for when the rotation
+  driver has tried every candidate.
+
+### Test surface
+
+488 unit tests + 5 Playwright Chromium + 1 clean-install smoke.
+Test fixtures derive IDs from catalog JSON (not hand-typed) so HF
+or MLC rename churn doesn't break tests. `TARGET` derives from the
+same `pickPrepTargets` rule production uses.
+
+### Compatibility
+
+Two semver-meaningful default changes:
+
+1. `prepMode` defaults to `'sequential'`. Consumers depending on the
+   pre-1.1 racing behavior must set `prepMode: 'concurrent'`.
+2. `prepRespectsConnection` defaults to `true`. Consumers on
+   constrained connections (2g / 3g / saveData) will see prep skipped;
+   set `prepRespectsConnection: false` to restore the previous
+   always-prep behavior.
+
+Both changes fix latent bugs (the racing-on-mobile starvation and the
+saveData violation) so we treat them as compatible fixes in a 1.x
+minor; consumers who need the old behavior have explicit opts.
+
+Additive surface: `prepMode`, `prepRespectsConnection`,
+`PrepDeferredEvent` + `'prep-deferred'` event, `peakMemoryConfidence`,
+`kvBytesPerCtxToken`, `DowngradeReason: 'all-exhausted'`,
+`PrepErrorEvent`, `Prepare.exhaust()`.
+
 ## 1.0.0
 
 Public 1.0. Quality scoring becomes overrideable, provenance becomes
