@@ -300,20 +300,16 @@ function toCatalogEntry(c: CandidateEntry): WebllmCatalogEntry {
 }
 
 /**
- * ONNX-mirror naming conventions used to extract baseModelId from an
- * onnx-community repo when the `base_model:` tag is absent. Applied to
- * the local repo name (after stripping the `onnx-community/` prefix
- * and the runtime suffix).
+ * ONNX-mirror runtime suffixes that an onnx-community repo name may
+ * end with. Stripped before the canonical-mirror check so that
+ * `Llama-3.2-1B-Instruct-ONNX` is recognised as a mirror of base
+ * `Llama-3.2-1B-Instruct`. The canonical-mirror check + inspectRepo's
+ * "needs /onnx subdir with q4 variant" requirement together filter
+ * out Windows-only runtimes (DirectML, GenAI-INT), derivative
+ * fine-tunes (gemma-2-2b-jpn-it), and spam — without needing a name
+ * deny-list. Benchmark coverage gate filters the rest.
  */
 const ONNX_RUNTIME_SUFFIX = /(?:-ONNX(?:-GQA|-MHA)?|-onnx-web(?:-gqa)?|-GENAI-ONNX)$/i;
-
-/**
- * Repos with these tokens in their name aren't browser-loadable
- * (DirectML, GenAI-INT4 are Microsoft Windows runtimes) or are
- * specializations we don't surface (Coder, Math, VL). Spam / scratch
- * variants get filtered by the canonical-name check.
- */
-const NAME_DENY = /(DirectML|GenAI-INT|Gensyn|gensyn|swarm|VL|Vision|Embedding|TinyStories)/i;
 
 const HfSearchEntrySchema = v.object({
   id: v.string(),
@@ -368,7 +364,6 @@ async function buildOnnxCommunityIndex(): Promise<Map<string, string>> {
   const list = v.parse(HfSearchSchema, raw);
   const byBase = new Map<string, string>();
   for (const m of list) {
-    if (NAME_DENY.test(m.id)) continue;
     const baseModelId = extractBaseModelIdFromSearch(m);
     if (baseModelId === null) continue;
     // Canonical-mirror check: the local repo name (sans runtime
