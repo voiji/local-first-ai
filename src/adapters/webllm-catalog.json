@@ -1,19 +1,24 @@
 [
   {
     "id": "webllm/SmolLM2-360M-Instruct-q4f16_1-MLC",
+    "baseModelId": "HuggingFaceTB/SmolLM2-360M-Instruct",
     "quality": 0.14,
     "qualitySource": "hf-blend",
-    "contextWindow": 4096,
+    "contextWindow": 8192,
     "tools": true,
     "vision": false,
     "costTier": "free",
     "frontier": false,
     "typicalFirstTokenMs": 250,
     "sizeMB": 320,
-    "vramMB": 376
+    "vramMB": 376,
+    "peakMemoryMB": 1256,
+    "peakMemoryConfidence": "extrapolated",
+    "kvBytesPerCtxToken": 40960
   },
   {
     "id": "webllm/Llama-3.2-1B-Instruct-q4f16_1-MLC",
+    "baseModelId": "meta-llama/Llama-3.2-1B-Instruct",
     "quality": 0.247,
     "qualitySource": "hf-blend",
     "contextWindow": 4096,
@@ -27,41 +32,53 @@
   },
   {
     "id": "webllm/Qwen2.5-1.5B-Instruct-q4f16_1-MLC",
+    "baseModelId": "Qwen/Qwen2.5-1.5B-Instruct",
     "quality": 0.315,
     "qualitySource": "hf-blend",
-    "contextWindow": 4096,
+    "contextWindow": 16384,
     "tools": true,
     "vision": false,
     "costTier": "free",
     "frontier": false,
     "typicalFirstTokenMs": 300,
     "sizeMB": 1385,
-    "vramMB": 1630
+    "vramMB": 1630,
+    "peakMemoryMB": 4190,
+    "peakMemoryConfidence": "extrapolated",
+    "kvBytesPerCtxToken": 28672
   },
   {
     "id": "webllm/Phi-4-mini-instruct-q4f16_1-MLC",
+    "baseModelId": "microsoft/Phi-4-mini-instruct",
     "quality": 0.503,
     "qualitySource": "hf-blend",
-    "contextWindow": 4096,
+    "contextWindow": 16384,
     "tools": true,
     "vision": false,
     "costTier": "free",
     "frontier": false,
     "typicalFirstTokenMs": 600,
     "sizeMB": 2922,
-    "vramMB": 3438
+    "vramMB": 3438,
+    "peakMemoryMB": 8894,
+    "peakMemoryConfidence": "extrapolated",
+    "kvBytesPerCtxToken": 131072
   },
   {
     "id": "webllm/Qwen2.5-7B-Instruct-q4f16_1-MLC",
+    "baseModelId": "Qwen/Qwen2.5-7B-Instruct",
     "quality": 0.602,
     "qualitySource": "hf-blend",
-    "contextWindow": 4096,
+    "contextWindow": 16384,
     "tools": true,
     "vision": false,
     "costTier": "free",
     "frontier": false,
     "typicalFirstTokenMs": 1000,
     "sizeMB": 4341,
-    "vramMB": 5107
+    "vramMB": 5107,
+    "peakMemoryMB": 12579,
+    "peakMemoryConfidence": "extrapolated",
+    "kvBytesPerCtxToken": 57344
   }
 ]

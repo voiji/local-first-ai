@@ -10,7 +10,7 @@ import { type AttemptRecord, classifyError, RouterError } from './errors';
 import type { EventEmitter } from './events';
 import type { Health } from './health';
 import { inferCapabilities } from './pipeline/capability';
-import { filterEligible, type PolicyConfig } from './pipeline/policy';
+import { diagnoseEligibility, filterEligible, type PolicyConfig } from './pipeline/policy';
 import { rankByTier } from './pipeline/ranking';
 import type { QualityFn } from './quality';
 import type { Registry, RegistryEntry } from './registry';
@@ -56,6 +56,19 @@ async function runFailover(
 ): Promise<LanguageModelV3GenerateResult> {
   const candidates = pickCandidates(deps, options);
   if (candidates.length === 0) {
+    // Diagnostic: emit per-entry drop reasons so consumers can show
+    // actionable feedback ("33k-char prompt requires long context;
+    // none of your configured providers expose one") instead of an
+    // opaque no-eligible-candidates throw. Emitted before the throw
+    // so subscribers receive it synchronously.
+    if (deps.events !== undefined && deps.config.pin === undefined) {
+      const caps = inferCapabilities(options);
+      const allEntries = [...deps.registry.byId.values()];
+      const dropped = diagnoseEligibility(caps, deps.config, allEntries);
+      if (dropped.size > 0) {
+        deps.events.emitCapabilityMismatch({ caps, droppedReasons: dropped });
+      }
+    }
     throw new RouterError([], 'no-eligible-candidates');
   }
 

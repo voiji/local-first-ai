@@ -1,4 +1,5 @@
-import { createWebLLM, type WebLLMProvider } from '@browser-ai/web-llm';
+import { createWebLLM, type WebLLMProvider, type WebLLMSettings } from '@browser-ai/web-llm';
+import { type AppConfig, prebuiltAppConfig } from '@mlc-ai/web-llm';
 import * as v from 'valibot';
 import { getGPU } from '../dom-glue';
 import type { RegistryEntry } from '../registry';
@@ -8,15 +9,47 @@ import type { BuildContext, LanguageModelBuilder, LocalAdapter } from './types';
 import catalogJson from './webllm-catalog.json';
 
 /**
- * Per-call settings for webllm: an optional Worker forwarded from
- * `ctx.workers['webllm']`. Returns `undefined` when no worker is
- * configured (so the caller passes nothing through, preserving
- * webllm's default in-page behaviour). Exported pure for unit
- * testing.
+ * Per-call settings for webllm. Three potential fields:
+ *   - `worker` from `ctx.workers['webllm']` (off-main-thread WebLLM).
+ *   - `engineConfig.appConfig` — clone of MLC's prebuiltAppConfig with
+ *     the target model's `overrides.context_window_size` set from the
+ *     catalog entry's `contextWindow`. MLC reads this at `engine.reload`
+ *     to size the KV-cache buffer; without this override every model
+ *     uses MLC's compiled default (typically 4096), so a catalog that
+ *     advertises 16384 silently truncates at runtime.
+ * Returns `undefined` when nothing needs configuring — the wrapper
+ * uses its built-in defaults.
+ *
+ * Exported pure for unit testing.
  */
-export function buildWebllmSettings(ctx: BuildContext): { worker: Worker } | undefined {
+export function buildWebllmSettings(ctx: BuildContext, mlcSuffix?: string): WebLLMSettings | undefined {
   const worker = ctx.workers?.webllm;
-  return worker === undefined ? undefined : { worker };
+  let appConfig: AppConfig | undefined;
+  if (mlcSuffix !== undefined) {
+    const contextWindow = CTX_BY_MLC_ID.get(mlcSuffix);
+    if (contextWindow !== undefined) appConfig = buildAppConfigWithContextOverride(mlcSuffix, contextWindow);
+  }
+  if (worker === undefined && appConfig === undefined) return undefined;
+  return {
+    ...(worker !== undefined && { worker }),
+    ...(appConfig !== undefined && { engineConfig: { appConfig } }),
+  };
+}
+
+/**
+ * Clone `prebuiltAppConfig` and override the target MLC model record's
+ * `overrides.context_window_size`. Other models in the list pass
+ * through unchanged. MLC consumes this AppConfig at engine.reload to
+ * size the KV-cache buffer; raising the value past 4096 lets the
+ * library route long-context prompts to webllm without silent
+ * truncation, paired with the matching `contextWindow` in
+ * `webllm-catalog.json`.
+ */
+function buildAppConfigWithContextOverride(mlcId: string, contextWindow: number): AppConfig {
+  const model_list = prebuiltAppConfig.model_list.map((r) =>
+    r.model_id === mlcId ? { ...r, overrides: { ...r.overrides, context_window_size: contextWindow } } : r,
+  );
+  return { ...prebuiltAppConfig, model_list };
 }
 
 /**
@@ -30,6 +63,15 @@ export function buildWebllmSettings(ctx: BuildContext): { worker: Worker } | und
  */
 const parsedCatalog = v.parse(CatalogJsonSchema, catalogJson);
 const catalog: readonly RegistryEntry[] = parsedCatalog.map((e) => toRegistryEntry(e, 'webllm'));
+
+/**
+ * MLC model_id → catalog's declared contextWindow. Used by
+ * buildWebllmSettings to override MLC's compiled default at engine
+ * load time. Built once at module load.
+ */
+const CTX_BY_MLC_ID: ReadonlyMap<string, number> = new Map(
+  parsedCatalog.map((e): [string, number] => [e.id.slice('webllm/'.length), e.contextWindow]),
+);
 
 /**
  * Catalog id → HF base model id for benchmark lookup. Derived from
@@ -108,7 +150,7 @@ export const webllmAdapter: LocalAdapter = {
     const provider = getProvider();
     return {
       languageModel: (suffix, ctx) => {
-        const settings = buildWebllmSettings(ctx);
+        const settings = buildWebllmSettings(ctx, suffix);
         return settings === undefined ? provider.languageModel(suffix) : provider.languageModel(suffix, settings);
       },
     };

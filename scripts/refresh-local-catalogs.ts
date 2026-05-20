@@ -158,6 +158,14 @@ interface CandidateEntry {
   readonly vramMB: number;
   readonly contextWindow: number;
   readonly lowResourceRequired: boolean;
+  /**
+   * From HF config.json — used to compute kvBytesPerCtxToken +
+   * peakMemoryMB. Optional: gated upstreams (Meta Llama, etc.) return
+   * 401 on the config fetch. Catalog still includes the entry but
+   * with no per-token memory derivation — same posture as the
+   * pre-1.x catalog had for every webllm entry.
+   */
+  readonly config?: HfModelConfig;
 }
 
 /**
@@ -192,7 +200,10 @@ function indexMlcByBaseModel(records: readonly ModelRecord[]): Map<string, Model
  * is more portable; larger-VRAM consumers can still reach a specific
  * model_id via pin.
  */
-function resolveWebllmCandidate(baseModelId: string, mlcIndex: Map<string, ModelRecord[]>): CandidateEntry | null {
+async function resolveWebllmCandidate(
+  baseModelId: string,
+  mlcIndex: Map<string, ModelRecord[]>,
+): Promise<CandidateEntry | null> {
   const records = mlcIndex.get(baseModelId);
   if (records === undefined || records.length === 0) return null;
   const info = qualityInfoFor(baseModelId);
@@ -200,16 +211,64 @@ function resolveWebllmCandidate(baseModelId: string, mlcIndex: Map<string, Model
   records.sort((a, b) => (a.vram_required_MB ?? 0) - (b.vram_required_MB ?? 0));
   const chosen = records[0];
   if (chosen === undefined || typeof chosen.vram_required_MB !== 'number') return null;
+  // Fetch the upstream HF config so the catalog can declare the
+  // native contextWindow + carry architecture fields the
+  // context-aware memory gate needs. Some upstreams (Meta Llama)
+  // gate the config behind HF auth — 401 → continue without the
+  // config; the catalog entry still ships, just lacks per-token
+  // memory derivation.
+  let config: HfModelConfig | undefined;
+  try {
+    config = await fetchHfConfig(baseModelId);
+  } catch (e) {
+    console.log(
+      `  webllm ${baseModelId}: HF config unavailable (${e instanceof Error ? e.message : String(e)}) — entry kept without arch fields`,
+    );
+  }
+  // contextWindow precedence:
+  //   1. HF native max_position_embeddings (capped at WEBLLM_CONTEXT_CAP)
+  //      — the bug-report-prescribed source of truth; MLC accepts
+  //      any context_window_size at engineConfig time.
+  //   2. MLC's `overrides.context_window_size` — used only when HF
+  //      config is gated (Meta Llama, Google Gemma), since we can't
+  //      check the native ceiling.
+  //   3. 4096 — both upstreams unavailable; safe pre-1.x default.
+  //
+  // Going to the full native window (131k for Llama-3.2) would crash
+  // MLC on init for any browser-class GPU — KV at 131k tokens
+  // exceeds the 1 GB Firefox cap. WEBLLM_CONTEXT_CAP holds the
+  // memory cost predictable while still giving consumers 4× more
+  // context than the legacy 4k default.
+  const mlcCap = chosen.overrides?.context_window_size;
+  const contextWindow =
+    config !== undefined
+      ? Math.min(config.max_position_embeddings, WEBLLM_CONTEXT_CAP)
+      : mlcCap !== undefined
+        ? mlcCap
+        : 4096;
   return {
     mlcModelId: chosen.model_id,
     baseModelId,
     quality: info.quality,
     qualitySource: info.qualitySource,
     vramMB: chosen.vram_required_MB,
-    contextWindow: chosen.overrides?.context_window_size ?? 4096,
+    contextWindow,
     lowResourceRequired: chosen.low_resource_required === true,
+    ...(config !== undefined && { config }),
   };
 }
+
+/**
+ * Upper bound on contextWindow when MLC's catalog doesn't publish a
+ * tested value. Browser-class GPUs have ~1-4 GB of buffer; KV cache
+ * at the model's full native window (often 131k for modern Llama /
+ * Qwen) would exceed that on init. 16384 is a pragmatic ceiling
+ * that gives consumers 4× the legacy 4k default without risking
+ * MLC OOM at engine construction. Revisit when per-call dynamic
+ * context plumbing lands (currently MLC's window is fixed at engine
+ * init time).
+ */
+const WEBLLM_CONTEXT_CAP = 16384;
 
 /**
  * For each VRAM tier band, pick the highest-quality candidate that
@@ -251,6 +310,7 @@ const Q4F16_1_PENALTY = 0.1;
  */
 interface WebllmCatalogEntry {
   readonly id: string;
+  readonly baseModelId: string;
   readonly quality: number;
   readonly qualitySource: 'aa' | 'hf-blend' | 'editorial' | 'unknown';
   readonly contextWindow: number;
@@ -261,6 +321,11 @@ interface WebllmCatalogEntry {
   readonly typicalFirstTokenMs: number;
   readonly sizeMB: number;
   readonly vramMB: number;
+  // Per-token memory derivation present only when HF config was
+  // accessible (gated upstreams omit it; consumer pin still works).
+  readonly peakMemoryMB?: number;
+  readonly peakMemoryConfidence?: 'extrapolated';
+  readonly kvBytesPerCtxToken?: number;
 }
 
 /**
@@ -281,8 +346,10 @@ function estimateFirstTokenMs(vramMB: number): number {
 }
 
 function toCatalogEntry(c: CandidateEntry): WebllmCatalogEntry {
-  return {
+  const sizeMB = Math.round(c.vramMB * 0.85);
+  const base: WebllmCatalogEntry = {
     id: `webllm/${c.mlcModelId}`,
+    baseModelId: c.baseModelId,
     quality: Number((c.quality * (1 - Q4F16_1_PENALTY)).toFixed(3)),
     qualitySource: c.qualitySource,
     contextWindow: c.contextWindow,
@@ -294,9 +361,20 @@ function toCatalogEntry(c: CandidateEntry): WebllmCatalogEntry {
     // MLC's vram_required_MB is the GPU buffer required. The on-disk
     // model size is typically ~85% of vram (the rest is runtime
     // overhead). Good-enough estimate; refresh script logs both.
-    sizeMB: Math.round(c.vramMB * 0.85),
+    sizeMB,
     vramMB: Math.round(c.vramMB),
   };
+  if (c.config === undefined) return base;
+  // Per-token memory derivation only when HF config was accessible.
+  // Same formula as transformers-js — weights + activation overhead +
+  // KV + runtime base — keeps both runtimes comparable in
+  // fitsMemoryBudgetAtCtx ranking.
+  const kvBytesPerCtxToken =
+    2 * c.config.num_hidden_layers * c.config.num_key_value_heads * c.config.head_dim * FP16_BYTES;
+  const kvCacheMB = Math.round((kvBytesPerCtxToken * ROUTING_EFFECTIVE_CTX) / 1024 / 1024);
+  const activationsMB = Math.round(sizeMB * ACTIVATION_MULT);
+  const peakMemoryMB = sizeMB + activationsMB + kvCacheMB + PEAK_RUNTIME_BASE_MB;
+  return { ...base, peakMemoryMB, peakMemoryConfidence: 'extrapolated', kvBytesPerCtxToken };
 }
 
 /**
@@ -454,14 +532,13 @@ async function collectTree(repoPath: string): Promise<readonly HfTreeEntry[]> {
 }
 
 /**
- * Inspect a known-canonical onnx-community repo. Fetches config.json
- * for architecture fields and walks the file tree to find the smallest
- * q4-class ONNX variant size. Throws if the repo doesn't have the
- * expected transformers.js layout (no /onnx subdir with quantized
- * weights, or config.json missing required fields).
+ * Fetch the architecture fields from an HF repo's config.json.
+ * Shared between transformers-js (inspectRepo) and webllm (catalog
+ * enrichment) since both runtimes need the same fields to derive
+ * KV-cache size + context-aware memory.
  */
-async function inspectRepo(canonicalPath: string): Promise<ResolvedOnnxRepo> {
-  const configRes = await hfGet(`/${canonicalPath}/resolve/main/config.json`);
+async function fetchHfConfig(repoPath: string): Promise<HfModelConfig> {
+  const configRes = await hfGet(`/${repoPath}/resolve/main/config.json`);
   const configRaw = await configRes.json();
   const parsed = v.parse(HfModelConfigSchema, configRaw);
   // num_key_value_heads absent → no GQA, KV uses full attention heads.
@@ -470,19 +547,27 @@ async function inspectRepo(canonicalPath: string): Promise<ResolvedOnnxRepo> {
   // isn't published explicit).
   const num_key_value_heads = parsed.num_key_value_heads ?? parsed.num_attention_heads;
   const head_dim = parsed.head_dim ?? Math.floor(parsed.hidden_size / parsed.num_attention_heads);
-  const onnxBytes = await findSmallestOnnxBytes(canonicalPath);
   return {
-    catalogPath: canonicalPath,
-    config: {
-      hidden_size: parsed.hidden_size,
-      num_hidden_layers: parsed.num_hidden_layers,
-      num_attention_heads: parsed.num_attention_heads,
-      num_key_value_heads,
-      head_dim,
-      max_position_embeddings: parsed.max_position_embeddings,
-    },
-    onnxBytes,
+    hidden_size: parsed.hidden_size,
+    num_hidden_layers: parsed.num_hidden_layers,
+    num_attention_heads: parsed.num_attention_heads,
+    num_key_value_heads,
+    head_dim,
+    max_position_embeddings: parsed.max_position_embeddings,
   };
+}
+
+/**
+ * Inspect a known-canonical onnx-community repo. Fetches config.json
+ * for architecture fields and walks the file tree to find the smallest
+ * q4-class ONNX variant size. Throws if the repo doesn't have the
+ * expected transformers.js layout (no /onnx subdir with quantized
+ * weights, or config.json missing required fields).
+ */
+async function inspectRepo(canonicalPath: string): Promise<ResolvedOnnxRepo> {
+  const config = await fetchHfConfig(canonicalPath);
+  const onnxBytes = await findSmallestOnnxBytes(canonicalPath);
+  return { catalogPath: canonicalPath, config, onnxBytes };
 }
 
 /**
@@ -619,7 +704,7 @@ async function main(): Promise<void> {
   const mlcIndex = indexMlcByBaseModel(prebuiltAppConfig.model_list);
   const webllmCandidates: CandidateEntry[] = [];
   for (const baseId of benchmarkedBaseModelIds) {
-    const c = resolveWebllmCandidate(baseId, mlcIndex);
+    const c = await resolveWebllmCandidate(baseId, mlcIndex);
     if (c !== null) webllmCandidates.push(c);
   }
   console.log(

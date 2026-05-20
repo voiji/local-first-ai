@@ -23,6 +23,30 @@ export interface PrepErrorEvent {
 }
 
 /**
+ * Fires when the eligibility filter rejects the LAST entry in the
+ * registry — runFailover would otherwise throw RouterError
+ * no-eligible-candidates with no diagnostic. Carries a per-entry
+ * drop reason so consumers can show actionable feedback ("your
+ * 33k-char prompt requires a long-context model; none of your
+ * configured providers expose one").
+ */
+export interface CapabilityMismatchEvent {
+  /** The required capabilities inferred from the call. */
+  readonly caps: {
+    readonly tools: boolean;
+    readonly json: boolean;
+    readonly vision: boolean;
+    readonly longContext: boolean;
+  };
+  /**
+   * `entryId` → reason. Reasons: `'privacy'`, `'frontier'`, `'tools'`,
+   * `'json'`, `'vision'`, `'longContext'`. See
+   * `src/pipeline/policy.ts` for the exact semantics.
+   */
+  readonly droppedReasons: ReadonlyMap<string, string>;
+}
+
+/**
  * Fires when prep was deferred or skipped for a reason that's
  * meaningful to the consumer's UI. Lets a "preparing…" indicator
  * stay accurate when the actual download hasn't started yet.
@@ -51,6 +75,7 @@ export type EventMap = {
   attempt: AttemptEvent;
   'prep-error': PrepErrorEvent;
   'prep-deferred': PrepDeferredEvent;
+  'capability-mismatch': CapabilityMismatchEvent;
 };
 
 export interface EventEmitter {
@@ -65,6 +90,7 @@ export interface EventEmitter {
   emitAttempt(payload: AttemptEvent): void;
   emitPrepError(payload: PrepErrorEvent): void;
   emitPrepDeferred(payload: PrepDeferredEvent): void;
+  emitCapabilityMismatch(payload: CapabilityMismatchEvent): void;
 }
 
 type Subs = {
@@ -77,6 +103,7 @@ export function createEvents(): EventEmitter {
     attempt: new Set(),
     'prep-error': new Set(),
     'prep-deferred': new Set(),
+    'capability-mismatch': new Set(),
   };
 
   const fire = <E extends keyof EventMap>(set: Set<(e: EventMap[E]) => void>, payload: EventMap[E]): void => {
@@ -116,6 +143,9 @@ export function createEvents(): EventEmitter {
     },
     emitPrepDeferred(payload) {
       this.emit('prep-deferred', payload);
+    },
+    emitCapabilityMismatch(payload) {
+      this.emit('capability-mismatch', payload);
     },
   };
 }

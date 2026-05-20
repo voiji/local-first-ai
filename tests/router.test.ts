@@ -67,6 +67,7 @@ const baseDeps = (overrides: Partial<RouterDeps> & { models?: Map<ModelId, Langu
     health: overrides.health ?? createHealth(),
     config: overrides.config ?? { privacy: 'any', ambition: 'high' },
     ...(overrides.availability !== undefined && { availability: overrides.availability }),
+    ...(overrides.events !== undefined && { events: overrides.events }),
     now: overrides.now ?? (() => 0),
     resolveModel: (e) => {
       const m = models.get(e.id);
@@ -260,6 +261,60 @@ describe('createRouter', () => {
     it('throws "not implemented" until S1.7 lands', async () => {
       const r = createRouter(baseDeps({ registry: buildRegistry([entry('anthropic/x')]) }));
       await expect(r.doStream(callOptions())).rejects.toThrow();
+    });
+  });
+
+  describe('capability-mismatch event (Bug 1C)', () => {
+    it('emits per-entry drop reasons before throwing no-eligible-candidates', async () => {
+      // Two entries, both fail the longContext gate (contextWindow < 8000).
+      const small = entry('webllm/small-ctx', {
+        provider: 'webllm',
+        local: true,
+        capabilities: { tools: true, vision: false, audio: false, json: true, contextWindow: 4096 },
+      });
+      const tiny = entry('webllm/tiny-ctx', {
+        provider: 'webllm',
+        local: true,
+        capabilities: { tools: true, vision: false, audio: false, json: true, contextWindow: 2048 },
+      });
+
+      // Build a fake events emitter to capture the diagnostic.
+      const captured: { caps?: object; droppedReasons?: Map<string, string> } = {};
+      const fakeEvents = {
+        on: () => () => {},
+        emit: () => {},
+        onUpgrade: () => () => {},
+        onAttempt: () => () => {},
+        emitUpgrade: () => {},
+        emitAttempt: () => {},
+        emitPrepError: () => {},
+        emitPrepDeferred: () => {},
+        emitCapabilityMismatch: (e: { caps: object; droppedReasons: ReadonlyMap<string, string> }) => {
+          captured.caps = e.caps;
+          captured.droppedReasons = new Map(e.droppedReasons);
+        },
+      };
+
+      const r = createRouter(
+        baseDeps({
+          registry: buildRegistry([small, tiny]),
+          // Trigger longContext: 33k-char prompt → > LONG_CONTEXT_CHARS.
+          events: fakeEvents,
+        }),
+      );
+      const longPrompt: LanguageModelV3CallOptions = {
+        prompt: [{ role: 'user', content: [{ type: 'text', text: 'x'.repeat(33_000) }] }],
+      };
+      try {
+        await r.doGenerate(longPrompt);
+        throw new Error('expected RouterError');
+      } catch (e) {
+        expect(e).toBeInstanceOf(RouterError);
+        if (e instanceof RouterError) expect(e.reason).toBe('no-eligible-candidates');
+      }
+      expect(captured.droppedReasons).toBeDefined();
+      expect(captured.droppedReasons?.get(small.id)).toBe('longContext');
+      expect(captured.droppedReasons?.get(tiny.id)).toBe('longContext');
     });
   });
 

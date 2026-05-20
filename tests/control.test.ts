@@ -88,22 +88,31 @@ describe('control.current.degraded surfaces fallback selection', () => {
 });
 
 describe('control.current fallback prefers loadable over ranked[0]', () => {
-  it('Safari-like: no cache + no built-in + small GPU → picks highest-q webllm that fits VRAM', () => {
+  it('Safari-like: no cache + no built-in + small GPU → picks highest-q webllm that fits VRAM + memory', () => {
     const r = smartRouter(
       { providers: { local: true } },
       {
         availability: {
-          // 2GB GPU buffer — fits Qwen-1.5B (1100MB) and 1B (879MB), not 3B (2264MB) or 8B (4598MB)
-          device: { hasGPU: true, gpuMaxBuffer: 2_000_000_000 },
+          // 2GB GPU buffer + 16GB system RAM (8GB budget after headroom).
+          // Filters by both vramMB (entries > 2 GB excluded) AND
+          // peakMemoryMB (entries > 8 GB peak excluded). Picks the
+          // highest-quality webllm that passes both — same as
+          // pickPrepTargets rule, just without the cached check.
+          device: { hasGPU: true, gpuMaxBuffer: 2_000_000_000, memoryGB: 16 },
           cachedModels: new Set(),
           promptApi: false,
           transformersJs: false,
         },
       },
     );
-    // Without the canLoad fallback, ranked[0] would be webllm/Llama-3.1-8B (highest q),
-    // which doesn't fit. With it, choice is highest-quality canLoad entry.
-    expect(r.control.current.get().id).toBe('webllm/Qwen2.5-1.5B-Instruct-q4f16_1-MLC');
+    // Production rule: rank by quality desc, filter to canLoad +
+    // memory-fits. Derive expected from current catalog instead of
+    // hard-coding a webllm slug that may shift between refreshes.
+    const expected = [...webllmCatalogJson]
+      .sort((a, b) => b.quality - a.quality)
+      .find((e) => e.vramMB <= 2000 && (e.peakMemoryMB === undefined || e.peakMemoryMB <= 8192));
+    if (expected === undefined) throw new Error('no webllm entry fits the test fixture — refresh-local-catalogs');
+    expect(r.control.current.get().id).toBe(expected.id);
   });
 
   it('falls through to ranked[0] only when nothing canLoad', () => {

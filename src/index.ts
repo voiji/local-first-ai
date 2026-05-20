@@ -8,6 +8,7 @@ import { getNavigatorConnection } from './dom-glue';
 import { MissingPinnedModelError } from './errors';
 import {
   type AttemptEvent,
+  type CapabilityMismatchEvent,
   createEvents,
   type EventEmitter,
   type PrepDeferredEvent,
@@ -48,7 +49,14 @@ export {
   NoProvidersError,
   RouterError,
 } from './errors';
-export type { AttemptEvent, EventEmitter, PrepDeferredEvent, PrepErrorEvent, UpgradeEvent } from './events';
+export type {
+  AttemptEvent,
+  CapabilityMismatchEvent,
+  EventEmitter,
+  PrepDeferredEvent,
+  PrepErrorEvent,
+  UpgradeEvent,
+} from './events';
 export type { RequiredCapabilities } from './pipeline/capability';
 export { type ProbeBrowserOpts, probeBrowser } from './probes/browser';
 export { type CacheProbe, type CacheProbeOpts, createCacheProbe } from './probes/cache';
@@ -91,6 +99,7 @@ export type ControlEventMap = {
   attempt: AttemptEvent;
   'prep-error': PrepErrorEvent;
   'prep-deferred': PrepDeferredEvent;
+  'capability-mismatch': CapabilityMismatchEvent;
 };
 
 export interface Control {
