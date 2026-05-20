@@ -5,7 +5,14 @@ import { type AvailabilitySnapshot, canLoad, isAvailable, NO_AVAILABILITY } from
 import { type ResolvedConfig, resolveConfig } from './config';
 import { type CrossTab, withCrossTab } from './cross-tab';
 import { MissingPinnedModelError } from './errors';
-import { type AttemptEvent, createEvents, type EventEmitter, type PrepErrorEvent, type UpgradeEvent } from './events';
+import {
+  type AttemptEvent,
+  createEvents,
+  type EventEmitter,
+  type PrepDeferredEvent,
+  type PrepErrorEvent,
+  type UpgradeEvent,
+} from './events';
 import { createHealth, createSessionHealthStorage, type Health } from './health';
 import type { RequiredCapabilities } from './pipeline/capability';
 import { filterEligible } from './pipeline/policy';
@@ -40,7 +47,7 @@ export {
   NoProvidersError,
   RouterError,
 } from './errors';
-export type { AttemptEvent, EventEmitter, PrepErrorEvent, UpgradeEvent } from './events';
+export type { AttemptEvent, EventEmitter, PrepDeferredEvent, PrepErrorEvent, UpgradeEvent } from './events';
 export type { RequiredCapabilities } from './pipeline/capability';
 export { type ProbeBrowserOpts, probeBrowser } from './probes/browser';
 export { type CacheProbe, type CacheProbeOpts, createCacheProbe } from './probes/cache';
@@ -82,6 +89,7 @@ export type ControlEventMap = {
   upgrade: UpgradeEvent;
   attempt: AttemptEvent;
   'prep-error': PrepErrorEvent;
+  'prep-deferred': PrepDeferredEvent;
 };
 
 export interface Control {
@@ -103,11 +111,14 @@ export interface Control {
   warm(): void;
   /**
    * Subscribe to a router event:
-   *   `'upgrade'`     fires when prep completes and `current` swaps
-   *   `'attempt'`     fires per failover attempt (id + ok + optional error)
-   *   `'prep-error'`  fires per prep-target failure (id + classified error +
-   *                   `final` flag). When `final: true` the prep rotation
-   *                   driver has exhausted its candidate list.
+   *   `'upgrade'`       fires when prep completes and `current` swaps
+   *   `'attempt'`       fires per failover attempt (id + ok + optional error)
+   *   `'prep-error'`    fires per prep-target failure (id + classified error +
+   *                     `final` flag). When `final: true` the prep rotation
+   *                     driver has exhausted its candidate list.
+   *   `'prep-deferred'` fires once when sequential prepMode defers prep until
+   *                     the first call settles. Lets a UI show "prep will start
+   *                     after this call" instead of an inaccurate "downloading".
    */
   on<E extends keyof ControlEventMap>(event: E, handler: (e: ControlEventMap[E]) => void): () => void;
 }
@@ -293,7 +304,7 @@ function buildModelAndControl(ctx: RouterCtx, config: RouterConfig): { model: La
   });
   const model =
     ctx.prepare && ctx.prepTarget && ctx.prepMode !== 'off'
-      ? wrapWithPrepTrigger(baseModel, ctx.prepare, ctx.prepTarget, ctx.prepMode)
+      ? wrapWithPrepTrigger(baseModel, ctx.prepare, ctx.prepTarget, ctx.prepMode, ctx.events)
       : baseModel;
   const control = buildControl({
     ctx,

@@ -1,4 +1,5 @@
 import type { LanguageModelV3, LanguageModelV3StreamPart } from '@ai-sdk/provider';
+import type { EventEmitter } from './events';
 import type { Prepare } from './prepare';
 import type { RegistryEntry } from './registry';
 
@@ -28,12 +29,25 @@ export function wrapWithPrepTrigger(
   prepare: Prepare,
   target: RegistryEntry,
   mode: 'sequential' | 'concurrent',
+  events?: EventEmitter,
 ): LanguageModelV3 {
   let triggered = false;
+  let deferredEmitted = false;
   const trigger = (): void => {
     if (triggered) return;
     triggered = true;
     prepare.start(target.id);
+  };
+  /**
+   * In sequential mode, emit `prep-deferred` once on the first call —
+   * tells the consumer's UI "prep WILL start after this call settles"
+   * so a "downloading…" indicator stays accurate. After this point
+   * the consumer knows what to wait for.
+   */
+  const announceDeferred = (): void => {
+    if (deferredEmitted || mode !== 'sequential') return;
+    deferredEmitted = true;
+    events?.emitPrepDeferred({ target: target.id, reason: 'sequential' });
   };
   return {
     specificationVersion: base.specificationVersion,
@@ -42,6 +56,7 @@ export function wrapWithPrepTrigger(
     supportedUrls: base.supportedUrls,
     doGenerate: async (opts) => {
       if (mode === 'concurrent') trigger();
+      else announceDeferred();
       try {
         return await base.doGenerate(opts);
       } finally {
@@ -50,6 +65,7 @@ export function wrapWithPrepTrigger(
     },
     doStream: async (opts) => {
       if (mode === 'concurrent') trigger();
+      else announceDeferred();
       const result = await base.doStream(opts);
       if (mode !== 'sequential') return result;
       const reader = result.stream.getReader();

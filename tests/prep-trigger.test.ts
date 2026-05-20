@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import type { LanguageModelV3, LanguageModelV3StreamPart } from '@ai-sdk/provider';
+import { createEvents, type EventEmitter, type PrepDeferredEvent } from '../src/events';
 import { wrapWithPrepTrigger } from '../src/prep-trigger';
 import type { Prepare, PrepareStatus } from '../src/prepare';
 import type { RegistryEntry } from '../src/registry';
@@ -164,6 +165,45 @@ describe('wrapWithPrepTrigger — doStream', () => {
     // Drain so the test doesn't leak the stream.
     const result = await streamPromise;
     await result.stream.cancel();
+  });
+
+  it("sequential: emits 'prep-deferred' once on the first call, never on concurrent or repeated calls", async () => {
+    const fake = makeFakePrepare();
+    const events: PrepDeferredEvent[] = [];
+    const emitter: EventEmitter = createEvents();
+    emitter.on('prep-deferred', (e) => events.push(e));
+
+    const baseSeq = makeFakeBase([{ type: 'text-end', id: '0' }]);
+    const seqWrapped = wrapWithPrepTrigger(baseSeq.model, fake.prepare, TARGET, 'sequential', emitter);
+    const r1 = await seqWrapped.doStream(callOptions());
+    await r1.stream.cancel();
+    // Two more calls — emitter should still only have one event.
+    const r2 = await seqWrapped.doStream(callOptions());
+    await r2.stream.cancel();
+    try {
+      await seqWrapped.doGenerate(callOptions());
+    } catch {
+      /* doGenerate not supported by fake base — finally still fires trigger */
+    }
+    expect(events).toHaveLength(1);
+    expect(events[0]?.target).toBe(TARGET.id);
+    expect(events[0]?.reason).toBe('sequential');
+
+    // Fresh wrapper in concurrent mode: no 'prep-deferred' at all.
+    const concurrentEvents: PrepDeferredEvent[] = [];
+    const concEmitter: EventEmitter = createEvents();
+    concEmitter.on('prep-deferred', (e) => concurrentEvents.push(e));
+    const baseConc = makeFakeBase([{ type: 'text-end', id: '0' }]);
+    const concWrapped = wrapWithPrepTrigger(
+      baseConc.model,
+      makeFakePrepare().prepare,
+      TARGET,
+      'concurrent',
+      concEmitter,
+    );
+    const r3 = await concWrapped.doStream(callOptions());
+    await r3.stream.cancel();
+    expect(concurrentEvents).toHaveLength(0);
   });
 
   it('idempotent: trigger fires once across many doStream / doGenerate calls', async () => {

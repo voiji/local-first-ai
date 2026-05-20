@@ -23,6 +23,25 @@ export interface PrepErrorEvent {
 }
 
 /**
+ * Fires when prep was deferred or skipped for a reason that's
+ * meaningful to the consumer's UI. Lets a "preparing…" indicator
+ * stay accurate when the actual download hasn't started yet.
+ *
+ *   `'sequential'` — prepMode 'sequential' (default) is waiting for
+ *     the first active call to settle before kicking off the
+ *     download. UI should say "prep starts after this call" not
+ *     "downloading".
+ *   `'network'`    — connection is constrained (2g/3g/saveData),
+ *     skipping prep this session entirely.
+ *   `'off'`        — consumer explicitly disabled prep via
+ *     `prepMode: 'off'`.
+ */
+export interface PrepDeferredEvent {
+  readonly target: string;
+  readonly reason: 'sequential' | 'network' | 'off';
+}
+
+/**
  * Event-name → payload type. Add a key here to make the new event
  * automatically available via the unified `on(event, handler)` overload
  * with full type safety.
@@ -31,6 +50,7 @@ export type EventMap = {
   upgrade: UpgradeEvent;
   attempt: AttemptEvent;
   'prep-error': PrepErrorEvent;
+  'prep-deferred': PrepDeferredEvent;
 };
 
 export interface EventEmitter {
@@ -44,6 +64,7 @@ export interface EventEmitter {
   emitUpgrade(payload: UpgradeEvent): void;
   emitAttempt(payload: AttemptEvent): void;
   emitPrepError(payload: PrepErrorEvent): void;
+  emitPrepDeferred(payload: PrepDeferredEvent): void;
 }
 
 type Subs = {
@@ -55,6 +76,7 @@ export function createEvents(): EventEmitter {
     upgrade: new Set(),
     attempt: new Set(),
     'prep-error': new Set(),
+    'prep-deferred': new Set(),
   };
 
   const fire = <E extends keyof EventMap>(set: Set<(e: EventMap[E]) => void>, payload: EventMap[E]): void => {
@@ -91,6 +113,9 @@ export function createEvents(): EventEmitter {
     },
     emitPrepError(payload) {
       this.emit('prep-error', payload);
+    },
+    emitPrepDeferred(payload) {
+      this.emit('prep-deferred', payload);
     },
   };
 }
