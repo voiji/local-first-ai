@@ -5,7 +5,7 @@ import { type AvailabilitySnapshot, canLoad, fitsMemoryBudget, isAvailable, NO_A
 import { type ResolvedConfig, resolveConfig } from './config';
 import { type CrossTab, withCrossTab } from './cross-tab';
 import { MissingPinnedModelError } from './errors';
-import { type AttemptEvent, createEvents, type EventEmitter, type UpgradeEvent } from './events';
+import { type AttemptEvent, createEvents, type EventEmitter, type PrepErrorEvent, type UpgradeEvent } from './events';
 import { createHealth, createSessionHealthStorage, type Health } from './health';
 import type { RequiredCapabilities } from './pipeline/capability';
 import { filterEligible } from './pipeline/policy';
@@ -38,7 +38,7 @@ export {
   NoProvidersError,
   RouterError,
 } from './errors';
-export type { AttemptEvent, EventEmitter, UpgradeEvent } from './events';
+export type { AttemptEvent, EventEmitter, PrepErrorEvent, UpgradeEvent } from './events';
 export type { RequiredCapabilities } from './pipeline/capability';
 export { type ProbeBrowserOpts, probeBrowser } from './probes/browser';
 export { type CacheProbe, type CacheProbeOpts, createCacheProbe } from './probes/cache';
@@ -79,6 +79,7 @@ export interface ControlCurrent {
 export type ControlEventMap = {
   upgrade: UpgradeEvent;
   attempt: AttemptEvent;
+  'prep-error': PrepErrorEvent;
 };
 
 export interface Control {
@@ -98,8 +99,11 @@ export interface Control {
   warm(): void;
   /**
    * Subscribe to a router event:
-   *   `'upgrade'`  fires when prep completes and `current` swaps
-   *   `'attempt'`  fires per failover attempt (id + ok + optional error)
+   *   `'upgrade'`     fires when prep completes and `current` swaps
+   *   `'attempt'`     fires per failover attempt (id + ok + optional error)
+   *   `'prep-error'`  fires per prep-target failure (id + classified error +
+   *                   `final` flag). When `final: true` the prep rotation
+   *                   driver has exhausted its candidate list.
    */
   on<E extends keyof ControlEventMap>(event: E, handler: (e: ControlEventMap[E]) => void): () => void;
 }
@@ -197,22 +201,35 @@ export function smartRouter(
   const health = createHealth({ storage: createSessionHealthStorage(SESSION_HEALTH_KEY) });
   const builders = createBuilders(resolved);
   const events = createEvents();
-  const prepTarget = pickPrepTarget(resolved.registry.byId, liveAvailability);
+  const prepTargets = pickPrepTargets(resolved.registry.byId, liveAvailability).filter((e) => builders.has(e.provider));
+  const prepTarget = prepTargets[0];
   const prepBuildCtx: BuildContext = {
     hasGPU: liveAvailability.device.hasGPU,
     ...(opts.localWorkers && { workers: opts.localWorkers }),
   };
   const prepare =
-    prepTarget !== undefined && builders.has(prepTarget.provider)
-      ? buildPrepare(builders, resolved.registry.byId, opts, prepBuildCtx)
-      : undefined;
+    prepTarget !== undefined ? buildPrepare(builders, resolved.registry.byId, opts, prepBuildCtx) : undefined;
 
   if (prepare) {
+    const tried = new Set<ModelId>();
     prepare.status.subscribe((s) => {
       if (s.state === 'ready') {
         const cached = liveAvailability.cachedModels;
         if (cached instanceof Set) cached.add(s.target);
+        return;
       }
+      if (s.state !== 'downgraded' || s.reason !== 'error' || s.error === undefined) return;
+      const failedId = s.target;
+      tried.add(failedId);
+      health.mark(failedId, s.error.kind, Date.now());
+      const now = Date.now();
+      const next = prepTargets.find((e) => !tried.has(e.id) && health.isHealthy(e.id, now));
+      events.emitPrepError({ id: failedId, error: s.error, final: next === undefined });
+      if (next !== undefined) {
+        prepare.start(next.id);
+        return;
+      }
+      prepare.exhaust();
     });
   }
 
@@ -281,27 +298,33 @@ function withOverrides(
 }
 
 /**
- * Highest-quality uncached non-built-in local entry that fits the GPU
- * buffer. Transport-agnostic — both webllm and transformers-js entries
- * are eligible. Built-in engines (prompt-api / Gemini Nano) need no
- * prep so they're excluded.
+ * Quality-desc ordered list of prep candidates — uncached, non-built-in
+ * local entries that fit the GPU buffer + memory budget. The router
+ * consumes the head first; the prep rotation driver pops the next one
+ * when a target downgrades with `reason: 'error'`. Transport-agnostic —
+ * both webllm and transformers-js entries are eligible. Built-in
+ * engines (prompt-api / Gemini Nano) need no prep so they're excluded.
+ *
+ * Health filtering is NOT applied here — health is dynamic and
+ * checked at each rotation step against the live `health.isHealthy()`
+ * gate. Static gates (cached / fits-GPU / fits-memory) live here.
  *
  * GPU gate stays: when the device has no WebGPU, no entry preps even
  * if the adapter could run WASM-only. That decision is deliberate;
  * revisit when we need transformers-js prep on no-GPU devices.
  */
-function pickPrepTarget(
+function pickPrepTargets(
   byId: ReadonlyMap<ModelId, RegistryEntry>,
   availability: AvailabilitySnapshot,
-): RegistryEntry | undefined {
-  if (!availability.device.hasGPU) return undefined;
+): readonly RegistryEntry[] {
+  if (!availability.device.hasGPU) return [];
   const candidates = [...byId.values()]
     .filter((e) => e.local && !e.builtIn)
     .filter((e) => !availability.cachedModels.has(e.id))
     .filter((e) => e.vramMB === null || availability.device.gpuMaxBuffer >= e.vramMB * 1024 * 1024)
     .filter((e) => fitsMemoryBudget(e, availability));
   candidates.sort((a, b) => b.quality - a.quality);
-  return candidates[0];
+  return candidates;
 }
 
 function buildPrepare(

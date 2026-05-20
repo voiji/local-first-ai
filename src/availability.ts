@@ -72,7 +72,7 @@ export function isAvailable(entry: RegistryEntry, av: AvailabilitySnapshot): boo
 /**
  * Whether the entry's declared peak memory fits the device budget.
  * Returns true when the entry has no peakMemoryMB declared. Exported
- * so prep-target selection (pickPrepTarget in src/index.ts) can apply
+ * so prep-target selection (pickPrepTargets in src/index.ts) can apply
  * the same gate uncached entries face during live serving.
  *
  * Budget priority: device.tabBudgetMB (set by probeDevice with browser-
