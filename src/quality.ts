@@ -32,7 +32,7 @@ export type QualityFn = (entry: RegistryEntry, ctx: RankContext) => number | nul
  *
  * Internally both forms normalize to `QualityFn` via {@link normalizeQuality}.
  */
-export type QualityConfig = Readonly<Record<string, number>> | QualityFn;
+export type QualityConfig = Record<string, number> | QualityFn;
 
 /**
  * Normalize a consumer-supplied `quality` config to the single internal

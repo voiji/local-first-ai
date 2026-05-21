@@ -5,45 +5,73 @@
  * read-side reconstructing the shape and drifting from the write-side
  * contract.
  *
- * Scope deliberately small: schemas + inferred types only. No fetchers,
- * no derivation rules, no I/O.
+ * Type pattern: hand-written interface + `v.GenericSchema<T>`-annotated
+ * schema + bidirectional IsEqual drift check. Possible here because all
+ * optional fields use `v.exactOptional` without defaults — Valibot's
+ * structural-output view and `v.InferOutput` agree.
  */
 import * as v from 'valibot';
 
-export const HFBenchmarksSchema = v.object({
-  ifeval: v.optional(v.pipe(v.number(), v.minValue(0), v.maxValue(1))),
-  bbh: v.optional(v.pipe(v.number(), v.minValue(0), v.maxValue(1))),
-  math: v.optional(v.pipe(v.number(), v.minValue(0), v.maxValue(1))),
-  gpqa: v.optional(v.pipe(v.number(), v.minValue(0), v.maxValue(1))),
-  musr: v.optional(v.pipe(v.number(), v.minValue(0), v.maxValue(1))),
-  mmluPro: v.optional(v.pipe(v.number(), v.minValue(0), v.maxValue(1))),
-});
+type IsEqual<A, B> = (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;
 
-export const BenchmarkEntrySchema = v.object({
+export interface HFBenchmarks {
+  ifeval?: number;
+  bbh?: number;
+  math?: number;
+  gpqa?: number;
+  musr?: number;
+  mmluPro?: number;
+}
+
+export interface BenchmarkEntry {
+  quality: number;
+  qualitySource: 'aa' | 'hf-blend' | 'editorial' | 'unknown';
+  aaIntelligence?: number;
+  /** USD per 1M tokens, AA's blended 3:1 (input:output) composite. */
+  aaPricePerMTok?: number;
+  /** Median time-to-first-token in seconds, from AA. */
+  aaTimeToFirstTokenSeconds?: number;
+  hfAverage?: number;
+  hfBenchmarks?: HFBenchmarks;
+  arenaElo?: number;
+  notes?: string;
+}
+
+export interface BenchmarksFile {
+  generatedAt: string;
+  source?: string;
+  models: Record<string, BenchmarkEntry>;
+}
+
+const HFBenchmarksSchemaImpl = v.object({
+  ifeval: v.exactOptional(v.pipe(v.number(), v.minValue(0), v.maxValue(1))),
+  bbh: v.exactOptional(v.pipe(v.number(), v.minValue(0), v.maxValue(1))),
+  math: v.exactOptional(v.pipe(v.number(), v.minValue(0), v.maxValue(1))),
+  gpqa: v.exactOptional(v.pipe(v.number(), v.minValue(0), v.maxValue(1))),
+  musr: v.exactOptional(v.pipe(v.number(), v.minValue(0), v.maxValue(1))),
+  mmluPro: v.exactOptional(v.pipe(v.number(), v.minValue(0), v.maxValue(1))),
+});
+export const HFBenchmarksSchema: v.GenericSchema<HFBenchmarks> = HFBenchmarksSchemaImpl;
+const _checkHFBenchmarks: IsEqual<v.InferOutput<typeof HFBenchmarksSchemaImpl>, HFBenchmarks> = true;
+
+const BenchmarkEntrySchemaImpl = v.object({
   quality: v.pipe(v.number(), v.minValue(0), v.maxValue(1)),
-  qualitySource: v.optional(v.picklist(['aa', 'hf-blend', 'editorial', 'unknown']), 'editorial'),
-  aaIntelligence: v.optional(v.pipe(v.number(), v.minValue(0), v.maxValue(1))),
-  /**
-   * USD per 1M tokens, AA's blended 3:1 (input:output) composite.
-   * Used by catalog assembly to derive costTier bands.
-   */
-  aaPricePerMTok: v.optional(v.pipe(v.number(), v.minValue(0))),
-  /**
-   * Median time-to-first-token in seconds, from AA. Used by catalog
-   * assembly to derive typicalFirstTokenMs (× 1000).
-   */
-  aaTimeToFirstTokenSeconds: v.optional(v.pipe(v.number(), v.minValue(0))),
-  hfAverage: v.optional(v.pipe(v.number(), v.minValue(0), v.maxValue(1))),
-  hfBenchmarks: v.optional(HFBenchmarksSchema),
-  arenaElo: v.optional(v.pipe(v.number(), v.minValue(0))),
-  notes: v.optional(v.string()),
+  qualitySource: v.picklist(['aa', 'hf-blend', 'editorial', 'unknown']),
+  aaIntelligence: v.exactOptional(v.pipe(v.number(), v.minValue(0), v.maxValue(1))),
+  aaPricePerMTok: v.exactOptional(v.pipe(v.number(), v.minValue(0))),
+  aaTimeToFirstTokenSeconds: v.exactOptional(v.pipe(v.number(), v.minValue(0))),
+  hfAverage: v.exactOptional(v.pipe(v.number(), v.minValue(0), v.maxValue(1))),
+  hfBenchmarks: v.exactOptional(HFBenchmarksSchemaImpl),
+  arenaElo: v.exactOptional(v.pipe(v.number(), v.minValue(0))),
+  notes: v.exactOptional(v.string()),
 });
+export const BenchmarkEntrySchema: v.GenericSchema<BenchmarkEntry> = BenchmarkEntrySchemaImpl;
+const _checkBenchmarkEntry: IsEqual<v.InferOutput<typeof BenchmarkEntrySchemaImpl>, BenchmarkEntry> = true;
 
-export const BenchmarksFileSchema = v.object({
+const BenchmarksFileSchemaImpl = v.object({
   generatedAt: v.string(),
-  source: v.optional(v.string()),
-  models: v.record(v.string(), BenchmarkEntrySchema),
+  source: v.exactOptional(v.string()),
+  models: v.record(v.string(), BenchmarkEntrySchemaImpl),
 });
-
-export type BenchmarkEntry = v.InferOutput<typeof BenchmarkEntrySchema>;
-export type BenchmarksFile = v.InferOutput<typeof BenchmarksFileSchema>;
+export const BenchmarksFileSchema: v.GenericSchema<BenchmarksFile> = BenchmarksFileSchemaImpl;
+const _checkBenchmarksFile: IsEqual<v.InferOutput<typeof BenchmarksFileSchemaImpl>, BenchmarksFile> = true;

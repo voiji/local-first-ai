@@ -37,20 +37,18 @@ export interface RemoteFacts {
 /**
  * Runtime-validated counterpart to `RemoteFacts`. Use when parsing
  * snapshot files (e.g. `bin/model-listings diff`). The interface stays
- * the static contract; the schema is the boundary check.
- *
- * Valibot's `v.optional` yields `field?: T | undefined` on the inferred
- * type, which differs from `RemoteFacts`' `field?: T` under
- * `exactOptionalPropertyTypes`. Consumers that need the strict interface
- * should narrow per-field after parse rather than assigning the inferred
- * object directly.
+ * the static contract; the schema is the boundary check. Bidirectional
+ * `IsEqual` keeps them in lockstep.
  */
-export const RemoteFactsSchema = v.object({
-  contextWindow: v.optional(v.number()),
-  tools: v.optional(v.boolean()),
-  vision: v.optional(v.boolean()),
-  costTier: v.optional(v.picklist(['free', 'low', 'medium', 'high'])),
+const RemoteFactsSchemaImpl = v.object({
+  contextWindow: v.exactOptional(v.number()),
+  tools: v.exactOptional(v.boolean()),
+  vision: v.exactOptional(v.boolean()),
+  costTier: v.exactOptional(v.picklist(['free', 'low', 'medium', 'high'])),
 });
+export const RemoteFactsSchema: v.GenericSchema<RemoteFacts> = RemoteFactsSchemaImpl;
+type IsEqual<A, B> = (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;
+const _checkRemoteFacts: IsEqual<v.InferOutput<typeof RemoteFactsSchemaImpl>, RemoteFacts> = true;
 
 export interface ProviderProbe {
   id: string;

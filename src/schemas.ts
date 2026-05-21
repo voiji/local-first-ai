@@ -1,11 +1,34 @@
 import * as v from 'valibot';
-import type { QualityFn } from './quality';
+import type { QualityConfig, QualityFn } from './quality';
 
-export const ProviderApiConfigSchema = v.object({
+/**
+ * Compile-time strict structural equality. Uses the variance trick:
+ * TS treats `<T>() => T extends A ? 1 : 2` and `<T>() => T extends B ? 1 : 2`
+ * as distinct unless A and B are nominally identical — including
+ * presence/absence of optional fields. Naive `[A] extends [B] &
+ * [B] extends [A]` is too permissive (extra optional fields in either
+ * direction slip through).
+ *
+ * Module-level usage:
+ *   const _check: IsEqual<v.InferOutput<typeof SchemaImpl>, Interface> = true;
+ *
+ * Run the check against the *un-annotated* schema (e.g. `SchemaImpl`).
+ * If you check against an externally annotated `v.GenericSchema<T>`,
+ * `InferOutput` short-circuits to `T` and the check becomes tautological.
+ */
+type IsEqual<A, B> = (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;
+
+export interface ProviderApiConfig {
+  apiKey: string;
+  baseURL?: string;
+}
+
+const ProviderApiConfigSchemaImpl = v.object({
   apiKey: v.pipe(v.string(), v.minLength(1)),
-  baseURL: v.optional(v.pipe(v.string(), v.url())),
+  baseURL: v.exactOptional(v.pipe(v.string(), v.url())),
 });
-export type ProviderApiConfig = v.InferOutput<typeof ProviderApiConfigSchema>;
+export const ProviderApiConfigSchema: v.GenericSchema<ProviderApiConfig> = ProviderApiConfigSchemaImpl;
+const _checkProviderApiConfig: IsEqual<v.InferOutput<typeof ProviderApiConfigSchemaImpl>, ProviderApiConfig> = true;
 
 const CloudProviderSchema = v.union([v.pipe(v.string(), v.minLength(1)), ProviderApiConfigSchema]);
 
@@ -32,35 +55,64 @@ const QualityFnSchema = v.custom<QualityFn>(
 
 const QualityConfigSchema = v.union([QualityScoresSchema, QualityFnSchema]);
 
-export const ConfigSchema = v.object({
+export interface Config {
+  providers: {
+    anthropic?: string | ProviderApiConfig;
+    openai?: string | ProviderApiConfig;
+    google?: string | ProviderApiConfig;
+    openrouter?: string | ProviderApiConfig;
+    groq?: string | ProviderApiConfig;
+    cerebras?: string | ProviderApiConfig;
+    github?: string | ProviderApiConfig;
+    nvidia?: string | ProviderApiConfig;
+    sambanova?: string | ProviderApiConfig;
+    hyperbolic?: string | ProviderApiConfig;
+    mistral?: string | ProviderApiConfig;
+    local?: boolean;
+  };
+  privacy?: 'local' | 'any';
+  ambition?: 'default' | 'high';
+  pin?: string;
+  quality?: QualityConfig;
+}
+
+const ConfigSchemaImpl = v.object({
   providers: v.object({
-    anthropic: v.optional(CloudProviderSchema),
-    openai: v.optional(CloudProviderSchema),
-    google: v.optional(CloudProviderSchema),
-    openrouter: v.optional(CloudProviderSchema),
-    groq: v.optional(CloudProviderSchema),
-    cerebras: v.optional(CloudProviderSchema),
-    github: v.optional(CloudProviderSchema),
-    nvidia: v.optional(CloudProviderSchema),
-    sambanova: v.optional(CloudProviderSchema),
-    hyperbolic: v.optional(CloudProviderSchema),
-    mistral: v.optional(CloudProviderSchema),
-    local: v.optional(v.boolean()),
+    anthropic: v.exactOptional(CloudProviderSchema),
+    openai: v.exactOptional(CloudProviderSchema),
+    google: v.exactOptional(CloudProviderSchema),
+    openrouter: v.exactOptional(CloudProviderSchema),
+    groq: v.exactOptional(CloudProviderSchema),
+    cerebras: v.exactOptional(CloudProviderSchema),
+    github: v.exactOptional(CloudProviderSchema),
+    nvidia: v.exactOptional(CloudProviderSchema),
+    sambanova: v.exactOptional(CloudProviderSchema),
+    hyperbolic: v.exactOptional(CloudProviderSchema),
+    mistral: v.exactOptional(CloudProviderSchema),
+    local: v.exactOptional(v.boolean()),
   }),
-  privacy: v.optional(v.picklist(['local', 'any'])),
-  ambition: v.optional(v.picklist(['default', 'high'])),
-  pin: v.optional(v.string()),
-  quality: v.optional(QualityConfigSchema),
+  privacy: v.exactOptional(v.picklist(['local', 'any'])),
+  ambition: v.exactOptional(v.picklist(['default', 'high'])),
+  pin: v.exactOptional(v.string()),
+  quality: v.exactOptional(QualityConfigSchema),
 });
-export type Config = v.InferOutput<typeof ConfigSchema>;
+export const ConfigSchema: v.GenericSchema<Config> = ConfigSchemaImpl;
+const _checkConfig: IsEqual<v.InferOutput<typeof ConfigSchemaImpl>, Config> = true;
 
 /**
  * Best-effort shape of a provider-thrown error. Used by classifyError.
  * Both `status` and `response.status` may be set by different SDKs.
  */
-export const ProviderErrorShapeSchema = v.object({
-  message: v.optional(v.string()),
-  status: v.optional(v.number()),
-  response: v.optional(v.object({ status: v.optional(v.number()) })),
+export interface ProviderErrorShape {
+  message?: string;
+  status?: number;
+  response?: { status?: number };
+}
+
+const ProviderErrorShapeSchemaImpl = v.object({
+  message: v.exactOptional(v.string()),
+  status: v.exactOptional(v.number()),
+  response: v.exactOptional(v.object({ status: v.exactOptional(v.number()) })),
 });
-export type ProviderErrorShape = v.InferOutput<typeof ProviderErrorShapeSchema>;
+export const ProviderErrorShapeSchema: v.GenericSchema<ProviderErrorShape> = ProviderErrorShapeSchemaImpl;
+const _checkProviderErrorShape: IsEqual<v.InferOutput<typeof ProviderErrorShapeSchemaImpl>, ProviderErrorShape> = true;
