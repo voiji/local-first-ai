@@ -473,6 +473,7 @@ function buildRouterConfig(resolved: ResolvedConfig): RouterConfig {
   const base: RouterConfig = {
     privacy: resolved.privacy,
     ambition: resolved.ambition,
+    localPreference: resolved.localPreference,
     ...(resolved.quality !== undefined && { quality: resolved.quality }),
   };
   if (resolved.pin === undefined) return base;
@@ -492,7 +493,7 @@ function buildControl(deps: BuildControlDeps): Control {
 
   const recompute = (): { candidates: readonly ControlCandidate[]; current: ControlCurrent } => {
     const eligible = filterEligible(NO_CAPS, config, allEntries);
-    const ranked = rankByTier(eligible, availability, NO_CAPS, config.quality);
+    const ranked = rankByTier(eligible, availability, NO_CAPS, config.quality, config.localPreference);
     // Candidates is a default-view UI signal: scores reflect the
     // override resolved against NO_CAPS (no specific call). Per-call
     // ranking may differ when the consumer's quality function reads
@@ -541,7 +542,30 @@ function buildControl(deps: BuildControlDeps): Control {
   };
   health.onChange(refresh);
 
-  if (prepare) wirePrepareIntoControl(prepare, resolved.registry.byId, status, current, progress, events, refresh);
+  // outranksCurrent: compare a (just-cached) prep target against the
+  // current pick via the same tier function as ranking. Used by the
+  // prep-ready subscriber to refuse a swap that would downgrade
+  // quality (the bug a blind set-current was causing).
+  const outranksCurrent = (target: RegistryEntry): boolean => {
+    const fromId = current.get().id;
+    const fromEntry = allEntries.find((e) => e.id === fromId);
+    if (fromEntry === undefined) return true; // no current to compare against
+    const ranked = rankByTier([fromEntry, target], availability, NO_CAPS, config.quality, config.localPreference);
+    return ranked[0]?.id === target.id;
+  };
+
+  if (prepare) {
+    wirePrepareIntoControl(
+      prepare,
+      resolved.registry.byId,
+      outranksCurrent,
+      status,
+      current,
+      progress,
+      events,
+      refresh,
+    );
+  }
 
   // EventEmitter's `on(event, handler)` is already typed via a generic
   // keyof EventMap → conditional payload, so we delegate directly.
@@ -566,6 +590,7 @@ function buildControl(deps: BuildControlDeps): Control {
 function wirePrepareIntoControl(
   prepare: Prepare,
   byId: ReadonlyMap<ModelId, RegistryEntry>,
+  outranksCurrent: (target: RegistryEntry) => boolean,
   status: ReturnType<typeof createSignal<'ready' | 'preparing'>>,
   current: ReturnType<typeof createSignal<ControlCurrent>>,
   progress: ReturnType<typeof createSignal<number | null>>,
@@ -580,10 +605,13 @@ function wirePrepareIntoControl(
     }
     if (s.state === 'ready') {
       const target = byId.get(s.target);
-      if (target) {
+      if (target !== undefined && outranksCurrent(target)) {
+        // Prep target genuinely beats the current pick by tier+quality —
+        // promote and emit upgrade. The earlier blind swap could
+        // replace a higher-ranked active pick with a freshly-cached
+        // lower-ranked one and call it an "upgrade"; the outranks
+        // guard prevents that.
         const from = current.get();
-        // Prep just cached this target, so it's now immediately servable —
-        // degraded flips to false on the swap.
         const to: ControlCurrent = {
           id: target.id,
           provider: target.provider,
@@ -593,6 +621,8 @@ function wirePrepareIntoControl(
         current.set(to);
         events.emitUpgrade({ from: from.id, to: to.id });
       }
+      // else: prep cached the target but it didn't outrank current.
+      // Treat as a pure cache warm-up — current stays, no upgrade.
       status.set('ready');
       progress.set(null);
       refresh();

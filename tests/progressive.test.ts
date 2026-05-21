@@ -117,6 +117,48 @@ describe('smartRouter progressive enhancement', () => {
     expect(r.control.progress.get()).toBeNull();
   });
 
+  it('prep ready with target ranked BELOW current does not swap or emit upgrade', async () => {
+    // Bug regression: previously the prep-ready handler unconditionally
+    // swapped current to s.target and emitted upgrade — even when the
+    // prepped target ranked lower than the existing pick. Concrete case:
+    // a consumer with built-in (prompt-api, q=0.4, tier 0) currently
+    // active sees prep complete a cached webllm entry (tier 1, q<0.4
+    // after eligible-by-memory candidates above were filtered out).
+    // Compare-and-swap now refuses the downgrade.
+    //
+    // Fixture: promptApi=true so prompt-api/text is currently selected;
+    // prep target ends up being some webllm entry (lower tier).
+    const builtInDevice: AvailabilitySnapshot = {
+      device: { hasGPU: true, gpuMaxBuffer: 8_000_000_000, memoryGB: 16 },
+      cachedModels: new Set<ModelId>(),
+      promptApi: true,
+    };
+    const upgrades: UpgradeEvent[] = [];
+    const r = smartRouter(
+      { providers: { local: true } },
+      {
+        availability: builtInDevice,
+        loadEngine: async (_id, _signal, onProgress) => {
+          await wait(5);
+          onProgress(0.5);
+          await wait(5);
+          onProgress(1);
+        },
+      },
+    );
+
+    const initialCurrent = r.control.current.get();
+    expect(initialCurrent.provider).toBe('prompt-api');
+
+    r.control.on('upgrade', (e) => upgrades.push(e));
+    r.control.warm();
+    await wait(80);
+
+    expect(upgrades).toHaveLength(0);
+    expect(r.control.current.get().id).toBe(initialCurrent.id);
+    expect(r.control.current.get().provider).toBe('prompt-api');
+  });
+
   it('progress signal cycles null → 0 → ... → null on success', async () => {
     const progressTrace: (number | null)[] = [];
     const r = smartRouter(
