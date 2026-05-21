@@ -33,6 +33,37 @@ const _checkProviderApiConfig: IsEqual<v.InferOutput<typeof ProviderApiConfigSch
 const CloudProviderSchema = v.union([v.pipe(v.string(), v.minLength(1)), ProviderApiConfigSchema]);
 
 /**
+ * Per-engine opt-in for local providers. Boolean form (`local: true`)
+ * enables every local engine; object form selects a subset. Omitted keys
+ * in the object form mean disabled.
+ *
+ *   local: true                                  // all three
+ *   local: { webllm: true }                      // webllm only
+ *   local: { webllm: true, transformersJs: true } // two of three
+ *
+ * Keys are camelCase TS-idiomatic; they map to dashed adapter ids
+ * (`webllm`, `transformers-js`, `prompt-api`) at resolve time.
+ */
+export interface LocalProviderConfig {
+  webllm?: boolean;
+  transformersJs?: boolean;
+  promptApi?: boolean;
+}
+
+const LocalProviderConfigSchemaImpl = v.object({
+  webllm: v.exactOptional(v.boolean()),
+  transformersJs: v.exactOptional(v.boolean()),
+  promptApi: v.exactOptional(v.boolean()),
+});
+export const LocalProviderConfigSchema: v.GenericSchema<LocalProviderConfig> = LocalProviderConfigSchemaImpl;
+const _checkLocalProviderConfig: IsEqual<
+  v.InferOutput<typeof LocalProviderConfigSchemaImpl>,
+  LocalProviderConfig
+> = true;
+
+const LocalSchema = v.union([v.boolean(), LocalProviderConfigSchema]);
+
+/**
  * Object form of `quality`: a per-model score override map. Keys must
  * be non-empty strings (canonical `provider/model-id`); values must be
  * numbers in [0, 1]. Out-of-range values fail validation at construction.
@@ -68,7 +99,7 @@ export interface Config {
     sambanova?: string | ProviderApiConfig;
     hyperbolic?: string | ProviderApiConfig;
     mistral?: string | ProviderApiConfig;
-    local?: boolean;
+    local?: boolean | LocalProviderConfig;
   };
   privacy?: 'local' | 'any';
   ambition?: 'default' | 'high';
@@ -89,7 +120,7 @@ const ConfigSchemaImpl = v.object({
     sambanova: v.exactOptional(CloudProviderSchema),
     hyperbolic: v.exactOptional(CloudProviderSchema),
     mistral: v.exactOptional(CloudProviderSchema),
-    local: v.exactOptional(v.boolean()),
+    local: v.exactOptional(LocalSchema),
   }),
   privacy: v.exactOptional(v.picklist(['local', 'any'])),
   ambition: v.exactOptional(v.picklist(['default', 'high'])),

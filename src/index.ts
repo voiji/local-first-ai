@@ -63,6 +63,7 @@ export { type CacheProbe, type CacheProbeOpts, createCacheProbe } from './probes
 export { type DeviceCapabilities, NO_DEVICE, type ProbeOpts, probeDevice } from './probes/device';
 export type { QualityConfig, QualityFn, RankContext } from './quality';
 export type { QualitySource, RegistryEntry } from './registry';
+export type { Config, LocalProviderConfig, ProviderApiConfig, ProviderErrorShape } from './schemas';
 export { type ModelId, modelId, modelIdOrThrow, type ProviderName } from './types/branded';
 
 const SESSION_HEALTH_KEY = 'smart-llm:health:v1';
@@ -440,13 +441,20 @@ type Builders = ReadonlyMap<string, LanguageModelBuilder>;
 
 function createBuilders(resolved: ResolvedConfig): Builders {
   const out = new Map<string, LanguageModelBuilder>();
+  const local = resolved.providers.local;
   for (const adapter of ADAPTERS) {
     if (adapter.kind === 'cloud') {
       const cfg = resolved.providers[adapter.id];
       if (cfg !== undefined) {
         out.set(adapter.id, adapter.createProvider(cfg));
       }
-    } else if (resolved.providers.local === true) {
+      continue;
+    }
+    const enabled =
+      (adapter.id === 'webllm' && local.webllm) ||
+      (adapter.id === 'transformers-js' && local.transformersJs) ||
+      (adapter.id === 'prompt-api' && local.promptApi);
+    if (enabled) {
       out.set(adapter.id, adapter.createProvider());
     }
   }

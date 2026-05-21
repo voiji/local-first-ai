@@ -7,8 +7,38 @@ import {
 } from './errors';
 import { normalizeQuality, type QualityFn } from './quality';
 import { buildRegistry, type Registry } from './registry';
-import { type Config, ConfigSchema, type ProviderApiConfig } from './schemas';
+import { type Config, ConfigSchema, type LocalProviderConfig, type ProviderApiConfig } from './schemas';
+
+function normalizeLocal(input: boolean | LocalProviderConfig | undefined): ResolvedLocalConfig {
+  if (input === undefined || input === false) {
+    return { webllm: false, transformersJs: false, promptApi: false };
+  }
+  if (input === true) {
+    return { webllm: true, transformersJs: true, promptApi: true };
+  }
+  return {
+    webllm: input.webllm ?? false,
+    transformersJs: input.transformersJs ?? false,
+    promptApi: input.promptApi ?? false,
+  };
+}
+
+function anyLocalEnabled(local: ResolvedLocalConfig): boolean {
+  return local.webllm || local.transformersJs || local.promptApi;
+}
+
 import { modelId } from './types/branded';
+
+/**
+ * Normalized per-adapter local opt-in. All three keys are always
+ * present (true | false). Resolved from the polymorphic Config.local
+ * input (undefined → all false; true → all true; object → keyed).
+ */
+export interface ResolvedLocalConfig {
+  webllm: boolean;
+  transformersJs: boolean;
+  promptApi: boolean;
+}
 
 export interface ResolvedConfig {
   registry: Registry;
@@ -24,7 +54,7 @@ export interface ResolvedConfig {
     sambanova?: ProviderApiConfig;
     hyperbolic?: ProviderApiConfig;
     mistral?: ProviderApiConfig;
-    local?: true;
+    local: ResolvedLocalConfig;
   };
   privacy: 'local' | 'any';
   ambition: 'default' | 'high';
@@ -100,8 +130,9 @@ export function resolveConfig(input: Config): ResolvedConfig {
   }
 
   const cfg = parsed.output;
+  const local = normalizeLocal(cfg.providers.local);
   const enabled: string[] = [];
-  const providers: ResolvedConfig['providers'] = {};
+  const providers: ResolvedConfig['providers'] = { local };
 
   for (const name of CLOUD_PROVIDERS) {
     const value = cfg.providers[name];
@@ -117,12 +148,9 @@ export function resolveConfig(input: Config): ResolvedConfig {
     enabled.push(name);
   }
 
-  if (cfg.providers.local === true) {
-    providers.local = true;
-    enabled.push('webllm');
-    enabled.push('prompt-api');
-    enabled.push('transformers-js');
-  }
+  if (local.webllm) enabled.push('webllm');
+  if (local.promptApi) enabled.push('prompt-api');
+  if (local.transformersJs) enabled.push('transformers-js');
 
   if (enabled.length === 0) {
     throw new NoProvidersError();
@@ -137,8 +165,10 @@ export function resolveConfig(input: Config): ResolvedConfig {
   const privacy = cfg.privacy ?? 'any';
   const ambition = cfg.ambition ?? 'default';
 
-  if (privacy === 'local' && providers.local !== true) {
-    throw new EmptyCandidatePoolError("privacy: 'local' requires local: true in providers");
+  if (privacy === 'local' && !anyLocalEnabled(local)) {
+    throw new EmptyCandidatePoolError(
+      "privacy: 'local' requires at least one local engine enabled (set providers.local: true, or e.g. { webllm: true })",
+    );
   }
 
   if (cfg.pin !== undefined) {

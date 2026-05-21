@@ -49,11 +49,48 @@ describe('resolveConfig', () => {
 
   it('resolves successfully with local: true alone (webllm + prompt-api + transformers-js)', () => {
     const r = resolveConfig({ providers: { local: true } });
-    expect(r.providers.local).toBe(true);
+    expect(r.providers.local).toEqual({ webllm: true, transformersJs: true, promptApi: true });
     expect(r.registry.byId.size).toBeGreaterThan(0);
     for (const e of r.registry.byId.values()) {
       expect(['webllm', 'prompt-api', 'transformers-js']).toContain(e.provider);
     }
+  });
+
+  it('resolves local object form to a normalized per-engine record', () => {
+    const r = resolveConfig({ providers: { local: { webllm: true } } });
+    expect(r.providers.local).toEqual({ webllm: true, transformersJs: false, promptApi: false });
+    for (const e of r.registry.byId.values()) {
+      expect(e.provider).toBe('webllm');
+    }
+  });
+
+  it('local object with omitted keys disables those engines (opt-in)', () => {
+    const r = resolveConfig({ providers: { local: { webllm: true, transformersJs: true } } });
+    expect(r.providers.local).toEqual({ webllm: true, transformersJs: true, promptApi: false });
+    const providers = new Set([...r.registry.byId.values()].map((e) => e.provider));
+    expect(providers.has('webllm')).toBe(true);
+    expect(providers.has('transformers-js')).toBe(true);
+    expect(providers.has('prompt-api')).toBe(false);
+  });
+
+  it('local: false (or omitted) yields all-false normalized', () => {
+    const r = resolveConfig({ providers: { anthropic: 'sk-test', local: false } });
+    expect(r.providers.local).toEqual({ webllm: false, transformersJs: false, promptApi: false });
+  });
+
+  it('local: empty object disables every local engine — same as false', () => {
+    expect(() => resolveConfig({ providers: { local: {} } })).toThrow(NoProvidersError);
+  });
+
+  it("privacy: 'local' accepts the object form when any engine is enabled", () => {
+    const r = resolveConfig({ providers: { local: { transformersJs: true } }, privacy: 'local' });
+    expect(r.providers.local.transformersJs).toBe(true);
+  });
+
+  it("privacy: 'local' rejects an empty/all-false local config", () => {
+    expect(() => resolveConfig({ providers: { anthropic: 'sk-test' }, privacy: 'local' })).toThrow(
+      EmptyCandidatePoolError,
+    );
   });
 
   it('throws MissingPinnedModelError when pin references unknown id', () => {
