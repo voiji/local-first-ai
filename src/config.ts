@@ -72,6 +72,7 @@ export interface ResolvedConfig {
   };
   privacy: 'local' | 'any';
   ambition: 'default' | 'high';
+  localPreference: 'latency' | 'quality';
   pin?: string;
   /**
    * Consumer-supplied per-entry quality score, normalized to a single
@@ -159,6 +160,7 @@ export function resolveConfig(input: Config): ResolvedConfig {
   }
   const privacy = cfg.privacy ?? 'any';
   const ambition = cfg.ambition ?? 'default';
+  const localPreference = cfg.localPreference ?? 'latency';
 
   if (privacy === 'local' && !anyLocalEnabled(local)) {
     throw new EmptyCandidatePoolError(
@@ -174,7 +176,7 @@ export function resolveConfig(input: Config): ResolvedConfig {
   }
 
   const quality = normalizeQuality(cfg.quality);
-  const base = { registry, providers, privacy, ambition };
+  const base = { registry, providers, privacy, ambition, localPreference };
   return {
     ...base,
     ...(cfg.pin !== undefined && { pin: cfg.pin }),

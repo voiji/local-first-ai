@@ -49,18 +49,29 @@ export function rankByTier(
   availability: AvailabilitySnapshot,
   required?: RequiredCapabilities,
   quality?: QualityFn,
+  localPreference: 'latency' | 'quality' = 'latency',
 ): readonly RegistryEntry[] {
   const ctx: RankContext | null = required ? { required, availability } : null;
   return [...entries].sort((a, b) => {
-    const ta = tierOf(a, availability);
-    const tb = tierOf(b, availability);
+    const ta = tierOf(a, availability, localPreference);
+    const tb = tierOf(b, availability, localPreference);
     if (ta !== tb) return ta - tb;
     return resolveScore(b, ctx, quality) - resolveScore(a, ctx, quality);
   });
 }
 
-function tierOf(entry: RegistryEntry, availability: AvailabilitySnapshot): 0 | 1 | 2 | 3 | 4 {
-  if (entry.builtIn) return availability.promptApi === true ? 0 : 4;
+function tierOf(
+  entry: RegistryEntry,
+  availability: AvailabilitySnapshot,
+  localPreference: 'latency' | 'quality',
+): 0 | 1 | 2 | 3 | 4 {
+  // `localPreference: 'quality'` collapses tier 0 + tier 1 so quality
+  // decides which local engine wins. Built-in stays available
+  // (returned as tier 1) and cached webllm stays tier 1 — they only
+  // diverge from this branch when the consumer hasn't asked for the
+  // quality flip.
+  const tier0 = localPreference === 'quality' ? 1 : 0;
+  if (entry.builtIn) return availability.promptApi === true ? tier0 : 4;
   if (!entry.local) return 2;
   if (!availability.cachedModels.has(entry.id)) return 4;
   // Entries that degrade severely without hardware acceleration (e.g.

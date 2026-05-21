@@ -25,6 +25,12 @@ export interface RouterConfig extends PolicyConfig {
    * eligible entry per call. Errors propagate as call failures.
    */
   readonly quality?: QualityFn;
+  /**
+   * Latency-vs-quality knob for local-tier ranking. Omitted/`'latency'`
+   * = current behavior (built-in wins over cached). `'quality'` collapses
+   * tier 0 + tier 1 and lets entry.quality decide.
+   */
+  readonly localPreference?: 'latency' | 'quality';
 }
 
 export interface RouterDeps {
@@ -109,7 +115,7 @@ export function pickCandidates(deps: RouterDeps, options: LanguageModelV3CallOpt
   const allEntries = [...registry.byId.values()];
   const caps = inferCapabilities(options);
   const eligible = filterEligible(caps, config, allEntries);
-  const ranked = rankByTier(eligible, availability, caps, config.quality);
+  const ranked = rankByTier(eligible, availability, caps, config.quality, config.localPreference);
   const t = now();
   const ctxTokens = estimateRequestedTokens(options);
   const healthyAndFits = (e: RegistryEntry): boolean =>

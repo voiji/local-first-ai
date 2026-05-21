@@ -103,6 +103,22 @@ export interface Config {
   };
   privacy?: 'local' | 'any';
   ambition?: 'default' | 'high';
+  /**
+   * Tradeoff between boot latency and model quality among local
+   * engines.
+   *
+   *   'latency' (default): browser-built-in (prompt-api / Gemini Nano,
+   *     Phi Silica) wins over cached webllm regardless of quality.
+   *     Strictly faster first token; quality gap is the cost.
+   *
+   *   'quality': within local entries, treat tier 0 (built-in) and tier 1
+   *     (cached webllm) as one tier and let `entry.quality` decide. A
+   *     cached Phi-4-mini (quality ~0.5) wins over Nano (quality 0.4);
+   *     a low-quality cached SmolLM2 still loses to Nano.
+   *
+   * Cloud and uncached-local tiers are unaffected.
+   */
+  localPreference?: 'latency' | 'quality';
   pin?: string;
   quality?: QualityConfig;
 }
@@ -124,6 +140,7 @@ const ConfigSchemaImpl = v.object({
   }),
   privacy: v.exactOptional(v.picklist(['local', 'any'])),
   ambition: v.exactOptional(v.picklist(['default', 'high'])),
+  localPreference: v.exactOptional(v.picklist(['latency', 'quality'])),
   pin: v.exactOptional(v.string()),
   quality: v.exactOptional(QualityConfigSchema),
 });

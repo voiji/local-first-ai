@@ -93,6 +93,16 @@ describe('resolveConfig', () => {
     );
   });
 
+  it("localPreference defaults to 'latency'", () => {
+    const r = resolveConfig({ providers: { local: true } });
+    expect(r.localPreference).toBe('latency');
+  });
+
+  it("localPreference accepts 'quality'", () => {
+    const r = resolveConfig({ providers: { local: true }, localPreference: 'quality' });
+    expect(r.localPreference).toBe('quality');
+  });
+
   it('throws MissingPinnedModelError when pin references unknown id', () => {
     expect(() => resolveConfig({ providers: { anthropic: 'sk-test' }, pin: 'unknown/model' })).toThrow(
       MissingPinnedModelError,
