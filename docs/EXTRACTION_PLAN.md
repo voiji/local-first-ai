@@ -6,11 +6,20 @@ Captured from a system-survey conversation on 2026-05-20. Three pieces of this l
 
 | Candidate | Status | Notes |
 |-----------|--------|-------|
-| 1. `browser-ml-probe` | 📋 sketch | Highest extraction-readiness — already pure functions in `src/probes/` |
-| 2. `model-listings` | 📋 sketch | Largest reuse pool — 11 provider quirks already encoded in `scripts/provider-probes.ts` |
-| 3. `llm-bench` | 📋 sketch | Most effort — composite quality rule needs to become configurable |
+| 1. `browser-ml-probe` | 🚧 bin/ | `bin/browser-ml-probe.ts` — `classify` subcommand wraps `classifyMemoryByUA` + `classifyTabBudgetMB`. Help + `--json`. Smoke tests in `tests/bin-smoke.test.ts`. Live `probeDevice` snapshot still part of the lib. |
+| 2. `model-listings` | 🚧 bin/ | `bin/model-listings.ts` — `probe`/`providers`/`diff` over all 11 `PROVIDER_PROBES`. `--json` + `--raw`. Live probe of OpenRouter validated. |
+| 3. `llm-bench` | 🚧 bin/ | `bin/llm-bench.ts` — `inspect`/`diff` over `data/benchmarks.json`; `fetch` shells out to `scripts/refresh-benchmarks.ts`. |
 
-Status legend: 📋 sketch · 🔬 spike · 🚧 extracting · ✅ shipped.
+Status legend: 📋 sketch · 🔬 spike · 🚧 bin/ (internal-use) · ✅ shipped (standalone package).
+
+### Internal-use phase (current)
+
+All three CLIs live in `bin/` and are wired as npm scripts (`bun run browser-ml-probe`, `bun run model-listings`, `bun run llm-bench`). They are NOT published — `package.json#bin` is intentionally empty, `files` excludes `bin/`. The point is to dogfood the API shape against real provider responses before extraction. Promotion to ✅ implies:
+
+- API stable across at least two registry-data refresh cycles
+- A second internal consumer (e.g. CI sanity report) exercises the CLI shape
+- npm name verified available
+- For `llm-bench` specifically: the composite-quality derivation rule pulled out of `scripts/refresh-benchmarks.ts` into a configurable strategy object
 
 ---
 
