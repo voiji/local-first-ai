@@ -536,23 +536,39 @@ function buildControl(deps: BuildControlDeps): Control {
   const progress = createSignal<number | null>(null);
   const candidates = createSignal<readonly ControlCandidate[]>(initial.candidates);
 
-  const refresh = (): void => {
-    const next = recompute();
-    candidates.set(next.candidates);
-  };
-  health.onChange(refresh);
-
-  // outranksCurrent: compare a (just-cached) prep target against the
-  // current pick via the same tier function as ranking. Used by the
-  // prep-ready subscriber to refuse a swap that would downgrade
-  // quality (the bug a blind set-current was causing).
+  // outranksCurrent: compare a candidate entry against the current pick
+  // via the same tier function as ranking. Two-entry compare keeps the
+  // comparison local — independent of which third-party entries happen
+  // to be `available`/`loadable` right now.
   const outranksCurrent = (target: RegistryEntry): boolean => {
     const fromId = current.get().id;
     const fromEntry = allEntries.find((e) => e.id === fromId);
-    if (fromEntry === undefined) return true; // no current to compare against
+    if (fromEntry === undefined) return true;
     const ranked = rankByTier([fromEntry, target], availability, NO_CAPS, config.quality, config.localPreference);
     return ranked[0]?.id === target.id;
   };
+
+  // Refresh on any state change that could shift ranking — recompute
+  // candidates, then check whether recompute's preferred pick strictly
+  // outranks the current pick. Only swap on a true improvement; never
+  // downgrade `current` because of a transient state (e.g. anthropic
+  // marked unhealthy on a failed call shouldn't drop current to a
+  // tier-4 uncached webllm fallback). The compare-and-swap mirrors the
+  // prep-ready guard so cache changes from other paths (cross-tab
+  // sync, health-restored cached entries) also get a promotion path.
+  const refresh = (): void => {
+    const next = recompute();
+    candidates.set(next.candidates);
+    const prev = current.get();
+    if (next.current.id === prev.id) return;
+    const nextEntry = allEntries.find((e) => e.id === next.current.id);
+    if (nextEntry === undefined) return;
+    if (outranksCurrent(nextEntry)) {
+      current.set(next.current);
+      events.emitUpgrade({ from: prev.id, to: next.current.id });
+    }
+  };
+  health.onChange(refresh);
 
   if (prepare) {
     wirePrepareIntoControl(
