@@ -1,5 +1,6 @@
 import { createTransformersJS, type TransformersJSProvider } from '@browser-ai/transformers-js';
 import * as v from 'valibot';
+import { fitsMemoryBudget } from '../memory-budget';
 import type { RegistryEntry } from '../registry';
 import type { ModelId } from '../types/branded';
 import { CatalogJsonSchema, toRegistryEntry } from './catalog';
@@ -103,6 +104,17 @@ export const transformersJsAdapter: LocalAdapter = {
     } catch {
       return false;
     }
+  },
+  canLoadEntry(entry, av): boolean {
+    return av.transformersJs === true && fitsMemoryBudget(entry, av);
+  },
+  /**
+   * transformers-js has no per-model cache concept at the routing
+   * layer (the snapshot's `cachedModels` set is only populated for
+   * webllm). So `isEntryAvailable` collapses to `canLoadEntry`.
+   */
+  isEntryAvailable(entry, av): boolean {
+    return av.transformersJs === true && fitsMemoryBudget(entry, av);
   },
   baseModelIdFor(catalogId: ModelId): string | null {
     return BASE_MODEL_BY_CATALOG_ID.get(catalogId) ?? null;

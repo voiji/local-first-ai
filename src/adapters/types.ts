@@ -1,4 +1,5 @@
 import type { LanguageModelV3 } from '@ai-sdk/provider';
+import type { AvailabilitySnapshot } from '../availability';
 import type { RegistryEntry } from '../registry';
 import type { ProviderApiConfig } from '../schemas';
 import type { ModelId } from '../types/branded';
@@ -116,6 +117,26 @@ export interface LocalAdapter extends AdapterBase {
    * adapters where there's no per-model cache concept.
    */
   isCached(modelId: ModelId): Promise<boolean>;
+  /**
+   * Synchronous "could this entry load on the current device?" gate. Each
+   * adapter consults the appropriate availability flags (prompt-api needs
+   * `av.promptApi`; transformers-js needs `av.transformersJs`; webllm
+   * needs WebGPU + VRAM + memory headroom). Ignored cache state — this
+   * gate is the loadable-fallback path; isEntryAvailable adds the cache
+   * requirement.
+   *
+   * Imports the AvailabilitySnapshot type only — runtime adapter logic
+   * stays per-adapter so adding a new local engine doesn't require
+   * touching availability.ts.
+   */
+  canLoadEntry(entry: RegistryEntry, av: AvailabilitySnapshot): boolean;
+  /**
+   * Synchronous "could this entry serve immediately?" gate. Implies
+   * canLoadEntry + per-adapter cache requirement. For webllm: adds
+   * `av.cachedModels.has(entry.id)`. For prompt-api/transformers-js
+   * (no per-model cache): equivalent to canLoadEntry.
+   */
+  isEntryAvailable(entry: RegistryEntry, av: AvailabilitySnapshot): boolean;
   /**
    * Map a catalog id to the underlying base model id on HuggingFace, used
    * by the benchmark refresh script to look up HF Open LLM Leaderboard +

@@ -2,6 +2,7 @@ import { createWebLLM, type WebLLMProvider, type WebLLMSettings } from '@browser
 import { type AppConfig, prebuiltAppConfig } from '@mlc-ai/web-llm';
 import * as v from 'valibot';
 import { getGPU } from '../dom-glue';
+import { fitsMemoryBudget } from '../memory-budget';
 import type { RegistryEntry } from '../registry';
 import type { ModelId } from '../types/branded';
 import { CatalogJsonSchema, toRegistryEntry } from './catalog';
@@ -133,6 +134,15 @@ export const webllmAdapter: LocalAdapter = {
     } catch {
       return false;
     }
+  },
+  canLoadEntry(entry, av): boolean {
+    if (!av.device.hasGPU) return false;
+    if (entry.vramMB !== null && av.device.gpuMaxBuffer < entry.vramMB * 1024 * 1024) return false;
+    return fitsMemoryBudget(entry, av);
+  },
+  isEntryAvailable(entry, av): boolean {
+    if (!this.canLoadEntry(entry, av)) return false;
+    return av.cachedModels.has(entry.id);
   },
   baseModelIdFor(catalogId: ModelId): string | null {
     return BASE_MODEL_BY_CATALOG_ID.get(catalogId) ?? null;

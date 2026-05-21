@@ -51,6 +51,12 @@ export const promptApiAdapter: LocalAdapter = {
   async isCached(): Promise<boolean> {
     return true;
   },
+  canLoadEntry(_entry, av): boolean {
+    return av.promptApi === true;
+  },
+  isEntryAvailable(_entry, av): boolean {
+    return av.promptApi === true;
+  },
   /**
    * Gemini Nano isn't on HF leaderboards or LMSYS Arena. Returns null;
    * quality stays hand-curated.
