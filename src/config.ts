@@ -1,4 +1,6 @@
 import * as v from 'valibot';
+import { ADAPTERS } from './adapters';
+import type { CloudProviderName } from './adapters/types';
 import {
   EmptyCandidatePoolError,
   InvalidProviderConfigError,
@@ -40,6 +42,18 @@ export interface ResolvedLocalConfig {
   promptApi: boolean;
 }
 
+/**
+ * Map dashed adapter ids (the runtime/registry form) to the camelCase
+ * keys consumers pass on `Config.providers.local`. Used by createBuilders
+ * to look up whether a given local adapter is opted in. Centralizes the
+ * dashed↔camelCase mapping so future local adapters add one entry here.
+ */
+export const LOCAL_ADAPTER_TO_KEY: Readonly<Record<string, keyof ResolvedLocalConfig | undefined>> = {
+  webllm: 'webllm',
+  'transformers-js': 'transformersJs',
+  'prompt-api': 'promptApi',
+};
+
 export interface ResolvedConfig {
   registry: Registry;
   providers: {
@@ -67,31 +81,12 @@ export interface ResolvedConfig {
   quality?: QualityFn;
 }
 
-const CLOUD_PROVIDERS: readonly [
-  'anthropic',
-  'openai',
-  'google',
-  'openrouter',
-  'groq',
-  'cerebras',
-  'github',
-  'nvidia',
-  'sambanova',
-  'hyperbolic',
-  'mistral',
-] = [
-  'anthropic',
-  'openai',
-  'google',
-  'openrouter',
-  'groq',
-  'cerebras',
-  'github',
-  'nvidia',
-  'sambanova',
-  'hyperbolic',
-  'mistral',
-];
+/**
+ * Cloud-provider ids known to this build. Derived from `ADAPTERS`
+ * filtered by `kind === 'cloud'` so a new cloud adapter automatically
+ * becomes resolvable without touching this file.
+ */
+const CLOUD_PROVIDERS: readonly CloudProviderName[] = ADAPTERS.filter((a) => a.kind === 'cloud').map((a) => a.id);
 
 /**
  * Strings that look like API keys but aren't. The router would happily

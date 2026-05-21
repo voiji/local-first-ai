@@ -1,7 +1,27 @@
 import { type AvailabilitySnapshot, NO_AVAILABILITY } from '../availability';
+import { buildRegistry } from '../registry';
 import { type ModelId, modelId } from '../types/branded';
 import { createCacheProbe } from './cache';
 import { probeDevice } from './device';
+
+const WEBLLM_PREFIX = 'webllm/';
+
+/**
+ * Returns every webllm suffix in the bundled registry, e.g.
+ * `['Llama-3.2-1B-Instruct-q4f16_1-MLC', 'Phi-4-mini-instruct-q4f16_1-MLC',
+ *   'Qwen2.5-0.5B-Instruct-q4f16_1-MLC', ...]`.
+ *
+ * Built lazily on first probeBrowser() call. Earlier versions hardcoded
+ * three Llama variants here — Phi, Qwen, and any future catalog entries
+ * were silently skipped, so consumers' `cachedModels` snapshot missed
+ * genuinely-cached models and smartRouter picked a lower-tier candidate
+ * on first paint (visible as a flash of the wrong engine before the
+ * reactive cache probe caught up).
+ */
+export function allWebllmSuffixes(): readonly string[] {
+  const reg = buildRegistry(['webllm']);
+  return (reg.byProvider.get('webllm') ?? []).map((e) => e.id.slice(WEBLLM_PREFIX.length));
+}
 
 export interface ProbeBrowserOpts {
   /**
@@ -25,12 +45,6 @@ export interface ProbeBrowserOpts {
    */
   readonly detectTransformersJs?: () => boolean | Promise<boolean>;
 }
-
-const DEFAULT_WEBLLM_CANDIDATES: readonly string[] = [
-  'Llama-3.2-1B-Instruct-q4f16_1-MLC',
-  'Llama-3.2-3B-Instruct-q4f16_1-MLC',
-  'Llama-3.1-8B-Instruct-q4f16_1-MLC-1k',
-];
 
 const defaultDetectPromptApi = async (): Promise<boolean> => {
   if (typeof navigator === 'undefined') return false;
@@ -72,7 +86,7 @@ const defaultDetectTransformersJs = async (): Promise<boolean> => {
 export async function probeBrowser(opts: ProbeBrowserOpts = {}): Promise<AvailabilitySnapshot> {
   if (typeof navigator === 'undefined') return NO_AVAILABILITY;
 
-  const candidates = opts.webllmCandidates ?? DEFAULT_WEBLLM_CANDIDATES;
+  const candidates = opts.webllmCandidates ?? allWebllmSuffixes();
   const cacheProbe = createCacheProbe();
   const detectPromptApi = opts.detectPromptApi ?? defaultDetectPromptApi;
   const detectTransformersJs = opts.detectTransformersJs ?? defaultDetectTransformersJs;

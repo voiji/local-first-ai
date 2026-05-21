@@ -2,7 +2,7 @@ import type { LanguageModelV3 } from '@ai-sdk/provider';
 import { ADAPTERS } from './adapters';
 import type { BuildContext, LanguageModelBuilder, LocalAdapterId } from './adapters/types';
 import { type AvailabilitySnapshot, canLoad, isAvailable, NO_AVAILABILITY } from './availability';
-import { type ResolvedConfig, resolveConfig } from './config';
+import { LOCAL_ADAPTER_TO_KEY, type ResolvedConfig, resolveConfig } from './config';
 import { type CrossTab, withCrossTab } from './cross-tab';
 import { getNavigatorConnection } from './dom-glue';
 import { MissingPinnedModelError } from './errors';
@@ -58,7 +58,7 @@ export type {
   UpgradeEvent,
 } from './events';
 export type { RequiredCapabilities } from './pipeline/capability';
-export { type ProbeBrowserOpts, probeBrowser } from './probes/browser';
+export { allWebllmSuffixes, type ProbeBrowserOpts, probeBrowser } from './probes/browser';
 export { type CacheProbe, type CacheProbeOpts, createCacheProbe } from './probes/cache';
 export { type DeviceCapabilities, NO_DEVICE, type ProbeOpts, probeDevice } from './probes/device';
 export type { QualityConfig, QualityFn, RankContext } from './quality';
@@ -450,11 +450,8 @@ function createBuilders(resolved: ResolvedConfig): Builders {
       }
       continue;
     }
-    const enabled =
-      (adapter.id === 'webllm' && local.webllm) ||
-      (adapter.id === 'transformers-js' && local.transformersJs) ||
-      (adapter.id === 'prompt-api' && local.promptApi);
-    if (enabled) {
+    const key = LOCAL_ADAPTER_TO_KEY[adapter.id];
+    if (key !== undefined && local[key]) {
       out.set(adapter.id, adapter.createProvider());
     }
   }
