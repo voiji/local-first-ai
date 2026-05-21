@@ -34,6 +34,24 @@ export interface RemoteFacts {
   costTier?: 'free' | 'low' | 'medium' | 'high';
 }
 
+/**
+ * Runtime-validated counterpart to `RemoteFacts`. Use when parsing
+ * snapshot files (e.g. `bin/model-listings diff`). The interface stays
+ * the static contract; the schema is the boundary check.
+ *
+ * Valibot's `v.optional` yields `field?: T | undefined` on the inferred
+ * type, which differs from `RemoteFacts`' `field?: T` under
+ * `exactOptionalPropertyTypes`. Consumers that need the strict interface
+ * should narrow per-field after parse rather than assigning the inferred
+ * object directly.
+ */
+export const RemoteFactsSchema = v.object({
+  contextWindow: v.optional(v.number()),
+  tools: v.optional(v.boolean()),
+  vision: v.optional(v.boolean()),
+  costTier: v.optional(v.picklist(['free', 'low', 'medium', 'high'])),
+});
+
 export interface ProviderProbe {
   id: string;
   listingUrl: string;

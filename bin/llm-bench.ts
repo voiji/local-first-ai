@@ -16,30 +16,11 @@ import { spawn } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import * as v from 'valibot';
+import { type BenchmarkEntry, type BenchmarksFile, BenchmarksFileSchema } from '../scripts/benchmarks-schema';
 
 const REPO_ROOT = resolve(import.meta.dir, '..');
 const DEFAULT_BENCH_PATH = resolve(REPO_ROOT, 'data/benchmarks.json');
 const REFRESH_SCRIPT = resolve(REPO_ROOT, 'scripts/refresh-benchmarks.ts');
-
-const BenchmarkEntrySchema = v.object({
-  quality: v.optional(v.number()),
-  qualitySource: v.optional(v.string()),
-  aaIntelligence: v.optional(v.number()),
-  aaSlug: v.optional(v.string()),
-  aaPricePerMTok: v.optional(v.number()),
-  aaTimeToFirstTokenSeconds: v.optional(v.number()),
-  hfAverage: v.optional(v.union([v.number(), v.null()])),
-  hfBenchmarks: v.optional(v.record(v.string(), v.number())),
-  arenaElo: v.optional(v.number()),
-  updated: v.optional(v.string()),
-});
-const BenchmarksFileSchema = v.object({
-  generatedAt: v.optional(v.string()),
-  source: v.optional(v.string()),
-  models: v.record(v.string(), BenchmarkEntrySchema),
-});
-type BenchmarkEntry = v.InferOutput<typeof BenchmarkEntrySchema>;
-type BenchmarksFile = v.InferOutput<typeof BenchmarksFileSchema>;
 
 type Command = 'fetch' | 'inspect' | 'diff' | 'help';
 
@@ -104,26 +85,22 @@ function describeEntry(id: string, entry: BenchmarkEntry, jsonOut: boolean): voi
     return;
   }
   process.stdout.write(`${id}\n`);
-  if (entry.quality !== undefined) {
-    process.stdout.write(`  quality       ${entry.quality.toFixed(3)} (source: ${entry.qualitySource ?? 'n/a'})\n`);
-  }
+  process.stdout.write(`  quality       ${entry.quality.toFixed(3)} (source: ${entry.qualitySource})\n`);
   if (entry.aaIntelligence !== undefined) {
     process.stdout.write(`  aaIntelligence ${entry.aaIntelligence.toFixed(3)}\n`);
   }
-  if (entry.aaSlug !== undefined) process.stdout.write(`  aaSlug         ${entry.aaSlug}\n`);
   if (entry.aaPricePerMTok !== undefined) process.stdout.write(`  aaPricePerMTok ${entry.aaPricePerMTok.toFixed(3)}\n`);
   if (entry.aaTimeToFirstTokenSeconds !== undefined)
     process.stdout.write(`  aaTimeToFirstTokenSeconds ${entry.aaTimeToFirstTokenSeconds.toFixed(3)}s\n`);
-  if (entry.hfAverage !== undefined && entry.hfAverage !== null)
-    process.stdout.write(`  hfAverage      ${entry.hfAverage.toFixed(3)}\n`);
+  if (entry.hfAverage !== undefined) process.stdout.write(`  hfAverage      ${entry.hfAverage.toFixed(3)}\n`);
   if (entry.hfBenchmarks !== undefined) {
     process.stdout.write('  hfBenchmarks:\n');
     for (const [k, v2] of Object.entries(entry.hfBenchmarks)) {
-      process.stdout.write(`    ${k.padEnd(10)} ${v2.toFixed(3)}\n`);
+      if (v2 !== undefined) process.stdout.write(`    ${k.padEnd(10)} ${v2.toFixed(3)}\n`);
     }
   }
   if (entry.arenaElo !== undefined) process.stdout.write(`  arenaElo       ${entry.arenaElo}\n`);
-  if (entry.updated !== undefined) process.stdout.write(`  updated        ${entry.updated}\n`);
+  if (entry.notes !== undefined) process.stdout.write(`  notes          ${entry.notes}\n`);
 }
 
 async function runInspect(args: ParsedArgs): Promise<void> {

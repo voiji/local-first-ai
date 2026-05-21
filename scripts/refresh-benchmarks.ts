@@ -41,6 +41,7 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import * as v from 'valibot';
 import type { QualitySource } from '../src/registry';
+import { type BenchmarkEntry, type BenchmarksFile, BenchmarksFileSchema } from './benchmarks-schema';
 
 const REPO_ROOT = resolve(import.meta.dir, '..');
 const OUTPUT_PATH = resolve(REPO_ROOT, 'data/benchmarks.json');
@@ -349,46 +350,8 @@ export function compositeFrom(s: SourceInputs): CompositeResult | null {
 }
 
 // --------------------------------------------------------------------------
-// File-level types + I/O.
+// File-level types + I/O — see scripts/benchmarks-schema.ts for shapes.
 // --------------------------------------------------------------------------
-
-const HFBenchmarksSchema = v.object({
-  ifeval: v.optional(v.pipe(v.number(), v.minValue(0), v.maxValue(1))),
-  bbh: v.optional(v.pipe(v.number(), v.minValue(0), v.maxValue(1))),
-  math: v.optional(v.pipe(v.number(), v.minValue(0), v.maxValue(1))),
-  gpqa: v.optional(v.pipe(v.number(), v.minValue(0), v.maxValue(1))),
-  musr: v.optional(v.pipe(v.number(), v.minValue(0), v.maxValue(1))),
-  mmluPro: v.optional(v.pipe(v.number(), v.minValue(0), v.maxValue(1))),
-});
-
-const BenchmarkEntrySchema = v.object({
-  quality: v.pipe(v.number(), v.minValue(0), v.maxValue(1)),
-  qualitySource: v.optional(v.picklist(['aa', 'hf-blend', 'editorial', 'unknown']), 'editorial'),
-  aaIntelligence: v.optional(v.pipe(v.number(), v.minValue(0), v.maxValue(1))),
-  /**
-   * USD per 1M tokens, AA's blended 3:1 (input:output) composite.
-   * Used by catalog assembly to derive costTier bands.
-   */
-  aaPricePerMTok: v.optional(v.pipe(v.number(), v.minValue(0))),
-  /**
-   * Median time-to-first-token in seconds, from AA. Used by catalog
-   * assembly to derive typicalFirstTokenMs (× 1000).
-   */
-  aaTimeToFirstTokenSeconds: v.optional(v.pipe(v.number(), v.minValue(0))),
-  hfAverage: v.optional(v.pipe(v.number(), v.minValue(0), v.maxValue(1))),
-  hfBenchmarks: v.optional(HFBenchmarksSchema),
-  arenaElo: v.optional(v.pipe(v.number(), v.minValue(0))),
-  notes: v.optional(v.string()),
-});
-
-const BenchmarksFileSchema = v.object({
-  generatedAt: v.string(),
-  source: v.optional(v.string()),
-  models: v.record(v.string(), BenchmarkEntrySchema),
-});
-
-type BenchmarkEntry = v.InferOutput<typeof BenchmarkEntrySchema>;
-type BenchmarksFile = v.InferOutput<typeof BenchmarksFileSchema>;
 
 /**
  * Targets the refresh fetches benchmark data for. Two sources:

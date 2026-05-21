@@ -13,18 +13,18 @@
  */
 import { readFile } from 'node:fs/promises';
 import * as v from 'valibot';
-import { fetchProbeFacts, PROVIDER_PROBES, type ProviderProbe, type RemoteFacts } from '../scripts/provider-probes';
+import {
+  fetchProbeFacts,
+  PROVIDER_PROBES,
+  type ProviderProbe,
+  type RemoteFacts,
+  RemoteFactsSchema,
+} from '../scripts/provider-probes';
 
-const RemoteFactsLooseSchema = v.object({
-  contextWindow: v.optional(v.number()),
-  tools: v.optional(v.boolean()),
-  vision: v.optional(v.boolean()),
-  costTier: v.optional(v.picklist(['free', 'low', 'medium', 'high'])),
-});
-type RemoteFactsLoose = v.InferOutput<typeof RemoteFactsLooseSchema>;
+type RemoteFactsLoose = v.InferOutput<typeof RemoteFactsSchema>;
 const ProviderSnapshotSchema = v.object({
   fetchedAt: v.string(),
-  models: v.record(v.string(), RemoteFactsLooseSchema),
+  models: v.record(v.string(), RemoteFactsSchema),
   skipReason: v.optional(v.string()),
   error: v.optional(v.string()),
 });
