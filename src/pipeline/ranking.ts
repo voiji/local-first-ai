@@ -38,11 +38,11 @@ export function rank(entries: readonly RegistryEntry[]): readonly RegistryEntry[
  * propagate to the caller — they fail the call rather than being
  * silently swallowed.
  *
- * Updates to DESIGN.md§122 (which originally documented three tiers)
- * folded the prompt-api distinction in once Slice 6 wired the engine,
- * and split cached-local on hardware acceleration after the Android
- * Kiwi WASM-only hang surfaced (transformers-js outranking cloud
- * despite being orders of magnitude slower in practice).
+ * The `slowOnCpu` demotion (tier 3) exists because transformers-js
+ * on single-thread WASM averages ~1–4 tok/s on mobile CPUs — UX-unfit
+ * vs a cloud round-trip on the same network. Adapter-agnostic; any
+ * future engine with a CPU fallback opts in via `slowOnCpu: true` in
+ * its catalog entries.
  */
 export function rankByTier(
   entries: readonly RegistryEntry[],

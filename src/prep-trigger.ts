@@ -5,8 +5,8 @@ import type { RegistryEntry } from './registry';
 
 /**
  * Wraps a base LanguageModelV3 so the first `doGenerate` / `doStream`
- * call fires `prepare.start(target.id)` — but ONLY at the moment the
- * prep mode dictates. The bug being fixed: prep racing the active call
+ * call fires `prepare.start(target.id)` at the moment the prep mode
+ * dictates. The sequential default avoids prep racing the active call
  * for bandwidth + RAM on constrained devices.
  *
  *   `'sequential'` — trigger fires AFTER the active call settles. For
@@ -17,7 +17,7 @@ import type { RegistryEntry } from './registry';
  *     at doStream's initial Promise resolution.
  *
  *   `'concurrent'` — trigger fires synchronously on the first call,
- *     racing the active generate (pre-fix behavior; preserved as
+ *     racing the active generate (preserved as
  *     opt-in).
  *
  * Internal module — exported for testing the wiring directly with

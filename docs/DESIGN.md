@@ -1,8 +1,8 @@
-# smart-llm — v1 design (tight)
+# smart-llm — design
 
 ## Overview
 
-A structural routing layer for LLM calls. Reads each call's shape and picks a capable, healthy model from configured cloud providers + local browser inference, respecting the consumer's privacy and ambition preferences. Within those constraints, the library applies an editorial quality ranking that consumers can override.
+A structural routing layer for LLM calls. Reads each call's shape and picks a capable, healthy model from configured cloud providers + local browser inference, respecting the consumer's privacy and costCeiling preferences. Within those constraints, the library applies an editorial quality ranking that consumers can override.
 
 The library produces a Vercel AI SDK `LanguageModelV3` that drops into `generateText`, `streamText`, `generateObject`, and the rest of the AI SDK surface unchanged. It does not invent its own LLM abstraction.
 
@@ -11,7 +11,7 @@ The library produces a Vercel AI SDK `LanguageModelV3` that drops into `generate
 "Smart" is structural, not magical per-prompt prediction. Specifically:
 
 1. **Capability-aware** — reads each call's shape (tools, schema, vision content, length) and excludes models that can't serve it.
-2. **Policy-aware** — `privacy: 'local'` and `ambition: 'high'` are first-class filters with deterministic semantics.
+2. **Policy-aware** — `privacy: 'local'` and `costCeiling: 'high'` are first-class filters with deterministic semantics.
 3. **Tier-aware** — built-in browser engines > cached local + GPU > cloud > slow local > uncached local. Structural; not benchmark-derived.
 4. **Failover-aware** — health state is shared across child routers; one provider outage is rediscovered once, not per-call.
 5. **Streaming-coherent** — one assistant message comes from one model, by construction. No mid-stream provider swaps.
@@ -29,7 +29,7 @@ What the library deliberately doesn't do: predict quality from prompt content (u
 
 - Built on Vercel AI SDK 6 with the `LanguageModelV3` model spec; `peerDependencies: { "ai": "^6.0.0" }`. Migration to V4/SDK 7 is mechanical when upstream local-engine adapters support it.
 - Cloud providers are first-party AI SDK adapters (`@ai-sdk/anthropic`, `@ai-sdk/openai`, etc.). The library does not bundle them.
-- Local inference uses WebLLM via `@browser-ai/web-llm`. Other local engines (Prompt API, Transformers.js) are deferred. From the consumer's API, "local" is one boolean; the engine choice is internal.
+- Local inference covers three engines: WebLLM (`@browser-ai/web-llm`), Chrome Built-in Prompt API (`@browser-ai/core` → Gemini Nano / Phi Silica), and transformers.js (`@browser-ai/transformers-js`). From the consumer's API, `local: true` enables all three; `local: { webllm, transformersJs, promptApi }` selects a subset.
 - A small curated registry (bundled, ~20-30KB gzipped per typical config) records per-model capability bits, size, pricing tier, and quality score.
 
 The library's contribution is the routing decision and the progressive-enhancement state machine. Engine adapters and provider integrations are existing community work that already does its job.
@@ -48,14 +48,15 @@ interface Config {
     openai?:     string | { apiKey: string; baseURL?: string };
     google?:     string | { apiKey: string; baseURL?: string };
     openrouter?: string | { apiKey: string; baseURL?: string };
-    local?:      boolean;          // enables local inference (WebLLM in v1)
+    local?:      boolean | { webllm?: boolean; transformersJs?: boolean; promptApi?: boolean };
   };
 
   // Optional
-  privacy?:  'local' | 'any';      // default: 'any'
-  ambition?: 'default' | 'high';   // default: 'default'
-  pin?:      ModelId;               // canonical id; bypasses eligibility + ranking
-  quality?:                         // within-tier quality override; see §Behavior§Ranking
+  privacy?:         'local' | 'any';            // default: 'any'
+  costCeiling?:     'standard' | 'high';        // default: 'standard'
+  localPreference?: 'latency' | 'quality';      // default: auto — quality wins when cached webllm outranks built-in
+  pin?:             ModelId;                    // canonical id; bypasses eligibility + ranking
+  quality?:                                     // within-tier quality override; see §Behavior§Ranking
     | Record<ModelId, number>
     | ((entry: RegistryEntry, ctx: RankContext) => number | null);
 }
@@ -74,14 +75,18 @@ interface RequiredCapabilities {
 
 interface Control {
   status:     Signal<'ready' | 'preparing'>;
-  current:    Signal<{ id: string; provider: string; local: boolean }>;
+  current:    Signal<{ id: string; provider: string; local: boolean; degraded: boolean }>;
   progress:   Signal<number | null>;          // 0..1 during preparation; null otherwise
   candidates: Signal<Array<{ id: string; score: number; available: boolean }>>;
 
   with(overrides: Partial<Config>): { model: LanguageModelV3; control: Control };
+  warm(): void;                                // trigger background prep immediately
 
-  on(event: 'upgrade', handler: (e: { from: string; to: string }) => void): () => void;
-  on(event: 'attempt', handler: (e: { id: string; ok: boolean; error?: unknown }) => void): () => void;
+  on(event: 'upgrade',             handler: (e: { from: string; to: string }) => void): () => void;
+  on(event: 'attempt',             handler: (e: { id: string; ok: boolean; error?: unknown }) => void): () => void;
+  on(event: 'prep-error',          handler: (e: { id: string; error: ClassifiedError; final: boolean }) => void): () => void;
+  on(event: 'prep-deferred',       handler: (e: { target: string; reason: string }) => void): () => void;
+  on(event: 'capability-mismatch', handler: (e: { caps: RequiredCapabilities; droppedReasons: Map<string, string> }) => void): () => void;
 }
 
 interface Signal<T> {
@@ -90,7 +95,7 @@ interface Signal<T> {
 }
 ```
 
-That is the entire consumer-visible surface. Four config fields, four signals, two events, one method.
+That is the entire consumer-visible surface. Six config fields, four signals, five events, two methods.
 
 ### Minimum invocation
 
@@ -108,11 +113,12 @@ const { text } = await generateText({ model, prompt: 'Hello' });
 
 The model is a `LanguageModelV3` — that's its whole job. Adding router-specific methods to it would mean every consumer who passes it to `generateText` sees an object with `subscribe`, `pin`, `on`, etc. that aren't part of the model contract. Splitting them keeps the model clean: `model` is what you pass to AI SDK functions, `control` is what you reach for when you need router-specific behavior.
 
-### Why these five config fields and not more
+### Why these six config fields and not more
 
 - `providers` is consumer-supplied because the library can't know your API keys.
 - `privacy` is the one binary policy decision the library can't infer: does data leaving the device matter? It can't be derived from anything else.
-- `ambition` is the one quality decision the library can't infer: is "good enough" enough, or do you need top-tier? Most operational defaults follow from this.
+- `costCeiling` is the one quality decision the library can't infer: is "good enough" enough, or do you need top-tier? Most operational defaults follow from this.
+- `localPreference` is the latency-vs-quality knob for local-tier ranking. Default `'auto'` collapses tier 0 + tier 1 when a cached webllm entry outranks the built-in by quality — so paying the download cost for Phi-4 isn't silently overridden by a smaller built-in. Explicit `'latency'` / `'quality'` locks the choice.
 - `pin` is the hard escape hatch — bypasses eligibility + ranking. For tests, debugging, and consumers who already know which model they want.
 - `quality` is the soft escape hatch — adjusts within-tier ranking only. For consumers with eval data, custom decision trees, or domain-specific routing logic. Strictly optional; library ships with editorial defaults.
 
@@ -136,7 +142,7 @@ Precedence: if `pin` is present and valid, ranking doesn't run — `quality` is 
 
 The minimum-viable surface would have only `status`/`current`/`progress` and no `with()` method. Both additions earn their place against specific failure modes that the minimum surface doesn't address:
 
-- `candidates` exists because "why did the router pick X?" is the first question consumers ask when routing surprises them. Without it, the library is a black box and every wrong-feeling pick becomes a support ticket. The slim shape (`id`, `score`, `available`) gives consumers enough to build override UIs and debug panes without committing to a richer reasoning contract that v1 isn't ready to lock in.
+- `candidates` exists because "why did the router pick X?" is the first question consumers ask when routing surprises them. Without it, the library is a black box and every wrong-feeling pick becomes a support ticket. The slim shape (`id`, `score`, `available`) gives consumers enough to build override UIs and debug panes without committing to a richer reasoning contract the library isn't ready to lock in.
 - `with()` exists because real apps construct multiple specialized routers (one for chat, one for code generation, one for extraction). Independent routers don't share health state — when Anthropic returns 503s, the chat router learns; the code router rediscovers the failure on its next call, and so does the extraction router. Three rediscoveries means three failed user-visible calls during one outage. `with()` makes them a single learned failure shared across specializations. Probes, registry, and selection caches also share, but health is the load-bearing reason.
 
 ---
@@ -151,15 +157,15 @@ For each call, the router picks a candidate in three steps. The first call's cho
 - `tools: [...]` (non-empty) → tool-use-capable model required. `tools: []` and `tools: undefined` are equivalent (no tool requirement).
 - `generateObject` with a schema → structured-output capable required.
 - Message contains image content → vision capable required.
-- Input length exceeds 8K tokens (rough character-based estimate, ~4 chars per token) → sufficient context window required. The threshold is a single global value in v1, not per-provider; provider-side context limits enforce themselves.
+- Input length exceeds 8K tokens (rough character-based estimate, ~4 chars per token) → sufficient context window required. The threshold is a single global value, not per-provider; provider-side context limits enforce themselves.
 - Streaming (`streamText` vs `generateText`) does not affect candidate selection. All registry candidates support streaming via the AI SDK abstraction; engine-level streaming-quality differences sit below the routing decision.
 - A bare call with none of the above (`generateText({ prompt: 'hi' })`) imposes no capability requirements; all candidates pass step 1 and selection falls through to policy filtering and ranking.
 
-This is the move that lets `task` and `needs` disappear from the config. The call already encodes what it needs; the router reads it. The rules above are the v1 contract; refinements (more accurate tokenization, per-provider thresholds, streaming-quality tiers) are v1.5+.
+This is the move that lets `task` and `needs` disappear from the config. The call already encodes what it needs; the router reads it. The rules above are the current contract; refinements (more accurate tokenization, per-provider thresholds, streaming-quality tiers) are future work.
 
 **Step 2: policy filtering.**
 - `privacy: 'local'` excludes any candidate whose `provider` is not local.
-- `ambition: 'default'` excludes frontier-class cloud models. Frontier requires explicit `ambition: 'high'`. This is the cost-protection default — consumers don't pay for top-tier models unless they ask.
+- `costCeiling: 'standard'` excludes frontier-class cloud models. Frontier requires explicit `costCeiling: 'high'`. This is the cost-protection default — consumers don't pay for top-tier models unless they ask.
 - `pin` short-circuits both filters and uses the named candidate directly.
 
 **Step 3: ranking.** Among survivors, prefer:
@@ -178,7 +184,7 @@ Default within-tier score is the catalog entry's `quality` field, sourced from *
 - **AA Intelligence Index** when the model is covered by Artificial Analysis (cross-provider, frontier + popular open weights) — `qualitySource: 'aa'`.
 - **HF Open LLM Leaderboard v2 composite** when AA doesn't cover but HF does (open-weight instruction-tuned models) — `qualitySource: 'hf-blend'`.
 - **`qualitySource: 'unknown'`** with `quality: 0` when no benchmark resolves. Entry stays in the catalog (reachable via `pin`, overrideable via `Config.quality`), but ranks dead-last by default. The library does not assign hand-typed numbers to models it can't measure.
-- `qualitySource: 'editorial'` is reserved for the rare case where a maintainer documents a provider-hosting fact no benchmark can know; the v1 library ships with zero such entries.
+- `qualitySource: 'editorial'` is reserved for the rare case where no benchmark can score the entry. Currently the only editorial entry is `prompt-api/text` (Chrome Built-in / Gemini Nano + Edge's Phi Silica are closed-weight, runtime-locked, and absent from AA / HF leaderboards).
 
 **Other catalog fields derive from measured data where possible:**
 
@@ -204,7 +210,7 @@ If a higher-quality local candidate exists but isn't yet downloaded, the router 
 
 `control.status` reads `'preparing'` during this period and `'ready'` otherwise. `control.progress` reports 0..1 across the preparation; `control.current` reports the candidate currently serving calls (the fallback during preparation, the target after swap). The `'upgrade'` event fires once when the swap happens.
 
-The router uses internal defaults for preparation budgets: download is bounded by a 60-second wall-clock budget; if a target's download exceeds this, the upgrade aborts and the router stays on the fallback (a future call may retry). Network speed and device class influence which target is chosen but don't change the budget. Consumers don't tune these in v1.
+The router uses internal defaults for preparation budgets: download is bounded by a 60-second wall-clock budget; if a target's download exceeds this, the upgrade aborts and the router stays on the fallback (a future call may retry). Network speed and device class influence which target is chosen but don't change the budget. Consumers don't tune these.
 
 Cross-tab coordination: `navigator.locks` ensures only one tab actually downloads a given model when multiple tabs are open with the same router config. `BroadcastChannel` lets non-leader tabs observe progress and update their UI without doing the work themselves. Both degrade to single-instance behavior on Node and edge runtimes.
 
@@ -318,12 +324,12 @@ const { model } = smartRouter({
 });
 ```
 
-### High ambition (frontier-class cloud)
+### High costCeiling (frontier-class cloud)
 
 ```ts
 const { model } = smartRouter({
   providers: { anthropic: env.ANTHROPIC_KEY },
-  ambition:  'high',
+  costCeiling:  'high',
 });
 ```
 
@@ -343,8 +349,8 @@ const root = smartRouter({
   providers: { anthropic: env.ANTHROPIC_KEY, local: true },
 });
 
-const chat = root.control.with({ ambition: 'default' });
-const code = root.control.with({ ambition: 'high' });
+const chat = root.control.with({ costCeiling: 'standard' });
+const code = root.control.with({ costCeiling: 'high' });
 
 // One Anthropic outage marks the candidate unhealthy in both children;
 // the second call doesn't have to rediscover the failure.
@@ -406,21 +412,19 @@ function ModelStatus({ control }) {
 
 ---
 
-## Deferred (v1.5+ candidates)
+## Out of scope
 
-Cut from v1 to keep the surface small. Each is real but not load-bearing for the core value proposition. Each is implementable additively without breaking v1 contracts.
+Each item below is real but not load-bearing for the core value proposition. Each is implementable additively without breaking the current contract.
 
-- **More local engines.** Prompt API and Transformers.js. v1 has WebLLM only. The consumer's `local: true` will pick from a wider pool when added; no API change.
-- **Per-capability quality scoring.** v1 uses a single quality score per model. Per-capability scoring (separate columns for tools / json / vision / longContext that the router picks based on inferred capabilities) was investigated via `scripts/per-capability-shift.ts`. The diagnostic (run 2026-05-15 on 8 local models) shows real signal — 50% top-1 shift rate when the call requires tools, driven by BBH-vs-base divergence in the Llama 3.x family. **Deferred because:** (1) public per-benchmark data is unavailable for cloud frontier models (where the majority of routing decisions happen); (2) shipping per-capability with only the local end populated means 31 of 36 entries have an empty vector, decorative rather than load-bearing. Reactivation criterion: when AA or another aggregator publishes per-capability scores for cloud models uniformly, re-run the shift script; if the cross-provider signal remains >15% systematic, ship the architecture (already drafted — see plan archive). The override path (`quality` function form) covers per-capability needs for consumers with their own eval data today.
-- **Cache-aware cost gating.** Anthropic / OpenAI prompt caching changes effective per-call cost — list price overstates it for consumers with long stable system prompts. The library currently doesn't adjust cost-eligibility based on observed cache hit rate. **Deferred because:** within a router instance, smart-llm is already cache-friendly by construction — the first call's choice is cached and subsequent calls reuse the same candidate unless capabilities change or health changes. Cache fragmentation only happens on health failover, which is the correct behavior (alternative is failing the call). For consumers who explicitly want cache-aware effective-cost gating, that's a different product and likely a different config field (e.g., `cost: { mode: 'effective' }`); deferred until concrete consumer demand surfaces.
-- **Arena ELO live wiring.** The blend formula references Arena ELO but the dataset source has moved multiple times (`lmarena-ai/chatbot-arena-leaderboard` → `lmsys-org/` → Gradio-Space-only API). v1 ships with Arena stubbed in the refresh script with explicit logging. Reactivation criterion: when LMSYS publishes a stable dataset URL or API contract.
-- **Predictive per-prompt routing.** Embedding-based or classifier-based per-prompt model selection (NotDiamond's RoRF approach). Architecturally orthogonal to smart-llm's call-shape routing — a sophisticated consumer could compose them by setting `quality` to a NotDiamond-derived function. **Deferred because:** it requires (a) an embedding model in the bundle or an external API hop, (b) calibrated training data, (c) a different product hypothesis ("predict per prompt" vs "structural eligibility"). Not on this library's path.
-- **Operational caps.** `limits.ready`, `limits.prepare`, `limits.download`, `limits.cost`. v1 uses sensible defaults; consumers who need explicit caps wait. The cost story specifically: `ambition: 'default'` already excludes frontier-class models, which is most cost protection. Per-call dollar caps need token-estimation infrastructure that doesn't exist yet.
-- **Quota tracking.** Proactive rate-limit awareness. v1 handles 429s reactively; proactive tracking is a distributed state machine worth deferring until real deployment data shows the reactive path is causing user-visible failures.
-- **`extra` candidates.** Bring-your-own self-hosted models. Real for enterprise inference clusters; cut for v1 because it adds canonical-id management complexity. v1.5 adds with an `extra/` prefix convention.
-- **`allow`/`deny` glob filters.** Constrain candidate pool. v1 has `pin` for the sharp escape hatch; broader filtering can wait.
-- **Probe overrides and `deterministic` mode.** v1 tests use `pin` for deterministic behavior. Finer test fixtures (declared cache state, fixed device class) wait until tests actually need them.
-- **Lifecycle granularity.** Phase signals (`download` vs `load` vs `warmup`), target-vs-current signal separation, `'preparing'` and `'downgrade'` events, capability-suspect warnings, deprecation warnings, richer reasoning fields on `candidates` (per-axis quality, fit, confidence, source). v1's `status` + `current` + `progress` + `candidates` (slim) + `'upgrade'` + `'attempt'` covers the common UI and debugging cases. Consumers wanting "started downloading X" telemetry detect the `null → 0` transition on `progress` in two lines of userland code.
+- **Per-capability quality scoring.** A single quality score covers each model. Per-capability scoring (separate columns for tools / json / vision / longContext that the router picks based on inferred capabilities) was investigated via `scripts/per-capability-shift.ts`. The diagnostic shows real signal — 50% top-1 shift rate when the call requires tools, driven by BBH-vs-base divergence in the Llama 3.x family. Deferred because (1) public per-benchmark data is unavailable for cloud frontier models (where most routing decisions happen); (2) shipping per-capability with only the local end populated means most entries have an empty vector, decorative rather than load-bearing. The override path (`quality` function form) covers per-capability needs for consumers with their own eval data today.
+- **Cache-aware cost gating.** Anthropic / OpenAI prompt caching changes effective per-call cost — list price overstates it for consumers with long stable system prompts. Within a router instance smart-llm is already cache-friendly by construction (sticky selection per instance). First-class cache-aware effective-cost gating is likely a different product surface.
+- **Arena ELO live wiring.** The blend formula references Arena ELO but the dataset source has moved multiple times. The refresh script stubs Arena with explicit logging. Reactivates when LMSYS publishes a stable dataset URL or API contract.
+- **Predictive per-prompt routing.** Embedding-based or classifier-based per-prompt model selection. Architecturally orthogonal to smart-llm's call-shape routing — a consumer can compose them by setting `quality` to a NotDiamond-derived function.
+- **Operational caps.** Per-call dollar caps need token-estimation infrastructure smart-llm doesn't ship. The current `costCeiling` already excludes frontier-class models, which is most cost protection.
+- **Quota tracking.** Proactive rate-limit awareness. The library handles 429s reactively; proactive tracking is a distributed state machine worth deferring until real deployment data shows the reactive path is causing user-visible failures.
+- **`extra` candidates.** Bring-your-own self-hosted models. Real for enterprise inference clusters; needs canonical-id management. A future release can add with an `extra/` prefix convention.
+- **`allow`/`deny` glob filters.** Constrain candidate pool. `pin` covers the sharp escape hatch; broader filtering can wait.
+- **Lifecycle granularity.** Phase signals (`download` vs `load` vs `warmup`), target-vs-current signal separation, capability-suspect warnings, deprecation warnings, richer reasoning fields on `candidates` (per-axis quality, fit, confidence, source). The shipped Control signals (`status` + `current` + `progress` + `candidates` + the event surface) cover the common UI and debugging cases. Consumers wanting "started downloading X" telemetry detect the `null → 0` transition on `progress` in two lines of userland code.
 
 The pattern: ship narrow, add when real consumer demand surfaces specific gaps.
 
@@ -428,9 +432,9 @@ The pattern: ship narrow, add when real consumer demand surfaces specific gaps.
 
 ## Public-API stability
 
-These are part of the v1 contract; break only at major versions:
+These are part of the stability contract; break only at major versions:
 
-- The `Config` shape (`providers` keys, `privacy`, `ambition`, `pin`, `quality`).
+- The `Config` shape (`providers` keys, `privacy`, `costCeiling`, `pin`, `quality`).
 - The `Control` shape (`status`, `current`, `progress`, `candidates` signals; `'upgrade'`, `'attempt'` events; `with()` method).
 - The shape of `candidates` entries (`{ id, score, available }`). `score` is in [0, 1] and reflects whichever score the router actually used (post-`quality` override). `available` is `false` if the candidate was filtered out by capability/policy or is currently unhealthy.
 - The canonical `provider/model-id` format (branded as `ModelId`) used by `pin` and event payloads.

@@ -89,7 +89,7 @@ bun run scripts/refresh-catalogs.ts
 
 # 3. Rebuild local catalog JSONs from MLC prebuiltAppConfig + seed list.
 #    No external auth; reads only from benchmarks.json + the bundled
-#    @mlc-ai/web-llm export. Phase F.1.
+#    @mlc-ai/web-llm export.
 bun run scripts/refresh-local-catalogs.ts --dry-run
 bun run scripts/refresh-local-catalogs.ts
 

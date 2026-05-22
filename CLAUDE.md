@@ -6,20 +6,13 @@ Routing library producing a Vercel AI SDK `LanguageModelV3` that picks the best 
 
 1. **`AGENTS.md`** — five-rule code policy (no casts outside dom-glue, parse-don't-validate, Result-typed pipeline, branded IDs, dom-glue for DOM globals). CI enforces.
 2. **`docs/DESIGN.md`** — locked architecture (Vercel AI SDK shape, structural-vs-editorial split, capability inference, eligibility/policy/ranking pipeline). Source of truth for design questions.
-3. **`docs/IMPLEMENTATION_PLAN.md`** — slice + phase build log. "Progress" header at top tells you where we are.
-4. **`docs/QUALITY_DATA.md`** — multi-source benchmark recipe + refresh workflow (3 scripts, in order: `refresh-benchmarks` → `refresh-catalogs` → `refresh-local-catalogs`). Env-var notes for AA / provider keys.
-5. **`docs/sessions/SESSION_1_LESSONS.md`** — process lessons from Day-0 → Hour-4. Especially the "Pre-Slice-1 reading" section.
+3. **`docs/QUALITY_DATA.md`** — multi-source benchmark recipe + refresh workflow (3 scripts, in order: `refresh-benchmarks` → `refresh-catalogs` → `refresh-local-catalogs`). Env-var notes for AA / provider keys.
+4. **`docs/DEPLOYMENT.md`** — server-only / client-local / proxy patterns and how to keep API keys off the browser.
+5. **`.archive/`** — historical planning artifacts (slice/phase build logs, session lessons, extraction plans). Reference only; not maintained.
 
 ## Current state
 
-1.0.0 staged in `package.json`; all CI green. Phases A–G + F.1/F.2 landed:
-- A/B: structural-vs-editorial reframe + `Config.quality` polymorphic override
-- C/D/D.2: multi-source registry (AA + HF) + refresh-script orchestrator
-- E: version bump + CHANGELOG
-- G: `qualitySource: 'unknown'` sentinel; editorial removed from include.json
-- F.1/F.2: webllm catalog auto-curated from MLC; transformers-js catalog refactored to JSON
-
-Library defaults are benchmark-only — every catalog `quality` traces to AA or HF v2 (or `'unknown'` when no benchmark covers). `npm publish` ready when you decide.
+All CI green. Library defaults are benchmark-only — every catalog `quality` traces to AA or HF v2 (or `'unknown'` when no benchmark covers). Pre-public; next release bumps to 2.0.0 (recent breaking renames documented in CHANGELOG).
 
 ## Follow-up to verify in a session with provider API keys
 

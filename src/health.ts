@@ -29,9 +29,9 @@ export interface Health {
   serialize(): SerializedHealth;
   hydrate(state: SerializedHealth): void;
   /**
-   * Subscribe to mark()/hydrate() state changes. Slice 5 wires this so
-   * Control's candidates signal recomputes its `available` bits when
-   * the router fails over.
+   * Subscribe to mark()/hydrate() state changes. Control's candidates
+   * signal subscribes to this so `available` bits recompute when the
+   * router fails over.
    */
   onChange(handler: () => void): () => void;
 }

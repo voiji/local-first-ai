@@ -11,12 +11,9 @@ const WEBLLM_PREFIX = 'webllm/';
  * `['Llama-3.2-1B-Instruct-q4f16_1-MLC', 'Phi-4-mini-instruct-q4f16_1-MLC',
  *   'Qwen2.5-0.5B-Instruct-q4f16_1-MLC', ...]`.
  *
- * Built lazily on first probeBrowser() call. Earlier versions hardcoded
- * three Llama variants here — Phi, Qwen, and any future catalog entries
- * were silently skipped, so consumers' `cachedModels` snapshot missed
- * genuinely-cached models and smartRouter picked a lower-tier candidate
- * on first paint (visible as a flash of the wrong engine before the
- * reactive cache probe caught up).
+ * Built lazily on first probeBrowser() call. Used as the default
+ * `webllmCandidates` so a consumer's `cachedModels` snapshot always
+ * reflects every shipped catalog entry, never just the head ones.
  */
 export function allWebllmSuffixes(): readonly string[] {
   const reg = buildRegistry(['webllm']);

@@ -89,11 +89,11 @@ export const transformersJsAdapter: LocalAdapter = {
   async isCached(modelId): Promise<boolean> {
     if (typeof caches === 'undefined') return false;
     // Probe the canonical ONNX repo's URL — what transformers.js
-    // actually writes into the cache. The catalog id IS the repo
-    // path (e.g. `transformers-js/onnx-community/Llama-3.2-1B-Instruct-ONNX`
+    // writes into the cache. The catalog id IS the repo path
+    // (e.g. `transformers-js/onnx-community/Llama-3.2-1B-Instruct-ONNX`
     // → `huggingface.co/onnx-community/Llama-3.2-1B-Instruct-ONNX/…`).
-    // Previously this probed the base-model URL (meta-llama/…) which
-    // transformers.js never touches — every probe missed.
+    // The base-model URL (meta-llama/…) is NOT what transformers.js
+    // touches; only the ONNX mirror matters for cache state.
     const repoPath = modelId.startsWith('transformers-js/') ? modelId.slice('transformers-js/'.length) : null;
     if (repoPath === null) return false;
     try {

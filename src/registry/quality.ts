@@ -27,9 +27,9 @@ const ModelEntrySchema = v.object({
   /** Composite score the library actually ranks by. In [0, 1]. */
   quality: v.pipe(v.number(), v.minValue(0), v.maxValue(1)),
   /**
-   * Provenance of `quality`. Defaults to `'editorial'` so existing
-   * benchmarks.json entries without the field still parse cleanly;
-   * Phase D refresh writes it explicit when AA data lands.
+   * Provenance of `quality`. Defaults to `'editorial'` so older
+   * benchmarks.json files parse cleanly; the AA-aware refresher writes
+   * it explicitly whenever benchmark data covers the entry.
    */
   qualitySource: v.optional(v.picklist(['aa', 'hf-blend', 'editorial', 'unknown']), 'editorial'),
   /** Artificial Analysis Intelligence Index, normalized to [0, 1]. */

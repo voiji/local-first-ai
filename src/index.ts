@@ -186,7 +186,7 @@ export interface SmartRouterOptions {
    *       `doGenerate` / `doStream` settles. Avoids competing with the
    *       active call for bandwidth + RAM on constrained devices.
    *     `'concurrent'` — prep starts immediately on the first call.
-   *       Pre-1.x behavior; trades bandwidth/memory for a faster upgrade.
+   *       Trades bandwidth/memory for a faster upgrade.
    *     `'off'` — prep disabled. `control.warm()` becomes a no-op.
    *
    *   Object form (power-user / test escape hatch):
@@ -641,10 +641,9 @@ function wirePrepareIntoControl(
       const target = byId.get(s.target);
       if (target !== undefined && outranksCurrent(target)) {
         // Prep target genuinely beats the current pick by tier+quality —
-        // promote and emit upgrade. The earlier blind swap could
-        // replace a higher-ranked active pick with a freshly-cached
-        // lower-ranked one and call it an "upgrade"; the outranks
-        // guard prevents that.
+        // promote and emit upgrade. The outranks guard prevents
+        // swapping current to a freshly-cached but lower-ranked entry
+        // (e.g. cached webllm with quality below an active prompt-api).
         const from = current.get();
         const to: ControlCurrent = {
           id: target.id,

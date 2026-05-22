@@ -72,8 +72,7 @@ export interface RegistryEntry {
   /**
    * Provenance of `peakMemoryMB`. `'extrapolated'` — derived from an
    * architecture formula at refresh time (the auto-curation default).
-   * `'measured'` — taken from a real device run (consumer override
-   * path; not yet wired to any production source). Consumers writing
+   * `'measured'` — taken from a real device run. Consumers writing
    * custom `quality` functions can read this to discount entries
    * whose memory budget is a heuristic rather than a measurement.
    */
