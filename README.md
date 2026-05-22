@@ -1,6 +1,6 @@
 # smart-llm
 
-A structural routing layer for LLM calls. Reads each call's shape to pick a capable, healthy model from configured cloud providers + local browser inference, respecting privacy and ambition preferences. Returns a Vercel AI SDK `LanguageModelV3` that drops into `generateText` / `streamText` / `generateObject` unchanged.
+A structural routing layer for LLM calls. Reads each call's shape to pick a capable, healthy model from configured cloud providers + local browser inference, respecting privacy and cost preferences. Returns a Vercel AI SDK `LanguageModelV3` that drops into `generateText` / `streamText` / `generateObject` unchanged.
 
 ```ts
 import { generateText } from 'ai';
@@ -15,7 +15,7 @@ const { text } = await generateText({ model, prompt: 'Hello' });
 Smart is structural, not magical per-prompt prediction:
 
 - **Capability-aware** — reads each call's shape (tools, schema, vision content, length) and excludes models that can't serve it.
-- **Policy-aware** — `privacy: 'local'` and `ambition: 'high'` are first-class filters with deterministic semantics.
+- **Policy-aware** — `privacy: 'local'` and `costCeiling: 'high'` are first-class filters with deterministic semantics.
 - **Tier-aware** — built-in browser engines > cached local + GPU > cloud > slow local > uncached local. Structural; not benchmark-derived.
 - **Failover-aware** — one provider outage is rediscovered once, not per-call. Health state is shared across child routers.
 - **Streaming-coherent** — one assistant message comes from one model. No mid-stream provider swaps.
@@ -35,7 +35,7 @@ Need data to stay on-device?
 └── no
     │
     Need top-tier quality (Opus, GPT-5)?
-    ├── yes → providers: { anthropic: KEY, openai: KEY }, ambition: 'high'
+    ├── yes → providers: { anthropic: KEY, openai: KEY }, costCeiling: 'high'
     └── no
         │
         Want progressive enhancement (cloud now, local later)?
@@ -44,6 +44,8 @@ Need data to stay on-device?
 ```
 
 The library produces one `LanguageModelV3` that picks the right candidate per call. Per-call inputs (vision content, tool definitions, prompt length) drive capability filtering automatically — no manual model selection.
+
+**Deploying to a real environment?** See [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) for the server-only / client-local / proxy patterns and how to keep API keys off the browser.
 
 ## Mental model of a call
 
@@ -55,7 +57,7 @@ smart-llm router (one LanguageModelV3 wrapping many candidates)
     │
     ▼
 1. infer capabilities      tools? vision? json? long context?
-2. eligibility filter      privacy + ambition + capability bits     (structural)
+2. eligibility filter      privacy + costCeiling + capability bits     (structural)
 3. tier-aware ranking      cached-local > cloud > uncached-local    (structural)
 4. within-tier quality     editorial defaults + consumer `quality`  (editorial)
 5. health filter           skip candidates marked unhealthy
@@ -159,12 +161,12 @@ const { model } = smartRouter({
 });
 ```
 
-### High ambition (frontier-class cloud)
+### Frontier-class cloud (`costCeiling: 'high'`)
 
 ```ts
 const { model } = smartRouter({
   providers: { anthropic: env.ANTHROPIC_KEY, openai: env.OPENAI_KEY },
-  ambition: 'high',
+  costCeiling: 'high',
 });
 ```
 
@@ -209,8 +211,8 @@ const root = smartRouter({
   providers: { anthropic: env.ANTHROPIC_KEY, local: true },
 });
 
-const chat = root.control.with({ ambition: 'default' });
-const code = root.control.with({ ambition: 'high' });
+const chat = root.control.with({ costCeiling: 'standard' });
+const code = root.control.with({ costCeiling: 'high' });
 
 // One Anthropic outage marks the candidate unhealthy in BOTH children;
 // the second call doesn't have to rediscover the failure.
@@ -259,15 +261,26 @@ interface Config {
   providers: {
     anthropic?:  string | { apiKey: string; baseURL?: string };
     openai?:     string | { apiKey: string; baseURL?: string };
-    local?:      boolean;  // enables webllm + prompt-api + transformers-js
+    local?:      boolean | { webllm?: boolean; transformersJs?: boolean; promptApi?: boolean };
     // ... other providers; see DESIGN.md
   };
-  privacy?:  'local' | 'any';      // default: 'any'
-  ambition?: 'default' | 'high';   // default: 'default'
-  pin?:      ModelId;               // hard override; bypasses eligibility + ranking
-  quality?:                         // soft override; replaces within-tier score
+  privacy?:         'local' | 'any';            // default: 'any'
+  costCeiling?:     'standard' | 'high';        // default: 'standard'
+  localPreference?: 'latency' | 'quality';      // default: auto — quality wins when cached webllm outranks built-in
+  pin?:             ModelId;                    // hard override; bypasses eligibility + ranking
+  quality?:                                     // soft override; replaces within-tier score
     | Record<ModelId, number>
     | ((entry: RegistryEntry, ctx: RankContext) => number | null);
+}
+
+interface SmartRouterOptions {
+  availability?: AvailabilitySnapshot;          // probeBrowser() result; defaults to no-local
+  loadEngine?:   PrepareDeps['loadEngine'];     // custom loader (test/escape hatch)
+  crossTab?:     CrossTab;                      // tab coordination primitive
+  localWorkers?: Partial<Record<LocalAdapterId, Worker>>;
+  prep?:                                        // background download policy + options
+    | 'sequential' | 'concurrent' | 'off'
+    | { mode?: 'sequential' | 'concurrent' | 'off'; budgetMs?: number; respectsConnection?: boolean };
 }
 
 interface RankContext {
@@ -301,7 +314,7 @@ The library deliberately doesn't ship these. Each is real but lives elsewhere or
 
 The following are part of the v1 contract; break only at major versions:
 
-- `Config` shape (provider keys, `privacy`, `ambition`, `pin`, `quality`).
+- `Config` shape (provider keys, `privacy`, `costCeiling`, `pin`, `quality`).
 - `Control` shape (signals + events + `with()`).
 - `candidates` entry shape (`{ id, score, available }`); `score` in [0, 1], reflects the score the router actually used (post-`quality` override).
 - The canonical `provider/model-id` format (branded `ModelId`).
