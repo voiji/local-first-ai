@@ -65,7 +65,7 @@ const baseDeps = (overrides: Partial<RouterDeps> & { models?: Map<ModelId, Langu
   return {
     registry,
     health: overrides.health ?? createHealth(),
-    config: overrides.config ?? { privacy: 'any', ambition: 'high' },
+    config: overrides.config ?? { privacy: 'any', costCeiling: 'high' },
     ...(overrides.availability !== undefined && { availability: overrides.availability }),
     ...(overrides.events !== undefined && { events: overrides.events }),
     now: overrides.now ?? (() => 0),
@@ -163,7 +163,7 @@ describe('createRouter', () => {
       const r = createRouter(
         baseDeps({
           registry: buildRegistry([a]),
-          config: { privacy: 'any', ambition: 'default' },
+          config: { privacy: 'any', costCeiling: 'standard' },
         }),
       );
       try {
@@ -225,7 +225,7 @@ describe('createRouter', () => {
         baseDeps({
           registry: buildRegistry([a, b]),
           models,
-          config: { privacy: 'any', ambition: 'high', pin: b.id },
+          config: { privacy: 'any', costCeiling: 'high', pin: b.id },
         }),
       );
       const result = await r.doGenerate(callOptions());
@@ -243,7 +243,7 @@ describe('createRouter', () => {
           registry: buildRegistry([a]),
           models,
           health,
-          config: { privacy: 'any', ambition: 'high', pin: a.id },
+          config: { privacy: 'any', costCeiling: 'high', pin: a.id },
         }),
       );
       try {

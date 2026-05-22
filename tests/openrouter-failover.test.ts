@@ -74,7 +74,7 @@ function makeDeps(entries: readonly RegistryEntry[], models: Map<ModelId, Langua
   return {
     registry,
     health: createHealth(),
-    config: { privacy: 'any', ambition: 'high' },
+    config: { privacy: 'any', costCeiling: 'high' },
     now: () => 0,
     resolveModel: (e) => {
       const m = models.get(e.id);

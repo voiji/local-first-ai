@@ -48,9 +48,9 @@ export interface RegistryEntry {
     json: boolean;
     contextWindow: number;
   };
-  /** Pricing tier; affects ambition: 'default' filtering. */
+  /** Pricing tier; affects costCeiling: 'standard' filtering. */
   costTier: 'free' | 'low' | 'medium' | 'high';
-  /** Frontier-class models excluded by ambition: 'default'. */
+  /** Frontier-class models excluded by costCeiling: 'standard'. */
   frontier: boolean;
   /** Approximate first-token latency ms; informs progressive enhancement. */
   typicalFirstTokenMs: number;

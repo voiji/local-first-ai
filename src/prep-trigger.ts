@@ -6,7 +6,7 @@ import type { RegistryEntry } from './registry';
 /**
  * Wraps a base LanguageModelV3 so the first `doGenerate` / `doStream`
  * call fires `prepare.start(target.id)` — but ONLY at the moment the
- * prepMode dictates. The bug being fixed: prep racing the active call
+ * prep mode dictates. The bug being fixed: prep racing the active call
  * for bandwidth + RAM on constrained devices.
  *
  *   `'sequential'` — trigger fires AFTER the active call settles. For

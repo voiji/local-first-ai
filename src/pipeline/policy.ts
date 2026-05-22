@@ -6,7 +6,7 @@ export { LONG_CONTEXT_TOKENS };
 
 export interface PolicyConfig {
   readonly privacy: 'local' | 'any';
-  readonly ambition: 'default' | 'high';
+  readonly costCeiling: 'standard' | 'high';
 }
 
 /**
@@ -47,7 +47,7 @@ export function diagnoseEligibility(
 
 function reasonToDrop(caps: RequiredCapabilities, config: PolicyConfig, entry: RegistryEntry): DropReason | null {
   if (config.privacy === 'local' && !entry.local) return 'privacy';
-  if (config.ambition === 'default' && entry.frontier) return 'frontier';
+  if (config.costCeiling === 'standard' && entry.frontier) return 'frontier';
   if (caps.tools && !entry.capabilities.tools) return 'tools';
   if (caps.json && !entry.capabilities.json) return 'json';
   if (caps.vision && !entry.capabilities.vision) return 'vision';

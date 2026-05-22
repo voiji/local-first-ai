@@ -28,7 +28,7 @@ describe('smartRouter()', () => {
   });
 
   it('candidates reflects ranked entries from the resolved registry', () => {
-    const r = smartRouter({ providers: { anthropic: 'sk-test' }, ambition: 'high' });
+    const r = smartRouter({ providers: { anthropic: 'sk-test' }, costCeiling: 'high' });
     const cs = r.control.candidates.get();
     expect(cs.length).toBeGreaterThan(0);
     for (let i = 1; i < cs.length; i++) {
@@ -45,7 +45,7 @@ describe('smartRouter()', () => {
     }
   });
 
-  it("candidates respects ambition: 'default' (frontier excluded)", () => {
+  it("candidates respects costCeiling: 'standard' (frontier excluded)", () => {
     const r = smartRouter({ providers: { anthropic: 'sk-test' } });
     const cs = r.control.candidates.get();
     for (const c of cs) {
@@ -54,7 +54,7 @@ describe('smartRouter()', () => {
   });
 
   it('current names the highest-ranked currently-available candidate', () => {
-    const r = smartRouter({ providers: { anthropic: 'sk-test' }, ambition: 'high' });
+    const r = smartRouter({ providers: { anthropic: 'sk-test' }, costCeiling: 'high' });
     const cur = r.control.current.get();
     expect(cur.id).toBe('anthropic/claude-opus-4-7');
     expect(cur.provider).toBe('anthropic');
@@ -87,7 +87,7 @@ describe('smartRouter()', () => {
 
   it('control.with returns a child { model, control } that shares the parent registry', () => {
     const r = smartRouter({ providers: { anthropic: 'sk-test' } });
-    const child = r.control.with({ ambition: 'high' });
+    const child = r.control.with({ costCeiling: 'high' });
     expect(child.model.specificationVersion).toBe('v3');
     expect(typeof child.control.current.get).toBe('function');
   });

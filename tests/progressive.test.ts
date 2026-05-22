@@ -97,7 +97,7 @@ describe('smartRouter progressive enhancement', () => {
           new Promise<void>((_, reject) => {
             signal.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')));
           }),
-        prepBudgetMs: 30,
+        prep: { budgetMs: 30 },
       },
     );
 
@@ -521,7 +521,7 @@ describe('smartRouter progressive enhancement', () => {
         { providers: { anthropic: 'sk-test', local: true } },
         {
           availability: fullDevice,
-          prepRespectsConnection: false,
+          prep: { respectsConnection: false },
           loadEngine: async (_id, _signal, onProgress) => {
             loaderCalls++;
             onProgress(1);
@@ -595,7 +595,7 @@ describe('smartRouter progressive enhancement', () => {
         { providers: { anthropic: 'sk-test', local: true } },
         {
           availability: fullDevice,
-          prepMode: 'concurrent',
+          prep: 'concurrent',
           loadEngine: (_id, _signal) => new Promise<void>(() => {}), // never resolves
         },
       );
@@ -616,7 +616,7 @@ describe('smartRouter progressive enhancement', () => {
         { providers: { anthropic: 'sk-test', local: true } },
         {
           availability: fullDevice,
-          prepMode: 'off',
+          prep: 'off',
           loadEngine: async () => {
             loaderCalls++;
           },

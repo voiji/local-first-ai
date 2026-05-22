@@ -111,13 +111,13 @@ export interface Control {
   with(overrides: Partial<Config>): { model: LanguageModelV3; control: Control };
   /**
    * Trigger the background prep download immediately. Bypasses the
-   * `prepMode` setting — `warm()` is the explicit consumer-driven
-   * trigger, so it starts prep right away even when prepMode is
+   * `prep` setting — `warm()` is the explicit consumer-driven
+   * trigger, so it starts prep right away even when prep mode is
    * `'sequential'` (which would otherwise defer prep until the first
    * call settles). Idempotent — repeated calls do nothing once prep
    * has started. No-op when no prep target was selected (everything
    * already cached, the device can't load any uncached entry, or
-   * `prepMode: 'off'`).
+   * `prep: 'off'`).
    */
   warm(): void;
   /**
@@ -127,11 +127,19 @@ export interface Control {
    *   `'prep-error'`    fires per prep-target failure (id + classified error +
    *                     `final` flag). When `final: true` the prep rotation
    *                     driver has exhausted its candidate list.
-   *   `'prep-deferred'` fires once when sequential prepMode defers prep until
+   *   `'prep-deferred'` fires once when sequential prep mode defers prep until
    *                     the first call settles. Lets a UI show "prep will start
    *                     after this call" instead of an inaccurate "downloading".
    */
   on<E extends keyof ControlEventMap>(event: E, handler: (e: ControlEventMap[E]) => void): () => void;
+}
+
+export interface PrepConfig {
+  readonly mode?: 'sequential' | 'concurrent' | 'off';
+  /** Wall-clock cap on a single prep attempt. Default 60_000 per DESIGN.md§132. */
+  readonly budgetMs?: number;
+  /** Auto-skip prep on slow connections (default true). */
+  readonly respectsConnection?: boolean;
 }
 
 export interface SmartRouterOptions {
@@ -159,9 +167,6 @@ export interface SmartRouterOptions {
    */
   readonly loadEngine?: PrepareDeps['loadEngine'];
 
-  /** Wall-clock budget for prep in ms. Default 60_000 per DESIGN.md§132. */
-  readonly prepBudgetMs?: number;
-
   /**
    * Cross-tab coordination primitive. When provided, wraps the
    * loadEngine so that only one tab actually downloads a model;
@@ -174,44 +179,29 @@ export interface SmartRouterOptions {
   readonly crossTab?: CrossTab;
 
   /**
-   * When the prep download runs relative to the active call.
+   * Background-prep behavior. Polymorphic:
    *
-   *   `'sequential'` (default) — prep starts only AFTER the first
-   *     `doGenerate` / `doStream` settles. Avoids competing with the
-   *     active call for bandwidth + RAM on constrained devices (a
-   *     700 MB webllm load + 3 GB transformers-js prep racing the
-   *     same pipe is the worst case). The upgrade still happens
-   *     within the session, just not during the live work.
+   *   String shorthand (mode only):
+   *     `'sequential'` (default) — prep starts only AFTER the first
+   *       `doGenerate` / `doStream` settles. Avoids competing with the
+   *       active call for bandwidth + RAM on constrained devices.
+   *     `'concurrent'` — prep starts immediately on the first call.
+   *       Pre-1.x behavior; trades bandwidth/memory for a faster upgrade.
+   *     `'off'` — prep disabled. `control.warm()` becomes a no-op.
    *
-   *   `'concurrent'` — prep starts immediately on the first call,
-   *     racing the active generate. Pre-1.x behavior; preserved for
-   *     consumers explicitly trading bandwidth/memory for a faster
-   *     upgrade.
-   *
-   *   `'off'` — prep is disabled entirely. `control.warm()` becomes a
-   *     no-op. Use for cloud-only deployments, mobile builds where
-   *     prep is undesirable, or when consumer-side logic drives
-   *     model selection.
+   *   Object form (power-user / test escape hatch):
+   *     `{ mode?, budgetMs?, respectsConnection? }`
+   *       budgetMs — wall-clock cap on a single prep attempt. Default
+   *         60_000 per DESIGN.md§132. Mostly for tests; production
+   *         consumers rarely need it.
+   *       respectsConnection — auto-skip prep when the browser reports
+   *         `effectiveType` of `'2g'`/`'slow-2g'`/`'3g'` or
+   *         `saveData === true`. Default `true`. Treats prep as
+   *         `'off'` for the session and emits `'prep-deferred'`
+   *         with `reason: 'network'` once at init. Set `false` for
+   *         desktop apps that vet their own connection.
    */
-  readonly prepMode?: 'sequential' | 'concurrent' | 'off';
-
-  /**
-   * Auto-skip prep when the browser reports a constrained network
-   * connection — `navigator.connection.effectiveType` of `'2g'` /
-   * `'slow-2g'` / `'3g'`, or `saveData === true`. Treats prepMode as
-   * `'off'` for this session regardless of its declared value;
-   * emits `'prep-deferred'` with `reason: 'network'` once at
-   * `smartRouter()` init so a UI can explain the skip.
-   *
-   * Default: `true`. Set `false` to opt out — useful for desktop
-   * apps that have already vetted the connection or rely on
-   * cross-tab sharing of an existing download.
-   *
-   * Browsers without `navigator.connection` (Safari, Firefox) skip
-   * the check — the gate only fires when the browser exposes the
-   * signal AND reports a constrained state.
-   */
-  readonly prepRespectsConnection?: boolean;
+  readonly prep?: 'sequential' | 'concurrent' | 'off' | PrepConfig;
 
   /**
    * Web Workers for off-main-thread local inference, keyed by adapter
@@ -263,6 +253,32 @@ function isNetworkConstrained(): boolean {
   return effectiveType === 'slow-2g' || effectiveType === '2g' || effectiveType === '3g';
 }
 
+interface ResolvedPrep {
+  readonly mode: 'sequential' | 'concurrent' | 'off';
+  readonly budgetMs?: number;
+  readonly respectsConnection: boolean;
+}
+
+/**
+ * Normalize the polymorphic `prep` option to a single internal shape.
+ *
+ *   undefined          → { mode: 'sequential', respectsConnection: true }
+ *   'off'              → { mode: 'off', respectsConnection: true }
+ *   { mode: 'off' }    → { mode: 'off', respectsConnection: true }
+ *   { budgetMs: 1000 } → { mode: 'sequential', budgetMs: 1000, respectsConnection: true }
+ */
+function normalizePrep(input: SmartRouterOptions['prep']): ResolvedPrep {
+  if (input === undefined) return { mode: 'sequential', respectsConnection: true };
+  if (typeof input === 'string') return { mode: input, respectsConnection: true };
+  const mode = input.mode ?? 'sequential';
+  const respectsConnection = input.respectsConnection ?? true;
+  return {
+    mode,
+    respectsConnection,
+    ...(input.budgetMs !== undefined && { budgetMs: input.budgetMs }),
+  };
+}
+
 export function smartRouter(
   input: Config,
   opts: SmartRouterOptions = {},
@@ -289,8 +305,9 @@ export function smartRouter(
     hasGPU: liveAvailability.device.hasGPU,
     ...(opts.localWorkers && { workers: opts.localWorkers }),
   };
-  const declaredPrepMode = opts.prepMode ?? 'sequential';
-  const respectsConnection = opts.prepRespectsConnection ?? true;
+  const prepCfg = normalizePrep(opts.prep);
+  const declaredPrepMode = prepCfg.mode;
+  const respectsConnection = prepCfg.respectsConnection;
   // Connection-aware gate: when the browser reports a constrained
   // network and the consumer hasn't opted out, treat prepMode as
   // 'off' for this session. Emit prep-deferred(reason: 'network')
@@ -303,7 +320,7 @@ export function smartRouter(
   }
   const prepare =
     prepMode !== 'off' && prepTarget !== undefined
-      ? buildPrepare(builders, resolved.registry.byId, opts, prepBuildCtx)
+      ? buildPrepare(builders, resolved.registry.byId, opts, prepBuildCtx, prepCfg)
       : undefined;
 
   if (prepare) {
@@ -382,7 +399,7 @@ function withOverrides(
     overrides.quality !== undefined ? normalizeQuality(overrides.quality) : parent.quality;
   const merged: RouterConfig = {
     privacy: overrides.privacy ?? parent.privacy,
-    ambition: overrides.ambition ?? parent.ambition,
+    costCeiling: overrides.costCeiling ?? parent.costCeiling,
     ...(childQuality !== undefined && { quality: childQuality }),
   };
   const pin = overrides.pin ?? parent.pin;
@@ -402,12 +419,13 @@ function buildPrepare(
   byId: ReadonlyMap<ModelId, RegistryEntry>,
   opts: SmartRouterOptions,
   buildCtx: BuildContext,
+  prepCfg: ResolvedPrep,
 ): Prepare {
   const baseLoader: PrepareDeps['loadEngine'] = opts.loadEngine ?? defaultEngineLoader(builders, byId, buildCtx);
   const loader: PrepareDeps['loadEngine'] = opts.crossTab ? withCrossTab(opts.crossTab, baseLoader) : baseLoader;
   return createPrepare({
     loadEngine: loader,
-    ...(opts.prepBudgetMs !== undefined && { budgetMs: opts.prepBudgetMs }),
+    ...(prepCfg.budgetMs !== undefined && { budgetMs: prepCfg.budgetMs }),
   });
 }
 
@@ -472,7 +490,7 @@ function resolveModel(builders: Builders, entry: RegistryEntry, ctx: BuildContex
 function buildRouterConfig(resolved: ResolvedConfig): RouterConfig {
   const base: RouterConfig = {
     privacy: resolved.privacy,
-    ambition: resolved.ambition,
+    costCeiling: resolved.costCeiling,
     localPreference: resolved.localPreference,
     ...(resolved.quality !== undefined && { quality: resolved.quality }),
   };

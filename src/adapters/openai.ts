@@ -17,7 +17,7 @@ import type { CloudAdapter, LanguageModelBuilder } from './types';
  *
  * Refresh: `OPENAI_API_KEY=... bun run refresh-catalogs --provider openai`
  *
- * gpt-5 marked `frontier: true` (excluded from ambition: 'default').
+ * gpt-5 marked `frontier: true` (excluded from costCeiling: 'standard').
  */
 const catalog: readonly RegistryEntry[] = v
   .parse(CatalogJsonSchema, catalogJson)

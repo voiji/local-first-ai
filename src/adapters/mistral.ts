@@ -18,7 +18,7 @@ import type { CloudAdapter, LanguageModelBuilder } from './types';
  * Refresh: `MISTRAL_API_KEY=... bun run refresh-catalogs --provider mistral`
  *
  * Free tier limited to mistral-small daily quota; other entries paid
- * (costTier marks them medium/high so ambition: 'default' filters
+ * (costTier marks them medium/high so costCeiling: 'standard' filters
  * appropriately).
  */
 const catalog: readonly RegistryEntry[] = v

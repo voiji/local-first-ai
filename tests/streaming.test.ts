@@ -84,7 +84,7 @@ const baseDeps = (overrides: Partial<RouterDeps> & { models?: Map<ModelId, Langu
   return {
     registry,
     health: overrides.health ?? createHealth(),
-    config: overrides.config ?? { privacy: 'any', ambition: 'high' },
+    config: overrides.config ?? { privacy: 'any', costCeiling: 'high' },
     now: overrides.now ?? (() => 0),
     resolveModel: (e) => {
       const m = models.get(e.id);
@@ -393,7 +393,7 @@ describe('streamWithFailover', () => {
       const a = entry('anthropic/a', { frontier: true });
       try {
         await streamWithFailover(
-          baseDeps({ registry: buildRegistry([a]), config: { privacy: 'any', ambition: 'default' } }),
+          baseDeps({ registry: buildRegistry([a]), config: { privacy: 'any', costCeiling: 'standard' } }),
           callOptions(),
         );
         throw new Error('expected RouterError');

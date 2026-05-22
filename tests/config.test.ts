@@ -123,17 +123,17 @@ describe('resolveConfig', () => {
     expect(r.pin).toBe('anthropic/claude-haiku-4-5');
   });
 
-  it('defaults: privacy=any, ambition=default', () => {
+  it('defaults: privacy=any, costCeiling=default', () => {
     const r = resolveConfig({ providers: { anthropic: 'sk-test' } });
     expect(r.privacy).toBe('any');
-    expect(r.ambition).toBe('default');
+    expect(r.costCeiling).toBe('standard');
   });
 
-  it('schema rejects unknown ambition value at the boundary', () => {
+  it('schema rejects unknown costCeiling value at the boundary', () => {
     expect(() =>
       resolveConfig({
         providers: { anthropic: 'sk-test' },
-        ambition: 'reckless' as never,
+        costCeiling: 'reckless' as never,
       }),
     ).toThrow(InvalidProviderConfigError);
   });

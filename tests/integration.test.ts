@@ -135,7 +135,7 @@ describe('end-to-end router failover with a real anthropic provider', () => {
     const router = createRouter({
       registry: buildRegistry([realAnthropicEntry, fakeFallbackEntry]),
       health,
-      config: { privacy: 'any', ambition: 'high' },
+      config: { privacy: 'any', costCeiling: 'high' },
       now: () => 1_000,
       resolveModel: (e) => {
         const m = models.get(e.id);
@@ -160,7 +160,7 @@ describe('end-to-end router failover with a real anthropic provider', () => {
     const router = createRouter({
       registry: buildRegistry([realAnthropicEntry]),
       health: createHealth(),
-      config: { privacy: 'any', ambition: 'high' },
+      config: { privacy: 'any', costCeiling: 'high' },
       now: () => 0,
       resolveModel: (e) => {
         const m = models.get(e.id);

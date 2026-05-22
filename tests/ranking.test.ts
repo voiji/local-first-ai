@@ -87,16 +87,40 @@ describe('rank', () => {
     expect(rankByTier([], NO_AVAILABILITY)).toEqual([]);
   });
 
-  it('rankByTier: built-in engine when supported beats cached webllm regardless of quality', () => {
+  it('rankByTier: auto default — built-in beats cached webllm when built-in quality wins', () => {
     const promptApi = entry('prompt-api/text', 0.4, { provider: 'prompt-api', local: true, builtIn: true });
-    const cachedWebllm = entry('webllm/big', 0.95, { provider: 'webllm', local: true });
+    const cachedLo = entry('webllm/SmolLM2', 0.14, { provider: 'webllm', local: true });
     const av: AvailabilitySnapshot = {
       device: { hasGPU: true, gpuMaxBuffer: 8e9 },
-      cachedModels: new Set([cachedWebllm.id]),
+      cachedModels: new Set([cachedLo.id]),
       promptApi: true,
     };
-    const result = rankByTier([cachedWebllm, promptApi], av);
-    expect(result.map((e) => e.id)).toEqual([promptApi.id, cachedWebllm.id]);
+    const result = rankByTier([cachedLo, promptApi], av);
+    expect(result.map((e) => e.id)).toEqual([promptApi.id, cachedLo.id]);
+  });
+
+  it('rankByTier: auto default — cached webllm wins when its quality beats built-in (sunk-cost respect)', () => {
+    const promptApi = entry('prompt-api/text', 0.4, { provider: 'prompt-api', local: true, builtIn: true });
+    const cachedHi = entry('webllm/big', 0.95, { provider: 'webllm', local: true });
+    const av: AvailabilitySnapshot = {
+      device: { hasGPU: true, gpuMaxBuffer: 8e9 },
+      cachedModels: new Set([cachedHi.id]),
+      promptApi: true,
+    };
+    const result = rankByTier([cachedHi, promptApi], av);
+    expect(result.map((e) => e.id)).toEqual([cachedHi.id, promptApi.id]);
+  });
+
+  it("rankByTier: explicit 'latency' keeps built-in on top even when cached webllm outranks", () => {
+    const promptApi = entry('prompt-api/text', 0.4, { provider: 'prompt-api', local: true, builtIn: true });
+    const cachedHi = entry('webllm/big', 0.95, { provider: 'webllm', local: true });
+    const av: AvailabilitySnapshot = {
+      device: { hasGPU: true, gpuMaxBuffer: 8e9 },
+      cachedModels: new Set([cachedHi.id]),
+      promptApi: true,
+    };
+    const result = rankByTier([cachedHi, promptApi], av, undefined, undefined, 'latency');
+    expect(result.map((e) => e.id)).toEqual([promptApi.id, cachedHi.id]);
   });
 
   it('rankByTier: built-in engine drops to last tier when promptApi flag is false', () => {
@@ -128,18 +152,6 @@ describe('rank', () => {
     };
     const result = rankByTier([promptApi, cachedLo], av, undefined, undefined, 'quality');
     expect(result.map((e) => e.id)).toEqual([promptApi.id, cachedLo.id]);
-  });
-
-  it("rankByTier: localPreference 'latency' (explicit) matches the default", () => {
-    const promptApi = entry('prompt-api/text', 0.4, { provider: 'prompt-api', local: true, builtIn: true });
-    const cachedHi = entry('webllm/big', 0.95, { provider: 'webllm', local: true });
-    const av: AvailabilitySnapshot = {
-      device: { hasGPU: true, gpuMaxBuffer: 8e9 },
-      cachedModels: new Set([cachedHi.id]),
-      promptApi: true,
-    };
-    const result = rankByTier([cachedHi, promptApi], av, undefined, undefined, 'latency');
-    expect(result.map((e) => e.id)).toEqual([promptApi.id, cachedHi.id]);
   });
 
   it("rankByTier: localPreference 'quality' doesn't affect cloud-vs-local tier separation", () => {

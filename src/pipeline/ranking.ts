@@ -49,15 +49,54 @@ export function rankByTier(
   availability: AvailabilitySnapshot,
   required?: RequiredCapabilities,
   quality?: QualityFn,
-  localPreference: 'latency' | 'quality' = 'latency',
+  localPreference?: 'latency' | 'quality',
 ): readonly RegistryEntry[] {
+  const effective = effectivePreference(entries, availability, localPreference);
   const ctx: RankContext | null = required ? { required, availability } : null;
   return [...entries].sort((a, b) => {
-    const ta = tierOf(a, availability, localPreference);
-    const tb = tierOf(b, availability, localPreference);
+    const ta = tierOf(a, availability, effective);
+    const tb = tierOf(b, availability, effective);
     if (ta !== tb) return ta - tb;
     return resolveScore(b, ctx, quality) - resolveScore(a, ctx, quality);
   });
+}
+
+/**
+ * Resolve `localPreference` against the actual ranking inputs:
+ *
+ *   - Explicit `'latency'` or `'quality'` is honored verbatim.
+ *   - Omitted → auto. Picks `'quality'` when a cached non-builtin local
+ *     entry outranks any reachable built-in by raw quality. Falls back
+ *     to `'latency'` otherwise (no cached local that earns it, no built-in
+ *     available, etc.).
+ *
+ * The "auto" branch addresses the documented heuristic gap: tier 0 wins
+ * over tier 1 at N=1, but consumers who already paid the download cost
+ * for a higher-quality webllm shouldn't see the router silently route
+ * via prompt-api. The static default ('latency') was hostile to the
+ * sunk-cost case; auto fixes it without growing the API surface.
+ */
+function effectivePreference(
+  entries: readonly RegistryEntry[],
+  availability: AvailabilitySnapshot,
+  explicit: 'latency' | 'quality' | undefined,
+): 'latency' | 'quality' {
+  if (explicit !== undefined) return explicit;
+  let maxBuiltInQuality = -1;
+  let cachedBeatsBuiltIn = false;
+  for (const e of entries) {
+    if (e.builtIn && availability.promptApi === true && e.quality > maxBuiltInQuality) {
+      maxBuiltInQuality = e.quality;
+    }
+  }
+  if (maxBuiltInQuality < 0) return 'latency'; // no built-in available; tier collapse meaningless
+  for (const e of entries) {
+    if (e.local && !e.builtIn && availability.cachedModels.has(e.id) && e.quality > maxBuiltInQuality) {
+      cachedBeatsBuiltIn = true;
+      break;
+    }
+  }
+  return cachedBeatsBuiltIn ? 'quality' : 'latency';
 }
 
 function tierOf(

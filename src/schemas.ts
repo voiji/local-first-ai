@@ -102,7 +102,7 @@ export interface Config {
     local?: boolean | LocalProviderConfig;
   };
   privacy?: 'local' | 'any';
-  ambition?: 'default' | 'high';
+  costCeiling?: 'standard' | 'high';
   /**
    * Tradeoff between boot latency and model quality among local
    * engines.
@@ -139,7 +139,7 @@ const ConfigSchemaImpl = v.object({
     local: v.exactOptional(LocalSchema),
   }),
   privacy: v.exactOptional(v.picklist(['local', 'any'])),
-  ambition: v.exactOptional(v.picklist(['default', 'high'])),
+  costCeiling: v.exactOptional(v.picklist(['standard', 'high'])),
   localPreference: v.exactOptional(v.picklist(['latency', 'quality'])),
   pin: v.exactOptional(v.string()),
   quality: v.exactOptional(QualityConfigSchema),

@@ -71,7 +71,7 @@ export interface ResolvedConfig {
     local: ResolvedLocalConfig;
   };
   privacy: 'local' | 'any';
-  ambition: 'default' | 'high';
+  costCeiling: 'standard' | 'high';
   localPreference: 'latency' | 'quality';
   pin?: string;
   /**
@@ -159,7 +159,7 @@ export function resolveConfig(input: Config): ResolvedConfig {
     );
   }
   const privacy = cfg.privacy ?? 'any';
-  const ambition = cfg.ambition ?? 'default';
+  const costCeiling = cfg.costCeiling ?? 'standard';
   const localPreference = cfg.localPreference ?? 'latency';
 
   if (privacy === 'local' && !anyLocalEnabled(local)) {
@@ -176,7 +176,7 @@ export function resolveConfig(input: Config): ResolvedConfig {
   }
 
   const quality = normalizeQuality(cfg.quality);
-  const base = { registry, providers, privacy, ambition, localPreference };
+  const base = { registry, providers, privacy, costCeiling, localPreference };
   return {
     ...base,
     ...(cfg.pin !== undefined && { pin: cfg.pin }),

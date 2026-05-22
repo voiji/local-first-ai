@@ -47,11 +47,11 @@ describe('ConfigSchema', () => {
     expect(r.success).toBe(false);
   });
 
-  it('accepts privacy + ambition + pin', () => {
+  it('accepts privacy + costCeiling + pin', () => {
     const r = v.safeParse(ConfigSchema, {
       providers: { anthropic: 'sk' },
       privacy: 'local',
-      ambition: 'high',
+      costCeiling: 'high',
       pin: 'anthropic/claude-haiku-4-5',
     });
     expect(r.success).toBe(true);

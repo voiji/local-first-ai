@@ -29,33 +29,33 @@ describe('filterEligible', () => {
         baseEntry('anthropic/cloud', { local: false }),
         baseEntry('webllm/local', { provider: 'webllm', local: true }),
       ];
-      const result = filterEligible(NO_CAPS, { privacy: 'local', ambition: 'default' }, entries);
+      const result = filterEligible(NO_CAPS, { privacy: 'local', costCeiling: 'standard' }, entries);
       expect(result.map((e) => e.id)).toEqual([modelIdOrThrow('webllm/local')]);
     });
 
     it("keeps cloud entries when privacy is 'any'", () => {
       const entries = [baseEntry('anthropic/cloud')];
-      const result = filterEligible(NO_CAPS, { privacy: 'any', ambition: 'default' }, entries);
+      const result = filterEligible(NO_CAPS, { privacy: 'any', costCeiling: 'standard' }, entries);
       expect(result).toHaveLength(1);
     });
   });
 
-  describe('ambition', () => {
-    it("drops frontier entries when ambition is 'default'", () => {
+  describe('costCeiling', () => {
+    it("drops frontier entries when costCeiling is 'standard'", () => {
       const entries = [
         baseEntry('anthropic/standard', { frontier: false }),
         baseEntry('anthropic/frontier', { frontier: true }),
       ];
-      const result = filterEligible(NO_CAPS, { privacy: 'any', ambition: 'default' }, entries);
+      const result = filterEligible(NO_CAPS, { privacy: 'any', costCeiling: 'standard' }, entries);
       expect(result.map((e) => e.id)).toEqual([modelIdOrThrow('anthropic/standard')]);
     });
 
-    it("keeps frontier entries when ambition is 'high'", () => {
+    it("keeps frontier entries when costCeiling is 'high'", () => {
       const entries = [
         baseEntry('anthropic/standard', { frontier: false }),
         baseEntry('anthropic/frontier', { frontier: true }),
       ];
-      const result = filterEligible(NO_CAPS, { privacy: 'any', ambition: 'high' }, entries);
+      const result = filterEligible(NO_CAPS, { privacy: 'any', costCeiling: 'high' }, entries);
       expect(result).toHaveLength(2);
     });
   });
@@ -66,7 +66,7 @@ describe('filterEligible', () => {
         baseEntry('a/with-tools', { capabilities: { ...baseEntry('x/x').capabilities, tools: true } }),
         baseEntry('a/no-tools', { capabilities: { ...baseEntry('x/x').capabilities, tools: false } }),
       ];
-      const result = filterEligible({ ...NO_CAPS, tools: true }, { privacy: 'any', ambition: 'high' }, entries);
+      const result = filterEligible({ ...NO_CAPS, tools: true }, { privacy: 'any', costCeiling: 'high' }, entries);
       expect(result.map((e) => e.id)).toEqual([modelIdOrThrow('a/with-tools')]);
     });
 
@@ -75,7 +75,7 @@ describe('filterEligible', () => {
         baseEntry('a/json', { capabilities: { ...baseEntry('x/x').capabilities, json: true } }),
         baseEntry('a/no-json', { capabilities: { ...baseEntry('x/x').capabilities, json: false } }),
       ];
-      const result = filterEligible({ ...NO_CAPS, json: true }, { privacy: 'any', ambition: 'high' }, entries);
+      const result = filterEligible({ ...NO_CAPS, json: true }, { privacy: 'any', costCeiling: 'high' }, entries);
       expect(result.map((e) => e.id)).toEqual([modelIdOrThrow('a/json')]);
     });
 
@@ -84,7 +84,7 @@ describe('filterEligible', () => {
         baseEntry('a/vis', { capabilities: { ...baseEntry('x/x').capabilities, vision: true } }),
         baseEntry('a/no-vis', { capabilities: { ...baseEntry('x/x').capabilities, vision: false } }),
       ];
-      const result = filterEligible({ ...NO_CAPS, vision: true }, { privacy: 'any', ambition: 'high' }, entries);
+      const result = filterEligible({ ...NO_CAPS, vision: true }, { privacy: 'any', costCeiling: 'high' }, entries);
       expect(result.map((e) => e.id)).toEqual([modelIdOrThrow('a/vis')]);
     });
 
@@ -93,13 +93,17 @@ describe('filterEligible', () => {
         baseEntry('a/big', { capabilities: { ...baseEntry('x/x').capabilities, contextWindow: 200_000 } }),
         baseEntry('a/small', { capabilities: { ...baseEntry('x/x').capabilities, contextWindow: 4_096 } }),
       ];
-      const result = filterEligible({ ...NO_CAPS, longContext: true }, { privacy: 'any', ambition: 'high' }, entries);
+      const result = filterEligible(
+        { ...NO_CAPS, longContext: true },
+        { privacy: 'any', costCeiling: 'high' },
+        entries,
+      );
       expect(result.map((e) => e.id)).toEqual([modelIdOrThrow('a/big')]);
     });
   });
 
   describe('composition', () => {
-    it('applies all filters together (privacy + ambition + capability)', () => {
+    it('applies all filters together (privacy + costCeiling + capability)', () => {
       const entries = [
         baseEntry('cloud/frontier-vis', { local: false, frontier: true }),
         baseEntry('cloud/standard-vis', { local: false, frontier: false }),
@@ -110,19 +114,19 @@ describe('filterEligible', () => {
         }),
         baseEntry('webllm/local', { provider: 'webllm', local: true, frontier: false }),
       ];
-      const result = filterEligible({ ...NO_CAPS, vision: true }, { privacy: 'any', ambition: 'default' }, entries);
+      const result = filterEligible({ ...NO_CAPS, vision: true }, { privacy: 'any', costCeiling: 'standard' }, entries);
       expect(result.map((e) => e.id).sort()).toEqual(
         [modelIdOrThrow('cloud/standard-vis'), modelIdOrThrow('webllm/local')].sort(),
       );
     });
 
     it('returns empty array for empty input', () => {
-      expect(filterEligible(NO_CAPS, { privacy: 'any', ambition: 'high' }, [])).toEqual([]);
+      expect(filterEligible(NO_CAPS, { privacy: 'any', costCeiling: 'high' }, [])).toEqual([]);
     });
 
     it('returns empty array when every entry is filtered out', () => {
       const entries = [baseEntry('a/frontier', { frontier: true })];
-      expect(filterEligible(NO_CAPS, { privacy: 'any', ambition: 'default' }, entries)).toEqual([]);
+      expect(filterEligible(NO_CAPS, { privacy: 'any', costCeiling: 'standard' }, entries)).toEqual([]);
     });
   });
 });

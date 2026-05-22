@@ -5,26 +5,26 @@ import webllmCatalogJson from '../src/adapters/webllm-catalog.json';
 import { MissingPinnedModelError } from '../src/errors';
 
 describe('control.with(overrides)', () => {
-  it("with({ ambition: 'high' }) produces a child whose current differs from parent", () => {
-    const r = smartRouter({ providers: { anthropic: 'sk-test' } }); // ambition default
+  it("with({ costCeiling: 'high' }) produces a child whose current differs from parent", () => {
+    const r = smartRouter({ providers: { anthropic: 'sk-test' } }); // costCeiling default
     const parentCurrent = r.control.current.get();
-    const child = r.control.with({ ambition: 'high' });
+    const child = r.control.with({ costCeiling: 'high' });
     const childCurrent = child.control.current.get();
     expect(parentCurrent.id).not.toBe(childCurrent.id);
     expect(parentCurrent.id).toBe('anthropic/claude-sonnet-4-6');
     expect(childCurrent.id).toBe('anthropic/claude-opus-4-7');
   });
 
-  it("with({ ambition: 'default' }) on a high-ambition parent narrows the child", () => {
-    const r = smartRouter({ providers: { anthropic: 'sk-test' }, ambition: 'high' });
-    const child = r.control.with({ ambition: 'default' });
+  it("with({ costCeiling: 'standard' }) on a high-costCeiling parent narrows the child", () => {
+    const r = smartRouter({ providers: { anthropic: 'sk-test' }, costCeiling: 'high' });
+    const child = r.control.with({ costCeiling: 'standard' });
     expect(child.control.current.get().id).toBe('anthropic/claude-sonnet-4-6');
   });
 
   it('child shares the parent registry — same candidates pool, different filter', () => {
-    const r = smartRouter({ providers: { anthropic: 'sk-test' }, ambition: 'high' });
+    const r = smartRouter({ providers: { anthropic: 'sk-test' }, costCeiling: 'high' });
     const parentIds = r.control.candidates.get().map((c) => c.id);
-    const child = r.control.with({ ambition: 'default' });
+    const child = r.control.with({ costCeiling: 'standard' });
     const childIds = child.control.candidates.get().map((c) => c.id);
     // Child set is a strict subset of parent.
     for (const id of childIds) expect(parentIds).toContain(id);
@@ -44,7 +44,7 @@ describe('control.with(overrides)', () => {
 
   it('with returns a child whose Control has its own signals (independent state)', () => {
     const r = smartRouter({ providers: { anthropic: 'sk-test' } });
-    const child = r.control.with({ ambition: 'high' });
+    const child = r.control.with({ costCeiling: 'high' });
     expect(child.control.current).not.toBe(r.control.current);
     expect(child.control.candidates).not.toBe(r.control.candidates);
   });
@@ -165,8 +165,8 @@ describe('candidates reactivity', () => {
 
 describe('shared health across with() children', () => {
   it('parent + child see the same available bits flip when health changes', () => {
-    const r = smartRouter({ providers: { anthropic: 'sk-test' }, ambition: 'high' });
-    const child = r.control.with({ ambition: 'default' });
+    const r = smartRouter({ providers: { anthropic: 'sk-test' }, costCeiling: 'high' });
+    const child = r.control.with({ costCeiling: 'standard' });
 
     const parentInitial = r.control.candidates.get().filter((c) => c.available).length;
     const childInitial = child.control.candidates.get().filter((c) => c.available).length;

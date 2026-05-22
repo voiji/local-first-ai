@@ -51,14 +51,14 @@ export interface CapabilityMismatchEvent {
  * meaningful to the consumer's UI. Lets a "preparing…" indicator
  * stay accurate when the actual download hasn't started yet.
  *
- *   `'sequential'` — prepMode 'sequential' (default) is waiting for
+ *   `'sequential'` — prep mode 'sequential' (default) is waiting for
  *     the first active call to settle before kicking off the
  *     download. UI should say "prep starts after this call" not
  *     "downloading".
  *   `'network'`    — connection is constrained (2g/3g/saveData),
  *     skipping prep this session entirely.
  *   `'off'`        — consumer explicitly disabled prep via
- *     `prepMode: 'off'`.
+ *     `prep: 'off'`.
  */
 export interface PrepDeferredEvent {
   readonly target: string;

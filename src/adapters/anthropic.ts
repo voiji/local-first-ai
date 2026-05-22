@@ -20,7 +20,7 @@ import type { CloudAdapter, LanguageModelBuilder } from './types';
  * Refresh: `ANTHROPIC_API_KEY=... bun run refresh-catalogs --provider anthropic`
  *
  * claude-opus-4-7 marked `frontier: true` (excluded from
- * ambition: 'default'; consumer opts into top-tier explicitly).
+ * costCeiling: 'standard'; consumer opts into top-tier explicitly).
  */
 const catalog: readonly RegistryEntry[] = v
   .parse(CatalogJsonSchema, catalogJson)

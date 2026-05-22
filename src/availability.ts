@@ -51,7 +51,7 @@ export function canLoad(entry: RegistryEntry, av: AvailabilitySnapshot): boolean
  * requires the model to be cached, prompt-api/transformers-js skip that
  * check (no per-model cache concept), cloud is always available.
  *
- * Distinct from eligibility (capability + privacy + ambition): this is
+ * Distinct from eligibility (capability + privacy + costCeiling): this is
  * the "currently usable" gate that runs over already-eligible candidates.
  */
 export function isAvailable(entry: RegistryEntry, av: AvailabilitySnapshot): boolean {

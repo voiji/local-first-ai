@@ -51,7 +51,7 @@ describe('DESIGN.md§47-57 — Control shape', () => {
   it('exposes with(overrides) method', () => {
     const r = smartRouter({ providers: { anthropic: 'sk-test' } });
     expect(typeof r.control.with).toBe('function');
-    const child = r.control.with({ ambition: 'high' });
+    const child = r.control.with({ costCeiling: 'high' });
     expect(child).toHaveProperty('model');
     expect(child).toHaveProperty('control');
   });
