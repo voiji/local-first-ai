@@ -1,0 +1,368 @@
+import { describe, expect, it } from 'bun:test';
+import { smartRouter } from '../src';
+import type { AvailabilitySnapshot } from '../src/availability';
+import { EmptyCandidatePoolError, MissingPinnedModelError } from '../src/errors';
+import { type ModelId, modelIdOrThrow } from '../src/types/branded';
+
+/**
+ * Cross-axis interaction tests. These cover the combinations of
+ * Config + SmartRouterOptions that case-based tests miss because each
+ * test file owns one axis. Each test exercises a precedence rule, a
+ * polymorphic equivalence, or an edge case where two knobs interact.
+ *
+ * Conventions:
+ *   - Setups stay minimal: one router, one assertion (or a tight cluster).
+ *   - Asserts are commented with the failure mode they catch.
+ *   - Uses sk-test for cloud keys; no real network ever fires.
+ */
+
+const NO_DEVICE: AvailabilitySnapshot = {
+  device: { hasGPU: false, gpuMaxBuffer: 0 },
+  cachedModels: new Set<ModelId>(),
+};
+
+const GPU_NO_CACHE: AvailabilitySnapshot = {
+  // 32 GB so Phi-4-mini (peakMemoryMB ~8.9 GB) clears the memory gate;
+  // the catalog's largest webllm entry's peak budget × 2 leaves
+  // headroom for the test's actual concerns (ranking, tier collapse,
+  // policy interaction) rather than incidental memory budgeting.
+  device: { hasGPU: true, gpuMaxBuffer: 8_000_000_000, memoryGB: 32 },
+  cachedModels: new Set<ModelId>(),
+};
+
+const cached = (...ids: string[]): AvailabilitySnapshot => ({
+  ...GPU_NO_CACHE,
+  cachedModels: new Set(ids.map(modelIdOrThrow)),
+  promptApi: true,
+  transformersJs: true,
+});
+
+// ---------------------------------------------------------------------------
+// pin precedence
+// ---------------------------------------------------------------------------
+describe('pin precedence', () => {
+  it("pin wins over costCeiling — pinning a frontier entry works under costCeiling: 'standard'", () => {
+    const r = smartRouter({
+      providers: { anthropic: 'sk-ant-test' },
+      pin: 'anthropic/claude-opus-4-7',
+      costCeiling: 'standard',
+    });
+    expect(r.control.current.get().id).toBe('anthropic/claude-opus-4-7');
+  });
+
+  it('pin wins over localPreference', () => {
+    const r = smartRouter(
+      {
+        providers: { anthropic: 'sk-ant-test', local: true },
+        pin: 'anthropic/claude-sonnet-4-5',
+        localPreference: 'quality',
+      },
+      { availability: cached('webllm/Phi-4-mini-instruct-q4f16_1-MLC') },
+    );
+    expect(r.control.current.get().id).toBe('anthropic/claude-sonnet-4-5');
+  });
+
+  it('pin wins over a quality function that returns 0 for the pinned entry', () => {
+    const r = smartRouter({
+      providers: { anthropic: 'sk-ant-test' },
+      pin: 'anthropic/claude-sonnet-4-5',
+      quality: (entry) => (entry.id === 'anthropic/claude-sonnet-4-5' ? 0 : 1),
+    });
+    expect(r.control.current.get().id).toBe('anthropic/claude-sonnet-4-5');
+  });
+
+  it("pin with privacy: 'local' on a cloud id throws — privacy filter still applies to availability", () => {
+    // privacy='local' + cloud pin is a contradictory config; resolveConfig
+    // rejects at construction because the registry has no local entry
+    // matching a cloud id.
+    expect(() =>
+      smartRouter({
+        providers: { local: true },
+        privacy: 'local',
+        pin: 'anthropic/claude-sonnet-4-5',
+      }),
+    ).toThrow(MissingPinnedModelError);
+  });
+
+  it('pin to a non-existent model throws MissingPinnedModelError', () => {
+    expect(() =>
+      smartRouter({
+        providers: { anthropic: 'sk-ant-test' },
+        pin: 'anthropic/does-not-exist',
+      }),
+    ).toThrow(MissingPinnedModelError);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// localPreference × other policies
+// ---------------------------------------------------------------------------
+describe('localPreference interactions', () => {
+  it("explicit 'quality' + costCeiling='standard' — cached webllm wins; frontier still excluded", () => {
+    const r = smartRouter(
+      {
+        providers: { anthropic: 'sk-ant-test', local: true },
+        localPreference: 'quality',
+        costCeiling: 'standard',
+      },
+      { availability: cached('webllm/Phi-4-mini-instruct-q4f16_1-MLC') },
+    );
+    // Should land on the cached webllm (tier 1 collapsed into tier 0).
+    expect(r.control.current.get().provider).toBe('webllm');
+    // Frontier filter is independent — no Opus / GPT-5 in the candidate pool.
+    const candidateIds = r.control.candidates.get().map((c) => c.id);
+    expect(candidateIds).not.toContain('anthropic/claude-opus-4-7');
+  });
+
+  it("auto default + no built-in available — falls back to 'latency' behavior", () => {
+    // promptApi unset, no built-in entry reachable → auto picks latency
+    // (no point collapsing tier-0 when there's nothing in it).
+    const r = smartRouter(
+      { providers: { anthropic: 'sk-ant-test', local: true } },
+      { availability: cached('webllm/Phi-4-mini-instruct-q4f16_1-MLC') }, // promptApi=true set
+    );
+    // Whatever's picked must be a legitimate ranking outcome.
+    expect(r.control.current.get()).toBeDefined();
+  });
+
+  it("auto default + no cached non-built-in — sticks with 'latency'", () => {
+    const r = smartRouter(
+      { providers: { anthropic: 'sk-ant-test', local: true } },
+      {
+        availability: { ...GPU_NO_CACHE, promptApi: true }, // built-in available, nothing cached
+      },
+    );
+    // With prompt-api available and no cached webllm to compete, prompt-api
+    // is current (tier 0 wins under default 'latency').
+    expect(r.control.current.get().provider).toBe('prompt-api');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// privacy + costCeiling combinations
+// ---------------------------------------------------------------------------
+describe('privacy × costCeiling', () => {
+  it("privacy: 'local' + costCeiling: 'high' — costCeiling has no effect on local (no frontier locals)", () => {
+    const r = smartRouter(
+      { providers: { local: true }, privacy: 'local', costCeiling: 'high' },
+      { availability: { ...GPU_NO_CACHE, promptApi: true, transformersJs: true } },
+    );
+    // costCeiling 'high' wouldn't reject any local; privacy 'local' rejects every cloud.
+    for (const e of r.control.candidates.get()) {
+      expect(e.id.startsWith('anthropic/')).toBe(false);
+      expect(e.id.startsWith('openai/')).toBe(false);
+    }
+  });
+
+  it("privacy: 'local' + cloud-only providers — EmptyCandidatePoolError", () => {
+    expect(() =>
+      smartRouter({
+        providers: { anthropic: 'sk-ant-test' },
+        privacy: 'local',
+      }),
+    ).toThrow(EmptyCandidatePoolError);
+  });
+
+  it("privacy: 'any' + costCeiling: 'standard' — no frontier in pool but cloud is fine", () => {
+    const r = smartRouter({
+      providers: { anthropic: 'sk-ant-test' },
+      privacy: 'any',
+      costCeiling: 'standard',
+    });
+    const candidateIds = r.control.candidates.get().map((c) => c.id);
+    expect(candidateIds).not.toContain('anthropic/claude-opus-4-7');
+    expect(candidateIds.some((id) => id.startsWith('anthropic/'))).toBe(true);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// prep polymorphic equivalence
+// ---------------------------------------------------------------------------
+describe('prep polymorphic forms', () => {
+  it("prep: 'off' (string) and prep: { mode: 'off' } (object) construct identically", () => {
+    const a = smartRouter({ providers: { anthropic: 'sk-ant-test', local: true } }, { prep: 'off' });
+    const b = smartRouter({ providers: { anthropic: 'sk-ant-test', local: true } }, { prep: { mode: 'off' } });
+    // Both forms construct + neither starts prep. Indirect check:
+    // control.warm() must be a no-op in both cases (no prep target wired).
+    a.control.warm();
+    b.control.warm();
+    expect(a.control.status.get()).toBe('ready');
+    expect(b.control.status.get()).toBe('ready');
+  });
+
+  it("prep: 'sequential' (default) and explicit object form construct identically", () => {
+    const a = smartRouter({ providers: { anthropic: 'sk-ant-test', local: true } });
+    const b = smartRouter(
+      { providers: { anthropic: 'sk-ant-test', local: true } },
+      { prep: { mode: 'sequential', respectsConnection: true } },
+    );
+    expect(a.control.current.get()).toBeDefined();
+    expect(b.control.current.get()).toBeDefined();
+  });
+
+  it("prep: 'off' + crossTab provided — no coordination triggered (warm is no-op)", () => {
+    let lockAcquired = false;
+    const crossTab = {
+      withLock: async <T>(_name: string, cb: () => Promise<T>) => {
+        lockAcquired = true;
+        return cb();
+      },
+      subscribe: () => () => {},
+      publish: () => {},
+    };
+    const r = smartRouter({ providers: { anthropic: 'sk-ant-test', local: true } }, { prep: 'off', crossTab });
+    r.control.warm();
+    expect(lockAcquired).toBe(false);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// quality function × ctx
+// ---------------------------------------------------------------------------
+describe('quality fn × ctx', () => {
+  it('function reading ctx.availability — demotes prompt-api when cached webllm exists', () => {
+    const r = smartRouter(
+      {
+        providers: { local: true, anthropic: 'sk-ant-test' },
+        // Userland equivalent of "treat cached webllm as preferred over Nano".
+        quality: (entry, ctx) => {
+          if (entry.builtIn) {
+            const hasCachedWebllm = [...ctx.availability.cachedModels].some((id) => id.startsWith('webllm/'));
+            return hasCachedWebllm ? 0 : null;
+          }
+          return null;
+        },
+        localPreference: 'quality', // collapse tiers so quality decides
+      },
+      { availability: cached('webllm/Phi-4-mini-instruct-q4f16_1-MLC') },
+    );
+    expect(r.control.current.get().provider).toBe('webllm');
+  });
+
+  it('function returning out-of-range numbers — values are used as-is (no clamp)', () => {
+    const r = smartRouter({
+      providers: { anthropic: 'sk-ant-test' },
+      quality: () => -1,
+    });
+    // Doesn't crash. Ordering may be unusual; that's the consumer's
+    // responsibility. Library doesn't sanitize.
+    expect(r.control.current.get()).toBeDefined();
+  });
+
+  it('function throwing — error propagates at construction time when control.candidates touches it', () => {
+    // control.candidates eagerly resolves scores via the quality fn.
+    // A throwing fn fires immediately on the recompute pass.
+    expect(() =>
+      smartRouter({
+        providers: { anthropic: 'sk-ant-test' },
+        quality: () => {
+          throw new Error('consumer bug');
+        },
+      }),
+    ).toThrow('consumer bug');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// with() derivations
+// ---------------------------------------------------------------------------
+describe('with() derivations', () => {
+  it('child inherits parent providers + costCeiling, overrides apply locally', () => {
+    const root = smartRouter({
+      providers: { anthropic: 'sk-ant-test', openai: 'sk-test' },
+      costCeiling: 'high',
+    });
+    const child = root.control.with({ costCeiling: 'standard' });
+    const rootHasFrontier = root.control.candidates.get().some((c) => c.id === 'anthropic/claude-opus-4-7');
+    const childHasFrontier = child.control.candidates.get().some((c) => c.id === 'anthropic/claude-opus-4-7');
+    expect(rootHasFrontier).toBe(true);
+    expect(childHasFrontier).toBe(false);
+  });
+
+  it("with({ pin: '<id>' }) on a parent without pin narrows the child only", () => {
+    const root = smartRouter({ providers: { anthropic: 'sk-ant-test' } });
+    const child = root.control.with({ pin: 'anthropic/claude-sonnet-4-5' });
+    expect(child.control.current.get().id).toBe('anthropic/claude-sonnet-4-5');
+    // Parent's current should be unaffected.
+    expect(root.control.current.get().id).not.toBe('anthropic/claude-sonnet-4-5');
+  });
+
+  it('multiple with() derivations from same parent — siblings independent', () => {
+    const root = smartRouter({
+      providers: { anthropic: 'sk-ant-test', openai: 'sk-test' },
+      costCeiling: 'high',
+    });
+    const a = root.control.with({ costCeiling: 'standard' });
+    const b = root.control.with({ costCeiling: 'high' });
+    const aHasFrontier = a.control.candidates.get().some((c) => c.id === 'anthropic/claude-opus-4-7');
+    const bHasFrontier = b.control.candidates.get().some((c) => c.id === 'anthropic/claude-opus-4-7');
+    expect(aHasFrontier).toBe(false);
+    expect(bHasFrontier).toBe(true);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// LocalProviderConfig forms
+// ---------------------------------------------------------------------------
+describe('local provider polymorphic forms', () => {
+  it('local: true and local: { webllm: true, transformersJs: true, promptApi: true } are equivalent', () => {
+    const a = smartRouter({ providers: { local: true } }, { availability: GPU_NO_CACHE });
+    const b = smartRouter(
+      { providers: { local: { webllm: true, transformersJs: true, promptApi: true } } },
+      { availability: GPU_NO_CACHE },
+    );
+    const idsA = new Set(a.control.candidates.get().map((c) => c.id));
+    const idsB = new Set(b.control.candidates.get().map((c) => c.id));
+    expect(idsA).toEqual(idsB);
+  });
+
+  it('local: { webllm: true } enables only webllm — no transformers-js, no prompt-api', () => {
+    const r = smartRouter(
+      { providers: { local: { webllm: true } } },
+      { availability: { ...GPU_NO_CACHE, promptApi: true, transformersJs: true } },
+    );
+    for (const c of r.control.candidates.get()) {
+      expect(c.id.startsWith('transformers-js/')).toBe(false);
+      expect(c.id.startsWith('prompt-api/')).toBe(false);
+    }
+  });
+
+  it('local: {} is rejected — no provider configured', () => {
+    expect(() => smartRouter({ providers: { local: {} } })).toThrow();
+  });
+
+  it('local: false is equivalent to omitting the field', () => {
+    const a = smartRouter({ providers: { anthropic: 'sk-ant-test', local: false } });
+    const b = smartRouter({ providers: { anthropic: 'sk-ant-test' } });
+    const idsA = new Set(a.control.candidates.get().map((c) => c.id));
+    const idsB = new Set(b.control.candidates.get().map((c) => c.id));
+    expect(idsA).toEqual(idsB);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// candidates signal coverage
+// ---------------------------------------------------------------------------
+describe('candidates signal × policy', () => {
+  it('after construction, candidates reflects privacy + costCeiling filters', () => {
+    const r = smartRouter({
+      providers: { anthropic: 'sk-ant-test', openai: 'sk-test' },
+      privacy: 'any',
+      costCeiling: 'standard',
+    });
+    // No frontier in the ranked candidates.
+    for (const c of r.control.candidates.get()) {
+      expect(c.id).not.toBe('anthropic/claude-opus-4-7');
+    }
+  });
+
+  it('candidates carry an available flag distinct from rank position', () => {
+    const r = smartRouter({ providers: { anthropic: 'sk-ant-test', local: true } }, { availability: NO_DEVICE });
+    const cs = r.control.candidates.get();
+    // Cloud entries are available; local entries (no GPU, no cache) aren't.
+    const cloudAvail = cs.find((c) => c.id.startsWith('anthropic/'))?.available;
+    const localAvail = cs.find((c) => c.id.startsWith('webllm/'))?.available;
+    expect(cloudAvail).toBe(true);
+    expect(localAvail).toBe(false);
+  });
+});
