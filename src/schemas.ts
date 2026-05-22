@@ -25,7 +25,12 @@ export interface ProviderApiConfig {
 
 const ProviderApiConfigSchemaImpl = v.object({
   apiKey: v.pipe(v.string(), v.minLength(1)),
-  baseURL: v.exactOptional(v.pipe(v.string(), v.url())),
+  // Accept absolute URLs (server-side, full origin) AND relative paths
+  // (browser-side proxy pattern: `/api/anthropic-proxy`). See
+  // docs/DEPLOYMENT.md Pattern C. Strict URL parsing rejected the
+  // relative-path form the docs document — loosen to non-empty string.
+  // Malformed URLs fail loud at the provider's first fetch call.
+  baseURL: v.exactOptional(v.pipe(v.string(), v.minLength(1))),
 });
 export const ProviderApiConfigSchema: v.GenericSchema<ProviderApiConfig> = ProviderApiConfigSchemaImpl;
 const _checkProviderApiConfig: IsEqual<v.InferOutput<typeof ProviderApiConfigSchemaImpl>, ProviderApiConfig> = true;

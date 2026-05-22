@@ -46,7 +46,7 @@ const { model, control } = smartRouter(
 );
 
 // Surface the upgrade for UI updates ("local model ready, future calls run on-device").
-control.onUpgrade(({ from, to }) => {
+control.on('upgrade', ({ from, to }) => {
   console.log(`Upgraded ${from} → ${to}`);
 });
 

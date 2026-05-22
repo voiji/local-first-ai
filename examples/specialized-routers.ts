@@ -17,8 +17,8 @@ const root = smartRouter({
   providers: { anthropic: env.ANTHROPIC_API_KEY },
 });
 
-const chat = root.control.with({ ambition: 'default' });
-const codeGen = root.control.with({ ambition: 'high' });
+const chat = root.control.with({ costCeiling: 'standard' });
+const codeGen = root.control.with({ costCeiling: 'high' });
 
 // First call exhausts attempts, marks anthropic unhealthy.
 try {

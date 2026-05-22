@@ -17,6 +17,13 @@ describe('ProviderApiConfigSchema', () => {
     const r = v.safeParse(ProviderApiConfigSchema, { apiKey: '' });
     expect(r.success).toBe(false);
   });
+
+  it('accepts a relative-path baseURL (Pattern C proxy use case)', () => {
+    // Browser-side `baseURL: '/api/anthropic-proxy'` must parse — the
+    // earlier strict `v.url()` rejected it, breaking the documented
+    // proxy pattern. Validation is now non-empty-string only.
+    expect(v.safeParse(ProviderApiConfigSchema, { apiKey: 'session-token', baseURL: '/api/proxy' }).success).toBe(true);
+  });
 });
 
 describe('ConfigSchema', () => {

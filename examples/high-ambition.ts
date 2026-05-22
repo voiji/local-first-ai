@@ -1,7 +1,9 @@
 /**
- * High-ambition: opt into frontier-class cloud models (Claude Opus,
- * GPT-5). Without `ambition: 'high'`, frontier models are filtered out of
- * the candidate pool — the default tier prefers cheaper, fast models.
+ * Frontier-class cloud (`costCeiling: 'high'`).
+ *
+ * By default the router filters out frontier models (Claude Opus,
+ * GPT-5). Opt in when your task genuinely needs the top tier — deep
+ * reasoning, agent loops, research-grade Q&A — and you've costed it.
  */
 import { generateText } from 'ai';
 import { smartRouter } from 'smart-llm';
@@ -9,7 +11,7 @@ import { env } from './env';
 
 const { model } = smartRouter({
   providers: { anthropic: env.ANTHROPIC_API_KEY, openai: env.OPENAI_API_KEY },
-  ambition: 'high',
+  costCeiling: 'high',
 });
 
 const { text } = await generateText({

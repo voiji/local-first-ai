@@ -1,7 +1,7 @@
 /**
  * Cloud-only routing. Cheapest config — single Anthropic key, no local
  * engines, no probes. The router still picks per-call based on the
- * registry's quality scores within the chosen ambition tier.
+ * registry's quality scores within the chosen costCeiling tier.
  */
 import { generateText } from 'ai';
 import { smartRouter } from 'smart-llm';
