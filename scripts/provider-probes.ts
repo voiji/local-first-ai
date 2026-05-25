@@ -32,6 +32,14 @@ export interface RemoteFacts {
   tools?: boolean;
   vision?: boolean;
   costTier?: 'free' | 'low' | 'medium' | 'high';
+  /**
+   * Provider-supplied alternate ids for this model. Populated when the
+   * provider's /models listing exposes an `aliases` array or equivalent
+   * `name` field — Mistral does both. Used by capability fallback to
+   * try cross-aggregator lookups (e.g. Mistral's `codestral-latest` →
+   * `aliases: ['codestral-2508']` → OpenRouter's `mistralai/codestral-2508`).
+   */
+  aliases?: string[];
 }
 
 /**
@@ -45,6 +53,7 @@ const RemoteFactsSchemaImpl = v.object({
   tools: v.exactOptional(v.boolean()),
   vision: v.exactOptional(v.boolean()),
   costTier: v.exactOptional(v.picklist(['free', 'low', 'medium', 'high'])),
+  aliases: v.exactOptional(v.array(v.string())),
 });
 export const RemoteFactsSchema: v.GenericSchema<RemoteFacts> = RemoteFactsSchemaImpl;
 type IsEqual<A, B> = (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;
@@ -126,13 +135,9 @@ function costTierFromOpenRouterPricing(
   const prompt = pricing.prompt !== undefined ? Number.parseFloat(pricing.prompt) : Number.NaN;
   const completion = pricing.completion !== undefined ? Number.parseFloat(pricing.completion) : Number.NaN;
   if (Number.isNaN(prompt) || Number.isNaN(completion)) return undefined;
-  if (prompt === 0 && completion === 0) return 'free';
   // Per-token → per-1M tokens, blended 3:1 input:output (AA's convention).
   const blendedPerMTok = ((prompt * 3 + completion * 1) / 4) * 1_000_000;
-  if (blendedPerMTok < 0.5) return 'free';
-  if (blendedPerMTok < 2) return 'low';
-  if (blendedPerMTok < 8) return 'medium';
-  return 'high';
+  return costTierFromBlendedPerMTok(blendedPerMTok);
 }
 
 // ---- GitHub Models -------------------------------------------------------
@@ -191,6 +196,22 @@ export function extractGroq(raw: unknown): Map<string, RemoteFacts> {
   return out;
 }
 
+// ---- Shared cost-band rule -----------------------------------------------
+
+/**
+ * Convert blended USD per 1M tokens to a costTier band. The single
+ * source of truth used by both AA-derived costTier (catalog-resolve)
+ * and OpenRouter-derived costTier (extractOpenRouter below). Same
+ * thresholds applied uniformly — a model resolved through either path
+ * lands in the same band.
+ */
+export function costTierFromBlendedPerMTok(usd: number): 'free' | 'low' | 'medium' | 'high' {
+  if (usd < 0.5) return 'free';
+  if (usd < 2) return 'low';
+  if (usd < 8) return 'medium';
+  return 'high';
+}
+
 // ---- Mistral -------------------------------------------------------------
 // Mistral's /v1/models returns OpenAI-wire shape with rich
 // `capabilities` object exposing function_calling + vision, plus
@@ -206,6 +227,12 @@ const MistralModelSchema = v.object({
       vision: v.optional(v.boolean()),
     }),
   ),
+  /**
+   * Mistral exposes alternate ids per model (e.g. `codestral-latest` →
+   * `aliases: ['codestral-2508']`). Used by capability fallback to map
+   * Mistral's home id to OpenRouter's `mistralai/<dated>` form.
+   */
+  aliases: v.optional(v.array(v.string())),
 });
 const MistralListSchema = v.object({
   data: v.array(MistralModelSchema),
@@ -223,6 +250,7 @@ export function extractMistral(raw: unknown): Map<string, RemoteFacts> {
     if (m.max_context_length !== undefined) facts.contextWindow = m.max_context_length;
     if (m.capabilities?.function_calling !== undefined) facts.tools = m.capabilities.function_calling;
     if (m.capabilities?.vision !== undefined) facts.vision = m.capabilities.vision;
+    if (m.aliases !== undefined && m.aliases.length > 0) facts.aliases = m.aliases;
     out.set(m.id, facts);
   }
   return out;

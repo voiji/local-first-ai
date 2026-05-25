@@ -88,12 +88,36 @@ async function buildOpenRouterIndex(): Promise<OpenRouterIndex | null> {
   return { byKey };
 }
 
+/**
+ * Per-provider OpenRouter creator namespace. Most providers' OR ids
+ * use the same string as their home `providerId` (`anthropic/...`,
+ * `openai/...`, `google/...`). Mistral diverges: home is `mistral`,
+ * OR is `mistralai`. Extend this map as providers are added; no
+ * mapping needed when the strings match.
+ */
+const OR_CREATOR_BY_PROVIDER: Readonly<Record<string, string>> = {
+  mistral: 'mistralai',
+};
+
 function makeCapabilityFallback(providerId: string, or: OpenRouterIndex | null): CapabilityFallbackLookup {
   if (or === null) return () => null;
-  return (entry: IncludeEntry): RemoteFacts | null => {
+  const orCreator = OR_CREATOR_BY_PROVIDER[providerId] ?? providerId;
+  return (entry: IncludeEntry, remote: RemoteFacts): RemoteFacts | null => {
     const seeds: string[] = [];
     // Native-provider home id usually IS the OR id (anthropic/claude-...).
     seeds.push(`${providerId}/${entry.id}`.toLowerCase());
+    // If the OR creator namespace differs from providerId, try that too
+    // (mistral/codestral-latest → mistralai/codestral-latest).
+    if (orCreator !== providerId) seeds.push(`${orCreator}/${entry.id}`.toLowerCase());
+    // Provider-supplied aliases — Mistral exposes them in `/models`
+    // (e.g. `aliases: ['codestral-2508']`). Try each alias both as a
+    // bare key and under the OR creator namespace.
+    if (remote.aliases !== undefined) {
+      for (const alias of remote.aliases) {
+        seeds.push(`${orCreator}/${alias}`.toLowerCase());
+        seeds.push(alias.toLowerCase());
+      }
+    }
     // HF base model id often matches the OR canonical creator/model.
     if (entry.baseModelId !== undefined) seeds.push(entry.baseModelId.toLowerCase());
     // Bare entry id (already creator-prefixed in some include.json files).

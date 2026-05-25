@@ -12,6 +12,18 @@
     "capabilitySource": "provider"
   },
   {
+    "id": "mistral/codestral-latest",
+    "quality": 0.442,
+    "qualitySource": "hf-blend",
+    "contextWindow": 256000,
+    "tools": true,
+    "vision": false,
+    "costTier": "free",
+    "frontier": false,
+    "typicalFirstTokenMs": 1000,
+    "capabilitySource": "openrouter"
+  },
+  {
     "id": "mistral/mistral-small-latest",
     "quality": 0.186,
     "qualitySource": "aa",

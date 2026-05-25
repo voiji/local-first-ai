@@ -19,7 +19,7 @@
  */
 import * as v from 'valibot';
 import type { QualitySource } from '../src/registry';
-import type { RemoteFacts } from './provider-probes';
+import { costTierFromBlendedPerMTok, type RemoteFacts } from './provider-probes';
 
 export const IncludeEntrySchema = v.pipe(
   v.object({
@@ -183,25 +183,17 @@ export type CatalogEntry = v.InferOutput<typeof CatalogEntrySchema>;
 const DEFAULT_TYPICAL_FIRST_TOKEN_MS = 1000;
 
 /**
- * Derive costTier from a blended price-per-1M-tokens figure (USD).
- * Bands are uniformly applied across providers — picked so the
- * distribution roughly matches the existing editorial flagging:
+ * Re-exported costTier band rule — single source of truth in
+ * `provider-probes.ts`. Same bands apply to AA-blended pricing and
+ * OpenRouter-derived blended pricing so a model resolved through
+ * either path lands in the same tier.
  *
  *   <  $0.50  → 'free'   (free tiers + ultra-cheap)
  *   <  $2.00  → 'low'    (mini / nano / haiku class)
  *   <  $8.00  → 'medium' (sonnet / flash / standard)
  *   >= $8.00  → 'high'   (opus / pro / frontier-class)
- *
- * The thresholds themselves are editorial (someone has to pick
- * numbers), but they're one set documented in one place and applied
- * uniformly — better than per-model hand-tagging.
  */
-export function costTierFromPrice(pricePerMTok: number): 'free' | 'low' | 'medium' | 'high' {
-  if (pricePerMTok < 0.5) return 'free';
-  if (pricePerMTok < 2) return 'low';
-  if (pricePerMTok < 8) return 'medium';
-  return 'high';
-}
+export const costTierFromPrice = costTierFromBlendedPerMTok;
 
 /**
  * Derive `frontier` from costTier: only 'high'-tier models are
@@ -254,15 +246,14 @@ export type AaFactsLookup = (key: string) => { pricePerMTok?: number; timeToFirs
  * Capability fallback lookup against an aggregator (OpenRouter today).
  * Called when the provider's own listing leaves a capability field
  * unresolved. Returns the aggregator's view of the same model, or null
- * if no mapping exists. Caller chooses how to merge — assembleCatalog
- * uses it as a per-field fallback after provider + include sources.
+ * if no mapping exists.
  *
- * The lookup function is responsible for the id mapping (e.g. our
- * `groq/llama-3.3-70b-versatile` → OpenRouter's
- * `meta-llama/llama-3.3-70b-instruct`). Implementations typically try
- * several id variants and return the first hit.
+ * `remote` is the provider's RemoteFacts for the entry — passed so the
+ * lookup can consult provider-supplied alternate ids (e.g. Mistral's
+ * `aliases: ['codestral-2508']` resolves OR's `mistralai/codestral-2508`
+ * where the home id `codestral-latest` wouldn't).
  */
-export type CapabilityFallbackLookup = (entry: IncludeEntry) => RemoteFacts | null;
+export type CapabilityFallbackLookup = (entry: IncludeEntry, remote: RemoteFacts) => RemoteFacts | null;
 
 /**
  * Pure assembly: take parsed includes + extracted remote facts +
@@ -305,7 +296,7 @@ export function assembleCatalog(
     // entry then skips with its source field naming what failed.
     let fallback: RemoteFacts | null | undefined;
     const getFallback = (): RemoteFacts | null => {
-      if (fallback === undefined) fallback = capabilityFallback(inc);
+      if (fallback === undefined) fallback = capabilityFallback(inc, remote);
       return fallback;
     };
 
