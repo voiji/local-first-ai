@@ -1,6 +1,14 @@
 # smart-llm
 
-A structural routing layer for LLM calls. Reads each call's shape to pick a capable, healthy model from configured cloud providers + local browser inference, respecting privacy and cost preferences. Returns a Vercel AI SDK `LanguageModelV3` that drops into `generateText` / `streamText` / `generateObject` unchanged.
+Structural routing for LLM calls. Returns a Vercel AI SDK `LanguageModelV3` that drops into `generateText` / `streamText` / `generateObject` unchanged — but picks the candidate per call from your configured providers based on the call's actual shape (tools, vision, schema, prompt length) and your policy (`privacy`, `costCeiling`).
+
+## Quickstart
+
+```sh
+npm install smart-llm ai
+```
+
+**Cloud — one provider, zero ceremony:**
 
 ```ts
 import { generateText } from 'ai';
@@ -10,42 +18,53 @@ const { model } = smartRouter({ providers: { anthropic: env.ANTHROPIC_KEY } });
 const { text } = await generateText({ model, prompt: 'Hello' });
 ```
 
+**Local-first browser inference with cloud fallback:**
+
+```ts
+import { smartRouter, probeBrowser } from 'smart-llm';
+
+const { model, control } = smartRouter(
+  { providers: { anthropic: env.ANTHROPIC_KEY, local: true } },
+  { availability: await probeBrowser() },
+);
+control.onUpgrade(({ from, to }) => console.log(`switched ${from} → ${to}`));
+```
+
+**Frontier-class cloud — multi-provider, opt into expensive tier:**
+
+```ts
+const { model } = smartRouter({
+  providers: { anthropic: env.ANTHROPIC_KEY, openai: env.OPENAI_KEY },
+  costCeiling: 'high',
+});
+```
+
+**Privacy-first — no cloud at all:**
+
+```ts
+const { model } = smartRouter({ providers: { local: true }, privacy: 'local' });
+```
+
+Per-call inputs (vision content, tool defs, prompt length) drive capability filtering automatically. No manual model selection per call.
+
+**Deploying for real?** See [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) for server-only / client-local / proxy patterns + how to keep API keys off the browser.
+
 ## What "smart" means here
 
-Smart is structural, not magical per-prompt prediction:
+Structural, not magical per-prompt prediction:
 
 - **Capability-aware** — reads each call's shape (tools, schema, vision content, length) and excludes models that can't serve it.
 - **Policy-aware** — `privacy: 'local'` and `costCeiling: 'high'` are first-class filters with deterministic semantics.
 - **Tier-aware** — built-in browser engines > cached local + GPU > cloud > slow local > uncached local. Structural; not benchmark-derived.
 - **Failover-aware** — one provider outage is rediscovered once, not per-call. Health state is shared across child routers.
 - **Streaming-coherent** — one assistant message comes from one model. No mid-stream provider swaps.
-- **Quality-overrideable** — within-tier ranking uses editorial defaults that consumers can replace. Defaults are a starting point, not measurement.
+- **Quality-overrideable** — within-tier ranking uses benchmark-derived defaults that consumers can replace.
 
 The library is **deliberately not**:
 
-- A per-prompt quality predictor (use [NotDiamond](https://www.notdiamond.ai), [RouteLLM](https://github.com/lm-sys/RouteLLM), or `openrouter/auto` — different products that compose with this library's structural pipeline).
+- A per-prompt quality predictor (use [NotDiamond](https://www.notdiamond.ai), [RouteLLM](https://github.com/lm-sys/RouteLLM), or `openrouter/auto` — they compose with this library's structural pipeline via the `quality` function form).
 - A custom router trainer (consumer concern; this library provides the override hook).
-- A claim that any default ranking matches your specific workload (it won't; that's what `quality` / `pin` are for).
-
-## Which config should I use?
-
-```
-Need data to stay on-device?
-├── yes → providers: { local: true }, privacy: 'local'
-└── no
-    │
-    Need top-tier quality (Opus, GPT-5)?
-    ├── yes → providers: { anthropic: KEY, openai: KEY }, costCeiling: 'high'
-    └── no
-        │
-        Want progressive enhancement (cloud now, local later)?
-        ├── yes → providers: { anthropic: KEY, local: true }
-        └── no  → providers: { anthropic: KEY }
-```
-
-The library produces one `LanguageModelV3` that picks the right candidate per call. Per-call inputs (vision content, tool definitions, prompt length) drive capability filtering automatically — no manual model selection.
-
-**Deploying to a real environment?** See [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) for the server-only / client-local / proxy patterns and how to keep API keys off the browser.
+- A claim that any default ranking matches your workload (it won't; that's what `quality` / `pin` are for).
 
 ## Mental model of a call
 
