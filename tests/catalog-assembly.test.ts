@@ -138,6 +138,8 @@ describe('assembleCatalog edge cases', () => {
     const result = assembleCatalog('test', includes, facts, lookup);
     expect(result.entries).toEqual([]);
     expect(result.missing).toEqual([]);
-    expect(result.skipped).toEqual([{ id: 'partial', reason: 'no contextWindow (listing + include both unset)' }]);
+    expect(result.skipped).toEqual([
+      { id: 'partial', reason: 'no contextWindow (listing + include + openrouter all unset)' },
+    ]);
   });
 });

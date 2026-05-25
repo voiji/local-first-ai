@@ -3,7 +3,7 @@ import type { ErrorClass } from '../src/errors';
 import { createHealth, type HealthStorage, type SerializedHealth } from '../src/health';
 import { modelIdOrThrow } from '../src/types/branded';
 
-const ID_A = modelIdOrThrow('anthropic/claude-haiku-4-5');
+const ID_A = modelIdOrThrow('anthropic/claude-sonnet-4-6');
 const ID_B = modelIdOrThrow('openai/gpt-4-1-mini');
 
 const fakeStorage = (initial?: SerializedHealth | null): HealthStorage & { writes: SerializedHealth[] } => {

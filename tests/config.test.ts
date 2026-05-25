@@ -118,9 +118,9 @@ describe('resolveConfig', () => {
   it('accepts pin to a model in the configured registry', () => {
     const r = resolveConfig({
       providers: { anthropic: 'sk-test' },
-      pin: 'anthropic/claude-haiku-4-5',
+      pin: 'anthropic/claude-sonnet-4-6',
     });
-    expect(r.pin).toBe('anthropic/claude-haiku-4-5');
+    expect(r.pin).toBe('anthropic/claude-sonnet-4-6');
   });
 
   it('defaults: privacy=any, costCeiling=default', () => {
@@ -138,17 +138,17 @@ describe('resolveConfig', () => {
     ).toThrow(InvalidProviderConfigError);
   });
 
-  it('built registry contains 8 entries when both cloud providers configured', () => {
+  it('built registry contains 6 entries when both cloud providers configured', () => {
     const r = resolveConfig({
       providers: { anthropic: 'sk-test', openai: 'sk-test' },
     });
-    expect(r.registry.byId.size).toBe(8);
+    expect(r.registry.byId.size).toBe(6);
   });
 
-  it('built registry contains 4 entries when only one cloud provider configured', () => {
+  it('built registry contains 2 entries when only one cloud provider configured', () => {
     const r = resolveConfig({
       providers: { anthropic: 'sk-test' },
     });
-    expect(r.registry.byId.size).toBe(4);
+    expect(r.registry.byId.size).toBe(2);
   });
 });

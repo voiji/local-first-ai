@@ -1,29 +1,26 @@
 [
   {
     "id": "groq/openai/gpt-oss-120b",
-    "quality": 0.8,
+    "quality": 0.333,
+    "qualitySource": "aa",
     "contextWindow": 131072,
     "tools": true,
     "vision": false,
     "costTier": "free",
-    "typicalFirstTokenMs": 250
+    "frontier": false,
+    "typicalFirstTokenMs": 530,
+    "capabilitySource": "openrouter"
   },
   {
     "id": "groq/llama-3.3-70b-versatile",
-    "quality": 0.81,
+    "quality": 0.145,
+    "qualitySource": "aa",
     "contextWindow": 131072,
     "tools": true,
     "vision": false,
-    "costTier": "free",
-    "typicalFirstTokenMs": 200
-  },
-  {
-    "id": "groq/qwen/qwen3-32b",
-    "quality": 0.72,
-    "contextWindow": 131072,
-    "tools": true,
-    "vision": false,
-    "costTier": "free",
-    "typicalFirstTokenMs": 180
+    "costTier": "low",
+    "frontier": false,
+    "typicalFirstTokenMs": 603,
+    "capabilitySource": "openrouter"
   }
 ]

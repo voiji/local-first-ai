@@ -13,7 +13,7 @@ import { env } from './env';
 
 const { model } = smartRouter({
   providers: { anthropic: env.ANTHROPIC_API_KEY },
-  pin: 'anthropic/claude-haiku-4-5',
+  pin: 'anthropic/claude-sonnet-4-6',
 });
 
 const { text } = await generateText({ model, prompt: 'Hello' });

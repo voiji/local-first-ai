@@ -4,11 +4,11 @@ import { type ModelId, modelId } from '../src/types/branded';
 
 describe('modelId smart constructor', () => {
   it('accepts canonical provider/model id', () => {
-    const r = modelId('anthropic/claude-haiku-4-5');
+    const r = modelId('anthropic/claude-sonnet-4-6');
     expect(r.isOk()).toBe(true);
     if (r.isOk()) {
       const id: ModelId = r.value;
-      expect(id).toBe('anthropic/claude-haiku-4-5' as ModelId);
+      expect(id).toBe('anthropic/claude-sonnet-4-6' as ModelId);
     }
   });
 

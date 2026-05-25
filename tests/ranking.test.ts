@@ -18,6 +18,7 @@ const entry = (id: string, quality: number, overrides: Partial<RegistryEntry> = 
   vramMB: null,
   builtIn: false,
   qualitySource: 'editorial',
+  capabilitySource: 'provider',
   ...overrides,
 });
 

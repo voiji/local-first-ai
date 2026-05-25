@@ -8,7 +8,8 @@
     "vision": true,
     "costTier": "free",
     "frontier": false,
-    "typicalFirstTokenMs": 598
+    "typicalFirstTokenMs": 730,
+    "capabilitySource": "provider"
   },
   {
     "id": "github/meta/llama-3.3-70b-instruct",
@@ -19,7 +20,8 @@
     "vision": false,
     "costTier": "free",
     "frontier": false,
-    "typicalFirstTokenMs": 609
+    "typicalFirstTokenMs": 603,
+    "capabilitySource": "provider"
   },
   {
     "id": "github/microsoft/phi-4",
@@ -30,6 +32,7 @@
     "vision": false,
     "costTier": "free",
     "frontier": false,
-    "typicalFirstTokenMs": 495
+    "typicalFirstTokenMs": 495,
+    "capabilitySource": "provider"
   }
 ]

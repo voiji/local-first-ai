@@ -54,21 +54,21 @@ describe('pin precedence', () => {
     const r = smartRouter(
       {
         providers: { anthropic: 'sk-ant-test', local: true },
-        pin: 'anthropic/claude-sonnet-4-5',
+        pin: 'anthropic/claude-sonnet-4-6',
         localPreference: 'quality',
       },
       { availability: cached('webllm/Phi-4-mini-instruct-q4f16_1-MLC') },
     );
-    expect(r.control.current.get().id).toBe('anthropic/claude-sonnet-4-5');
+    expect(r.control.current.get().id).toBe('anthropic/claude-sonnet-4-6');
   });
 
   it('pin wins over a quality function that returns 0 for the pinned entry', () => {
     const r = smartRouter({
       providers: { anthropic: 'sk-ant-test' },
-      pin: 'anthropic/claude-sonnet-4-5',
-      quality: (entry) => (entry.id === 'anthropic/claude-sonnet-4-5' ? 0 : 1),
+      pin: 'anthropic/claude-sonnet-4-6',
+      quality: (entry) => (entry.id === 'anthropic/claude-sonnet-4-6' ? 0 : 1),
     });
-    expect(r.control.current.get().id).toBe('anthropic/claude-sonnet-4-5');
+    expect(r.control.current.get().id).toBe('anthropic/claude-sonnet-4-6');
   });
 
   it("pin with privacy: 'local' on a cloud id throws — privacy filter still applies to availability", () => {
@@ -79,7 +79,7 @@ describe('pin precedence', () => {
       smartRouter({
         providers: { local: true },
         privacy: 'local',
-        pin: 'anthropic/claude-sonnet-4-5',
+        pin: 'anthropic/claude-sonnet-4-6',
       }),
     ).toThrow(MissingPinnedModelError);
   });
@@ -281,10 +281,12 @@ describe('with() derivations', () => {
 
   it("with({ pin: '<id>' }) on a parent without pin narrows the child only", () => {
     const root = smartRouter({ providers: { anthropic: 'sk-ant-test' } });
-    const child = root.control.with({ pin: 'anthropic/claude-sonnet-4-5' });
-    expect(child.control.current.get().id).toBe('anthropic/claude-sonnet-4-5');
-    // Parent's current should be unaffected.
-    expect(root.control.current.get().id).not.toBe('anthropic/claude-sonnet-4-5');
+    // Pin to a frontier id the parent would filter out (costCeiling default
+    // 'standard' excludes frontier=true). Child bypasses via pin; parent stays
+    // on whatever the standard-tier pool picks.
+    const child = root.control.with({ pin: 'anthropic/claude-opus-4-7' });
+    expect(child.control.current.get().id).toBe('anthropic/claude-opus-4-7');
+    expect(root.control.current.get().id).not.toBe('anthropic/claude-opus-4-7');
   });
 
   it('multiple with() derivations from same parent — siblings independent', () => {

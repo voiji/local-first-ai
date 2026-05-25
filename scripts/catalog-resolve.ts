@@ -164,6 +164,19 @@ export const CatalogEntrySchema = v.object({
   costTier: v.picklist(['free', 'low', 'medium', 'high']),
   frontier: v.boolean(),
   typicalFirstTokenMs: v.number(),
+  /**
+   * Provenance of capability fields (tools, vision, contextWindow). Either:
+   *   'provider'   — provider's own /models endpoint supplied every value.
+   *   'openrouter' — at least one field fell back to OpenRouter's
+   *                  aggregated listing (which exposes the data many
+   *                  native /models endpoints don't, e.g. Anthropic's
+   *                  /v1/models returns id only).
+   *
+   * Surfaced for the same reason as qualitySource: consumers can read
+   * it to discount entries whose capability claims rest on an external
+   * aggregator vs the model's home provider.
+   */
+  capabilitySource: v.picklist(['provider', 'openrouter']),
 });
 export type CatalogEntry = v.InferOutput<typeof CatalogEntrySchema>;
 
@@ -238,6 +251,20 @@ export interface AssembleResult {
 export type AaFactsLookup = (key: string) => { pricePerMTok?: number; timeToFirstTokenSeconds?: number } | null;
 
 /**
+ * Capability fallback lookup against an aggregator (OpenRouter today).
+ * Called when the provider's own listing leaves a capability field
+ * unresolved. Returns the aggregator's view of the same model, or null
+ * if no mapping exists. Caller chooses how to merge — assembleCatalog
+ * uses it as a per-field fallback after provider + include sources.
+ *
+ * The lookup function is responsible for the id mapping (e.g. our
+ * `groq/llama-3.3-70b-versatile` → OpenRouter's
+ * `meta-llama/llama-3.3-70b-instruct`). Implementations typically try
+ * several id variants and return the first hit.
+ */
+export type CapabilityFallbackLookup = (entry: IncludeEntry) => RemoteFacts | null;
+
+/**
  * Pure assembly: take parsed includes + extracted remote facts +
  * quality + AA-facts lookups, produce the catalog entries plus a
  * report of missing/skipped ids. No I/O; testable with fixture data.
@@ -258,6 +285,7 @@ export function assembleCatalog(
   facts: ReadonlyMap<string, RemoteFacts>,
   qualityLookup: (key: string) => number | null,
   aaFactsLookup: AaFactsLookup = () => null,
+  capabilityFallback: CapabilityFallbackLookup = () => null,
 ): AssembleResult {
   const entries: CatalogEntry[] = [];
   const missing: string[] = [];
@@ -269,14 +297,46 @@ export function assembleCatalog(
       missing.push(inc.id);
       continue;
     }
-    const contextWindow = mergeContextWindow(remote, inc);
+
+    // Capability fallback: when the provider's listing doesn't expose a
+    // capability field and include.json doesn't carry it either, look
+    // the model up at the aggregator (OpenRouter). Lazy — only fetched
+    // when needed. Returns null when the aggregator has no mapping; the
+    // entry then skips with its source field naming what failed.
+    let fallback: RemoteFacts | null | undefined;
+    const getFallback = (): RemoteFacts | null => {
+      if (fallback === undefined) fallback = capabilityFallback(inc);
+      return fallback;
+    };
+
+    let capabilitySource: 'provider' | 'openrouter' = 'provider';
+    const recordFallback = (): void => {
+      capabilitySource = 'openrouter';
+    };
+
+    let contextWindow = mergeContextWindow(remote, inc);
     if (contextWindow === null) {
-      skipped.push({ id: inc.id, reason: 'no contextWindow (listing + include both unset)' });
+      const fb = getFallback();
+      if (fb?.contextWindow !== undefined) {
+        contextWindow = fb.contextWindow;
+        recordFallback();
+      }
+    }
+    if (contextWindow === null) {
+      skipped.push({ id: inc.id, reason: 'no contextWindow (listing + include + openrouter all unset)' });
       continue;
     }
-    const tools = mergeTools(remote, inc);
+
+    let tools = mergeTools(remote, inc);
     if (tools === null) {
-      skipped.push({ id: inc.id, reason: 'no tools (listing + include both unset)' });
+      const fb = getFallback();
+      if (fb?.tools !== undefined) {
+        tools = fb.tools;
+        recordFallback();
+      }
+    }
+    if (tools === null) {
+      skipped.push({ id: inc.id, reason: 'no tools (listing + include + openrouter all unset)' });
       continue;
     }
 
@@ -291,20 +351,26 @@ export function assembleCatalog(
     // may host the same model free (GitHub Models for devs, Cerebras
     // free tier, OpenRouter `:free` routes). That's a hosting fact only
     // the provider/maintainer knows, and it correctly overrides AA's
-    // generic estimate. AA fallback only kicks in when neither the
-    // listing nor the include declares costTier.
+    // generic estimate. AA / OpenRouter fallbacks only kick in when
+    // neither the listing nor the include declares costTier.
     let costTier = mergeCostTier(remote, inc);
     if (costTier === null && aaFacts?.pricePerMTok !== undefined) {
       costTier = costTierFromPrice(aaFacts.pricePerMTok);
     }
     if (costTier === null) {
-      skipped.push({ id: inc.id, reason: 'no costTier (listing + include + AA all unset)' });
+      const fb = getFallback();
+      if (fb?.costTier !== undefined) {
+        costTier = fb.costTier;
+        recordFallback();
+      }
+    }
+    if (costTier === null) {
+      skipped.push({ id: inc.id, reason: 'no costTier (listing + include + AA + openrouter all unset)' });
       continue;
     }
 
     // frontier is always derived from costTier — single uniform rule,
-    // no per-model hand-flagging. include.json's `frontier` is now
-    // ignored (will be dropped from the schema in stage 4).
+    // no per-model hand-flagging.
     const frontier = frontierFromCostTier(costTier);
 
     let typicalFirstTokenMs: number;
@@ -320,6 +386,20 @@ export function assembleCatalog(
       typicalFirstTokenMs = DEFAULT_TYPICAL_FIRST_TOKEN_MS;
     }
 
+    // Vision is the only capability that defaults silently (most models
+    // are text-only). Fallback applies only when provider says nothing
+    // AND include is silent; the default-false branch stays as is.
+    let vision = remote.vision;
+    if (vision === undefined) vision = inc.vision;
+    if (vision === undefined) {
+      const fb = getFallback();
+      if (fb?.vision !== undefined) {
+        vision = fb.vision;
+        recordFallback();
+      }
+    }
+    if (vision === undefined) vision = false;
+
     const { quality: resolvedQuality, qualitySource } = resolveQuality(inc, qualityLookup);
     entries.push({
       id: `${providerId}/${inc.id}`,
@@ -327,10 +407,11 @@ export function assembleCatalog(
       qualitySource,
       contextWindow,
       tools,
-      vision: mergeVision(remote, inc),
+      vision,
       costTier,
       frontier,
       typicalFirstTokenMs,
+      capabilitySource,
     });
   }
   return { entries, missing, skipped };

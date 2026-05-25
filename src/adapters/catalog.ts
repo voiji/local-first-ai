@@ -53,6 +53,13 @@ export interface CatalogJsonEntry {
    * catalogs; cloud catalogs omit it.
    */
   baseModelId?: string;
+  /**
+   * Provenance of capability fields. `'provider'` = native /models
+   * supplied every value. `'openrouter'` = at least one field fell
+   * back to OpenRouter's aggregated listing. Local catalogs don't
+   * apply (no aggregator covers them) — schema defaults to 'provider'.
+   */
+  capabilitySource?: 'provider' | 'openrouter';
 }
 
 const CatalogJsonEntrySchemaImpl = v.object({
@@ -73,6 +80,7 @@ const CatalogJsonEntrySchemaImpl = v.object({
   slowOnCpu: v.exactOptional(v.boolean()),
   builtIn: v.exactOptional(v.boolean(), false),
   baseModelId: v.exactOptional(v.string()),
+  capabilitySource: v.exactOptional(v.picklist(['provider', 'openrouter']), 'provider'),
 });
 // No bidirectional IsEqual here: `v.exactOptional(x, default)` makes
 // `~standard.types.output` report the field as optional, while
@@ -97,6 +105,7 @@ export function toRegistryEntry(c: CatalogJsonEntry, provider: ProviderName): Re
     local,
     quality: c.quality,
     qualitySource: c.qualitySource ?? 'editorial',
+    capabilitySource: c.capabilitySource ?? 'provider',
     capabilities: {
       tools: c.tools,
       vision: c.vision,

@@ -13,6 +13,7 @@ const TARGET: RegistryEntry = {
   local: true,
   quality: 0.5,
   qualitySource: 'editorial',
+  capabilitySource: 'provider',
   capabilities: { tools: true, vision: false, audio: false, json: true, contextWindow: 8192 },
   costTier: 'free',
   frontier: false,

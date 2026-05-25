@@ -148,13 +148,14 @@ describe('mixed-provider failover cascade', () => {
     ];
     const lowestFreeQuality = Math.min(...freeEntries.map((e) => e.quality));
 
-    const paidId = modelIdOrThrow('anthropic/claude-haiku-4-5');
+    const paidId = modelIdOrThrow('anthropic/claude-sonnet-4-6');
     const paidEntry: RegistryEntry = {
       id: paidId,
       provider: 'anthropic',
       local: false,
       quality: lowestFreeQuality - 0.1,
       qualitySource: 'editorial',
+      capabilitySource: 'provider',
       capabilities: { tools: true, vision: true, audio: false, json: true, contextWindow: 200_000 },
       costTier: 'medium',
       frontier: false,

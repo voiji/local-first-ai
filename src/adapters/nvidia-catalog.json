@@ -1,29 +1,14 @@
 [
   {
-    "id": "nvidia/deepseek-ai/deepseek-r1",
-    "quality": 0.85,
-    "contextWindow": 131072,
-    "tools": false,
-    "vision": false,
-    "costTier": "free",
-    "typicalFirstTokenMs": 1500
-  },
-  {
-    "id": "nvidia/nvidia/llama-3.3-nemotron-super-49b-v1",
-    "quality": 0.78,
-    "contextWindow": 131072,
-    "tools": true,
-    "vision": false,
-    "costTier": "free",
-    "typicalFirstTokenMs": 900
-  },
-  {
     "id": "nvidia/meta/llama-3.3-70b-instruct",
-    "quality": 0.81,
+    "quality": 0.145,
+    "qualitySource": "aa",
     "contextWindow": 131072,
     "tools": true,
     "vision": false,
-    "costTier": "free",
-    "typicalFirstTokenMs": 800
+    "costTier": "low",
+    "frontier": false,
+    "typicalFirstTokenMs": 603,
+    "capabilitySource": "openrouter"
   }
 ]

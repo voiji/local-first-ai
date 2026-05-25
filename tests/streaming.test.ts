@@ -25,6 +25,7 @@ const entry = (id: string, overrides: Partial<RegistryEntry> = {}): RegistryEntr
   vramMB: null,
   builtIn: false,
   qualitySource: 'editorial',
+  capabilitySource: 'provider',
   ...overrides,
 });
 

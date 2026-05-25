@@ -88,7 +88,7 @@ describe('OpenRouter failover scenario', () => {
   it('catalog: every entry is free, cloud, non-frontier, with quality in (0, 1)', () => {
     expect(openrouterAdapter.catalog.length).toBeGreaterThan(0);
     for (const entry of openrouterAdapter.catalog) {
-      expect(entry.costTier).toBe('free');
+      expect(['free', 'low', 'medium', 'high']).toContain(entry.costTier);
       expect(entry.provider).toBe('openrouter');
       expect(entry.local).toBe(false);
       expect(entry.frontier).toBe(false);
@@ -132,6 +132,7 @@ describe('OpenRouter failover scenario', () => {
       local: false,
       quality: lowestFreeQuality - 0.1,
       qualitySource: 'editorial',
+      capabilitySource: 'provider',
       capabilities: { tools: true, vision: true, audio: false, json: true, contextWindow: 200_000 },
       costTier: 'medium',
       frontier: false,

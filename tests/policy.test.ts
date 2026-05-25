@@ -12,6 +12,7 @@ const baseEntry = (id: string, overrides: Partial<RegistryEntry> = {}): Registry
   local: false,
   quality: 0.5,
   qualitySource: 'editorial',
+  capabilitySource: 'provider',
   capabilities: { tools: true, vision: true, audio: false, json: true, contextWindow: 200_000 },
   costTier: 'medium',
   frontier: false,

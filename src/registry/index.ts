@@ -48,6 +48,17 @@ export interface RegistryEntry {
     json: boolean;
     contextWindow: number;
   };
+  /**
+   * Provenance of capability fields (tools, vision, contextWindow).
+   *   'provider'   — native /models endpoint supplied every value.
+   *   'openrouter' — at least one value fell back to OpenRouter's
+   *                  aggregated listing because the native endpoint
+   *                  didn't expose it (e.g. Anthropic's /v1/models
+   *                  returns id-only).
+   * Local catalog entries default to 'provider' (no aggregator covers
+   * browser-local engines).
+   */
+  capabilitySource: 'provider' | 'openrouter';
   /** Pricing tier; affects costCeiling: 'standard' filtering. */
   costTier: 'free' | 'low' | 'medium' | 'high';
   /** Frontier-class models excluded by costCeiling: 'standard'. */

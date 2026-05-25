@@ -56,9 +56,9 @@ describe('examples — construction smoke', () => {
   it('pinned.ts: pin overrides ranking', () => {
     const r = smartRouter({
       providers: { anthropic: 'sk-ant-test' },
-      pin: 'anthropic/claude-sonnet-4-5',
+      pin: 'anthropic/claude-sonnet-4-6',
     });
-    expect(r.control.current.get().id).toBe('anthropic/claude-sonnet-4-5');
+    expect(r.control.current.get().id).toBe('anthropic/claude-sonnet-4-6');
   });
 
   it('quality-override.ts: function form with ctx.required', () => {

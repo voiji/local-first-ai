@@ -33,8 +33,8 @@ describe('control.with(overrides)', () => {
 
   it('with({ pin }) targets a known model id', () => {
     const r = smartRouter({ providers: { anthropic: 'sk-test' } });
-    const child = r.control.with({ pin: 'anthropic/claude-haiku-4-5' });
-    expect(child.control.current.get().id).toBe('anthropic/claude-haiku-4-5');
+    const child = r.control.with({ pin: 'anthropic/claude-sonnet-4-6' });
+    expect(child.control.current.get().id).toBe('anthropic/claude-sonnet-4-6');
   });
 
   it('with({ pin: unknown-id }) throws MissingPinnedModelError', () => {

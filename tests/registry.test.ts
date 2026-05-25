@@ -11,15 +11,15 @@ describe('buildRegistry', () => {
 
   it('populates byId and byProvider for anthropic only', () => {
     const r = buildRegistry(['anthropic']);
-    expect(r.byId.size).toBe(4);
-    expect(r.byProvider.get('anthropic')?.length).toBe(4);
+    expect(r.byId.size).toBe(2);
+    expect(r.byProvider.get('anthropic')?.length).toBe(2);
     expect(r.byProvider.get('openai')).toBeUndefined();
   });
 
   it('populates both providers when enabled', () => {
     const r = buildRegistry(['anthropic', 'openai']);
-    expect(r.byId.size).toBe(8);
-    expect(r.byProvider.get('anthropic')?.length).toBe(4);
+    expect(r.byId.size).toBe(6);
+    expect(r.byProvider.get('anthropic')?.length).toBe(2);
     expect(r.byProvider.get('openai')?.length).toBe(4);
   });
 
@@ -59,11 +59,15 @@ describe('buildRegistry', () => {
     expect(frontier.length).toBe(1);
   });
 
-  it('quality spread: at least one entry above 0.85, at least one below 0.80', () => {
+  it('quality spread: the cloud pool covers a meaningful range', () => {
+    // AA's normalized intelligence index lands frontier models around
+    // 0.5-0.6 and mid-tier around 0.2-0.4. The test guards that the
+    // pool isn't degenerate (all at 0 or all at 1), not specific bands.
     const r = buildRegistry(['anthropic', 'openai']);
     const qs = [...r.byId.values()].map((e) => e.quality);
-    expect(qs.some((q) => q > 0.85)).toBe(true);
-    expect(qs.some((q) => q < 0.8)).toBe(true);
+    const min = Math.min(...qs);
+    const max = Math.max(...qs);
+    expect(max - min).toBeGreaterThan(0.1);
   });
 
   describe('webllm', () => {
@@ -89,7 +93,7 @@ describe('buildRegistry', () => {
 
     it('mixes webllm with cloud providers cleanly', () => {
       const r = buildRegistry(['anthropic', 'webllm']);
-      expect((r.byProvider.get('anthropic') ?? []).length).toBe(4);
+      expect((r.byProvider.get('anthropic') ?? []).length).toBe(2);
       expect((r.byProvider.get('webllm') ?? []).length).toBeGreaterThan(0);
     });
   });
@@ -104,6 +108,7 @@ describe('RegistryEntry type — compile-time shape check', () => {
       local: false,
       quality: 0.5,
       qualitySource: 'editorial',
+      capabilitySource: 'provider',
       capabilities: { tools: true, vision: false, audio: false, json: true, contextWindow: 100_000 },
       costTier: 'low',
       frontier: false,

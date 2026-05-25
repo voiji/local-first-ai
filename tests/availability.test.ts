@@ -11,11 +11,12 @@ import type { RegistryEntry } from '../src/registry';
 import { modelIdOrThrow } from '../src/types/branded';
 
 const cloudEntry: RegistryEntry = {
-  id: modelIdOrThrow('anthropic/claude-haiku-4-5'),
+  id: modelIdOrThrow('anthropic/claude-sonnet-4-6'),
   provider: 'anthropic',
   local: false,
   quality: 0.78,
   qualitySource: 'editorial',
+  capabilitySource: 'provider',
   capabilities: { tools: true, vision: true, audio: false, json: true, contextWindow: 200_000 },
   costTier: 'low',
   frontier: false,
@@ -31,6 +32,7 @@ const webllmEntry: RegistryEntry = {
   local: true,
   quality: 0.45,
   qualitySource: 'editorial',
+  capabilitySource: 'provider',
   capabilities: { tools: true, vision: false, audio: false, json: true, contextWindow: 8_192 },
   costTier: 'free',
   frontier: false,
@@ -94,6 +96,7 @@ describe('isAvailable', () => {
       local: true,
       quality: 0.475,
       qualitySource: 'editorial',
+      capabilitySource: 'provider',
       capabilities: { tools: false, vision: false, audio: false, json: true, contextWindow: 8_192 },
       costTier: 'free',
       frontier: false,
@@ -167,6 +170,7 @@ describe('isAvailable', () => {
       local: true,
       quality: 0.26,
       qualitySource: 'hf-blend',
+      capabilitySource: 'provider',
       capabilities: { tools: false, vision: false, audio: false, json: true, contextWindow: 131_072 },
       costTier: 'free',
       frontier: false,

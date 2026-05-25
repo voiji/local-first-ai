@@ -11,6 +11,9 @@ const catalog: readonly RegistryEntry[] = [
     quality: 0.4,
     // Gemini Nano isn't on AA or HF leaderboards; quality is hand-curated.
     qualitySource: 'editorial',
+    // Browser-built-in engines aren't in OpenRouter either; capability
+    // fields declared at adapter level rather than aggregator-sourced.
+    capabilitySource: 'provider',
     capabilities: { tools: false, vision: false, audio: false, json: false, contextWindow: 4_000 },
     costTier: 'free',
     frontier: false,

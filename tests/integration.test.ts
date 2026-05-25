@@ -25,7 +25,7 @@ describe('real provider error shape (smoke check)', () => {
       apiKey: 'test',
       fetch: (() => Promise.resolve(status503())) as unknown as typeof fetch,
     });
-    const model = client('claude-haiku-4-5');
+    const model = client('claude-sonnet-4-6');
     let captured: unknown;
     try {
       await model.doGenerate(callOptions());
@@ -81,11 +81,12 @@ describe('end-to-end router failover with a real anthropic provider', () => {
   };
 
   const realAnthropicEntry: RegistryEntry = {
-    id: modelIdOrThrow('anthropic/claude-haiku-4-5'),
+    id: modelIdOrThrow('anthropic/claude-sonnet-4-6'),
     provider: 'anthropic',
     local: false,
     quality: 0.9,
     qualitySource: 'editorial',
+    capabilitySource: 'provider',
     capabilities: { tools: true, vision: true, audio: false, json: true, contextWindow: 200_000 },
     costTier: 'low',
     frontier: false,
@@ -101,6 +102,7 @@ describe('end-to-end router failover with a real anthropic provider', () => {
     local: false,
     quality: 0.5,
     qualitySource: 'editorial',
+    capabilitySource: 'provider',
     capabilities: { tools: true, vision: true, audio: false, json: true, contextWindow: 200_000 },
     costTier: 'low',
     frontier: false,
@@ -126,7 +128,7 @@ describe('end-to-end router failover with a real anthropic provider', () => {
       apiKey: 'test',
       fetch: (() => Promise.resolve(status503())) as unknown as typeof fetch,
     });
-    const realAnthropicModel = realAnthropic('claude-haiku-4-5');
+    const realAnthropicModel = realAnthropic('claude-sonnet-4-6');
     const models = new Map<ModelId, LanguageModelV3>([
       [realAnthropicEntry.id, realAnthropicModel],
       [fakeFallbackEntry.id, fakeSuccessModel],
@@ -156,7 +158,7 @@ describe('end-to-end router failover with a real anthropic provider', () => {
       apiKey: 'test',
       fetch: (() => Promise.resolve(status503())) as unknown as typeof fetch,
     });
-    const models = new Map<ModelId, LanguageModelV3>([[realAnthropicEntry.id, realAnthropic('claude-haiku-4-5')]]);
+    const models = new Map<ModelId, LanguageModelV3>([[realAnthropicEntry.id, realAnthropic('claude-sonnet-4-6')]]);
     const router = createRouter({
       registry: buildRegistry([realAnthropicEntry]),
       health: createHealth(),

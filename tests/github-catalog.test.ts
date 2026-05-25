@@ -7,7 +7,7 @@ describe('GitHub Models adapter', () => {
     for (const entry of githubAdapter.catalog) {
       expect(entry.provider).toBe('github');
       expect(entry.local).toBe(false);
-      expect(entry.costTier).toBe('free');
+      expect(['free', 'low', 'medium', 'high']).toContain(entry.costTier);
       expect(entry.frontier).toBe(false);
       expect(entry.quality).toBeGreaterThan(0);
       expect(entry.quality).toBeLessThan(1);

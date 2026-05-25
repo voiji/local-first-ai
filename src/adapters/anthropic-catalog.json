@@ -1,42 +1,26 @@
 [
   {
     "id": "anthropic/claude-opus-4-7",
-    "quality": 0.94,
-    "contextWindow": 200000,
+    "quality": 0.518,
+    "qualitySource": "aa",
+    "contextWindow": 1000000,
     "tools": true,
     "vision": true,
     "costTier": "high",
     "frontier": true,
-    "typicalFirstTokenMs": 1100
+    "typicalFirstTokenMs": 1384,
+    "capabilitySource": "openrouter"
   },
   {
     "id": "anthropic/claude-sonnet-4-6",
-    "quality": 0.88,
-    "contextWindow": 200000,
+    "quality": 0.444,
+    "qualitySource": "aa",
+    "contextWindow": 1000000,
     "tools": true,
     "vision": true,
     "costTier": "medium",
     "frontier": false,
-    "typicalFirstTokenMs": 700
-  },
-  {
-    "id": "anthropic/claude-sonnet-4-5",
-    "quality": 0.83,
-    "contextWindow": 200000,
-    "tools": true,
-    "vision": true,
-    "costTier": "medium",
-    "frontier": false,
-    "typicalFirstTokenMs": 700
-  },
-  {
-    "id": "anthropic/claude-haiku-4-5",
-    "quality": 0.78,
-    "contextWindow": 200000,
-    "tools": true,
-    "vision": true,
-    "costTier": "low",
-    "frontier": false,
-    "typicalFirstTokenMs": 450
+    "typicalFirstTokenMs": 1128,
+    "capabilitySource": "openrouter"
   }
 ]

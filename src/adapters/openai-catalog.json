@@ -3,44 +3,48 @@
     "id": "openai/gpt-5",
     "quality": 0.409,
     "qualitySource": "aa",
-    "contextWindow": 200000,
+    "contextWindow": 400000,
     "tools": true,
     "vision": true,
     "costTier": "high",
     "frontier": true,
-    "typicalFirstTokenMs": 862
+    "typicalFirstTokenMs": 1042,
+    "capabilitySource": "openrouter"
   },
   {
     "id": "openai/gpt-5-mini",
     "quality": 0.412,
     "qualitySource": "aa",
-    "contextWindow": 128000,
+    "contextWindow": 400000,
     "tools": true,
     "vision": true,
-    "costTier": "medium",
+    "costTier": "low",
     "frontier": false,
-    "typicalFirstTokenMs": 600
+    "typicalFirstTokenMs": 1000,
+    "capabilitySource": "openrouter"
   },
   {
     "id": "openai/gpt-4.1",
     "quality": 0.263,
     "qualitySource": "aa",
-    "contextWindow": 128000,
+    "contextWindow": 1047576,
     "tools": true,
     "vision": true,
     "costTier": "medium",
     "frontier": false,
-    "typicalFirstTokenMs": 639
+    "typicalFirstTokenMs": 603,
+    "capabilitySource": "openrouter"
   },
   {
     "id": "openai/gpt-4.1-mini",
     "quality": 0.229,
     "qualitySource": "aa",
-    "contextWindow": 128000,
+    "contextWindow": 1047576,
     "tools": true,
-    "vision": false,
+    "vision": true,
     "costTier": "low",
     "frontier": false,
-    "typicalFirstTokenMs": 544
+    "typicalFirstTokenMs": 561,
+    "capabilitySource": "openrouter"
   }
 ]

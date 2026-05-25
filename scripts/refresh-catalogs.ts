@@ -30,8 +30,14 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import * as v from 'valibot';
 import { aaFactsFor, qualityFor } from '../src/registry/quality';
-import { type AssembleResult, assembleCatalog, IncludeListSchema } from './catalog-resolve';
-import { fetchProbeFacts, PROVIDER_PROBES } from './provider-probes';
+import {
+  type AssembleResult,
+  assembleCatalog,
+  type CapabilityFallbackLookup,
+  type IncludeEntry,
+  IncludeListSchema,
+} from './catalog-resolve';
+import { fetchProbeFacts, PROVIDER_PROBES, type RemoteFacts } from './provider-probes';
 
 const REPO_ROOT = resolve(import.meta.dir, '..');
 const ADAPTERS_DIR = resolve(REPO_ROOT, 'src/adapters');
@@ -51,7 +57,66 @@ interface GenResult extends AssembleResult {
   providerId: string;
 }
 
-async function generateOne(providerId: string): Promise<GenResult | null> {
+/**
+ * OpenRouter listing keyed for capability fallback. Multiple lookup
+ * keys per entry — OR's canonical id format is `<creator>/<model>`,
+ * and the entry's id at the home provider may not match exactly.
+ *
+ * We populate three index views:
+ *   - Exact OR id (lowercase).
+ *   - HF base model id (lowercase) — for hoster providers where
+ *     groq/llama-3.3-... maps to meta-llama/llama-3.3-... on OR.
+ *   - `<providerId>/<entryId>` (lowercase) — for native providers
+ *     whose home id IS the OR id (anthropic, openai, mistral, google).
+ *
+ * `lookupCapability(entry)` tries each key in order; first hit wins.
+ */
+interface OpenRouterIndex {
+  byKey: ReadonlyMap<string, RemoteFacts>;
+}
+
+async function buildOpenRouterIndex(): Promise<OpenRouterIndex | null> {
+  const probe = PROVIDER_PROBES.find((p) => p.id === 'openrouter');
+  if (probe === undefined) return null;
+  const fetched = await fetchProbeFacts(probe);
+  if (!fetched.ok || fetched.facts === undefined) {
+    console.log(`SKIP  openrouter fallback unavailable: ${fetched.error ?? fetched.skipReason ?? 'no data'}`);
+    return null;
+  }
+  const byKey = new Map<string, RemoteFacts>();
+  for (const [id, facts] of fetched.facts) byKey.set(id.toLowerCase(), facts);
+  return { byKey };
+}
+
+function makeCapabilityFallback(providerId: string, or: OpenRouterIndex | null): CapabilityFallbackLookup {
+  if (or === null) return () => null;
+  return (entry: IncludeEntry): RemoteFacts | null => {
+    const seeds: string[] = [];
+    // Native-provider home id usually IS the OR id (anthropic/claude-...).
+    seeds.push(`${providerId}/${entry.id}`.toLowerCase());
+    // HF base model id often matches the OR canonical creator/model.
+    if (entry.baseModelId !== undefined) seeds.push(entry.baseModelId.toLowerCase());
+    // Bare entry id (already creator-prefixed in some include.json files).
+    seeds.push(entry.id.toLowerCase());
+    // OpenRouter uses dots in version numbers (`claude-opus-4.7`); our
+    // include.json uses dashes (`claude-opus-4-7`). Try both punctuation
+    // styles per seed — only the version-numeric segments differ in
+    // practice, so a global swap suffices.
+    const tries: string[] = [];
+    for (const s of seeds) {
+      tries.push(s);
+      if (s.includes('-')) tries.push(s.replace(/(\d)-(\d)/g, '$1.$2'));
+      if (s.includes('.')) tries.push(s.replace(/(\d)\.(\d)/g, '$1-$2'));
+    }
+    for (const key of tries) {
+      const hit = or.byKey.get(key);
+      if (hit !== undefined) return hit;
+    }
+    return null;
+  };
+}
+
+async function generateOne(providerId: string, or: OpenRouterIndex | null): Promise<GenResult | null> {
   const includes = await readIncludes(providerId);
   if (includes === null) return null; // no include.json → not yet pivoted
   const probe = PROVIDER_PROBES.find((p) => p.id === providerId);
@@ -70,7 +135,8 @@ async function generateOne(providerId: string): Promise<GenResult | null> {
   }
   if (fetched.facts === undefined) return { providerId, entries: [], missing: [], skipped: [] };
 
-  const result = assembleCatalog(providerId, includes, fetched.facts, qualityFor, aaFactsFor);
+  const capabilityFallback = makeCapabilityFallback(providerId, or);
+  const result = assembleCatalog(providerId, includes, fetched.facts, qualityFor, aaFactsFor, capabilityFallback);
   for (const s of result.skipped) {
     console.log(`WARN  ${providerId}: '${s.id}' skipped — ${s.reason}`);
   }
@@ -84,10 +150,16 @@ const filterArg = (() => {
 const dryRun = process.argv.includes('--dry-run');
 
 async function main(): Promise<void> {
+  // Fetch OpenRouter once and reuse across every provider — capability
+  // fallback consults it for fields the native /models doesn't expose
+  // (Anthropic/OpenAI return id-only; OR aggregates the data).
+  const or = await buildOpenRouterIndex();
+  if (or !== null) console.log(`[openrouter] capability fallback index loaded (${or.byKey.size} entries)`);
+
   let totalMissing = 0;
   for (const probe of PROVIDER_PROBES) {
     if (filterArg !== null && filterArg !== probe.id) continue;
-    const result = await generateOne(probe.id);
+    const result = await generateOne(probe.id, or);
     if (result === null) {
       // No include.json — provider not yet on the deterministic path.
       continue;

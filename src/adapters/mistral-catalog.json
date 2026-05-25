@@ -1,38 +1,26 @@
 [
   {
     "id": "mistral/mistral-large-latest",
-    "quality": 0.83,
-    "contextWindow": 131072,
-    "tools": true,
-    "vision": false,
-    "costTier": "high",
-    "typicalFirstTokenMs": 900
-  },
-  {
-    "id": "mistral/pixtral-large-latest",
-    "quality": 0.82,
-    "contextWindow": 131072,
-    "tools": true,
-    "vision": true,
-    "costTier": "high",
-    "typicalFirstTokenMs": 1000
-  },
-  {
-    "id": "mistral/codestral-latest",
-    "quality": 0.78,
+    "quality": 0.228,
+    "qualitySource": "aa",
     "contextWindow": 262144,
     "tools": true,
-    "vision": false,
-    "costTier": "medium",
-    "typicalFirstTokenMs": 600
+    "vision": true,
+    "costTier": "low",
+    "frontier": false,
+    "typicalFirstTokenMs": 635,
+    "capabilitySource": "provider"
   },
   {
     "id": "mistral/mistral-small-latest",
-    "quality": 0.7,
-    "contextWindow": 32768,
+    "quality": 0.186,
+    "qualitySource": "aa",
+    "contextWindow": 262144,
     "tools": true,
-    "vision": false,
-    "costTier": "low",
-    "typicalFirstTokenMs": 500
+    "vision": true,
+    "costTier": "free",
+    "frontier": false,
+    "typicalFirstTokenMs": 530,
+    "capabilitySource": "provider"
   }
 ]

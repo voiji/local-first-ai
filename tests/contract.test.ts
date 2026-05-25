@@ -170,8 +170,8 @@ describe('DESIGN.md§44 — pin via canonical provider/model id', () => {
   it('pin against an existing entry shows up as control.current', () => {
     const r = smartRouter({
       providers: { anthropic: 'sk-test' },
-      pin: 'anthropic/claude-haiku-4-5',
+      pin: 'anthropic/claude-sonnet-4-6',
     });
-    expect(r.control.current.get().id).toBe('anthropic/claude-haiku-4-5');
+    expect(r.control.current.get().id).toBe('anthropic/claude-sonnet-4-6');
   });
 });

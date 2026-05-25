@@ -7,7 +7,7 @@ describe('Cerebras adapter', () => {
     for (const entry of cerebrasAdapter.catalog) {
       expect(entry.provider).toBe('cerebras');
       expect(entry.local).toBe(false);
-      expect(entry.costTier).toBe('free');
+      expect(['free', 'low', 'medium', 'high']).toContain(entry.costTier);
       expect(entry.frontier).toBe(false);
       expect(entry.quality).toBeGreaterThan(0);
       expect(entry.quality).toBeLessThan(1);

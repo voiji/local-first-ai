@@ -59,7 +59,7 @@ describe('ConfigSchema', () => {
       providers: { anthropic: 'sk' },
       privacy: 'local',
       costCeiling: 'high',
-      pin: 'anthropic/claude-haiku-4-5',
+      pin: 'anthropic/claude-sonnet-4-6',
     });
     expect(r.success).toBe(true);
   });

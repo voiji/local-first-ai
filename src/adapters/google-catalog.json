@@ -6,9 +6,10 @@
     "contextWindow": 1048576,
     "tools": true,
     "vision": true,
-    "costTier": "high",
-    "frontier": true,
-    "typicalFirstTokenMs": 1100
+    "costTier": "medium",
+    "frontier": false,
+    "typicalFirstTokenMs": 1000,
+    "capabilitySource": "openrouter"
   },
   {
     "id": "google/gemini-2.5-flash",
@@ -17,19 +18,9 @@
     "contextWindow": 1048576,
     "tools": true,
     "vision": true,
-    "costTier": "medium",
-    "frontier": false,
-    "typicalFirstTokenMs": 524
-  },
-  {
-    "id": "google/gemini-2.0-flash-lite",
-    "quality": 0.145,
-    "qualitySource": "aa",
-    "contextWindow": 1048576,
-    "tools": true,
-    "vision": true,
     "costTier": "low",
     "frontier": false,
-    "typicalFirstTokenMs": 400
+    "typicalFirstTokenMs": 596,
+    "capabilitySource": "openrouter"
   }
 ]
