@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'bun:test';
 import type { LanguageModelV3, LanguageModelV3CallOptions, LanguageModelV3GenerateResult } from '@ai-sdk/provider';
 import { APICallError } from '@ai-sdk/provider';
-import { cerebrasAdapter } from '../src/adapters/cerebras';
 import { groqAdapter } from '../src/adapters/groq';
+import { hyperbolicAdapter } from '../src/adapters/hyperbolic';
 import { openrouterAdapter } from '../src/adapters/openrouter';
 import { RouterError } from '../src/errors';
 import { createHealth } from '../src/health';
@@ -18,7 +18,7 @@ import { type ModelId, modelIdOrThrow } from '../src/types/branded';
  * if all free entries exhaust.
  *
  * Uses REAL adapter catalogs (groqAdapter, openrouterAdapter,
- * cerebrasAdapter) so the test catches catalog drift: if a regen
+ * hyperbolicAdapter) so the test catches catalog drift: if a regen
  * removes or renames the entries this test exercises, the test
  * breaks loudly rather than silently passing on stale data.
  */
@@ -92,7 +92,7 @@ describe('mixed-provider failover cascade', () => {
     const entries = [
       firstEntry(groqAdapter.catalog),
       firstEntry(openrouterAdapter.catalog),
-      firstEntry(cerebrasAdapter.catalog),
+      firstEntry(hyperbolicAdapter.catalog),
     ];
     const ranked = [...entries].sort((a, b) => b.quality - a.quality);
     const [top, mid, bottom] = ranked;
@@ -144,7 +144,7 @@ describe('mixed-provider failover cascade', () => {
     const freeEntries = [
       firstEntry(groqAdapter.catalog),
       firstEntry(openrouterAdapter.catalog),
-      firstEntry(cerebrasAdapter.catalog),
+      firstEntry(hyperbolicAdapter.catalog),
     ];
     const lowestFreeQuality = Math.min(...freeEntries.map((e) => e.quality));
 
@@ -201,7 +201,7 @@ describe('mixed-provider failover cascade', () => {
     const freeEntries = [
       firstEntry(groqAdapter.catalog),
       firstEntry(openrouterAdapter.catalog),
-      firstEntry(cerebrasAdapter.catalog),
+      firstEntry(hyperbolicAdapter.catalog),
     ];
     const models = new Map<ModelId, LanguageModelV3>();
     for (const e of freeEntries) {

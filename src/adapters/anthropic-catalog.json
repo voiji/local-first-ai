@@ -22,5 +22,29 @@
     "frontier": false,
     "typicalFirstTokenMs": 1128,
     "capabilitySource": "openrouter"
+  },
+  {
+    "id": "anthropic/claude-sonnet-4-5-20250929",
+    "quality": 0,
+    "qualitySource": "unknown",
+    "contextWindow": 1000000,
+    "tools": true,
+    "vision": true,
+    "costTier": "medium",
+    "frontier": false,
+    "typicalFirstTokenMs": 1000,
+    "capabilitySource": "openrouter"
+  },
+  {
+    "id": "anthropic/claude-haiku-4-5-20251001",
+    "quality": 0.31,
+    "qualitySource": "aa",
+    "contextWindow": 200000,
+    "tools": true,
+    "vision": true,
+    "costTier": "medium",
+    "frontier": false,
+    "typicalFirstTokenMs": 737,
+    "capabilitySource": "openrouter"
   }
 ]

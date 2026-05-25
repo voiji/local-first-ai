@@ -6,9 +6,5 @@
   {
     "id": "gemini-2.5-flash",
     "aaSlug": "gemini-2-5-flash"
-  },
-  {
-    "id": "gemini-2.0-flash-lite",
-    "aaSlug": "gemini-2-0-flash-lite-preview"
   }
 ]

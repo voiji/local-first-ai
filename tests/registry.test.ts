@@ -11,15 +11,15 @@ describe('buildRegistry', () => {
 
   it('populates byId and byProvider for anthropic only', () => {
     const r = buildRegistry(['anthropic']);
-    expect(r.byId.size).toBe(2);
-    expect(r.byProvider.get('anthropic')?.length).toBe(2);
+    expect(r.byId.size).toBe(4);
+    expect(r.byProvider.get('anthropic')?.length).toBe(4);
     expect(r.byProvider.get('openai')).toBeUndefined();
   });
 
   it('populates both providers when enabled', () => {
     const r = buildRegistry(['anthropic', 'openai']);
-    expect(r.byId.size).toBe(6);
-    expect(r.byProvider.get('anthropic')?.length).toBe(2);
+    expect(r.byId.size).toBe(8);
+    expect(r.byProvider.get('anthropic')?.length).toBe(4);
     expect(r.byProvider.get('openai')?.length).toBe(4);
   });
 
@@ -93,7 +93,7 @@ describe('buildRegistry', () => {
 
     it('mixes webllm with cloud providers cleanly', () => {
       const r = buildRegistry(['anthropic', 'webllm']);
-      expect((r.byProvider.get('anthropic') ?? []).length).toBe(2);
+      expect((r.byProvider.get('anthropic') ?? []).length).toBe(4);
       expect((r.byProvider.get('webllm') ?? []).length).toBeGreaterThan(0);
     });
   });

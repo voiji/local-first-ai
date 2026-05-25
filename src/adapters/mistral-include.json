@@ -4,14 +4,6 @@
     "aaSlug": "mistral-large-3"
   },
   {
-    "id": "pixtral-large-latest",
-    "baseModelId": "mistralai/Pixtral-Large-Instruct-2411"
-  },
-  {
-    "id": "codestral-latest",
-    "baseModelId": "mistralai/Codestral-22B-v0.1"
-  },
-  {
     "id": "mistral-small-latest",
     "aaSlug": "mistral-small-4-non-reasoning"
   }

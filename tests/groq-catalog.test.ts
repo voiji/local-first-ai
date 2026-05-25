@@ -9,8 +9,10 @@ describe('Groq adapter', () => {
       expect(entry.local).toBe(false);
       expect(['free', 'low', 'medium', 'high']).toContain(entry.costTier);
       expect(entry.frontier).toBe(false);
-      expect(entry.quality).toBeGreaterThan(0);
-      expect(entry.quality).toBeLessThan(1);
+      // Quality in [0, 1] inclusive — 0 is the documented sentinel for
+      // 'unknown' qualitySource (no benchmark covered the entry).
+      expect(entry.quality).toBeGreaterThanOrEqual(0);
+      expect(entry.quality).toBeLessThanOrEqual(1);
     }
   });
 

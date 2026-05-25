@@ -1,15 +1,7 @@
 [
   {
-    "id": "DeepSeek-R1",
-    "aaSlug": "deepseek-r1"
-  },
-  {
     "id": "Meta-Llama-3.3-70B-Instruct",
     "aaSlug": "llama-3-3-instruct-70b",
     "baseModelId": "meta-llama/Llama-3.3-70B-Instruct"
-  },
-  {
-    "id": "Qwen3-32B",
-    "baseModelId": "Qwen/Qwen3-32B"
   }
 ]

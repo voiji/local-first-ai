@@ -43,20 +43,39 @@ describe('extractOpenRouter', () => {
     expect(facts.get('meta-llama/llama-3.3-70b-instruct:free')?.costTier).toBe('free');
   });
 
-  it('leaves costTier undefined for non-zero pricing', () => {
+  it('derives costTier from non-zero pricing via the AA blended-band rule', () => {
+    // prompt 0.000001 + completion 0.000002 per token,
+    // blended 3:1 = (3*1e-6 + 2e-6)/4 = 1.25e-6/token = $1.25/M.
+    // $1.25 lands in the 'low' band (< $2/M). High-priced entry tests
+    // the upper band ($> $8/M).
     const paid = {
       data: [
         {
-          id: 'paid/model',
+          id: 'paid/low',
           context_length: 8000,
           architecture: { input_modalities: ['text'] },
           supported_parameters: ['tools'],
           pricing: { prompt: '0.000001', completion: '0.000002' },
         },
+        {
+          id: 'paid/high',
+          context_length: 8000,
+          architecture: { input_modalities: ['text'] },
+          supported_parameters: ['tools'],
+          pricing: { prompt: '0.000015', completion: '0.000075' },
+        },
       ],
     };
     const out = extractOpenRouter(paid);
-    expect(out.get('paid/model')?.costTier).toBeUndefined();
+    expect(out.get('paid/low')?.costTier).toBe('low');
+    expect(out.get('paid/high')?.costTier).toBe('high');
+  });
+
+  it('leaves costTier undefined when pricing is missing or non-numeric', () => {
+    const incomplete = {
+      data: [{ id: 'no-price/model', context_length: 8000, supported_parameters: ['tools'] }],
+    };
+    expect(extractOpenRouter(incomplete).get('no-price/model')?.costTier).toBeUndefined();
   });
 
   it('throws on unexpected response shape', () => {

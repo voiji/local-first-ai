@@ -101,10 +101,38 @@ export function extractOpenRouter(raw: unknown): Map<string, RemoteFacts> {
     if (m.supported_parameters !== undefined) facts.tools = m.supported_parameters.includes('tools');
     const modalities = m.architecture?.input_modalities;
     if (modalities !== undefined) facts.vision = modalities.includes('image');
-    if (m.pricing?.prompt === '0' && m.pricing.completion === '0') facts.costTier = 'free';
+    const costTier = costTierFromOpenRouterPricing(m.pricing);
+    if (costTier !== undefined) facts.costTier = costTier;
     out.set(m.id, facts);
   }
   return out;
+}
+
+/**
+ * Derive `RemoteFacts.costTier` from OpenRouter's per-token pricing.
+ * OR exposes prompt + completion rates per token; we convert to
+ * AA's `$/M tokens (3:1 in:out blend)` scale and apply the same band
+ * thresholds as catalog-resolve's costTierFromPrice — so a model
+ * routed through OR fallback shares the same costTier semantics as
+ * one resolved directly from AA.
+ *
+ * Returns undefined when pricing data is incomplete; caller falls
+ * back to other sources or skips the entry.
+ */
+function costTierFromOpenRouterPricing(
+  pricing: { prompt?: string | undefined; completion?: string | undefined } | undefined,
+): 'free' | 'low' | 'medium' | 'high' | undefined {
+  if (pricing === undefined) return undefined;
+  const prompt = pricing.prompt !== undefined ? Number.parseFloat(pricing.prompt) : Number.NaN;
+  const completion = pricing.completion !== undefined ? Number.parseFloat(pricing.completion) : Number.NaN;
+  if (Number.isNaN(prompt) || Number.isNaN(completion)) return undefined;
+  if (prompt === 0 && completion === 0) return 'free';
+  // Per-token → per-1M tokens, blended 3:1 input:output (AA's convention).
+  const blendedPerMTok = ((prompt * 3 + completion * 1) / 4) * 1_000_000;
+  if (blendedPerMTok < 0.5) return 'free';
+  if (blendedPerMTok < 2) return 'low';
+  if (blendedPerMTok < 8) return 'medium';
+  return 'high';
 }
 
 // ---- GitHub Models -------------------------------------------------------

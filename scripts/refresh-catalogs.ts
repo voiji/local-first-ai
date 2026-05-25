@@ -98,15 +98,22 @@ function makeCapabilityFallback(providerId: string, or: OpenRouterIndex | null):
     if (entry.baseModelId !== undefined) seeds.push(entry.baseModelId.toLowerCase());
     // Bare entry id (already creator-prefixed in some include.json files).
     seeds.push(entry.id.toLowerCase());
+    // Same seeds with the date-suffix stripped: Anthropic's /models
+    // exposes `claude-sonnet-4-5-20250929`, OpenRouter exposes the
+    // base form `claude-sonnet-4.5`. Strip `-YYYYMMDD` and re-emit so
+    // the same model maps across the two registries.
+    const dated = (s: string): string => s.replace(/-\d{8}$/, '');
     // OpenRouter uses dots in version numbers (`claude-opus-4.7`); our
     // include.json uses dashes (`claude-opus-4-7`). Try both punctuation
     // styles per seed — only the version-numeric segments differ in
     // practice, so a global swap suffices.
     const tries: string[] = [];
-    for (const s of seeds) {
-      tries.push(s);
-      if (s.includes('-')) tries.push(s.replace(/(\d)-(\d)/g, '$1.$2'));
-      if (s.includes('.')) tries.push(s.replace(/(\d)\.(\d)/g, '$1-$2'));
+    for (const baseSeed of seeds) {
+      for (const s of [baseSeed, dated(baseSeed)]) {
+        tries.push(s);
+        if (s.includes('-')) tries.push(s.replace(/(\d)-(\d)/g, '$1.$2'));
+        if (s.includes('.')) tries.push(s.replace(/(\d)\.(\d)/g, '$1-$2'));
+      }
     }
     for (const key of tries) {
       const hit = or.byKey.get(key);
@@ -122,6 +129,12 @@ async function generateOne(providerId: string, or: OpenRouterIndex | null): Prom
   const probe = PROVIDER_PROBES.find((p) => p.id === providerId);
   if (probe === undefined) {
     console.log(`SKIP  ${providerId}: no probe defined`);
+    return null;
+  }
+  // Empty include is a valid "ship 0 entries" decision — assemble
+  // skips the network call and returns an empty result that the
+  // writer should commit (overwriting any stale entries).
+  if (includes.length === 0) {
     return { providerId, entries: [], missing: [], skipped: [] };
   }
   const fetched = await fetchProbeFacts(probe);
@@ -131,9 +144,9 @@ async function generateOne(providerId: string, or: OpenRouterIndex | null): Prom
       console.log(`ERROR ${providerId}: ${fetched.error}`);
       process.exitCode = 2;
     }
-    return { providerId, entries: [], missing: [], skipped: [] };
+    return null;
   }
-  if (fetched.facts === undefined) return { providerId, entries: [], missing: [], skipped: [] };
+  if (fetched.facts === undefined) return null;
 
   const capabilityFallback = makeCapabilityFallback(providerId, or);
   const result = assembleCatalog(providerId, includes, fetched.facts, qualityFor, aaFactsFor, capabilityFallback);
@@ -171,7 +184,11 @@ async function main(): Promise<void> {
       for (const id of result.missing) console.log(`        - ${id}`);
       totalMissing += result.missing.length;
     }
-    if (result.entries.length === 0) continue;
+    // Write whenever generateOne returned a result (non-null) — even
+    // when entries is empty. An empty include.json is an explicit
+    // operator decision to ship 0 entries; the committed catalog must
+    // match. (Fetch failures bail earlier via skipReason / error and
+    // never reach this point.)
     const outPath = resolve(ADAPTERS_DIR, `${probe.id}-catalog.json`);
     const json = `${JSON.stringify(result.entries, null, 2)}\n`;
     if (dryRun) {

@@ -22,5 +22,17 @@
     "frontier": false,
     "typicalFirstTokenMs": 603,
     "capabilitySource": "openrouter"
+  },
+  {
+    "id": "groq/qwen/qwen3-32b",
+    "quality": 0,
+    "qualitySource": "unknown",
+    "contextWindow": 131072,
+    "tools": true,
+    "vision": false,
+    "costTier": "free",
+    "frontier": false,
+    "typicalFirstTokenMs": 1000,
+    "capabilitySource": "openrouter"
   }
 ]

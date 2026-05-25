@@ -1,13 +1,5 @@
 [
   {
-    "id": "meta-llama/Meta-Llama-3.1-405B-Instruct",
-    "aaSlug": "llama-3-1-instruct-405b"
-  },
-  {
-    "id": "deepseek-ai/DeepSeek-V3",
-    "baseModelId": "deepseek-ai/DeepSeek-V3"
-  },
-  {
     "id": "meta-llama/Llama-3.3-70B-Instruct",
     "aaSlug": "llama-3-3-instruct-70b",
     "baseModelId": "meta-llama/Llama-3.3-70B-Instruct"
