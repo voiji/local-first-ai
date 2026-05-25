@@ -70,7 +70,7 @@ import { benchmarkedBaseModelIds, qualityInfoFor } from '../src/registry/quality
 const HfTreeEntrySchema = v.object({
   type: v.picklist(['file', 'directory']),
   path: v.string(),
-  size: v.optional(v.number()),
+  size: v.exactOptional(v.number()),
 });
 const HfTreeSchema = v.array(HfTreeEntrySchema);
 

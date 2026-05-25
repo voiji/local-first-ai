@@ -41,3 +41,6 @@ docs/superpowers/
 # auto-generated pattern essays from git-ai background extension
 # (generic engineering advice, not project-specific; stored in ~/my-dev/learnings/)
 docs/patterns/
+
+# historical planning artifacts (slice/phase logs, session lessons, extraction plans)
+.archive/
