@@ -23,7 +23,8 @@ github · nvidia · sambanova · hyperbolic · mistral
 
 - Capability-aware: tools, vision, JSON, longContext inferred from each call.
 - Tier-aware: built-in > cached local + GPU > cloud > slow local > uncached local.
-- Health-aware: per-provider error classification, cooldown, retry-after parsing.
+- Health-aware: per-provider error classification + cooldown. Honors `Retry-After` (integer-seconds or HTTP-date) up to 24h for rate-limit, 60s for transient network outages.
+- Cost-aware: `costPreference: 'free'` biases within-tier ranking toward `costTier='free'` candidates, enabling free-tier hopping across multiple cloud providers — when one provider's daily quota exhausts (429), the router rotates to the next free candidate.
 - Streaming-coherent: one assistant message comes from one model.
 - Quality-overrideable: per-entry record OR custom function with `ctx.required` + `ctx.availability`.
 
@@ -52,6 +53,7 @@ interface Config {
   privacy?:         'local' | 'any';            // default: 'any'
   costCeiling?:     'standard' | 'high';        // default: 'standard'
   localPreference?: 'latency' | 'quality';      // default: auto
+  costPreference?:  'quality' | 'free';         // default: 'quality'
   pin?:             ModelId;
   quality?:         Record<ModelId, number> | ((entry, ctx) => number | null);
 }
@@ -75,7 +77,7 @@ interface Control {
 }
 ```
 
-Six config fields, four signals, five events, two methods. See `docs/DESIGN.md` for the full design rationale and `docs/DEPLOYMENT.md` for the server-only / client-local / proxy patterns.
+Seven config fields, four signals, five events, two methods. See `docs/DESIGN.md` for the full design rationale and `docs/DEPLOYMENT.md` for the server-only / client-local / proxy patterns.
 
 **Quality data**
 

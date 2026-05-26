@@ -189,6 +189,26 @@ const { model } = smartRouter({
 });
 ```
 
+### Free-tier hopping (`costPreference: 'free'`)
+
+Configure several providers with free tiers. The router prefers free-tier candidates within each tier; when one provider 429s, the router marks it unhealthy (honoring `Retry-After` for daily-quota cooldowns up to 24h) and falls over to the next free candidate on the same call.
+
+```ts
+const { model } = smartRouter({
+  providers: {
+    groq:       env.GROQ_KEY,        // free daily quota
+    github:     env.GITHUB_TOKEN,    // free per-account quota
+    cerebras:   env.CEREBRAS_KEY,    // free daily quota
+    sambanova:  env.SAMBANOVA_KEY,   // free daily quota
+    openrouter: env.OPENROUTER_KEY,  // `:free` routes — separate per-route quota
+    anthropic:  env.ANTHROPIC_KEY,   // paid backstop (still respects costCeiling)
+  },
+  costPreference: 'free',
+});
+```
+
+Quality still decides within the free band (highest-quality free candidate first). The paid backstop only gets tried after every free candidate exhausts. Tier ordering is structural — a cached local model still beats free cloud.
+
 ### Pinned for tests
 
 ```ts
@@ -286,6 +306,7 @@ interface Config {
   privacy?:         'local' | 'any';            // default: 'any'
   costCeiling?:     'standard' | 'high';        // default: 'standard'
   localPreference?: 'latency' | 'quality';      // default: auto — quality wins when cached webllm outranks built-in
+  costPreference?:  'quality' | 'free';         // default: 'quality'; 'free' biases within-tier ranking toward costTier='free' candidates
   pin?:             ModelId;                    // hard override; bypasses eligibility + ranking
   quality?:                                     // soft override; replaces within-tier score
     | Record<ModelId, number>
@@ -333,7 +354,7 @@ The library deliberately doesn't ship these. Each is real but lives elsewhere or
 
 The following are part of the v1 contract; break only at major versions:
 
-- `Config` shape (provider keys, `privacy`, `costCeiling`, `pin`, `quality`).
+- `Config` shape (provider keys, `privacy`, `costCeiling`, `costPreference`, `pin`, `quality`).
 - `Control` shape (signals + events + `with()`).
 - `candidates` entry shape (`{ id, score, available }`); `score` in [0, 1], reflects the score the router actually used (post-`quality` override).
 - The canonical `provider/model-id` format (branded `ModelId`).
