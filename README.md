@@ -350,6 +350,9 @@ The library deliberately doesn't ship these. Each is real but lives elsewhere or
 - **Cache-aware effective-cost gating.** Within a router instance, smart-llm is already cache-friendly by construction (sticky selection per instance). Effective-cost-with-caching as a first-class filter is a different product; defer until consumer demand surfaces.
 - **Predictive per-prompt routing.** Embedding-based or classifier-based per-prompt model selection. Use [NotDiamond](https://www.notdiamond.ai), [RouteLLM](https://github.com/lm-sys/RouteLLM), or `openrouter/auto` — they compose with this library via the `quality` function form.
 - **Arena ELO live wiring.** The blend formula references Arena but the dataset source has moved repeatedly. Currently stubbed in the refresh script with explicit logging; reactivates when LMSYS publishes a stable contract.
+- **`extra/` self-hosted candidates.** Bring-your-own inference endpoints (vLLM, TGI, OpenAI-compatible servers) added to the routing pool. Needs a canonical-id convention; defers until enterprise consumer demand surfaces.
+
+See `docs/DESIGN.md#out-of-scope` for further deferrals (operational dollar caps, quota tracking, `allow`/`deny` glob filters, lifecycle granularity).
 
 ## Stability
 

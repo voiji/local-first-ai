@@ -8,8 +8,10 @@ type assertions (`as Foo`) are allowed.
 1. Every accessor returns `Result<T, ErrorTag>` from `better-result`.
 2. New DOM thing needed? Add the accessor here. Don't cast at the call site.
 3. Every accessor checks `typeof navigator === 'undefined'` first (Bun/SSR).
-4. Keep this directory tiny — if it grows past ~100 lines, the abstraction
-   has likely drifted; re-evaluate.
+4. Keep this directory tiny — if it grows past ~200 lines, the abstraction
+   has likely drifted; re-evaluate. (Current: ~150 lines covering GPU,
+   navigator memory/UA/touch/concurrency/connection/locks, BroadcastChannel,
+   sessionStorage, unhandledrejection.)
 
 ## Why a separate zone?
 

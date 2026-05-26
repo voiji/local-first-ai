@@ -14,32 +14,6 @@ Routing library producing a Vercel AI SDK `LanguageModelV3` that picks the best 
 
 All CI green. Library defaults are benchmark-only — every catalog `quality` traces to AA or HF v2 (or `'unknown'` when no benchmark covers). Pre-public; next release bumps to 2.0.0 (recent breaking renames documented in CHANGELOG).
 
-## Follow-up to verify in a session with provider API keys
-
-`src/adapters/*-include.json` was stripped to `{id, aaSlug, baseModelId?}`
-only — every capability field (contextWindow, tools, vision, costTier,
-typicalFirstTokenMs, frontier) is now expected to derive from AA
-(`aaPricePerMTok` → costTier, `aaTimeToFirstTokenSeconds` →
-typicalFirstTokenMs) or each provider's `/models` listing
-(contextWindow, tools, vision).
-
-The committed cloud catalogs are stale relative to this change — they
-still carry capability fields that came from the previous include.json.
-Next run of `bun run refresh-catalogs` will re-derive them; some
-provider listings may NOT expose every capability, in which case
-the generator will skip those entries.
-
-What to do next session (needs `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`,
-`GROQ_API_KEY`, `GOOGLE_API_KEY`, `CEREBRAS_API_KEY`, `NVIDIA_API_KEY`,
-`OPENROUTER_API_KEY`, `HYPERBOLIC_API_KEY`, `MISTRAL_API_KEY`,
-`SAMBANOVA_API_KEY`, `GITHUB_TOKEN`, plus `AA_API_KEY`):
-
-1. `bun run refresh-catalogs` — see which entries drop.
-2. For each provider that lost entries: inspect its `/models` response
-   to see if the missing fields are extractable. Add extraction to
-   `scripts/provider-probes.ts` or restore the field to include.json.
-3. Re-run `bun run ci` to confirm catalogs are still well-formed.
-
 ## Refresh workflow (when registry data ages)
 
 ```sh

@@ -47,7 +47,7 @@ quality: (entry) => entry.qualitySource === 'unknown' ? null : null
 
 - `'aa'` — Artificial Analysis Intelligence Index. Most cloud + ≥1B open-weight entries.
 - `'hf-blend'` — HuggingFace Open LLM Leaderboard v2 composite. Open-weight fallback.
-- `'editorial'` — Hand-curated literal. **Reserved for provider-hosting facts no benchmark can know.** The v1 library ships with zero such entries — every quality value is benchmark-derived.
+- `'editorial'` — Hand-curated literal. **Reserved for entries no benchmark can score** (closed-weight browser-built-ins, or provider-hosting facts the leaderboards don't surface). The v1 library ships with exactly one such entry: `prompt-api/text` in `src/adapters/prompt-api.ts` (Chrome Gemini Nano / Edge Phi Silica — closed-weight, absent from AA and HF). Every other catalog quality is benchmark-derived.
 - `'unknown'` — Sentinel for entries no benchmark covers (e.g. brand-new models, niche specialty variants). Quality is 0; the entry is reachable via `pin` and overrideable via `Config.quality`, but the library does not pretend to rank it.
 
 Stability: adding a new source value is a minor-version change; renaming or removing an existing value is major. See DESIGN.md§Public-API stability.
