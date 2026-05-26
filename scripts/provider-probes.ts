@@ -44,9 +44,9 @@ export interface RemoteFacts {
 
 /**
  * Runtime-validated counterpart to `RemoteFacts`. Use when parsing
- * snapshot files (e.g. `bin/model-listings diff`). The interface stays
- * the static contract; the schema is the boundary check. Bidirectional
- * `IsEqual` keeps them in lockstep.
+ * snapshot files at the boundary. The interface stays the static
+ * contract; the schema is the boundary check. Bidirectional `IsEqual`
+ * keeps them in lockstep.
  */
 const RemoteFactsSchemaImpl = v.object({
   contextWindow: v.exactOptional(v.number()),

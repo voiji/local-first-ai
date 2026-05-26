@@ -1,9 +1,8 @@
 /**
  * Shared Valibot schema for data/benchmarks.json. Source of truth for
- * both the writer (scripts/refresh-benchmarks.ts) and read-side tools
- * (bin/llm-bench.ts). Promoting this to its own module avoids the
- * read-side reconstructing the shape and drifting from the write-side
- * contract.
+ * the writer (scripts/refresh-benchmarks.ts) and any downstream reader
+ * that parses the file. Promoting this to its own module avoids readers
+ * reconstructing the shape and drifting from the write-side contract.
  *
  * Type pattern: hand-written interface + `v.GenericSchema<T>`-annotated
  * schema + bidirectional IsEqual drift check. Possible here because all
