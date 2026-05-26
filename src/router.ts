@@ -31,6 +31,12 @@ export interface RouterConfig extends PolicyConfig {
    * tier 0 + tier 1 and lets entry.quality decide.
    */
   readonly localPreference?: 'latency' | 'quality';
+  /**
+   * Within-tier cost preference. `'free'` sorts free-tier candidates
+   * above paid within the same tier (free-tier hopping across cloud
+   * providers). Omitted/`'quality'` = quality-first (default).
+   */
+  readonly costPreference?: 'quality' | 'free';
 }
 
 export interface RouterDeps {
@@ -89,7 +95,12 @@ async function runFailover(
     } catch (err) {
       if (err instanceof DOMException && err.name === 'AbortError') throw err;
       const classification = classifyError(err);
-      deps.health.mark(entry.id, classification.kind, deps.now());
+      deps.health.mark(
+        entry.id,
+        classification.kind,
+        deps.now(),
+        classification.retryAfterMs !== undefined ? { retryAfterMs: classification.retryAfterMs } : undefined,
+      );
       attempts.push({
         candidate: entry.id,
         error: err,
@@ -115,7 +126,14 @@ export function pickCandidates(deps: RouterDeps, options: LanguageModelV3CallOpt
   const allEntries = [...registry.byId.values()];
   const caps = inferCapabilities(options);
   const eligible = filterEligible(caps, config, allEntries);
-  const ranked = rankByTier(eligible, availability, caps, config.quality, config.localPreference);
+  const ranked = rankByTier(
+    eligible,
+    availability,
+    caps,
+    config.quality,
+    config.localPreference,
+    config.costPreference,
+  );
   const t = now();
   const ctxTokens = estimateRequestedTokens(options);
   const healthyAndFits = (e: RegistryEntry): boolean =>

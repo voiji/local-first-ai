@@ -124,6 +124,24 @@ export interface Config {
    * Cloud and uncached-local tiers are unaffected.
    */
   localPreference?: 'latency' | 'quality';
+  /**
+   * Within-tier cost preference for ranking.
+   *
+   *   'quality' (default): rank by quality only — the library's
+   *     benchmark-derived defaults (or your `quality` override) decide.
+   *
+   *   'free': free-tier (`costTier: 'free'`) candidates sort above paid
+   *     ones within the same tier. Enables free-tier-first hopping
+   *     across multiple cloud providers — when one provider's free
+   *     quota exhausts (429 with Retry-After), the router rotates to
+   *     the next free candidate. Quality still decides within the free
+   *     and paid bands.
+   *
+   * Tier ordering (built-in / cached-local / cloud / uncached-local) is
+   * structural and unaffected by this knob — a cached local model still
+   * beats a free cloud model.
+   */
+  costPreference?: 'quality' | 'free';
   pin?: string;
   quality?: QualityConfig;
 }
@@ -146,6 +164,7 @@ const ConfigSchemaImpl = v.object({
   privacy: v.exactOptional(v.picklist(['local', 'any'])),
   costCeiling: v.exactOptional(v.picklist(['standard', 'high'])),
   localPreference: v.exactOptional(v.picklist(['latency', 'quality'])),
+  costPreference: v.exactOptional(v.picklist(['quality', 'free'])),
   pin: v.exactOptional(v.string()),
   quality: v.exactOptional(QualityConfigSchema),
 });

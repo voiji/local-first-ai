@@ -47,9 +47,27 @@ describe('createHealth', () => {
       expect(h.isHealthy(ID_A, 6_001)).toBe(true);
     });
 
-    it("'rate-limit' caps retryAfterMs at 60_000 (60-second hard cap)", () => {
+    it("'rate-limit' honours large retryAfterMs (daily-quota cooldowns up to 24h)", () => {
+      // Free-tier daily quotas commonly send Retry-After ≈ seconds-until-midnight-UTC.
+      // The cooldown must stick for hours, not be clamped to a minute.
       const h = createHealth();
-      h.mark(ID_A, 'rate-limit', 0, { retryAfterMs: 600_000 });
+      const sixHours = 6 * 60 * 60 * 1000;
+      h.mark(ID_A, 'rate-limit', 0, { retryAfterMs: sixHours });
+      expect(h.isHealthy(ID_A, sixHours - 1)).toBe(false);
+      expect(h.isHealthy(ID_A, sixHours + 1)).toBe(true);
+    });
+
+    it("'rate-limit' caps retryAfterMs at 24h (absurd Retry-After values clamped)", () => {
+      const h = createHealth();
+      const oneDay = 24 * 60 * 60 * 1000;
+      h.mark(ID_A, 'rate-limit', 0, { retryAfterMs: 7 * oneDay });
+      expect(h.isHealthy(ID_A, oneDay)).toBe(false);
+      expect(h.isHealthy(ID_A, oneDay + 1)).toBe(true);
+    });
+
+    it("'network' still caps retryAfterMs at 60s (transient outages shouldn't lock for hours)", () => {
+      const h = createHealth();
+      h.mark(ID_A, 'network', 0, { retryAfterMs: 600_000 });
       expect(h.isHealthy(ID_A, 60_000)).toBe(false);
       expect(h.isHealthy(ID_A, 60_001)).toBe(true);
     });

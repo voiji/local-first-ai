@@ -12,6 +12,14 @@ export interface ClassifiedError {
   readonly kind: ErrorClass;
   readonly cause: unknown;
   readonly status?: number;
+  /**
+   * Milliseconds-from-now suggested by the server's `Retry-After`
+   * header. Populated when the header is present and parseable as
+   * either integer-seconds or an HTTP-date. Past dates clamp to 0.
+   * Routed to `health.mark`'s `retryAfterMs` so daily free-tier
+   * quotas cool down for their full duration instead of the default.
+   */
+  readonly retryAfterMs?: number;
 }
 
 export interface AttemptRecord {
@@ -64,6 +72,54 @@ export class EmptyCandidatePoolError extends Error {
 }
 
 /**
+ * Reads response headers off a thrown error without type casts. Lookup
+ * order matches `httpStatus`: `.responseHeaders` (ai-sdk V3 APICallError)
+ * → `.response.headers` (axios-shaped). Returns a case-insensitive
+ * `get(name)` view; the underlying carrier is always a plain
+ * `Record<string,string>` in the two shapes we support.
+ */
+function responseHeaders(err: Error): { get(name: string): string | undefined } | undefined {
+  const obj: object = err;
+  const aiSdk = 'responseHeaders' in obj ? obj.responseHeaders : undefined;
+  if (aiSdk !== null && typeof aiSdk === 'object') return caseInsensitive(aiSdk);
+  const resp = 'response' in obj ? obj.response : undefined;
+  if (resp !== null && typeof resp === 'object') {
+    const nested = 'headers' in resp ? resp.headers : undefined;
+    if (nested !== null && typeof nested === 'object') return caseInsensitive(nested);
+  }
+  return undefined;
+}
+
+function caseInsensitive(headers: object): { get(name: string): string | undefined } {
+  return {
+    get(name) {
+      const target = name.toLowerCase();
+      for (const [k, v] of Object.entries(headers)) {
+        if (k.toLowerCase() === target && typeof v === 'string') return v;
+      }
+      return undefined;
+    },
+  };
+}
+
+/**
+ * Parses an HTTP `Retry-After` header value. Spec allows two shapes:
+ *   - delta-seconds integer ("120" → 120000 ms)
+ *   - HTTP-date ("Wed, 21 Oct 2025 07:28:00 GMT" → ms until that date,
+ *     clamped to 0 when in the past)
+ * Returns undefined for missing or unparseable values.
+ */
+function parseRetryAfter(raw: string | undefined, now: number): number | undefined {
+  if (raw === undefined) return undefined;
+  const trimmed = raw.trim();
+  if (trimmed === '') return undefined;
+  if (/^\d+$/.test(trimmed)) return Number(trimmed) * 1000;
+  const parsed = Date.parse(trimmed);
+  if (Number.isNaN(parsed)) return undefined;
+  return Math.max(0, parsed - now);
+}
+
+/**
  * Extracts a numeric HTTP status from a thrown error without type casts.
  * Lookup order: `.status` (generic SDKs) → `.statusCode` (ai-sdk V3
  * APICallError) → `.response.status` (axios-shaped).
@@ -102,16 +158,24 @@ export function classifyError(err: unknown): ClassifiedError {
 
   const status = httpStatus(err);
   const msg = err.message.toLowerCase();
+  const headers = responseHeaders(err);
+  const retryAfterMs = parseRetryAfter(headers?.get('retry-after'), Date.now());
 
   // Status-driven paths set `status` on the returned shape because the
   // classification *was driven by* that status. Message-driven paths omit
   // `status` even when one is present — a 200-OK with message 'timeout'
   // shouldn't carry a misleading `status: 200` next to `kind: 'timeout'`.
   if (status === 401 || status === 403) return { kind: 'auth', cause: err, status };
-  if (status === 429) return { kind: 'rate-limit', cause: err, status };
-  if (status !== undefined && status >= 500) return { kind: 'network', cause: err, status };
+  if (status === 429) return withRetry({ kind: 'rate-limit', cause: err, status }, retryAfterMs);
+  if (status !== undefined && status >= 500) return withRetry({ kind: 'network', cause: err, status }, retryAfterMs);
   if (msg.includes('timeout') || msg.includes('timed out')) return { kind: 'timeout', cause: err };
-  if (msg.includes('rate limit') || msg.includes('quota')) return { kind: 'rate-limit', cause: err };
+  if (msg.includes('rate limit') || msg.includes('quota'))
+    return withRetry({ kind: 'rate-limit', cause: err }, retryAfterMs);
   if (msg.includes('unauthorized') || msg.includes('forbidden')) return { kind: 'auth', cause: err };
   return { kind: 'other', cause: err };
+}
+
+function withRetry(base: ClassifiedError, retryAfterMs: number | undefined): ClassifiedError {
+  if (retryAfterMs === undefined) return base;
+  return { ...base, retryAfterMs };
 }

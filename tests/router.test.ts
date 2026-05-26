@@ -57,8 +57,15 @@ const fakeModel = (
   doStream: () => Promise.reject(new Error('streaming not used in router unit tests')),
 });
 
-const apiCallError = (statusCode: number) =>
-  new APICallError({ message: 'simulated', url: 'https://x', requestBodyValues: {}, statusCode, isRetryable: true });
+const apiCallError = (statusCode: number, responseHeaders?: Record<string, string>) =>
+  new APICallError({
+    message: 'simulated',
+    url: 'https://x',
+    requestBodyValues: {},
+    statusCode,
+    ...(responseHeaders !== undefined && { responseHeaders }),
+    isRetryable: true,
+  });
 
 const baseDeps = (overrides: Partial<RouterDeps> & { models?: Map<ModelId, LanguageModelV3> }): RouterDeps => {
   const models = overrides.models ?? new Map();
@@ -140,6 +147,24 @@ describe('createRouter', () => {
           expect(e.attempts[1]?.classification.kind).toBe('rate-limit');
         }
       }
+    });
+
+    it('passes Retry-After through to health.mark so daily quotas stick', async () => {
+      // Provider says "retry in 10 minutes". Default cooldown is 30s — without
+      // wiring retryAfterMs through, health would re-eligible at 30s+1 and
+      // burn the very next call. With wiring, it stays unhealthy for 10 min.
+      const a = entry('anthropic/a', { quality: 0.9 });
+      const b = entry('anthropic/b', { quality: 0.5 });
+      const tenMinutes = 10 * 60 * 1000;
+      const models = new Map<ModelId, LanguageModelV3>([
+        [a.id, fakeModel(() => Promise.reject(apiCallError(429, { 'retry-after': '600' })))],
+        [b.id, fakeModel(() => Promise.resolve(okResult('from-b')))],
+      ]);
+      const health = createHealth();
+      const r = createRouter(baseDeps({ registry: buildRegistry([a, b]), models, health }));
+      await r.doGenerate(callOptions());
+      expect(health.isHealthy(a.id, tenMinutes - 1)).toBe(false);
+      expect(health.isHealthy(a.id, tenMinutes + 1)).toBe(true);
     });
 
     it('propagates AbortError without marking health', async () => {

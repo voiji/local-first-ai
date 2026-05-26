@@ -400,6 +400,10 @@ function withOverrides(
   const merged: RouterConfig = {
     privacy: overrides.privacy ?? parent.privacy,
     costCeiling: overrides.costCeiling ?? parent.costCeiling,
+    ...(parent.localPreference !== undefined && {
+      localPreference: overrides.localPreference ?? parent.localPreference,
+    }),
+    ...(parent.costPreference !== undefined && { costPreference: overrides.costPreference ?? parent.costPreference }),
     ...(childQuality !== undefined && { quality: childQuality }),
   };
   const pin = overrides.pin ?? parent.pin;
@@ -492,6 +496,7 @@ function buildRouterConfig(resolved: ResolvedConfig): RouterConfig {
     privacy: resolved.privacy,
     costCeiling: resolved.costCeiling,
     localPreference: resolved.localPreference,
+    costPreference: resolved.costPreference,
     ...(resolved.quality !== undefined && { quality: resolved.quality }),
   };
   if (resolved.pin === undefined) return base;
@@ -511,7 +516,14 @@ function buildControl(deps: BuildControlDeps): Control {
 
   const recompute = (): { candidates: readonly ControlCandidate[]; current: ControlCurrent } => {
     const eligible = filterEligible(NO_CAPS, config, allEntries);
-    const ranked = rankByTier(eligible, availability, NO_CAPS, config.quality, config.localPreference);
+    const ranked = rankByTier(
+      eligible,
+      availability,
+      NO_CAPS,
+      config.quality,
+      config.localPreference,
+      config.costPreference,
+    );
     // Candidates is a default-view UI signal: scores reflect the
     // override resolved against NO_CAPS (no specific call). Per-call
     // ranking may differ when the consumer's quality function reads
@@ -562,7 +574,14 @@ function buildControl(deps: BuildControlDeps): Control {
     const fromId = current.get().id;
     const fromEntry = allEntries.find((e) => e.id === fromId);
     if (fromEntry === undefined) return true;
-    const ranked = rankByTier([fromEntry, target], availability, NO_CAPS, config.quality, config.localPreference);
+    const ranked = rankByTier(
+      [fromEntry, target],
+      availability,
+      NO_CAPS,
+      config.quality,
+      config.localPreference,
+      config.costPreference,
+    );
     return ranked[0]?.id === target.id;
   };
 

@@ -73,6 +73,7 @@ export interface ResolvedConfig {
   privacy: 'local' | 'any';
   costCeiling: 'standard' | 'high';
   localPreference: 'latency' | 'quality';
+  costPreference: 'quality' | 'free';
   pin?: string;
   /**
    * Consumer-supplied per-entry quality score, normalized to a single
@@ -161,6 +162,7 @@ export function resolveConfig(input: Config): ResolvedConfig {
   const privacy = cfg.privacy ?? 'any';
   const costCeiling = cfg.costCeiling ?? 'standard';
   const localPreference = cfg.localPreference ?? 'latency';
+  const costPreference = cfg.costPreference ?? 'quality';
 
   if (privacy === 'local' && !anyLocalEnabled(local)) {
     throw new EmptyCandidatePoolError(
@@ -176,7 +178,7 @@ export function resolveConfig(input: Config): ResolvedConfig {
   }
 
   const quality = normalizeQuality(cfg.quality);
-  const base = { registry, providers, privacy, costCeiling, localPreference };
+  const base = { registry, providers, privacy, costCeiling, localPreference, costPreference };
   return {
     ...base,
     ...(cfg.pin !== undefined && { pin: cfg.pin }),

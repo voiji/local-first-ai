@@ -240,6 +240,55 @@ describe('rank', () => {
     expect(rankByTier([a, b], NO_AVAILABILITY).map((e) => e.id)).toEqual([a.id, b.id]);
   });
 
+  describe("costPreference: 'free'", () => {
+    it('within cloud tier, free costTier sorts above paid regardless of quality', () => {
+      const paidHigh = entry('openai/gpt-paid', 0.9, { costTier: 'medium' });
+      const freeMid = entry('groq/llama-free', 0.5, { costTier: 'free' });
+      const result = rankByTier([paidHigh, freeMid], NO_AVAILABILITY, undefined, undefined, undefined, 'free');
+      expect(result.map((e) => e.id)).toEqual([freeMid.id, paidHigh.id]);
+    });
+
+    it('within free band, sorts by quality desc', () => {
+      const freeLo = entry('groq/free-lo', 0.3, { costTier: 'free' });
+      const freeHi = entry('github/free-hi', 0.7, { costTier: 'free' });
+      const result = rankByTier([freeLo, freeHi], NO_AVAILABILITY, undefined, undefined, undefined, 'free');
+      expect(result.map((e) => e.id)).toEqual([freeHi.id, freeLo.id]);
+    });
+
+    it('within paid band (after all free), sorts by quality desc', () => {
+      const paidLo = entry('openai/paid-lo', 0.3, { costTier: 'low' });
+      const paidHi = entry('anthropic/paid-hi', 0.9, { costTier: 'high' });
+      const freeMid = entry('groq/free-mid', 0.5, { costTier: 'free' });
+      const result = rankByTier([paidLo, paidHi, freeMid], NO_AVAILABILITY, undefined, undefined, undefined, 'free');
+      expect(result.map((e) => e.id)).toEqual([freeMid.id, paidHi.id, paidLo.id]);
+    });
+
+    it('tier ordering still wins over costPreference (cached-local free beats cloud free; but also cached-local PAID beats cloud FREE)', () => {
+      // Tier is structural — costPreference is a within-tier preference,
+      // not a cross-tier override. A cached local model (tier 1) beats a
+      // free cloud model (tier 2) even when the consumer asked for free.
+      const cachedPaidLocal = localEntry('webllm/Llama-3.2-3B-Instruct-q4f16_1-MLC', 0.6);
+      const freeCloud = entry('groq/llama-free', 0.5, { costTier: 'free' });
+      const av = snapshot([cachedPaidLocal.id]);
+      const result = rankByTier([freeCloud, cachedPaidLocal], av, undefined, undefined, undefined, 'free');
+      expect(result.map((e) => e.id)).toEqual([cachedPaidLocal.id, freeCloud.id]);
+    });
+
+    it('default (costPreference omitted) keeps quality-first ordering — paid frontier above free', () => {
+      const paidHigh = entry('openai/gpt-paid', 0.9, { costTier: 'medium' });
+      const freeMid = entry('groq/llama-free', 0.5, { costTier: 'free' });
+      const result = rankByTier([paidHigh, freeMid], NO_AVAILABILITY);
+      expect(result.map((e) => e.id)).toEqual([paidHigh.id, freeMid.id]);
+    });
+
+    it("explicit 'quality' matches default behavior", () => {
+      const paidHigh = entry('openai/gpt-paid', 0.9, { costTier: 'medium' });
+      const freeMid = entry('groq/llama-free', 0.5, { costTier: 'free' });
+      const result = rankByTier([paidHigh, freeMid], NO_AVAILABILITY, undefined, undefined, undefined, 'quality');
+      expect(result.map((e) => e.id)).toEqual([paidHigh.id, freeMid.id]);
+    });
+  });
+
   it('is monotonic non-increasing on quality (property)', () => {
     fc.assert(
       fc.property(

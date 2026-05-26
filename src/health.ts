@@ -3,7 +3,9 @@ import type { ErrorClass } from './errors';
 import { type ModelId, modelId } from './types/branded';
 
 const COOLDOWN_DEFAULT_MS = 30_000;
-const RETRY_AFTER_CAP_MS = 60_000;
+const ONE_DAY_MS = 24 * 60 * 60 * 1000;
+const RETRY_AFTER_CAP_NETWORK_MS = 60_000;
+const RETRY_AFTER_CAP_RATE_LIMIT_MS = ONE_DAY_MS;
 
 const PERMANENT: ReadonlySet<ErrorClass> = new Set(['auth', 'permission']);
 
@@ -96,7 +98,10 @@ export function createHealth(opts?: CreateHealthOptions): Health {
 
 function computeRecord(kind: ErrorClass, now: number, retryAfterMs: number | undefined): HealthRecord {
   if (PERMANENT.has(kind)) return { kind };
-  const ttl = retryAfterMs !== undefined ? Math.min(retryAfterMs, RETRY_AFTER_CAP_MS) : COOLDOWN_DEFAULT_MS;
+  // Per-kind cap: rate-limit can be hours (daily free-tier quota); network
+  // stays a minute (transient outages shouldn't lock out for hours).
+  const cap = kind === 'rate-limit' ? RETRY_AFTER_CAP_RATE_LIMIT_MS : RETRY_AFTER_CAP_NETWORK_MS;
+  const ttl = retryAfterMs !== undefined ? Math.min(retryAfterMs, cap) : COOLDOWN_DEFAULT_MS;
   return { kind, until: now + ttl };
 }
 

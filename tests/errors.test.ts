@@ -103,6 +103,94 @@ describe('classifyError', () => {
     });
   });
 
+  describe('Retry-After extraction', () => {
+    it('reads integer-seconds Retry-After from APICallError responseHeaders', () => {
+      const err = new APICallError({
+        message: 'rate limit',
+        url: 'https://api.example/v1/messages',
+        requestBodyValues: {},
+        statusCode: 429,
+        responseHeaders: { 'retry-after': '120' },
+        isRetryable: true,
+      });
+      const r = classifyError(err);
+      expect(r.kind).toBe('rate-limit');
+      expect(r.retryAfterMs).toBe(120_000);
+    });
+
+    it('reads Retry-After case-insensitively', () => {
+      const err = new APICallError({
+        message: 'rate limit',
+        url: 'https://api.example/v1/messages',
+        requestBodyValues: {},
+        statusCode: 429,
+        responseHeaders: { 'Retry-After': '60' },
+        isRetryable: true,
+      });
+      expect(classifyError(err).retryAfterMs).toBe(60_000);
+    });
+
+    it('reads Retry-After from axios-shaped .response.headers', () => {
+      const err = Object.assign(new Error('rate limit'), {
+        status: 429,
+        response: { status: 429, headers: { 'retry-after': '45' } },
+      });
+      expect(classifyError(err).retryAfterMs).toBe(45_000);
+    });
+
+    it('parses HTTP-date Retry-After as milliseconds-from-now', () => {
+      const futureDate = new Date(Date.now() + 90_000).toUTCString();
+      const err = new APICallError({
+        message: 'rate limit',
+        url: 'https://api.example/v1/messages',
+        requestBodyValues: {},
+        statusCode: 429,
+        responseHeaders: { 'retry-after': futureDate },
+        isRetryable: true,
+      });
+      const r = classifyError(err);
+      // Allow ±2s slop for clock advancement between Date.now() calls.
+      expect(r.retryAfterMs).toBeGreaterThan(85_000);
+      expect(r.retryAfterMs).toBeLessThan(95_000);
+    });
+
+    it('clamps past HTTP-date Retry-After to 0', () => {
+      const pastDate = new Date(Date.now() - 60_000).toUTCString();
+      const err = new APICallError({
+        message: 'rate limit',
+        url: 'https://api.example/v1/messages',
+        requestBodyValues: {},
+        statusCode: 429,
+        responseHeaders: { 'retry-after': pastDate },
+        isRetryable: true,
+      });
+      expect(classifyError(err).retryAfterMs).toBe(0);
+    });
+
+    it('leaves retryAfterMs undefined when header is missing', () => {
+      const err = new APICallError({
+        message: 'rate limit',
+        url: 'https://api.example/v1/messages',
+        requestBodyValues: {},
+        statusCode: 429,
+        isRetryable: true,
+      });
+      expect(classifyError(err).retryAfterMs).toBeUndefined();
+    });
+
+    it('leaves retryAfterMs undefined when header is non-numeric and non-date', () => {
+      const err = new APICallError({
+        message: 'rate limit',
+        url: 'https://api.example/v1/messages',
+        requestBodyValues: {},
+        statusCode: 429,
+        responseHeaders: { 'retry-after': 'nonsense' },
+        isRetryable: true,
+      });
+      expect(classifyError(err).retryAfterMs).toBeUndefined();
+    });
+  });
+
   describe('cause preservation', () => {
     it('returns the original error as cause', () => {
       const original = Object.assign(new Error('boom'), { status: 500 });

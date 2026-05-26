@@ -50,13 +50,23 @@ export function rankByTier(
   required?: RequiredCapabilities,
   quality?: QualityFn,
   localPreference?: 'latency' | 'quality',
+  costPreference?: 'quality' | 'free',
 ): readonly RegistryEntry[] {
   const effective = effectivePreference(entries, availability, localPreference);
   const ctx: RankContext | null = required ? { required, availability } : null;
+  const freeFirst = costPreference === 'free';
   return [...entries].sort((a, b) => {
     const ta = tierOf(a, availability, effective);
     const tb = tierOf(b, availability, effective);
     if (ta !== tb) return ta - tb;
+    if (freeFirst) {
+      // Within-tier cost band: 0 = free, 1 = paid. Sorts the free band
+      // above paid. Tier ordering above is structural and unchanged —
+      // a cached local (tier 1) still beats free cloud (tier 2).
+      const ca = a.costTier === 'free' ? 0 : 1;
+      const cb = b.costTier === 'free' ? 0 : 1;
+      if (ca !== cb) return ca - cb;
+    }
     return resolveScore(b, ctx, quality) - resolveScore(a, ctx, quality);
   });
 }
