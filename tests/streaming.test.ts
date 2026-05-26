@@ -246,6 +246,29 @@ describe('streamWithFailover', () => {
       expect(parts).toHaveLength(1);
     });
 
+    it('passes Retry-After through to health.mark on streaming setup error (parity with doGenerate)', async () => {
+      // Mirror tests/router.test.ts failover suite: a 429 with Retry-After
+      // header should set a long cooldown via health.mark's retryAfterMs.
+      // Pre-fix, streaming.ts dropped classification.retryAfterMs and fell
+      // back to the 30s default — burning the very next streaming call.
+      const a = entry('anthropic/a', { quality: 0.9 });
+      const b = entry('anthropic/b', { quality: 0.5 });
+      const tenMinutes = 10 * 60 * 1000;
+      const rateLimited = Object.assign(new Error('rate limit'), {
+        statusCode: 429,
+        responseHeaders: { 'retry-after': '600' },
+      });
+      const models = new Map<ModelId, LanguageModelV3>([
+        [a.id, fakeStreamModel(() => Promise.reject(rateLimited))],
+        [b.id, fakeStreamModel(() => Promise.resolve(streamFrom([{ type: 'text-delta', id: 't', delta: 'b' }])))],
+      ]);
+      const health = createHealth();
+      const r = await streamWithFailover(baseDeps({ registry: buildRegistry([a, b]), models, health }), callOptions());
+      await collect(r.stream);
+      expect(health.isHealthy(a.id, tenMinutes - 1)).toBe(false);
+      expect(health.isHealthy(a.id, tenMinutes + 1)).toBe(true);
+    });
+
     it('falls over when doStream() itself throws (setup error)', async () => {
       const a = entry('anthropic/a', { quality: 0.9 });
       const b = entry('anthropic/b', { quality: 0.5 });

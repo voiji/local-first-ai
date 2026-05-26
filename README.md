@@ -191,16 +191,15 @@ const { model } = smartRouter({
 
 ### Free-tier hopping (`costPreference: 'free'`)
 
-Configure several providers with free tiers. The router prefers free-tier candidates within each tier; when one provider 429s, the router marks it unhealthy (honoring `Retry-After` for daily-quota cooldowns up to 24h) and falls over to the next free candidate on the same call.
+Configure several providers that ship entries with `costTier: 'free'`. The router prefers free-tier candidates within each tier; when one provider 429s, the router marks it unhealthy (honoring `Retry-After` for daily-quota cooldowns up to 24h) and falls over to the next free candidate on the same call.
 
 ```ts
 const { model } = smartRouter({
   providers: {
-    groq:       env.GROQ_KEY,        // free daily quota
-    github:     env.GITHUB_TOKEN,    // free per-account quota
-    cerebras:   env.CEREBRAS_KEY,    // free daily quota
-    sambanova:  env.SAMBANOVA_KEY,   // free daily quota
+    groq:       env.GROQ_KEY,        // 2/3 entries are free
+    github:     env.GITHUB_TOKEN,    // all 3 entries are free
     openrouter: env.OPENROUTER_KEY,  // `:free` routes — separate per-route quota
+    mistral:    env.MISTRAL_KEY,     // 2/3 entries are free
     anthropic:  env.ANTHROPIC_KEY,   // paid backstop (still respects costCeiling)
   },
   costPreference: 'free',
@@ -208,6 +207,8 @@ const { model } = smartRouter({
 ```
 
 Quality still decides within the free band (highest-quality free candidate first). The paid backstop only gets tried after every free candidate exhausts. Tier ordering is structural — a cached local model still beats free cloud.
+
+**Caveat**: `costTier` is derived from each provider's published pricing (AA blended cost / OpenRouter pricing). A provider whose service has a free *daily quota* but publishes non-zero retail prices (e.g. Cerebras, SambaNova, Hyperbolic) won't register as `costTier: 'free'` here, and `costPreference: 'free'` won't bias toward them. Check `src/adapters/<provider>-catalog.json` to see which entries currently ship as free.
 
 ### Pinned for tests
 

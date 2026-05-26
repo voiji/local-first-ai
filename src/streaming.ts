@@ -99,7 +99,12 @@ async function tryCandidate(
 
 function makeAttempt(deps: RouterDeps, entry: RegistryEntry, err: unknown, start: number): Outcome {
   const classification = classifyError(err);
-  deps.health.mark(entry.id, classification.kind, deps.now());
+  deps.health.mark(
+    entry.id,
+    classification.kind,
+    deps.now(),
+    classification.retryAfterMs !== undefined ? { retryAfterMs: classification.retryAfterMs } : undefined,
+  );
   return {
     kind: 'attempt',
     attempt: {
