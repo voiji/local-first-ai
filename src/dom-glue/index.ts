@@ -129,10 +129,43 @@ export interface MinimalConnection {
   readonly saveData?: boolean;
 }
 
+/**
+ * `NetworkInformation` extends `EventTarget` and emits `'change'`
+ * when the underlying connection metrics shift. We pluck only the
+ * EventTarget surface; calls to `addEventListener` are delegated.
+ */
+interface ConnectionEventTarget {
+  addEventListener(type: 'change', listener: (e: Event) => void): void;
+  removeEventListener(type: 'change', listener: (e: Event) => void): void;
+}
+
 export function getNavigatorConnection(): Result<MinimalConnection, 'unavailable'> {
   if (typeof navigator === 'undefined') return Result.err('unavailable');
   const conn = (navigator as Navigator & { connection?: MinimalConnection }).connection;
   return conn ? Result.ok(conn) : Result.err('unavailable');
+}
+
+/**
+ * Attach a listener for `navigator.connection`'s `'change'` event.
+ * Used by the prep gate to react to mid-session network downgrades
+ * (e.g. user toggles Data Saver while a download is in flight).
+ *
+ * Returns a removal function on success; `'unavailable'` on browsers
+ * without `navigator.connection` (Safari, Firefox) or when the object
+ * lacks the EventTarget surface.
+ */
+export function addConnectionChangeListener(handler: (ev: Event) => void): Result<() => void, 'unavailable'> {
+  if (typeof navigator === 'undefined') return Result.err('unavailable');
+  const conn = (navigator as Navigator & { connection?: MinimalConnection }).connection;
+  if (!conn) return Result.err('unavailable');
+  const target = conn as MinimalConnection & Partial<ConnectionEventTarget>;
+  const add = target.addEventListener;
+  const remove = target.removeEventListener;
+  if (typeof add !== 'function' || typeof remove !== 'function') return Result.err('unavailable');
+  add.call(target, 'change', handler);
+  return Result.ok(() => {
+    remove.call(target, 'change', handler);
+  });
 }
 
 export function addUnhandledRejectionListener(

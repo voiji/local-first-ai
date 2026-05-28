@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { getGPU, getNavigatorMemoryGB, getSessionStorage } from '../src/dom-glue';
+import { addConnectionChangeListener, getGPU, getNavigatorMemoryGB, getSessionStorage } from '../src/dom-glue';
 
 describe('getGPU', () => {
   it("returns Err('unsupported') when navigator is undefined (Bun env)", () => {
@@ -22,5 +22,39 @@ describe('getSessionStorage', () => {
     const r = getSessionStorage();
     expect(r.isErr()).toBe(true);
     if (r.isErr()) expect(r.error).toBe('unavailable');
+  });
+});
+
+describe('addConnectionChangeListener', () => {
+  it("returns Err('unavailable') when navigator.connection is absent", () => {
+    const r = addConnectionChangeListener(() => {});
+    expect(r.isErr()).toBe(true);
+    if (r.isErr()) expect(r.error).toBe('unavailable');
+  });
+
+  it('attaches via addEventListener and fires handler on dispatched change', () => {
+    const target = new EventTarget();
+    const conn = Object.assign(target, { saveData: false });
+    Object.defineProperty(globalThis.navigator, 'connection', {
+      configurable: true,
+      get: () => conn,
+    });
+    try {
+      let fired = 0;
+      const r = addConnectionChangeListener(() => {
+        fired++;
+      });
+      expect(r.isOk()).toBe(true);
+      target.dispatchEvent(new Event('change'));
+      expect(fired).toBe(1);
+      if (r.isOk()) r.value();
+      target.dispatchEvent(new Event('change'));
+      expect(fired).toBe(1);
+    } finally {
+      Object.defineProperty(globalThis.navigator, 'connection', {
+        configurable: true,
+        get: () => undefined,
+      });
+    }
   });
 });
