@@ -538,6 +538,46 @@ describe('smartRouter progressive enhancement', () => {
       clearConnection();
     });
 
+    it('mid-prep saveData flip aborts in-flight download and emits prep-deferred(reason=network)', async () => {
+      const target = new EventTarget();
+      let saveData = false;
+      Object.defineProperty(target, 'saveData', {
+        configurable: true,
+        get: () => saveData,
+      });
+      const conn = target;
+      Object.defineProperty(globalThis.navigator, 'connection', {
+        configurable: true,
+        get: () => conn,
+      });
+      let aborted = false;
+      const r = smartRouter(
+        { providers: { anthropic: 'sk-test', local: true } },
+        {
+          availability: fullDevice,
+          loadEngine: (_id, signal, onProgress) =>
+            new Promise<void>((_resolve, reject) => {
+              onProgress(0.1);
+              signal.addEventListener('abort', () => {
+                aborted = true;
+                reject(new DOMException('aborted', 'AbortError'));
+              });
+            }),
+        },
+      );
+      const deferred: { target: string; reason: string }[] = [];
+      r.control.on('prep-deferred', (e) => deferred.push({ target: e.target, reason: e.reason }));
+      r.control.warm();
+      await wait(20);
+      expect(r.control.status.get()).toBe('preparing');
+      saveData = true;
+      target.dispatchEvent(new Event('change'));
+      await wait(20);
+      expect(aborted).toBe(true);
+      expect(deferred.some((e) => e.reason === 'network')).toBe(true);
+      clearConnection();
+    });
+
     it("effectiveType='4g' does not skip prep", async () => {
       setConnection({ effectiveType: '4g' });
       let loaderCalls = 0;

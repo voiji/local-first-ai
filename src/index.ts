@@ -4,7 +4,7 @@ import type { BuildContext, LanguageModelBuilder, LocalAdapterId } from './adapt
 import { type AvailabilitySnapshot, canLoad, isAvailable, NO_AVAILABILITY } from './availability';
 import { LOCAL_ADAPTER_TO_KEY, type ResolvedConfig, resolveConfig } from './config';
 import { type CrossTab, withCrossTab } from './cross-tab';
-import { getNavigatorConnection } from './dom-glue';
+import { addConnectionChangeListener, getNavigatorConnection } from './dom-glue';
 import { MissingPinnedModelError } from './errors';
 import {
   type AttemptEvent,
@@ -322,6 +322,26 @@ export function smartRouter(
     prepMode !== 'off' && prepTarget !== undefined
       ? buildPrepare(builders, resolved.registry.byId, opts, prepBuildCtx, prepCfg)
       : undefined;
+
+  if (prepare && respectsConnection && prepTarget !== undefined) {
+    // Mid-session connection downgrade: if the user toggles Data
+    // Saver (or the browser otherwise re-classifies the link as
+    // constrained) while a prep download is in flight, abort it and
+    // signal the UI. The init-time gate (line above) only fires
+    // once; without this listener a slow-2g flip would let a 2 GB
+    // download keep streaming. Subscription is process-lifetime —
+    // smartRouter has no dispose API today; treated as singleton.
+    const unsub = addConnectionChangeListener(() => {
+      if (!isNetworkConstrained()) return;
+      if (prepare.status.get().state !== 'preparing') return;
+      prepare.abort();
+      events.emitPrepDeferred({ target: prepTarget.id, reason: 'network' });
+    });
+    // Listener handle intentionally discarded — process-lifetime
+    // subscription. Result.unwrapOr-style: ignore err('unavailable')
+    // on Safari/Firefox / Bun where navigator.connection is absent.
+    void unsub;
+  }
 
   if (prepare) {
     const tried = new Set<ModelId>();
