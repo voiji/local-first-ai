@@ -6,6 +6,7 @@ import {
   isAvailable,
   NO_AVAILABILITY,
 } from '../src/availability';
+import { BASELINE_CTX_TOKENS } from '../src/memory-budget';
 import { NO_DEVICE } from '../src/probes/device';
 import type { RegistryEntry } from '../src/registry';
 import { modelIdOrThrow } from '../src/types/branded';
@@ -201,11 +202,20 @@ describe('isAvailable', () => {
       expect(fitsMemoryBudgetAtCtx(baseEntry, av, 50_000)).toBe(true);
     });
 
-    it('falls back to baseline behavior when kvBytesPerCtxToken is absent', () => {
+    it('falls back to baseline behavior when kvBytesPerCtxToken is absent and ctx ≤ 2× baseline', () => {
       const { kvBytesPerCtxToken, ...rest } = baseEntry;
       void kvBytesPerCtxToken;
-      // Without per-token scaling, any context size sees the same baseline gate.
-      expect(fitsMemoryBudgetAtCtx(rest, av, 200_000)).toBe(true);
+      // Within 2× baseline, missing kv data still passes (baseline-only gate).
+      expect(fitsMemoryBudgetAtCtx(rest, av, BASELINE_CTX_TOKENS)).toBe(true);
+      expect(fitsMemoryBudgetAtCtx(rest, av, BASELINE_CTX_TOKENS * 2)).toBe(true);
+    });
+
+    it('conservatively drops entries with peakMemoryMB but no kvBytesPerCtxToken for ctx > 2× baseline', () => {
+      const { kvBytesPerCtxToken, ...rest } = baseEntry;
+      void kvBytesPerCtxToken;
+      // OOM risk uncomputable → drop and let the router fall back to cloud.
+      expect(fitsMemoryBudgetAtCtx(rest, av, BASELINE_CTX_TOKENS * 2 + 1)).toBe(false);
+      expect(fitsMemoryBudgetAtCtx(rest, av, 200_000)).toBe(false);
     });
 
     it('passes when entry has no peakMemoryMB declared', () => {

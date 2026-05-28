@@ -66,6 +66,17 @@ export function fitsMemoryBudget(entry: RegistryEntry, av: MemoryAvailability): 
  */
 export function fitsMemoryBudgetAtCtx(entry: RegistryEntry, av: MemoryAvailability, ctxTokens: number): boolean {
   if (entry.peakMemoryMB === undefined) return true;
+  // Conservative long-context demotion. Entries that declare a peak
+  // memory budget but lack kvBytesPerCtxToken (notably webllm — MLC's
+  // prebuilt config doesn't expose architecture fields) can't be
+  // gated context-aware. For requests above 2× the routing baseline
+  // the silent OOM risk outweighs keeping the entry in the pool;
+  // drop it and let the router fall back to cloud. Threshold chosen
+  // to preserve normal short-prompt routing while catching the
+  // 32k-context bullets called out in the architecture review.
+  if (entry.kvBytesPerCtxToken === undefined && ctxTokens > BASELINE_CTX_TOKENS * 2) {
+    return false;
+  }
   let adjustedPeak = entry.peakMemoryMB;
   if (entry.kvBytesPerCtxToken !== undefined && ctxTokens > BASELINE_CTX_TOKENS) {
     const extraBytes = entry.kvBytesPerCtxToken * (ctxTokens - BASELINE_CTX_TOKENS);

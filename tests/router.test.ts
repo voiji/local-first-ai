@@ -497,4 +497,64 @@ describe('createRouter', () => {
       expect(result.content[0]).toEqual({ type: 'text', text: 'cloud' });
     });
   });
+
+  // Webllm catalog lacks kvBytesPerCtxToken because MLC's prebuilt
+  // config doesn't expose architecture fields. Without kv data the
+  // context gate stays at baseline (4096) — a 32k-token request
+  // passes despite the OOM risk. Conservative fallback: drop local
+  // entries with declared peakMemoryMB but missing kvBytesPerCtxToken
+  // once the requested context exceeds 2× the baseline.
+  describe('conservative long-context demotion (missing kvBytesPerCtxToken)', () => {
+    const webllmLike = entry('webllm/Llama-3.2-3B-Instruct-q4f16_1-MLC', {
+      provider: 'webllm',
+      local: true,
+      sizeMB: 1500,
+      vramMB: 1700,
+      peakMemoryMB: 2200,
+      // kvBytesPerCtxToken intentionally absent — mirrors webllm catalog.
+      capabilities: { tools: false, vision: false, audio: false, json: true, contextWindow: 32_000 },
+    });
+    const cloud = entry('anthropic/sonnet', { provider: 'anthropic' });
+
+    const availability = {
+      device: { hasGPU: true, gpuMaxBuffer: 8_000_000_000, memoryGB: 16 },
+      cachedModels: new Set([webllmLike.id]),
+    };
+
+    const setup = () => {
+      const models = new Map<ModelId, LanguageModelV3>();
+      models.set(
+        webllmLike.id,
+        fakeModel(() => Promise.resolve(okResult('local'))),
+      );
+      models.set(
+        cloud.id,
+        fakeModel(() => Promise.resolve(okResult('cloud'))),
+      );
+      return createRouter(
+        baseDeps({
+          registry: buildRegistry([webllmLike, cloud]),
+          models,
+          availability,
+        }),
+      );
+    };
+
+    it('routes to local for short prompts (under threshold)', async () => {
+      const r = setup();
+      const result = await r.doGenerate({
+        prompt: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }],
+      });
+      expect(result.content[0]).toEqual({ type: 'text', text: 'local' });
+    });
+
+    it('drops local + falls through to cloud when ctxTokens exceeds 2× baseline', async () => {
+      const r = setup();
+      // ~36k chars → ~9k tokens (> 2× 4096 = 8192 threshold).
+      const result = await r.doGenerate({
+        prompt: [{ role: 'user', content: [{ type: 'text', text: 'x'.repeat(36_000) }] }],
+      });
+      expect(result.content[0]).toEqual({ type: 'text', text: 'cloud' });
+    });
+  });
 });
