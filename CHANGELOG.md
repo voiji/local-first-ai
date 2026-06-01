@@ -45,8 +45,8 @@ github · nvidia · sambanova · hyperbolic · mistral
 ```ts
 interface Config {
   providers: {
-    anthropic?:  string | { apiKey: string; baseURL?: string };
-    openai?:     string | { apiKey: string; baseURL?: string };
+    anthropic?:  string | ProviderApiConfig;
+    openai?:     string | ProviderApiConfig;
     // ...11 cloud
     local?:      boolean | { webllm?: boolean; transformersJs?: boolean; promptApi?: boolean };
   };
@@ -66,6 +66,13 @@ interface AiRouterOptions {
   prep?:         'sequential' | 'concurrent' | 'off' | PrepConfig;
 }
 
+interface ProviderApiConfig {
+  apiKey:    string;
+  baseURL?:  string;
+  headers?:  Record<string, string>;
+  fetch?:    typeof globalThis.fetch;
+}
+
 interface Control {
   status:     Signal<'ready' | 'preparing'>;
   current:    Signal<{ id, provider, local, degraded }>;
@@ -76,6 +83,8 @@ interface Control {
   on(event, handler): () => void;  // 'upgrade' | 'attempt' | 'prep-error' | 'prep-deferred' | 'capability-mismatch'
 }
 ```
+
+`Signal<T>` is the reactive primitive — `{ get(): T; subscribe(fn): () => void }`. Compatible with `useSyncExternalStore` natively (`useSyncExternalStore(s.subscribe, s.get)`); the `ai-router/svelte` subpath ships `svelteStore(signal)` because Svelte stores demand sync-fire-on-subscribe.
 
 Seven config fields, four signals, five events, two methods. See `docs/DESIGN.md` for the full design rationale and `docs/DEPLOYMENT.md` for the server-only / client-local / proxy patterns.
 
