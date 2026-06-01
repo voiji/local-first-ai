@@ -64,6 +64,7 @@ export { type DeviceCapabilities, NO_DEVICE, type ProbeOpts, probeDevice } from 
 export type { QualityConfig, QualityFn, RankContext } from './quality';
 export type { QualitySource, RegistryEntry } from './registry';
 export type { Config, LocalProviderConfig, ProviderApiConfig, ProviderErrorShape } from './schemas';
+export type { Signal } from './signal';
 export { type ModelId, modelId, modelIdOrThrow, type ProviderName } from './types/branded';
 
 const SESSION_HEALTH_KEY = 'ai-router:health:v1';
