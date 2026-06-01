@@ -21,6 +21,21 @@ type IsEqual<A, B> = (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B
 export interface ProviderApiConfig {
   apiKey: string;
   baseURL?: string;
+  /**
+   * Extra headers forwarded to the underlying AI SDK provider. Use for
+   * provider-specific knobs the schema doesn't model (OpenAI org/project,
+   * vendor auth augmentations). Headers added here merge with whatever
+   * the AI SDK provider sets internally.
+   */
+  headers?: Record<string, string>;
+  /**
+   * Custom fetch implementation. Forwarded to the underlying AI SDK
+   * provider. Useful for corp proxies with custom CAs, request/response
+   * telemetry, retry interceptors, or a mocked fetch in consumer tests.
+   * Signature matches `globalThis.fetch` — same as AI SDK's
+   * `FetchFunction` type.
+   */
+  fetch?: typeof globalThis.fetch;
 }
 
 const ProviderApiConfigSchemaImpl = v.object({
@@ -31,6 +46,13 @@ const ProviderApiConfigSchemaImpl = v.object({
   // relative-path form the docs document — loosen to non-empty string.
   // Malformed URLs fail loud at the provider's first fetch call.
   baseURL: v.exactOptional(v.pipe(v.string(), v.minLength(1))),
+  headers: v.exactOptional(v.record(v.string(), v.string())),
+  // Valibot can't structurally validate fetch signature; accept any
+  // function and trust the type at consumer call sites. Same pattern
+  // as QualityFn below.
+  fetch: v.exactOptional(
+    v.custom<typeof globalThis.fetch>((input) => typeof input === 'function', 'fetch must be a function'),
+  ),
 });
 export const ProviderApiConfigSchema: v.GenericSchema<ProviderApiConfig> = ProviderApiConfigSchemaImpl;
 const _checkProviderApiConfig: IsEqual<v.InferOutput<typeof ProviderApiConfigSchemaImpl>, ProviderApiConfig> = true;

@@ -24,6 +24,38 @@ describe('ProviderApiConfigSchema', () => {
     // proxy pattern. Validation is now non-empty-string only.
     expect(v.safeParse(ProviderApiConfigSchema, { apiKey: 'session-token', baseURL: '/api/proxy' }).success).toBe(true);
   });
+
+  it('accepts headers as Record<string, string>', () => {
+    const r = v.safeParse(ProviderApiConfigSchema, {
+      apiKey: 'sk-x',
+      headers: { 'X-Org-Id': 'acme', 'X-Trace': 'abc123' },
+    });
+    expect(r.success).toBe(true);
+  });
+
+  it('rejects headers with non-string values', () => {
+    const r = v.safeParse(ProviderApiConfigSchema, {
+      apiKey: 'sk-x',
+      headers: { 'X-Org-Id': 42 as never },
+    });
+    expect(r.success).toBe(false);
+  });
+
+  it('accepts fetch as a function', () => {
+    const r = v.safeParse(ProviderApiConfigSchema, {
+      apiKey: 'sk-x',
+      fetch: globalThis.fetch,
+    });
+    expect(r.success).toBe(true);
+  });
+
+  it('rejects fetch as a non-function', () => {
+    const r = v.safeParse(ProviderApiConfigSchema, {
+      apiKey: 'sk-x',
+      fetch: 'https://example.com' as never,
+    });
+    expect(r.success).toBe(false);
+  });
 });
 
 describe('ConfigSchema', () => {

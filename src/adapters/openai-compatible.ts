@@ -33,11 +33,13 @@ export function createOpenAICompatibleAdapter(opts: {
     id: opts.id,
     kind: 'cloud',
     catalog: opts.catalog,
-    createProvider({ apiKey, baseURL }): LanguageModelBuilder {
+    createProvider({ apiKey, baseURL, headers, fetch }): LanguageModelBuilder {
       const provider = createOpenAICompatible({
         name: opts.id,
         apiKey,
         baseURL: baseURL ?? opts.defaultBaseURL,
+        ...(headers !== undefined && { headers }),
+        ...(fetch !== undefined && { fetch }),
       });
       return { languageModel: (suffix) => provider.languageModel(suffix) };
     },

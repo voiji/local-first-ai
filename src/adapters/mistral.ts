@@ -29,10 +29,12 @@ export const mistralAdapter: CloudAdapter = {
   id: 'mistral',
   kind: 'cloud',
   catalog,
-  createProvider({ apiKey, baseURL }): LanguageModelBuilder {
+  createProvider({ apiKey, baseURL, headers, fetch }): LanguageModelBuilder {
     const provider = createMistral({
       apiKey,
       ...(baseURL !== undefined && { baseURL }),
+      ...(headers !== undefined && { headers }),
+      ...(fetch !== undefined && { fetch }),
     });
     return { languageModel: (suffix) => provider.languageModel(suffix) };
   },

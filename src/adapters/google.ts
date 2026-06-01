@@ -27,10 +27,12 @@ export const googleAdapter: CloudAdapter = {
   id: 'google',
   kind: 'cloud',
   catalog,
-  createProvider({ apiKey, baseURL }): LanguageModelBuilder {
+  createProvider({ apiKey, baseURL, headers, fetch }): LanguageModelBuilder {
     const provider = createGoogleGenerativeAI({
       apiKey,
       ...(baseURL !== undefined && { baseURL }),
+      ...(headers !== undefined && { headers }),
+      ...(fetch !== undefined && { fetch }),
     });
     return { languageModel: (suffix) => provider.languageModel(suffix) };
   },
