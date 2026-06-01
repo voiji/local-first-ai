@@ -54,11 +54,11 @@ interface Config {
   costCeiling?:     'standard' | 'high';        // default: 'standard'
   localPreference?: 'latency' | 'quality';      // default: auto
   costPreference?:  'quality' | 'free';         // default: 'quality'
-  pin?:             ModelId;
-  quality?:         Record<ModelId, number> | ((entry, ctx) => number | null);
+  pin?:             string;
+  quality?:         Record<string, number> | ((entry, ctx) => number | null);
 }
 
-interface SmartRouterOptions {
+interface AiRouterOptions {
   availability?: AvailabilitySnapshot;
   loadEngine?:   PrepareDeps['loadEngine'];
   crossTab?:     CrossTab;

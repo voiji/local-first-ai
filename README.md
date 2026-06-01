@@ -1,39 +1,39 @@
-# smart-llm
+# ai-router
 
 Structural routing for LLM calls. Returns a Vercel AI SDK `LanguageModelV3` that drops into `generateText` / `streamText` / `generateObject` unchanged — but picks the candidate per call from your configured providers based on the call's actual shape (tools, vision, schema, prompt length) and your policy (`privacy`, `costCeiling`).
 
 ## Quickstart
 
 ```sh
-npm install smart-llm ai
+npm install ai-router ai
 ```
 
 **Cloud — one provider, zero ceremony:**
 
 ```ts
 import { generateText } from 'ai';
-import { smartRouter } from 'smart-llm';
+import { aiRouter } from 'ai-router';
 
-const { model } = smartRouter({ providers: { anthropic: env.ANTHROPIC_KEY } });
+const { model } = aiRouter({ providers: { anthropic: env.ANTHROPIC_KEY } });
 const { text } = await generateText({ model, prompt: 'Hello' });
 ```
 
 **Local-first browser inference with cloud fallback:**
 
 ```ts
-import { smartRouter, probeBrowser } from 'smart-llm';
+import { aiRouter, probeBrowser } from 'ai-router';
 
-const { model, control } = smartRouter(
+const { model, control } = aiRouter(
   { providers: { anthropic: env.ANTHROPIC_KEY, local: true } },
   { availability: await probeBrowser() },
 );
-control.onUpgrade(({ from, to }) => console.log(`switched ${from} → ${to}`));
+control.on('upgrade', ({ from, to }) => console.log(`switched ${from} → ${to}`));
 ```
 
 **Frontier-class cloud — multi-provider, opt into expensive tier:**
 
 ```ts
-const { model } = smartRouter({
+const { model } = aiRouter({
   providers: { anthropic: env.ANTHROPIC_KEY, openai: env.OPENAI_KEY },
   costCeiling: 'high',
 });
@@ -42,7 +42,7 @@ const { model } = smartRouter({
 **Privacy-first — no cloud at all:**
 
 ```ts
-const { model } = smartRouter({ providers: { local: true }, privacy: 'local' });
+const { model } = aiRouter({ providers: { local: true }, privacy: 'local' });
 ```
 
 Per-call inputs (vision content, tool defs, prompt length) drive capability filtering automatically. No manual model selection per call.
@@ -72,7 +72,7 @@ The library is **deliberately not**:
 your code: generateText({ model, prompt })
     │
     ▼
-smart-llm router (one LanguageModelV3 wrapping many candidates)
+ai-router router (one LanguageModelV3 wrapping many candidates)
     │
     ▼
 1. infer capabilities      tools? vision? json? long context?
@@ -133,16 +133,16 @@ Local engines are optional peer dependencies. Cloud-only consumers don't pay the
 
 ```ts
 import { generateText } from 'ai';
-import { smartRouter } from 'smart-llm';
+import { aiRouter } from 'ai-router';
 
-const { model } = smartRouter({ providers: { anthropic: env.ANTHROPIC_KEY } });
+const { model } = aiRouter({ providers: { anthropic: env.ANTHROPIC_KEY } });
 const { text } = await generateText({ model, prompt: 'Hello' });
 ```
 
 ### Local-first with cloud fallback
 
 ```ts
-import { smartRouter, probeDevice, createCacheProbe, modelIdOrThrow } from 'smart-llm';
+import { aiRouter, probeDevice, createCacheProbe, modelIdOrThrow } from 'ai-router';
 import { doesBrowserSupportBrowserAI } from '@browser-ai/core';
 import { doesBrowserSupportTransformersJS } from '@browser-ai/transformers-js';
 
@@ -152,7 +152,7 @@ const cached = new Set([
   ...(await cache.isCached('Llama-3.2-1B-Instruct-q4f16_1-MLC') ? [modelIdOrThrow('webllm/Llama-3.2-1B-Instruct-q4f16_1-MLC')] : []),
 ]);
 
-const { model, control } = smartRouter(
+const { model, control } = aiRouter(
   {
     providers: { anthropic: env.ANTHROPIC_KEY, local: true },
   },
@@ -166,7 +166,7 @@ const { model, control } = smartRouter(
   },
 );
 
-control.onUpgrade(({ from, to }) => {
+control.on('upgrade', ({ from, to }) => {
   console.log(`Upgraded from ${from} to ${to}`);
 });
 ```
@@ -174,7 +174,7 @@ control.onUpgrade(({ from, to }) => {
 ### Privacy-first (no cloud)
 
 ```ts
-const { model } = smartRouter({
+const { model } = aiRouter({
   providers: { local: true },
   privacy: 'local',
 });
@@ -183,7 +183,7 @@ const { model } = smartRouter({
 ### Frontier-class cloud (`costCeiling: 'high'`)
 
 ```ts
-const { model } = smartRouter({
+const { model } = aiRouter({
   providers: { anthropic: env.ANTHROPIC_KEY, openai: env.OPENAI_KEY },
   costCeiling: 'high',
 });
@@ -194,7 +194,7 @@ const { model } = smartRouter({
 Configure several providers that ship entries with `costTier: 'free'`. The router prefers free-tier candidates within each tier; when one provider 429s, the router marks it unhealthy (honoring `Retry-After` for daily-quota cooldowns up to 24h) and falls over to the next free candidate on the same call.
 
 ```ts
-const { model } = smartRouter({
+const { model } = aiRouter({
   providers: {
     groq:       env.GROQ_KEY,        // 2/3 entries are free
     github:     env.GITHUB_TOKEN,    // all 3 entries are free
@@ -213,7 +213,7 @@ Quality still decides within the free band (highest-quality free candidate first
 ### Pinned for tests
 
 ```ts
-const { model } = smartRouter({
+const { model } = aiRouter({
   providers: { anthropic: env.ANTHROPIC_KEY },
   pin: 'anthropic/claude-haiku-4-5',
 });
@@ -222,7 +222,7 @@ const { model } = smartRouter({
 ### Quality override — object form
 
 ```ts
-const { model } = smartRouter({
+const { model } = aiRouter({
   providers: { anthropic: env.ANTHROPIC_KEY, openai: env.OPENAI_KEY },
   quality: {
     'anthropic/claude-sonnet-4-6': 0.97,  // your eval bumps Sonnet
@@ -234,7 +234,7 @@ const { model } = smartRouter({
 ### Quality override — function form (decision tree)
 
 ```ts
-const { model } = smartRouter({
+const { model } = aiRouter({
   providers: { anthropic: env.ANTHROPIC_KEY, openai: env.OPENAI_KEY },
   quality: (entry, ctx) => {
     if (ctx.required.tools) return entry.provider === 'anthropic' ? 0.95 : 0.7;
@@ -247,7 +247,7 @@ const { model } = smartRouter({
 ### Specialized routers sharing health
 
 ```ts
-const root = smartRouter({
+const root = aiRouter({
   providers: { anthropic: env.ANTHROPIC_KEY, local: true },
 });
 
@@ -278,10 +278,10 @@ The `quality` field accepts either form:
 
 ```ts
 // Object form: declarative lookup. Unlisted ids use library defaults.
-smartRouter({ providers, quality: { 'anthropic/claude-sonnet-4-6': 0.95 } });
+aiRouter({ providers, quality: { 'anthropic/claude-sonnet-4-6': 0.95 } });
 
 // Function form: arbitrary logic. Receives entry + call context.
-smartRouter({
+aiRouter({
   providers,
   quality: (entry, ctx) => ctx.required.tools ? myToolsScore(entry) : null,
 });
@@ -292,7 +292,7 @@ See `examples/quality-override.ts` for a runnable decision-tree example.
 ## Public API surface
 
 ```ts
-function smartRouter(config: Config, options?: SmartRouterOptions): {
+function aiRouter(config: Config, options?: AiRouterOptions): {
   model: LanguageModelV3;
   control: Control;
 };
@@ -314,7 +314,7 @@ interface Config {
     | ((entry: RegistryEntry, ctx: RankContext) => number | null);
 }
 
-interface SmartRouterOptions {
+interface AiRouterOptions {
   availability?: AvailabilitySnapshot;          // probeBrowser() result; defaults to no-local
   loadEngine?:   PrepareDeps['loadEngine'];     // custom loader (test/escape hatch)
   crossTab?:     CrossTab;                      // tab coordination primitive
@@ -331,12 +331,12 @@ interface RankContext {
 
 interface Control {
   status:     Signal<'ready' | 'preparing'>;
-  current:    Signal<{ id, provider, local }>;
+  current:    Signal<{ id, provider, local, degraded }>;
   progress:   Signal<number | null>;
   candidates: Signal<Array<{ id, score, available }>>;
   with(overrides: Partial<Config>): { model, control };
-  onUpgrade(handler: (e: { from, to }) => void): () => void;
-  onAttempt(handler: (e: { id, ok, error? }) => void): () => void;
+  warm(): void;
+  on(event, handler): () => void;  // 'upgrade' | 'attempt' | 'prep-error' | 'prep-deferred' | 'capability-mismatch'
 }
 ```
 
@@ -347,7 +347,7 @@ See `docs/DESIGN.md` for the full spec and `examples/` for runnable code per rec
 The library deliberately doesn't ship these. Each is real but lives elsewhere or waits for evidence:
 
 - **Per-capability quality scoring** (separate scores for tools / vision / json / longContext). Investigated via `scripts/per-capability-shift.ts`; real signal on local models but no uniform cloud data yet. Deferred until public per-benchmark data covers cloud providers. The `quality` function form covers per-capability needs for consumers with their own evals today.
-- **Cache-aware effective-cost gating.** Within a router instance, smart-llm is already cache-friendly by construction (sticky selection per instance). Effective-cost-with-caching as a first-class filter is a different product; defer until consumer demand surfaces.
+- **Cache-aware effective-cost gating.** Within a router instance, ai-router is already cache-friendly by construction (sticky selection per instance). Effective-cost-with-caching as a first-class filter is a different product; defer until consumer demand surfaces.
 - **Predictive per-prompt routing.** Embedding-based or classifier-based per-prompt model selection. Use [NotDiamond](https://www.notdiamond.ai), [RouteLLM](https://github.com/lm-sys/RouteLLM), or `openrouter/auto` — they compose with this library via the `quality` function form.
 - **Arena ELO live wiring.** The blend formula references Arena but the dataset source has moved repeatedly. Currently stubbed in the refresh script with explicit logging; reactivates when LMSYS publishes a stable contract.
 - **`extra/` self-hosted candidates.** Bring-your-own inference endpoints (vLLM, TGI, OpenAI-compatible servers) added to the routing pool. Needs a canonical-id convention; defers until enterprise consumer demand surfaces.
@@ -363,7 +363,7 @@ The following are part of the v1 contract; break only at major versions:
 - `candidates` entry shape (`{ id, score, available }`); `score` in [0, 1], reflects the score the router actually used (post-`quality` override).
 - The canonical `provider/model-id` format (branded `ModelId`).
 - `RankContext` (`{ required, availability }`) and `RequiredCapabilities` (`{ tools, vision, json, longContext }`) when used as inputs to a consumer-supplied `quality` function.
-- `RegistryEntry` shape exported via `smart-llm/registry`, including the `qualitySource` enum (`'aa' | 'hf-blend' | 'editorial'`).
+- `RegistryEntry` shape exported via `ai-router/registry`, including the `qualitySource` enum (`'aa' | 'hf-blend' | 'editorial'`).
 - `Signal<T>` contract (immutable snapshots; `subscribe` fires on change only).
 - `RouterError.attempts` and `ErrorClass` enum values.
 - Streaming first-content-commit semantics.
