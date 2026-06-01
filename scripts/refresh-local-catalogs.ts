@@ -297,7 +297,7 @@ function pickPerTier(candidates: readonly CandidateEntry[]): CandidateEntry[] {
 /**
  * Quantization penalty for q4f16_1 vs un-quantized base model.
  * Empirical literature (MLC, Llama.cpp benchmarks) reports 5–10% accuracy
- * loss; we use 10% as a conservative routing penalty so smart-llm prefers
+ * loss; we use 10% as a conservative routing penalty so ai-router prefers
  * the cloud original when both are available.
  */
 const Q4F16_1_PENALTY = 0.1;

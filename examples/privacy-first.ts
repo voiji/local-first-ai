@@ -7,7 +7,7 @@
 import { generateText } from 'ai';
 import { doesBrowserSupportBrowserAI } from '@browser-ai/core';
 import { doesBrowserSupportTransformersJS } from '@browser-ai/transformers-js';
-import { type AvailabilitySnapshot, probeDevice, smartRouter } from 'smart-llm';
+import { type AvailabilitySnapshot, probeDevice, aiRouter } from 'ai-router';
 
 const device = await probeDevice();
 const availability: AvailabilitySnapshot = {
@@ -17,7 +17,7 @@ const availability: AvailabilitySnapshot = {
   transformersJs: doesBrowserSupportTransformersJS(),
 };
 
-const { model } = smartRouter(
+const { model } = aiRouter(
   { providers: { local: true }, privacy: 'local' },
   { availability },
 );

@@ -6,7 +6,7 @@ import type { Config } from '../src/schemas';
 import { type ModelId, modelIdOrThrow, type ProviderName } from '../src/types/branded';
 
 /**
- * fast-check arbitraries for smart-llm's core shapes. Shared across the
+ * fast-check arbitraries for ai-router's core shapes. Shared across the
  * property test suite. Conventions:
  *
  *   - Brand types (ModelId) are minted via the smart constructor so

@@ -1,6 +1,6 @@
 # Deployment patterns
 
-smart-llm is environment-agnostic. It accepts API keys as plain strings and uses them as bearer tokens against whatever `baseURL` resolves to. It does **not** detect or enforce where it's running, whether keys are real, or whether they should be exposed. That responsibility belongs to the consumer's architecture.
+ai-router is environment-agnostic. It accepts API keys as plain strings and uses them as bearer tokens against whatever `baseURL` resolves to. It does **not** detect or enforce where it's running, whether keys are real, or whether they should be exposed. That responsibility belongs to the consumer's architecture.
 
 This document walks through the four real deployment patterns and the SSR-specific edge cases that come up.
 
@@ -19,27 +19,27 @@ If you're not sure, default to **A**. Add **B** when you want local privacy / of
 
 ```ts
 'use client';
-const r = smartRouter({
+const r = aiRouter({
   providers: { anthropic: process.env.NEXT_PUBLIC_ANTHROPIC_KEY },
 });
 ```
 
-`NEXT_PUBLIC_*` (or any client-bundled env var) ends up in the JavaScript shipped to the browser. The "smart" in smart-llm doesn't prevent this — the library treats `'sk-ant-abc'` and a session token from your auth system as the same string. It will dutifully send your real key to Anthropic from the user's browser. Real key → DevTools → public.
+`NEXT_PUBLIC_*` (or any client-bundled env var) ends up in the JavaScript shipped to the browser. The "smart" in ai-router doesn't prevent this — the library treats `'sk-ant-abc'` and a session token from your auth system as the same string. It will dutifully send your real key to Anthropic from the user's browser. Real key → DevTools → public.
 
 ## Pattern A — server-only proxy
 
-The default. smart-llm runs entirely server-side; the client speaks to your own HTTP endpoint.
+The default. ai-router runs entirely server-side; the client speaks to your own HTTP endpoint.
 
 ### Server (Next.js App Router example)
 
 ```ts
 // app/api/chat/route.ts
-import { smartRouter } from 'smart-llm';
+import { aiRouter } from 'ai-router';
 import { streamText } from 'ai';
 
 export async function POST(req: Request) {
   const { messages } = await req.json();
-  const { model } = smartRouter({
+  const { model } = aiRouter({
     providers: {
       anthropic: process.env.ANTHROPIC_API_KEY,
       openai: process.env.OPENAI_API_KEY,
@@ -60,7 +60,7 @@ const res = await fetch('/api/chat', {
 // stream the response into the UI
 ```
 
-**No smart-llm import on the client.** Keys never leave the server. The client only knows your endpoint URL.
+**No ai-router import on the client.** Keys never leave the server. The client only knows your endpoint URL.
 
 **Trade-off**: no client-side fallback. If the server is unreachable, the user has no model. This is the standard BFF / "API route" pattern; the SDK exposes nothing browser-side.
 
@@ -71,7 +71,7 @@ When you want a privacy-preserving or offline-capable app. No cloud, no keys, no
 ```ts
 'use client';
 import { useEffect, useState } from 'react';
-import { smartRouter, probeBrowser, type AvailabilitySnapshot } from 'smart-llm';
+import { aiRouter, probeBrowser, type AvailabilitySnapshot } from 'ai-router';
 
 export function useSmartLLM() {
   const [availability, setAvailability] = useState<AvailabilitySnapshot | null>(null);
@@ -81,7 +81,7 @@ export function useSmartLLM() {
 
   if (!availability) return null;
 
-  return smartRouter(
+  return aiRouter(
     { providers: { local: true } },
     { availability },
   );
@@ -94,7 +94,7 @@ export function useSmartLLM() {
 
 ## Pattern C — client with server-proxied cloud
 
-You want client-side smart-llm for routing flexibility (local engines, per-call `with()` overrides, the `control` signals for UI) but cloud providers must be reachable too — without exposing keys.
+You want client-side ai-router for routing flexibility (local engines, per-call `with()` overrides, the `control` signals for UI) but cloud providers must be reachable too — without exposing keys.
 
 The trick is `baseURL` + a session token.
 
@@ -121,10 +121,10 @@ export async function POST(req: Request) {
 }
 ```
 
-### Client: hand smart-llm the session token, not the real key
+### Client: hand ai-router the session token, not the real key
 
 ```ts
-const r = smartRouter({
+const r = aiRouter({
   providers: {
     anthropic: {
       apiKey: getSessionToken(),  // your auth system's token, not the API key
@@ -134,15 +134,15 @@ const r = smartRouter({
 });
 ```
 
-smart-llm sends `Authorization: Bearer <session-token>` (or `x-api-key`, per Anthropic quirk) to `/api/anthropic-proxy`. Your server validates and forwards with the real key.
+ai-router sends `Authorization: Bearer <session-token>` (or `x-api-key`, per Anthropic quirk) to `/api/anthropic-proxy`. Your server validates and forwards with the real key.
 
-**Critical**: your proxy must speak the provider's wire format faithfully. For streaming, that means SSE pass-through. For Anthropic specifically, the `x-api-key` header replaces the session token — smart-llm uses `x-api-key` for Anthropic per its adapter, not `Authorization`. Check the adapter file (`src/adapters/anthropic.ts` etc.) for the per-provider header used.
+**Critical**: your proxy must speak the provider's wire format faithfully. For streaming, that means SSE pass-through. For Anthropic specifically, the `x-api-key` header replaces the session token — ai-router uses `x-api-key` for Anthropic per its adapter, not `Authorization`. Check the adapter file (`src/adapters/anthropic.ts` etc.) for the per-provider header used.
 
 **Why not just forward all `Authorization` headers?** Because the same `apiKey` field is sent for every provider's auth header — Google uses `x-goog-api-key`, Anthropic uses `x-api-key`, others use `Authorization: Bearer`. Your proxy needs to know which it's proxying.
 
 ## Pattern D — hybrid
 
-You want local engines client-side for fast/private inference, but cloud fallback when local can't serve (e.g. needs tools, or device can't load the model). The simplest version: two smart-llm instances, one per environment.
+You want local engines client-side for fast/private inference, but cloud fallback when local can't serve (e.g. needs tools, or device can't load the model). The simplest version: two ai-router instances, one per environment.
 
 ### Server: cloud-only
 
@@ -154,7 +154,7 @@ You want local engines client-side for fast/private inference, but cloud fallbac
 
 ```ts
 'use client';
-const r = smartRouter({ providers: { local: true } }, { availability });
+const r = aiRouter({ providers: { local: true } }, { availability });
 
 async function generate(messages) {
   try {
@@ -167,23 +167,23 @@ async function generate(messages) {
 }
 ```
 
-This is **two separate routing pipelines** stitched together at the app layer. You lose smart-llm's built-in failover across the boundary, but you keep:
+This is **two separate routing pipelines** stitched together at the app layer. You lose ai-router's built-in failover across the boundary, but you keep:
 
-- Full smart-llm machinery client-side (eligibility, tier ranking, prep state machine, cross-tab cache coordination).
+- Full ai-router machinery client-side (eligibility, tier ranking, prep state machine, cross-tab cache coordination).
 - Cloud capability server-side (real keys, no leak).
 
 ### Variant: client-routing with proxied cloud
 
-If you want smart-llm to handle the local→cloud failover itself, combine pattern B with pattern C — configure the client with both `local: true` and cloud-via-proxy. smart-llm's failover will reach cloud entries on local exhaustion automatically.
+If you want ai-router to handle the local→cloud failover itself, combine pattern B with pattern C — configure the client with both `local: true` and cloud-via-proxy. ai-router's failover will reach cloud entries on local exhaustion automatically.
 
 ```ts
-const r = smartRouter({
+const r = aiRouter({
   providers: {
     local: true,
     anthropic: { apiKey: sessionToken, baseURL: '/api/anthropic-proxy' },
   },
 });
-// smart-llm's own ranking + failover handles the rest.
+// ai-router's own ranking + failover handles the rest.
 ```
 
 The trade-off vs. the two-instance variant: every cloud call adds your proxy hop. Latency. Worth it if you want to keep all routing inside one library.
@@ -196,7 +196,7 @@ It checks `typeof navigator` first and returns `NO_AVAILABILITY` when run in Nod
 
 ### Don't serialize the router
 
-`smartRouter()` returns model + control objects holding builder closures, signal subscriptions, and provider client instances. Not JSON-serializable. Don't attempt to pass them across the wire from server to client. Construct fresh on each side.
+`aiRouter()` returns model + control objects holding builder closures, signal subscriptions, and provider client instances. Not JSON-serializable. Don't attempt to pass them across the wire from server to client. Construct fresh on each side.
 
 ### Hydration mismatch
 
@@ -208,7 +208,7 @@ If your server renders "current model: claude-sonnet" and the client hydrates fr
 
 ### Dynamic imports vs. SSR bundlers
 
-smart-llm's local adapters (`@browser-ai/web-llm`, `@browser-ai/core`, `@browser-ai/transformers-js`) are loaded via dynamic `import()` so they don't crash on the server. If your bundler aggressively pre-bundles dynamic imports (some Webpack configs do), you may need to mark them external in your server build:
+ai-router's local adapters (`@browser-ai/web-llm`, `@browser-ai/core`, `@browser-ai/transformers-js`) are loaded via dynamic `import()` so they don't crash on the server. If your bundler aggressively pre-bundles dynamic imports (some Webpack configs do), you may need to mark them external in your server build:
 
 ```js
 // next.config.js
@@ -219,7 +219,7 @@ module.exports = {
 
 ### Edge runtime
 
-Vercel Edge / Cloudflare Workers don't expose `navigator` either. smart-llm's `probeBrowser()` returns `NO_AVAILABILITY` (correct). Cloud routing works. Local engines don't (and shouldn't — they'd ship MB of WASM into your edge bundle).
+Vercel Edge / Cloudflare Workers don't expose `navigator` either. ai-router's `probeBrowser()` returns `NO_AVAILABILITY` (correct). Cloud routing works. Local engines don't (and shouldn't — they'd ship MB of WASM into your edge bundle).
 
 ## When to use which pattern
 
@@ -233,7 +233,7 @@ Vercel Edge / Cloudflare Workers don't expose `navigator` either. smart-llm's `p
 
 If you start with A and add B/C/D later, the migration is purely additive — your existing server endpoint keeps working unchanged. Going the other way (started client-only, want to add server fallback) is also additive — add an endpoint, wrap the call.
 
-## What smart-llm will not do for you
+## What ai-router will not do for you
 
 - **Detect environment.** No `if (typeof window === 'undefined') refuseCloudProviders()` checks. Pattern C wants the field; pattern A wants it too.
 - **Validate that an apiKey is "real."** We reject obvious placeholders (`YOUR_API_KEY`, `placeholder`) at construction; that's it. Anything else is your token, your responsibility.

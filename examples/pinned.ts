@@ -8,10 +8,10 @@
  * health (visible to siblings via `with()`).
  */
 import { generateText } from 'ai';
-import { smartRouter } from 'smart-llm';
+import { aiRouter } from 'ai-router';
 import { env } from './env';
 
-const { model } = smartRouter({
+const { model } = aiRouter({
   providers: { anthropic: env.ANTHROPIC_API_KEY },
   pin: 'anthropic/claude-sonnet-4-6',
 });

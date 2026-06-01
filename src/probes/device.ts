@@ -113,7 +113,7 @@ function readNavigatorMemory(): number | undefined {
 /**
  * Heuristic mapping from UA string + touch points to a likely RAM
  * tier. Pure for testability. Exported because the boundary that
- * matters is "what does smart-llm assume when navigator.deviceMemory
+ * matters is "what does ai-router assume when navigator.deviceMemory
  * isn't there?" — clearer to test the rule than to mock navigator.
  */
 export function classifyMemoryByUA(userAgent: string, maxTouchPoints: number): number {

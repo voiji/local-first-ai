@@ -1,7 +1,7 @@
 /**
  * Dogfood smoke. Loads domain-checker's /dogfood route via the
  * standalone vite dev server (assumed running on 5173) and asserts
- * smart-llm's probe + candidates surface render. Run manually:
+ * ai-router's probe + candidates surface render. Run manually:
  *
  *   cd /Users/wporoslo/my-dev/domain-finder/domain-checker && bun run dev &
  *   bunx playwright test playwright/tests/dogfood.pwtest.ts
@@ -22,7 +22,7 @@ test.describe('domain-checker /dogfood smoke', () => {
 
   test('renders the device probe + candidates list', async ({ page }) => {
     await page.goto(DOGFOOD_URL);
-    await expect(page.getByRole('heading', { name: 'smart-llm dogfood' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'ai-router dogfood' })).toBeVisible();
     await expect(page.getByText('Device + cache probe')).toBeVisible();
     // The probe runs onMount; pre block should populate.
     await page.waitForFunction(() => {

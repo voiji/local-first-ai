@@ -13,10 +13,10 @@
  * opaque "no eligible candidates" message.
  */
 import { generateText } from 'ai';
-import { smartRouter } from 'smart-llm';
+import { aiRouter } from 'ai-router';
 import { env } from './env';
 
-const { model, control } = smartRouter({
+const { model, control } = aiRouter({
   providers: {
     anthropic: env.ANTHROPIC_API_KEY,
     openai: env.OPENAI_API_KEY,

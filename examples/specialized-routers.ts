@@ -10,10 +10,10 @@
  * calls during one outage.
  */
 import { generateText } from 'ai';
-import { smartRouter } from 'smart-llm';
+import { aiRouter } from 'ai-router';
 import { env } from './env';
 
-const root = smartRouter({
+const root = aiRouter({
   providers: { anthropic: env.ANTHROPIC_API_KEY },
 });
 

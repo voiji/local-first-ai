@@ -6,14 +6,14 @@ const ROOT = normalize(join(import.meta.dir, '..'));
 
 const HTML = `<!DOCTYPE html>
 <html>
-  <head><meta charset="utf-8"><title>smart-llm playwright fixture</title></head>
+  <head><meta charset="utf-8"><title>ai-router playwright fixture</title></head>
   <body>
     <script type="module">
       try {
-        const smartLlm = await import('/playwright-dist/smart-llm.js');
-        window.smartLlm = smartLlm;
+        const aiRouter = await import('/playwright-dist/ai-router.js');
+        window.aiRouter = aiRouter;
       } catch (e) {
-        window.__smartLlmError = String(e?.stack ?? e);
+        window.__aiRouterError = String(e?.stack ?? e);
       }
     </script>
   </body>
@@ -33,4 +33,4 @@ Bun.serve({
   },
 });
 
-console.error(`smart-llm playwright fixture serving on http://localhost:${PORT}`);
+console.error(`ai-router playwright fixture serving on http://localhost:${PORT}`);

@@ -39,7 +39,7 @@ describe('allWebllmSuffixes', () => {
   // Regression guard. Earlier the default candidate list was a hardcoded
   // three Llama variants, so probeBrowser silently skipped Phi, Qwen,
   // and any future catalog entries — consumers got an incomplete
-  // cachedModels set and smartRouter picked a lower tier on first paint.
+  // cachedModels set and aiRouter picked a lower tier on first paint.
   it('covers the whole bundled webllm catalog, not just three Llamas', () => {
     const suffixes = allWebllmSuffixes();
     expect(suffixes.length).toBeGreaterThan(3);

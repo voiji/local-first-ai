@@ -1,5 +1,5 @@
 /**
- * Pattern C from docs/DEPLOYMENT.md — client-side smart-llm calling
+ * Pattern C from docs/DEPLOYMENT.md — client-side ai-router calling
  * Anthropic via your own server proxy. The "apiKey" passed here is
  * NOT the real Anthropic key; it's a session token your server
  * recognizes. Your `/api/anthropic-proxy` validates the token, swaps
@@ -8,13 +8,13 @@
  * Read DEPLOYMENT.md for the matching server-side code.
  */
 import { generateText } from 'ai';
-import { smartRouter } from 'smart-llm';
+import { aiRouter } from 'ai-router';
 
 // Your auth layer's token (NextAuth session, Supabase JWT, etc.) —
 // NOT the real ANTHROPIC_API_KEY.
 declare function getSessionToken(): string;
 
-const { model } = smartRouter({
+const { model } = aiRouter({
   providers: {
     anthropic: {
       apiKey: getSessionToken(),

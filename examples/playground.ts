@@ -12,8 +12,8 @@ import {
   type LocalProviderConfig,
   probeBrowser,
   type ProviderApiConfig,
-  smartRouter,
-} from 'smart-llm';
+  aiRouter,
+} from 'ai-router';
 import { env } from './env';
 
 const availability = await probeBrowser();
@@ -21,7 +21,7 @@ const availability = await probeBrowser();
 const local: LocalProviderConfig = { webllm: true, transformersJs: true, promptApi: true };
 const anthropic: ProviderApiConfig = { apiKey: env.ANTHROPIC_API_KEY };
 
-const { model, control } = smartRouter(
+const { model, control } = aiRouter(
   {
     providers: {
       anthropic,

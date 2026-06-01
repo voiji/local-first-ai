@@ -71,13 +71,13 @@ const defaultDetectTransformersJs = async (): Promise<boolean> => {
  *
  * Hides the assembly that consumers were doing manually — DESIGN.md
  * never named `AvailabilitySnapshot` as a consumer-facing object, but
- * keeping `smartRouter()` synchronous forced us to expose snapshot
+ * keeping `aiRouter()` synchronous forced us to expose snapshot
  * construction. This helper restores the "one call, gets you ready"
  * shape:
  *
  * ```ts
  * const availability = await probeBrowser();
- * const { model, control } = smartRouter(config, { availability });
+ * const { model, control } = aiRouter(config, { availability });
  * ```
  */
 export async function probeBrowser(opts: ProbeBrowserOpts = {}): Promise<AvailabilitySnapshot> {

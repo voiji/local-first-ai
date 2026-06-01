@@ -9,7 +9,7 @@ export interface CacheProbeOpts {
    * environment with an `indexedDB` global.
    *
    * Tests inject a deterministic implementation; the production wiring
-   * is handled by the smartRouter() factory when local: true.
+   * is handled by the aiRouter() factory when local: true.
    */
   hasModelInCache?: (modelId: string) => Promise<boolean>;
 }

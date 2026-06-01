@@ -1,16 +1,16 @@
 import { describe, expect, it } from 'bun:test';
 import type { LanguageModelV3CallOptions } from '@ai-sdk/provider';
-import { smartRouter } from '../src';
+import { aiRouter } from '../src';
 
 const callOptions = (): LanguageModelV3CallOptions => ({
   prompt: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }],
 });
 
-describe('smartRouter()', () => {
+describe('aiRouter()', () => {
   it('returns a v3-spec model + control surface', () => {
-    const r = smartRouter({ providers: { anthropic: 'sk-test' } });
+    const r = aiRouter({ providers: { anthropic: 'sk-test' } });
     expect(r.model.specificationVersion).toBe('v3');
-    expect(r.model.provider).toBe('smart-llm');
+    expect(r.model.provider).toBe('ai-router');
     expect(typeof r.control.status.get).toBe('function');
     expect(typeof r.control.current.get).toBe('function');
     expect(typeof r.control.progress.get).toBe('function');
@@ -18,17 +18,17 @@ describe('smartRouter()', () => {
   });
 
   it("status is 'ready' (no preparation in Slice 1)", () => {
-    const r = smartRouter({ providers: { anthropic: 'sk-test' } });
+    const r = aiRouter({ providers: { anthropic: 'sk-test' } });
     expect(r.control.status.get()).toBe('ready');
   });
 
   it('progress is null (no progressive enhancement in Slice 1)', () => {
-    const r = smartRouter({ providers: { anthropic: 'sk-test' } });
+    const r = aiRouter({ providers: { anthropic: 'sk-test' } });
     expect(r.control.progress.get()).toBeNull();
   });
 
   it('candidates reflects ranked entries from the resolved registry', () => {
-    const r = smartRouter({ providers: { anthropic: 'sk-test' }, costCeiling: 'high' });
+    const r = aiRouter({ providers: { anthropic: 'sk-test' }, costCeiling: 'high' });
     const cs = r.control.candidates.get();
     expect(cs.length).toBeGreaterThan(0);
     for (let i = 1; i < cs.length; i++) {
@@ -46,7 +46,7 @@ describe('smartRouter()', () => {
   });
 
   it("candidates respects costCeiling: 'standard' (frontier excluded)", () => {
-    const r = smartRouter({ providers: { anthropic: 'sk-test' } });
+    const r = aiRouter({ providers: { anthropic: 'sk-test' } });
     const cs = r.control.candidates.get();
     for (const c of cs) {
       expect(c.id).not.toBe('anthropic/claude-opus-4-7');
@@ -54,7 +54,7 @@ describe('smartRouter()', () => {
   });
 
   it('current names the highest-ranked currently-available candidate', () => {
-    const r = smartRouter({ providers: { anthropic: 'sk-test' }, costCeiling: 'high' });
+    const r = aiRouter({ providers: { anthropic: 'sk-test' }, costCeiling: 'high' });
     const cur = r.control.current.get();
     expect(cur.id).toBe('anthropic/claude-opus-4-7');
     expect(cur.provider).toBe('anthropic');
@@ -62,7 +62,7 @@ describe('smartRouter()', () => {
   });
 
   it('control.on(event, handler) returns unsubscribe functions', () => {
-    const r = smartRouter({ providers: { anthropic: 'sk-test' } });
+    const r = aiRouter({ providers: { anthropic: 'sk-test' } });
     const off1 = r.control.on('upgrade', () => {});
     const off2 = r.control.on('attempt', () => {});
     expect(typeof off1).toBe('function');
@@ -72,7 +72,7 @@ describe('smartRouter()', () => {
   });
 
   it('forwards availability.promptApi flag to the live snapshot (Slice 6.4 regression)', () => {
-    const r = smartRouter(
+    const r = aiRouter(
       { providers: { local: true } },
       {
         availability: {
@@ -86,18 +86,18 @@ describe('smartRouter()', () => {
   });
 
   it('control.with returns a child { model, control } that shares the parent registry', () => {
-    const r = smartRouter({ providers: { anthropic: 'sk-test' } });
+    const r = aiRouter({ providers: { anthropic: 'sk-test' } });
     const child = r.control.with({ costCeiling: 'high' });
     expect(child.model.specificationVersion).toBe('v3');
     expect(typeof child.control.current.get).toBe('function');
   });
 
   it('forwards construction errors from resolveConfig', () => {
-    expect(() => smartRouter({ providers: {} })).toThrow();
+    expect(() => aiRouter({ providers: {} })).toThrow();
   });
 
   it('rejects doGenerate with an upstream error when providers reject (no real fetch wired)', async () => {
-    const r = smartRouter({ providers: { anthropic: 'invalid-key-no-real-call' } });
+    const r = aiRouter({ providers: { anthropic: 'invalid-key-no-real-call' } });
     await expect(r.model.doGenerate(callOptions())).rejects.toThrow();
   });
 });

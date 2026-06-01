@@ -1,8 +1,8 @@
 #!/usr/bin/env bun
 /**
- * Diagnostic: does per-capability scoring shift smart-llm's rankings
+ * Diagnostic: does per-capability scoring shift ai-router's rankings
  * vs the current scalar `quality`? Pulls per-benchmark scores from HF
- * Open LLM Leaderboard v2, buckets them into smart-llm's capability
+ * Open LLM Leaderboard v2, buckets them into ai-router's capability
  * dimensions, simulates rankings under realistic call shapes, and
  * reports top-1 / top-3 shift rates plus example shifts.
  *
@@ -15,7 +15,7 @@
  *
  * NOT shipped with the library. Pure decision-support output.
  *
- * Capability buckets (mapped to smart-llm's inferred capabilities):
+ * Capability buckets (mapped to ai-router's inferred capabilities):
  *
  *   base        — composite (Average ⬆️). Applies when no specific
  *                 capability is required.
@@ -24,7 +24,7 @@
  *   json        — proxy: IFEval (strict format/instruction adherence).
  *                 Used when call has responseFormat: 'json'.
  *   reasoning   — composite: avg(BBH, GPQA, MUSR, MATH Lvl 5). Not
- *                 currently a smart-llm capability bit, included as
+ *                 currently a ai-router capability bit, included as
  *                 a "would this matter if we added it?" signal.
  *
  * vision / longContext skipped — no local model in the registry is
@@ -129,7 +129,7 @@ async function fetchAll(targets: ReadonlySet<string>): Promise<Map<string, Bench
   return out;
 }
 
-/** Map raw HF v2 benchmark scores (0–100) to smart-llm capability slots in [0,1]. */
+/** Map raw HF v2 benchmark scores (0–100) to ai-router capability slots in [0,1]. */
 const HF_TOP_SCORE = 50; // HF v2 ceiling is ~50; same convention as refresh-benchmarks.ts
 function clamp01(x: number): number {
   return Math.max(0, Math.min(1, x));

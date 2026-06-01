@@ -1,4 +1,4 @@
-# smart-llm — design
+# ai-router — design
 
 ## Overview
 
@@ -39,7 +39,7 @@ The library's contribution is the routing decision and the progressive-enhanceme
 ## The interface
 
 ```ts
-function smartRouter(config: Config): { model: LanguageModelV3; control: Control };
+function aiRouter(config: Config): { model: LanguageModelV3; control: Control };
 
 interface Config {
   // Required
@@ -101,9 +101,9 @@ That is the entire consumer-visible surface. Six config fields, four signals, fi
 
 ```ts
 import { generateText } from 'ai';
-import { smartRouter } from 'smart-llm';
+import { aiRouter } from 'ai-router';
 
-const { model } = smartRouter({ providers: { anthropic: env.ANTHROPIC_KEY } });
+const { model } = aiRouter({ providers: { anthropic: env.ANTHROPIC_KEY } });
 const { text } = await generateText({ model, prompt: 'Hello' });
 ```
 
@@ -235,7 +235,7 @@ type ErrorClass =
 
 The `attempts` array is the answer to "why did my router throw?" Each attempt records what was tried and how it failed.
 
-Construction-time errors are caught at `smartRouter(...)` time, not deferred to first call:
+Construction-time errors are caught at `aiRouter(...)` time, not deferred to first call:
 
 - `NoProvidersError` — `providers` is empty or no candidates can be derived.
 - `InvalidProviderConfigError` — a `providers` entry has the wrong shape (e.g., `{ anthropic: true }` when the cloud provider needs an API key).
@@ -269,7 +269,7 @@ interface Signal<T> {
 
 `get()` returns immutable snapshots — successive reads after a state change return new references, so frameworks comparing with `===` detect the change.
 
-For Svelte's `$store` ergonomics (which require synchronous fire on subscription), `@smart-llm/svelte` ships a 6-line adapter:
+For Svelte's `$store` ergonomics (which require synchronous fire on subscription), `@ai-router/svelte` ships a 6-line adapter:
 
 ```ts
 export function svelteStore<T>(signal: Signal<T>) {
@@ -289,7 +289,7 @@ export function svelteStore<T>(signal: Signal<T>) {
 ### Cloud-only
 
 ```ts
-const { model } = smartRouter({
+const { model } = aiRouter({
   providers: { anthropic: env.ANTHROPIC_KEY }
 });
 const { text } = await generateText({ model, prompt: 'Hello' });
@@ -298,7 +298,7 @@ const { text } = await generateText({ model, prompt: 'Hello' });
 ### Local-first with cloud fallback
 
 ```ts
-const { model, control } = smartRouter({
+const { model, control } = aiRouter({
   providers: {
     anthropic: env.ANTHROPIC_KEY,
     local:     true,
@@ -315,7 +315,7 @@ const { text } = await generateText({ model, prompt: 'Hello' });
 ### Privacy-first (no cloud)
 
 ```ts
-const { model } = smartRouter({
+const { model } = aiRouter({
   providers: {
     anthropic: env.ANTHROPIC_KEY,  // available but won't be used
     local:     true,
@@ -327,7 +327,7 @@ const { model } = smartRouter({
 ### High costCeiling (frontier-class cloud)
 
 ```ts
-const { model } = smartRouter({
+const { model } = aiRouter({
   providers: { anthropic: env.ANTHROPIC_KEY },
   costCeiling:  'high',
 });
@@ -336,7 +336,7 @@ const { model } = smartRouter({
 ### Pinned for tests
 
 ```ts
-const { model } = smartRouter({
+const { model } = aiRouter({
   providers: { anthropic: env.ANTHROPIC_KEY },
   pin:       'anthropic/claude-haiku-4-5',
 });
@@ -345,7 +345,7 @@ const { model } = smartRouter({
 ### Specialized routers sharing health
 
 ```ts
-const root = smartRouter({
+const root = aiRouter({
   providers: { anthropic: env.ANTHROPIC_KEY, local: true },
 });
 
@@ -399,7 +399,7 @@ function ModelStatus({ control }) {
 
 ```svelte
 <script>
-  import { svelteStore } from '@smart-llm/svelte';
+  import { svelteStore } from '@ai-router/svelte';
   export let control;
   $: status   = svelteStore(control.status);
   $: progress = svelteStore(control.progress);
@@ -417,10 +417,10 @@ function ModelStatus({ control }) {
 Each item below is real but not load-bearing for the core value proposition. Each is implementable additively without breaking the current contract.
 
 - **Per-capability quality scoring.** A single quality score covers each model. Per-capability scoring (separate columns for tools / json / vision / longContext that the router picks based on inferred capabilities) was investigated via `scripts/per-capability-shift.ts`. The diagnostic shows real signal — 50% top-1 shift rate when the call requires tools, driven by BBH-vs-base divergence in the Llama 3.x family. Deferred because (1) public per-benchmark data is unavailable for cloud frontier models (where most routing decisions happen); (2) shipping per-capability with only the local end populated means most entries have an empty vector, decorative rather than load-bearing. The override path (`quality` function form) covers per-capability needs for consumers with their own eval data today.
-- **Cache-aware cost gating.** Anthropic / OpenAI prompt caching changes effective per-call cost — list price overstates it for consumers with long stable system prompts. Within a router instance smart-llm is already cache-friendly by construction (sticky selection per instance). First-class cache-aware effective-cost gating is likely a different product surface.
+- **Cache-aware cost gating.** Anthropic / OpenAI prompt caching changes effective per-call cost — list price overstates it for consumers with long stable system prompts. Within a router instance ai-router is already cache-friendly by construction (sticky selection per instance). First-class cache-aware effective-cost gating is likely a different product surface.
 - **Arena ELO live wiring.** The blend formula references Arena ELO but the dataset source has moved multiple times. The refresh script stubs Arena with explicit logging. Reactivates when LMSYS publishes a stable dataset URL or API contract.
-- **Predictive per-prompt routing.** Embedding-based or classifier-based per-prompt model selection. Architecturally orthogonal to smart-llm's call-shape routing — a consumer can compose them by setting `quality` to a NotDiamond-derived function.
-- **Operational caps.** Per-call dollar caps need token-estimation infrastructure smart-llm doesn't ship. The current `costCeiling` already excludes frontier-class models, which is most cost protection.
+- **Predictive per-prompt routing.** Embedding-based or classifier-based per-prompt model selection. Architecturally orthogonal to ai-router's call-shape routing — a consumer can compose them by setting `quality` to a NotDiamond-derived function.
+- **Operational caps.** Per-call dollar caps need token-estimation infrastructure ai-router doesn't ship. The current `costCeiling` already excludes frontier-class models, which is most cost protection.
 - **Quota tracking.** Proactive rate-limit awareness. The library handles 429s reactively; proactive tracking is a distributed state machine worth deferring until real deployment data shows the reactive path is causing user-visible failures.
 - **`extra` candidates.** Bring-your-own self-hosted models. Real for enterprise inference clusters; needs canonical-id management. A future release can add with an `extra/` prefix convention.
 - **`allow`/`deny` glob filters.** Constrain candidate pool. `pin` covers the sharp escape hatch; broader filtering can wait.
@@ -443,7 +443,7 @@ These are part of the stability contract; break only at major versions:
 - The streaming commit boundary semantics ("first content chunk commits the stream").
 - `RankContext` shape (`{ required, availability }`) when used as input to a consumer-supplied `quality` function.
 - `RequiredCapabilities` enum keys (`tools`, `vision`, `json`, `longContext`). Adding a new boolean key in a minor version requires the field to default to `false` for old consumer functions.
-- `AvailabilitySnapshot` shape (re-exported from `smart-llm` for `quality` function typing). Adding optional fields in minor versions is allowed; renames or required-field additions are major.
-- The `RegistryEntry` shape exported via `smart-llm/registry` and supplied to `quality` function calls, including the `qualitySource` enum (`'aa' | 'hf-blend' | 'editorial' | 'unknown'`). Adding a new source value is a minor-version change; renaming or removing an existing value is major. `'unknown'` is the sentinel for entries no benchmark covers — quality is 0, ranking is dead-last unless the consumer overrides.
+- `AvailabilitySnapshot` shape (re-exported from `ai-router` for `quality` function typing). Adding optional fields in minor versions is allowed; renames or required-field additions are major.
+- The `RegistryEntry` shape exported via `ai-router/registry` and supplied to `quality` function calls, including the `qualitySource` enum (`'aa' | 'hf-blend' | 'editorial' | 'unknown'`). Adding a new source value is a minor-version change; renaming or removing an existing value is major. `'unknown'` is the sentinel for entries no benchmark covers — quality is 0, ranking is dead-last unless the consumer overrides.
 
-The bundled registry (`smart-llm/registry`) updates freely with new models and refined scores. Catalog JSON shape is internal except for the fields exposed via `RegistryEntry`. The `benchmarks.json` raw-source store is internal — its shape may evolve without notice as new sources are added.
+The bundled registry (`ai-router/registry`) updates freely with new models and refined scores. Catalog JSON shape is internal except for the fields exposed via `RegistryEntry`. The `benchmarks.json` raw-source store is internal — its shape may evolve without notice as new sources are added.

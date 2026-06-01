@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'bun:test';
-import { smartRouter } from '../src';
+import { aiRouter } from '../src';
 import transformersJsCatalogJson from '../src/adapters/transformers-js-catalog.json';
 import webllmCatalogJson from '../src/adapters/webllm-catalog.json';
 import { MissingPinnedModelError } from '../src/errors';
 
 describe('control.with(overrides)', () => {
   it("with({ costCeiling: 'high' }) produces a child whose current differs from parent", () => {
-    const r = smartRouter({ providers: { anthropic: 'sk-test' } }); // costCeiling default
+    const r = aiRouter({ providers: { anthropic: 'sk-test' } }); // costCeiling default
     const parentCurrent = r.control.current.get();
     const child = r.control.with({ costCeiling: 'high' });
     const childCurrent = child.control.current.get();
@@ -16,13 +16,13 @@ describe('control.with(overrides)', () => {
   });
 
   it("with({ costCeiling: 'standard' }) on a high-costCeiling parent narrows the child", () => {
-    const r = smartRouter({ providers: { anthropic: 'sk-test' }, costCeiling: 'high' });
+    const r = aiRouter({ providers: { anthropic: 'sk-test' }, costCeiling: 'high' });
     const child = r.control.with({ costCeiling: 'standard' });
     expect(child.control.current.get().id).toBe('anthropic/claude-sonnet-4-6');
   });
 
   it('child shares the parent registry — same candidates pool, different filter', () => {
-    const r = smartRouter({ providers: { anthropic: 'sk-test' }, costCeiling: 'high' });
+    const r = aiRouter({ providers: { anthropic: 'sk-test' }, costCeiling: 'high' });
     const parentIds = r.control.candidates.get().map((c) => c.id);
     const child = r.control.with({ costCeiling: 'standard' });
     const childIds = child.control.candidates.get().map((c) => c.id);
@@ -32,18 +32,18 @@ describe('control.with(overrides)', () => {
   });
 
   it('with({ pin }) targets a known model id', () => {
-    const r = smartRouter({ providers: { anthropic: 'sk-test' } });
+    const r = aiRouter({ providers: { anthropic: 'sk-test' } });
     const child = r.control.with({ pin: 'anthropic/claude-sonnet-4-6' });
     expect(child.control.current.get().id).toBe('anthropic/claude-sonnet-4-6');
   });
 
   it('with({ pin: unknown-id }) throws MissingPinnedModelError', () => {
-    const r = smartRouter({ providers: { anthropic: 'sk-test' } });
+    const r = aiRouter({ providers: { anthropic: 'sk-test' } });
     expect(() => r.control.with({ pin: 'nope/missing' })).toThrow(MissingPinnedModelError);
   });
 
   it('with returns a child whose Control has its own signals (independent state)', () => {
-    const r = smartRouter({ providers: { anthropic: 'sk-test' } });
+    const r = aiRouter({ providers: { anthropic: 'sk-test' } });
     const child = r.control.with({ costCeiling: 'high' });
     expect(child.control.current).not.toBe(r.control.current);
     expect(child.control.candidates).not.toBe(r.control.candidates);
@@ -52,12 +52,12 @@ describe('control.with(overrides)', () => {
 
 describe('control.current.degraded surfaces fallback selection', () => {
   it('degraded=false when current is immediately servable (cloud configured)', () => {
-    const r = smartRouter({ providers: { anthropic: 'sk-test' } });
+    const r = aiRouter({ providers: { anthropic: 'sk-test' } });
     expect(r.control.current.get().degraded).toBe(false);
   });
 
   it('degraded=true when current was picked via canLoad fallback (needs download)', () => {
-    const r = smartRouter(
+    const r = aiRouter(
       { providers: { local: true } },
       {
         availability: {
@@ -72,7 +72,7 @@ describe('control.current.degraded surfaces fallback selection', () => {
   });
 
   it('degraded=true when current was picked via last-resort ranked[0]', () => {
-    const r = smartRouter(
+    const r = aiRouter(
       { providers: { local: true } },
       {
         availability: {
@@ -89,7 +89,7 @@ describe('control.current.degraded surfaces fallback selection', () => {
 
 describe('control.current fallback prefers loadable over ranked[0]', () => {
   it('Safari-like: no cache + no built-in + small GPU → picks highest-q webllm that fits VRAM + memory', () => {
-    const r = smartRouter(
+    const r = aiRouter(
       { providers: { local: true } },
       {
         availability: {
@@ -118,7 +118,7 @@ describe('control.current fallback prefers loadable over ranked[0]', () => {
   it('falls through to ranked[0] only when nothing canLoad', () => {
     // No GPU, no transformers-js, no prompt-api, no cloud configured. Every local
     // entry fails canLoad. Last-resort fallback hits ranked[0].
-    const r = smartRouter(
+    const r = aiRouter(
       { providers: { local: true } },
       {
         availability: {
@@ -141,7 +141,7 @@ describe('control.current fallback prefers loadable over ranked[0]', () => {
 
 describe('candidates reactivity', () => {
   it('candidates signal fires when health is updated through the router', async () => {
-    const r = smartRouter({ providers: { anthropic: 'sk-test' } });
+    const r = aiRouter({ providers: { anthropic: 'sk-test' } });
     const trace: number[] = [];
     r.control.candidates.subscribe((cs) => {
       trace.push(cs.filter((c) => c.available).length);
@@ -165,7 +165,7 @@ describe('candidates reactivity', () => {
 
 describe('shared health across with() children', () => {
   it('parent + child see the same available bits flip when health changes', () => {
-    const r = smartRouter({ providers: { anthropic: 'sk-test' }, costCeiling: 'high' });
+    const r = aiRouter({ providers: { anthropic: 'sk-test' }, costCeiling: 'high' });
     const child = r.control.with({ costCeiling: 'standard' });
 
     const parentInitial = r.control.candidates.get().filter((c) => c.available).length;

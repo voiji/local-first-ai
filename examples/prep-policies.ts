@@ -10,7 +10,7 @@
  * knobs (budgetMs, respectsConnection).
  */
 import { generateText } from 'ai';
-import { smartRouter } from 'smart-llm';
+import { aiRouter } from 'ai-router';
 import { env } from './env';
 
 const config = {
@@ -20,7 +20,7 @@ const config = {
 // Default (sequential) — prep starts AFTER the first generation settles.
 // Most consumers want this; the active call gets the full pipe.
 {
-  const { model } = smartRouter(config);
+  const { model } = aiRouter(config);
   await generateText({ model, prompt: 'hi' });
 }
 
@@ -28,7 +28,7 @@ const config = {
 // when bandwidth + RAM headroom are NOT a constraint and you want the
 // fastest possible upgrade.
 {
-  const { model, control } = smartRouter(config, { prep: 'concurrent' });
+  const { model, control } = aiRouter(config, { prep: 'concurrent' });
   const promise = generateText({ model, prompt: 'hi' });
   console.log('prep status while call runs:', control.status.get()); // 'preparing'
   await promise;
@@ -38,7 +38,7 @@ const config = {
 // Useful for cloud-only deployments or when consumer-side logic drives
 // model selection (e.g. user explicitly clicks "download" before use).
 {
-  const { model, control } = smartRouter(config, { prep: 'off' });
+  const { model, control } = aiRouter(config, { prep: 'off' });
   await generateText({ model, prompt: 'hi' });
   control.warm(); // no-op
 }
@@ -48,7 +48,7 @@ const config = {
 // budgetMs           — wall-clock cap per prep attempt (default 60s).
 // respectsConnection — skip prep on slow connections (default true).
 {
-  const { model } = smartRouter(config, {
+  const { model } = aiRouter(config, {
     prep: { mode: 'sequential', budgetMs: 30_000, respectsConnection: true },
   });
   await generateText({ model, prompt: 'hi' });

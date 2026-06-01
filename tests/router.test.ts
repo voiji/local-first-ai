@@ -93,7 +93,7 @@ describe('createRouter', () => {
   it('returns a v3-spec model with stable identity fields', () => {
     const r = createRouter(baseDeps({ registry: buildRegistry([entry('anthropic/x')]) }));
     expect(r.specificationVersion).toBe('v3');
-    expect(r.provider).toBe('smart-llm');
+    expect(r.provider).toBe('ai-router');
     expect(typeof r.modelId).toBe('string');
   });
 

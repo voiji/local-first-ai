@@ -36,7 +36,7 @@ export class RouterError extends Error {
   ) {
     const lastError = attempts.length > 0 ? attempts[attempts.length - 1]?.error : undefined;
     super(
-      `smart-llm: ${reason} (${attempts.length} attempts)`,
+      `ai-router: ${reason} (${attempts.length} attempts)`,
       lastError !== undefined ? { cause: lastError } : undefined,
     );
     this.name = 'RouterError';
@@ -45,28 +45,28 @@ export class RouterError extends Error {
 
 export class NoProvidersError extends Error {
   constructor() {
-    super('smart-llm: no providers configured or no candidates derivable');
+    super('ai-router: no providers configured or no candidates derivable');
     this.name = 'NoProvidersError';
   }
 }
 
 export class InvalidProviderConfigError extends Error {
   constructor(provider: string, message: string) {
-    super(`smart-llm: invalid config for provider '${provider}': ${message}`);
+    super(`ai-router: invalid config for provider '${provider}': ${message}`);
     this.name = 'InvalidProviderConfigError';
   }
 }
 
 export class MissingPinnedModelError extends Error {
   constructor(public id: string) {
-    super(`smart-llm: pinned model '${id}' not served by any configured provider`);
+    super(`ai-router: pinned model '${id}' not served by any configured provider`);
     this.name = 'MissingPinnedModelError';
   }
 }
 
 export class EmptyCandidatePoolError extends Error {
   constructor(public reason: string) {
-    super(`smart-llm: candidate pool is empty after filtering — ${reason}`);
+    super(`ai-router: candidate pool is empty after filtering — ${reason}`);
     this.name = 'EmptyCandidatePoolError';
   }
 }

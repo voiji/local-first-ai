@@ -7,7 +7,7 @@ import { createOpenAICompatibleAdapter } from './openai-compatible';
 /**
  * Hyperbolic — GPU-hosted open-model inference. OpenAI-wire at
  * https://api.hyperbolic.xyz/v1. Free monthly quota. Hosts the
- * largest open model in the smart-llm catalog (Llama-3.1-405B).
+ * largest open model in the ai-router catalog (Llama-3.1-405B).
  *
  * Catalog GENERATED via:
  *   hyperbolic-include.json (editorial: full facts) + Hyperbolic

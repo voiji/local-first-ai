@@ -4,7 +4,7 @@
  * no adapter library needed.
  */
 import { useSyncExternalStore } from 'react';
-import type { Control } from 'smart-llm';
+import type { Control } from 'ai-router';
 
 export function EngineStatus({ control }: { control: Control }) {
   const status = useSyncExternalStore(control.status.subscribe, control.status.get);

@@ -54,7 +54,7 @@ export interface RouterDeps {
 export function createRouter(deps: RouterDeps): LanguageModelV3 {
   return {
     specificationVersion: 'v3',
-    provider: 'smart-llm',
+    provider: 'ai-router',
     modelId: 'router',
     supportedUrls: {},
     doGenerate: (options) => runFailover(deps, options),

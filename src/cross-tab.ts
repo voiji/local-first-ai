@@ -2,7 +2,7 @@ import { getBroadcastChannelCtor, getNavigatorLocks, type MinimalBroadcastChanne
 
 /**
  * Cross-tab coordination primitive. Lets multiple tabs of the same
- * smart-llm consumer share download work: one tab downloads a model,
+ * ai-router consumer share download work: one tab downloads a model,
  * the others observe progress without re-downloading.
  *
  * Production wiring uses navigator.locks + BroadcastChannel.
@@ -101,8 +101,8 @@ export function withCrossTab<T extends string>(
   inner: (target: T, signal: AbortSignal, onProgress: (p: number) => void) => Promise<void>,
 ): (target: T, signal: AbortSignal, onProgress: (p: number) => void) => Promise<void> {
   return async (target, signal, onProgress) => {
-    const lockName = `smart-llm:prep:${target}`;
-    const channel = `smart-llm:prep:${target}`;
+    const lockName = `ai-router:prep:${target}`;
+    const channel = `ai-router:prep:${target}`;
 
     const off = crossTab.subscribe(channel, (msg) => {
       if (msg !== null && typeof msg === 'object' && 'p' in msg && typeof msg.p === 'number') {

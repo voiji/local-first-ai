@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { smartRouter } from '../src';
+import { aiRouter } from '../src';
 import webllmCatalogJson from '../src/adapters/webllm-catalog.json';
 import type { AvailabilitySnapshot } from '../src/availability';
 import { modelIdOrThrow } from '../src/types/branded';
@@ -24,10 +24,10 @@ const availability = (overrides: Partial<AvailabilitySnapshot> = {}): Availabili
   ...overrides,
 });
 
-describe('smartRouter with local: true', () => {
+describe('aiRouter with local: true', () => {
   describe('control.candidates', () => {
     it('includes webllm + prompt-api + transformers-js entries (matching the local catalog)', () => {
-      const r = smartRouter({ providers: { local: true } });
+      const r = aiRouter({ providers: { local: true } });
       const cs = r.control.candidates.get();
       expect(cs.length).toBeGreaterThan(0);
       for (const c of cs) {
@@ -38,14 +38,14 @@ describe('smartRouter with local: true', () => {
     });
 
     it('reports available: false for every local entry when no probe is wired (Bun default)', () => {
-      const r = smartRouter({ providers: { local: true } });
+      const r = aiRouter({ providers: { local: true } });
       for (const c of r.control.candidates.get()) {
         expect(c.available).toBe(false);
       }
     });
 
     it('reports available: true when device has GPU + buffer + cache hit', () => {
-      const r = smartRouter(
+      const r = aiRouter(
         { providers: { local: true } },
         { availability: availability({ cachedModels: new Set([SMALL_MODEL]) }) },
       );
@@ -54,7 +54,7 @@ describe('smartRouter with local: true', () => {
     });
 
     it('drops cached entry from available when vramMB exceeds gpuMaxBuffer', () => {
-      const r = smartRouter(
+      const r = aiRouter(
         { providers: { local: true } },
         {
           availability: availability({
@@ -70,7 +70,7 @@ describe('smartRouter with local: true', () => {
 
   describe('control.current', () => {
     it('falls back to highest-ranked entry even when none available (snapshot for UI)', () => {
-      const r = smartRouter({ providers: { local: true } });
+      const r = aiRouter({ providers: { local: true } });
       // ranked[0] is the catalog's quality-top local entry; provider
       // is whichever runtime currently leads the leaderboard (varies
       // with refreshed benchmark data).
@@ -78,7 +78,7 @@ describe('smartRouter with local: true', () => {
     });
 
     it('names the highest-ranked AVAILABLE entry when probe + cache succeed', () => {
-      const r = smartRouter(
+      const r = aiRouter(
         { providers: { local: true } },
         { availability: availability({ cachedModels: new Set([SMALL_MODEL]) }) },
       );
@@ -87,9 +87,9 @@ describe('smartRouter with local: true', () => {
   });
 });
 
-describe('smartRouter mixed mode (anthropic + local: true)', () => {
+describe('aiRouter mixed mode (anthropic + local: true)', () => {
   it('cached webllm beats cloud per tier ordering (DESIGN.md§122)', () => {
-    const r = smartRouter(
+    const r = aiRouter(
       { providers: { anthropic: 'sk-test', local: true } },
       { availability: availability({ cachedModels: new Set([SMALL_MODEL]) }) },
     );
@@ -99,14 +99,14 @@ describe('smartRouter mixed mode (anthropic + local: true)', () => {
   });
 
   it('falls back to cloud when no webllm is cached', () => {
-    const r = smartRouter({ providers: { anthropic: 'sk-test', local: true } });
+    const r = aiRouter({ providers: { anthropic: 'sk-test', local: true } });
     const cur = r.control.current.get();
     expect(cur.provider).toBe('anthropic');
     expect(cur.local).toBe(false);
   });
 
   it('candidates list spans both providers', () => {
-    const r = smartRouter({ providers: { anthropic: 'sk-test', local: true } });
+    const r = aiRouter({ providers: { anthropic: 'sk-test', local: true } });
     const providers = new Set(r.control.candidates.get().map((c) => c.id.split('/')[0]));
     expect(providers.has('anthropic')).toBe(true);
     expect(providers.has('webllm')).toBe(true);
@@ -115,7 +115,7 @@ describe('smartRouter mixed mode (anthropic + local: true)', () => {
 
 describe('privacy: "local" + uncached webllm', () => {
   it('first call rejects with RouterError no-eligible-candidates', async () => {
-    const r = smartRouter({ providers: { local: true }, privacy: 'local' });
+    const r = aiRouter({ providers: { local: true }, privacy: 'local' });
     await expect(
       r.model.doGenerate({ prompt: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }] }),
     ).rejects.toThrow();

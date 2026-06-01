@@ -9,14 +9,14 @@
  * (adjust within-tier scores). Precedence: `pin > quality > defaults`.
  */
 import { generateText } from 'ai';
-import { smartRouter } from 'smart-llm';
+import { aiRouter } from 'ai-router';
 import { env } from './env';
 
 // ---------------------------------------------------------------------------
 // Object form — declarative score map. Defaults apply for ids not listed.
 // Use this when your evaluation data points at specific models.
 // ---------------------------------------------------------------------------
-const { model: byScores } = smartRouter({
+const { model: byScores } = aiRouter({
   providers: { anthropic: env.ANTHROPIC_API_KEY, openai: env.OPENAI_API_KEY },
   quality: {
     // Your evals say Sonnet 4.6 punches above its weight for extraction.
@@ -36,7 +36,7 @@ console.log('[scores form]', a.text);
 // Errors propagate — they fail the call (this is deliberate; consumer
 // bugs should surface loudly).
 // ---------------------------------------------------------------------------
-const { model: byFunction } = smartRouter({
+const { model: byFunction } = aiRouter({
   providers: { anthropic: env.ANTHROPIC_API_KEY, openai: env.OPENAI_API_KEY },
   quality: (entry, ctx) => {
     // Prefer Anthropic for tool-use calls; prefer OpenAI for JSON-mode;

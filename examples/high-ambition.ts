@@ -6,10 +6,10 @@
  * reasoning, agent loops, research-grade Q&A — and you've costed it.
  */
 import { generateText } from 'ai';
-import { smartRouter } from 'smart-llm';
+import { aiRouter } from 'ai-router';
 import { env } from './env';
 
-const { model } = smartRouter({
+const { model } = aiRouter({
   providers: { anthropic: env.ANTHROPIC_API_KEY, openai: env.OPENAI_API_KEY },
   costCeiling: 'high',
 });

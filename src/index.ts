@@ -66,7 +66,7 @@ export type { QualitySource, RegistryEntry } from './registry';
 export type { Config, LocalProviderConfig, ProviderApiConfig, ProviderErrorShape } from './schemas';
 export { type ModelId, modelId, modelIdOrThrow, type ProviderName } from './types/branded';
 
-const SESSION_HEALTH_KEY = 'smart-llm:health:v1';
+const SESSION_HEALTH_KEY = 'ai-router:health:v1';
 
 const NO_CAPS: RequiredCapabilities = { tools: false, json: false, vision: false, longContext: false };
 
@@ -142,7 +142,7 @@ export interface PrepConfig {
   readonly respectsConnection?: boolean;
 }
 
-export interface SmartRouterOptions {
+export interface AiRouterOptions {
   /**
    * Pre-computed local-engine availability snapshot. Plumbed into the
    * router's pickCandidates and the initial Control snapshot so webllm
@@ -267,7 +267,7 @@ interface ResolvedPrep {
  *   { mode: 'off' }    → { mode: 'off', respectsConnection: true }
  *   { budgetMs: 1000 } → { mode: 'sequential', budgetMs: 1000, respectsConnection: true }
  */
-function normalizePrep(input: SmartRouterOptions['prep']): ResolvedPrep {
+function normalizePrep(input: AiRouterOptions['prep']): ResolvedPrep {
   if (input === undefined) return { mode: 'sequential', respectsConnection: true };
   if (typeof input === 'string') return { mode: input, respectsConnection: true };
   const mode = input.mode ?? 'sequential';
@@ -279,10 +279,7 @@ function normalizePrep(input: SmartRouterOptions['prep']): ResolvedPrep {
   };
 }
 
-export function smartRouter(
-  input: Config,
-  opts: SmartRouterOptions = {},
-): { model: LanguageModelV3; control: Control } {
+export function aiRouter(input: Config, opts: AiRouterOptions = {}): { model: LanguageModelV3; control: Control } {
   const resolved = resolveConfig(input);
   const initial = opts.availability ?? NO_AVAILABILITY;
   // Live snapshot — cachedModels is mutated when prep completes so the
@@ -330,7 +327,7 @@ export function smartRouter(
     // signal the UI. The init-time gate (line above) only fires
     // once; without this listener a slow-2g flip would let a 2 GB
     // download keep streaming. Subscription is process-lifetime —
-    // smartRouter has no dispose API today; treated as singleton.
+    // aiRouter has no dispose API today; treated as singleton.
     const unsub = addConnectionChangeListener(() => {
       if (!isNetworkConstrained()) return;
       if (prepare.status.get().state !== 'preparing') return;
@@ -441,7 +438,7 @@ function withOverrides(
 function buildPrepare(
   builders: Builders,
   byId: ReadonlyMap<ModelId, RegistryEntry>,
-  opts: SmartRouterOptions,
+  opts: AiRouterOptions,
   buildCtx: BuildContext,
   prepCfg: ResolvedPrep,
 ): Prepare {
@@ -460,9 +457,9 @@ function defaultEngineLoader(
 ): PrepareDeps['loadEngine'] {
   return async (target, signal, onProgress) => {
     const entry = byId.get(target);
-    if (!entry) throw new Error(`smart-llm: prep target ${target} missing from registry`);
+    if (!entry) throw new Error(`ai-router: prep target ${target} missing from registry`);
     const builder = builders.get(entry.provider);
-    if (!builder) throw new Error(`smart-llm: no client for prep target's provider '${entry.provider}'`);
+    if (!builder) throw new Error(`ai-router: no client for prep target's provider '${entry.provider}'`);
     onProgress(0);
     const model = builder.languageModel(suffix(target), buildCtx);
     await model.doGenerate({
@@ -474,7 +471,7 @@ function defaultEngineLoader(
 }
 
 /**
- * Builders keyed by adapter id. Built once per smartRouter() call.
+ * Builders keyed by adapter id. Built once per aiRouter() call.
  * Each adapter encapsulates its provider client + per-call settings
  * shape behind one method: `languageModel(suffix, ctx)`. The router
  * never sees the underlying client or any engine-specific settings.
@@ -508,7 +505,7 @@ function suffix(id: ModelId): string {
 function resolveModel(builders: Builders, entry: RegistryEntry, ctx: BuildContext): LanguageModelV3 {
   const builder = builders.get(entry.provider);
   if (builder) return builder.languageModel(suffix(entry.id), ctx);
-  throw new Error(`smart-llm: no provider client wired for entry ${entry.id} (provider ${entry.provider})`);
+  throw new Error(`ai-router: no provider client wired for entry ${entry.id} (provider ${entry.provider})`);
 }
 
 function buildRouterConfig(resolved: ResolvedConfig): RouterConfig {
@@ -568,7 +565,7 @@ function buildControl(deps: BuildControlDeps): Control {
     const choice = pinned ?? loadable ?? ranked[0];
     if (!choice) {
       throw new Error(
-        'smart-llm: no eligible entries for the configured registry (resolveConfig should have caught this)',
+        'ai-router: no eligible entries for the configured registry (resolveConfig should have caught this)',
       );
     }
     // Pinned models override availability, so don't mark them degraded

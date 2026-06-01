@@ -14,8 +14,8 @@ import {
   createCacheProbe,
   modelIdOrThrow,
   probeDevice,
-  smartRouter,
-} from 'smart-llm';
+  aiRouter,
+} from 'ai-router';
 
 const device = await probeDevice();
 const cache = createCacheProbe();
@@ -40,7 +40,7 @@ const availability: AvailabilitySnapshot = {
   transformersJs: doesBrowserSupportTransformersJS(),
 };
 
-const { model, control } = smartRouter(
+const { model, control } = aiRouter(
   { providers: { anthropic: 'sk-ant-...', local: true } },
   { availability },
 );

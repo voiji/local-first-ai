@@ -1,5 +1,5 @@
 {
-  "name": "smart-llm",
+  "name": "ai-router",
   "version": "1.0.0",
   "type": "module",
   "main": "./dist/index.js",
@@ -32,9 +32,9 @@
   "author": "Wojciech Poroslo",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/wporoslo/smart-llm.git"
+    "url": "git+https://github.com/wporoslo/ai-router.git"
   },
-  "homepage": "https://github.com/wporoslo/smart-llm",
+  "homepage": "https://github.com/wporoslo/ai-router",
   "keywords": [
     "ai",
     "ai-sdk",
@@ -101,7 +101,7 @@
     "build": "tsup",
     "dev": "tsup --watch",
     "test": "bun test tests/",
-    "test:browser": "bun build src/index.ts --target=browser --format=esm --outfile=playwright-dist/smart-llm.js && playwright test",
+    "test:browser": "bun build src/index.ts --target=browser --format=esm --outfile=playwright-dist/ai-router.js && playwright test",
     "test:install": "bash scripts/clean-install-test.sh",
     "typecheck": "tsgo --noEmit",
     "lint": "biome check . && bun run lint:no-cast",

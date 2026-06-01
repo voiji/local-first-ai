@@ -1,9 +1,9 @@
 <script lang="ts">
   // Svelte integration via the bundled adapter. `svelteStore` wraps a
-  // smart-llm Signal in Svelte's $store contract (synchronous fire on
+  // ai-router Signal in Svelte's $store contract (synchronous fire on
   // subscribe), letting you use Signals directly in templates.
-  import type { Control } from 'smart-llm';
-  import { svelteStore } from 'smart-llm/svelte';
+  import type { Control } from 'ai-router';
+  import { svelteStore } from 'ai-router/svelte';
 
   export let control: Control;
 

@@ -5,7 +5,7 @@
  * uses internally.
  */
 import { useSyncExternalStore } from 'react';
-import type { Control } from 'smart-llm';
+import type { Control } from 'ai-router';
 
 interface Props {
   control: Control;

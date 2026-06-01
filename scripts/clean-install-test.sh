@@ -26,21 +26,21 @@ TARBALL="$(npm pack --silent)"
 echo "[clean-install] tarball: $TARBALL"
 
 # Stand up a temp consumer project.
-TMP="$(mktemp -d -t smart-llm-clean-install)"
+TMP="$(mktemp -d -t ai-router-clean-install)"
 trap 'rm -rf "$TMP" "$REPO_ROOT/$TARBALL"' EXIT
 
 cd "$TMP"
 cat > package.json <<'EOF'
 {
-  "name": "smart-llm-clean-install-smoke",
+  "name": "ai-router-clean-install-smoke",
   "private": true,
   "type": "module"
 }
 EOF
 
-# Install the smart-llm tarball + every peer the public surface mentions
-# in its imports. Versions match smart-llm's peer ranges.
-echo "[clean-install] installing smart-llm + peers..."
+# Install the ai-router tarball + every peer the public surface mentions
+# in its imports. Versions match ai-router's peer ranges.
+echo "[clean-install] installing ai-router + peers..."
 npm install --silent "file:$REPO_ROOT/$TARBALL" \
   ai@^6 \
   '@ai-sdk/anthropic@^3' \
@@ -67,15 +67,15 @@ import {
   NO_CROSS_TAB,
   NO_DEVICE,
   probeDevice,
-  smartRouter,
+  aiRouter,
   type UpgradeEvent,
-} from 'smart-llm';
+} from 'ai-router';
 
 void NO_DEVICE;
 void NO_AVAILABILITY;
 void NO_CROSS_TAB;
 
-const r = smartRouter({ providers: { anthropic: 'sk-test' } });
+const r = aiRouter({ providers: { anthropic: 'sk-test' } });
 const _model = r.model;
 const _candidates: readonly ControlCandidate[] = r.control.candidates.get();
 const _current: ControlCurrent = r.control.current.get();
