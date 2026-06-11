@@ -5,7 +5,7 @@
  *   synchronously on subscribe). Returns an unsubscribe function.
  *
  * The synchronous-fire-on-subscribe behavior Svelte's store contract expects
- * is provided by the @ai-router/svelte adapter, not by this primitive.
+ * is provided by the `ai-router/svelte` adapter, not by this primitive.
  */
 export interface Signal<T> {
   get(): T;

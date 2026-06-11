@@ -269,7 +269,7 @@ interface Signal<T> {
 
 `get()` returns immutable snapshots — successive reads after a state change return new references, so frameworks comparing with `===` detect the change.
 
-For Svelte's `$store` ergonomics (which require synchronous fire on subscription), `@ai-router/svelte` ships a 6-line adapter:
+For Svelte's `$store` ergonomics (which require synchronous fire on subscription), the `ai-router/svelte` subpath ships a 6-line adapter:
 
 ```ts
 export function svelteStore<T>(signal: Signal<T>) {
@@ -399,7 +399,7 @@ function ModelStatus({ control }) {
 
 ```svelte
 <script>
-  import { svelteStore } from '@ai-router/svelte';
+  import { svelteStore } from 'ai-router/svelte';
   export let control;
   $: status   = svelteStore(control.status);
   $: progress = svelteStore(control.progress);
