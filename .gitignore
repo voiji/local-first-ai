@@ -50,3 +50,5 @@ docs/patterns/
 
 # historical planning artifacts (slice/phase logs, session lessons, extraction plans)
 .archive/
+
+.serena/
