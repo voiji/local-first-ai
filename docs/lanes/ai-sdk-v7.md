@@ -45,7 +45,22 @@ Tracking issue: `ai-router-6bm`.
   No spec runs a `@browser-ai@3` model, so the browser adapters are checked by types only.
   The e2e stamp is not written yet, because `scripts/e2e-full.sh` refuses a dirty tree.
 
-**VERIFY-OWED: after the commit, run `scripts/e2e-full.sh` with `E2E_DEV_CMD="bun playwright/serve.ts"` in this lane to write the e2e stamp.
+**VERIFY-DONE: `scripts/e2e-full.sh` with `E2E_DEV_CMD="bun playwright/serve.ts"` stamped c3ccb62: 5 passed, 0 failed, 1 skipped.
+
+## Consumer check: domain-checker
+
+The test used a separate worktree of `domain-finder/domain-checker` with the owner's uncommitted work applied.
+It moved to `ai@^7`, `@ai-sdk/anthropic@^4`, `@browser-ai/*@^3`, and this lane's build of `ai-router`.
+
+- The only code change a consumer needs: rename the `LanguageModelV3` type annotations to `LanguageModelV4` (4 places).
+- `svelte-check`: 0 errors. `tsgo`: 0 errors. `bun test`: 79 pass, 0 fail. `vite build`: OK.
+- Biome lint fails on `console` calls and string concatenation in the owner's uncommitted lines, not in the renamed lines.
+- A real headless Chromium run of `/dogfood` with a fake Anthropic key called the router through ai@7 `generateText`.
+  - The router tried 3 Anthropic models, then failed over to local `transformers-js` models.
+  - The first local model failed with "Array buffer allocation failed", and the router moved to the next one.
+  - The run stopped at 600 seconds while the next model still downloaded, so no text came back.
+- The Anthropic calls failed on CORS. Neither `@ai-sdk/anthropic@3` nor `@4` sends the
+  `anthropic-dangerous-direct-browser-access` header, so this behavior is not new.
 
 ## Board changes owed
 
