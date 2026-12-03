@@ -1,7 +1,7 @@
 {
   "_": "Board size, as a RATCHET. openRows is the number of open board rows in docs/board.jsonl (bd issues labelled board, projected by scripts/board-sync.mjs); rowsWithoutCondition is how many of them carry no board.condition that the grammar in docs/PARKED.md accepts. Both may FALL and may not RISE: `node scripts/check-parked-items.mjs --write` lowers them to a board that still holds rows, `--write --raise-baseline` raises them, and `--write --accept-empty-board=\"<reason>\"` records a board drained to zero (the reason goes in a `note` field here; without the flag an empty board after a non-empty baseline is BROKEN, because that is also what a snapshot from the wrong bd database looks like), all on a clean tree, with the reason written here. This baseline ships at 0 rows because repo-gates does not know this repo's board: the first row ever added needs --write --raise-baseline, and an empty board with no suppression file to scan and no parked marker but the canary is reported as nothing to hold (a skip), not as a pass; where a suppression file is scanned the gate measures that and the canary, and reads ok.",
-  "openRows": 4,
+  "openRows": 5,
   "rowsWithoutCondition": 0,
-  "baselineCommit": "d0e084c",
-  "note": "--raise-baseline 0 -> 4: rows ai-router-7kk, -5ov, -vn0, -9ok, found and measured during the AI SDK 7 upgrade (docs/lanes/ai-sdk-v7.md). Three need an owner decision; one waits on removing real network calls from tests."
+  "baselineCommit": "0d5c706",
+  "note": "--raise-baseline 4 -> 5: row ai-router-9cx, measured on 2026-12-03. The test gate failed twice on 5000ms timeouts in tests/progressive.test.ts at load average 96 and 106-120, and the file passed 23/23 three times alone. Its condition retires it when the fixed sleeps are gone."
 }
