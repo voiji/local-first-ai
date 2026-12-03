@@ -38,6 +38,13 @@ export interface ProviderApiConfig {
   fetch?: typeof globalThis.fetch;
 }
 
+/**
+ * Every JS number, `NaN` included. Valibot's `v.number()` rejects `NaN`;
+ * the union keeps the exact acceptance set of a `typeof === 'number'`
+ * check for sites that read numbers off untyped carriers.
+ */
+export const AnyNumberSchema = v.union([v.number(), v.nan()]);
+
 const ProviderApiConfigSchemaImpl = v.object({
   apiKey: v.pipe(v.string(), v.minLength(1)),
   // Accept absolute URLs (server-side, full origin) AND relative paths
@@ -51,7 +58,7 @@ const ProviderApiConfigSchemaImpl = v.object({
   // function and trust the type at consumer call sites. Same pattern
   // as QualityFn below.
   fetch: v.exactOptional(
-    v.custom<typeof globalThis.fetch>((input) => typeof input === 'function', 'fetch must be a function'),
+    v.custom<typeof globalThis.fetch>((input) => v.is(v.function(), input), 'fetch must be a function'),
   ),
 });
 export const ProviderApiConfigSchema: v.GenericSchema<ProviderApiConfig> = ProviderApiConfigSchemaImpl;
@@ -106,8 +113,8 @@ const QualityScoresSchema = v.record(
  * the TypeScript types at the call site. Runtime errors from the
  * function propagate as call failures (see DESIGN.md§Behavior§Ranking).
  */
-const QualityFnSchema = v.custom<QualityFn>(
-  (input) => typeof input === 'function',
+export const QualityFnSchema = v.custom<QualityFn>(
+  (input) => v.is(v.function(), input),
   'quality must be a Record<ModelId, number> or a function (entry, ctx) => number | null',
 );
 

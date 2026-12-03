@@ -1,0 +1,6 @@
+{
+  "_": "Per-file-and-type count of `as unknown as <project-local type>` under the test tree. The rule is EQUALITY, not a ceiling — see scripts/check-type-laundering.mjs. This allowlist ships EMPTY: repo-gates does not know this repo's laundering history. Commit the install first — this write refuses a dirty tree — then seed once with `node scripts/check-type-laundering.mjs --write --raise-baseline` (every site in an existing repo reads as an ADD against an empty file, so the first write needs --raise-baseline), write a reason for any site that has to stay, and commit the seed. After that, --write may only ratchet the numbers down.",
+  "baselineTotal": 0,
+  "baselineCommit": null,
+  "perFile": {}
+}

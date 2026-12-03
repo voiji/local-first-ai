@@ -1,0 +1,5 @@
+# Oracle records
+
+An oracle record is `docs/oracles/<id>.json`: the evidence that an end-to-end spec was seen FAILING against the defect it guards before it was seen passing, with both runs' own output. `node scripts/record-red-arm.mjs scripts/red-arms/<id>.manifest.json` writes one by running the spec broken and then whole; do not write one by hand. The `red-arms` gate refuses a spec that has neither a record here nor a line in `scripts/red-arm-allowlist.json`.
+
+The first record switches the gate on for EVERY tracked spec under `tests/e2e/`. To list the specs that pre-date it in one step, commit the first record and run `node scripts/check-red-arms.mjs --write --reason "<why they have no red arm yet>"` on the clean tree. That writes the specs into the allowlist with the reason and the commit. After that the list only shrinks: a line goes stale (and the gate goes red until you delete it, or run `--write` again) once its spec has a record or is gone, and a spec added later stays red unless you run `--write --raise-baseline --reason "..."`.

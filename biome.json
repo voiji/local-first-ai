@@ -6,7 +6,17 @@
     "useIgnoreFile": true
   },
   "files": {
-    "includes": ["**", "!**/dist", "!**/node_modules", "!examples", "!data"]
+    "includes": [
+      "**",
+      "!**/dist",
+      "!**/node_modules",
+      "!examples",
+      "!data",
+      "!tools/oxlint/anti-slop",
+      "!.beads",
+      "!.agents",
+      "!.codex"
+    ]
   },
   "formatter": {
     "enabled": true,

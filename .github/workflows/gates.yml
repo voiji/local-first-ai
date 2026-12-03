@@ -1,0 +1,56 @@
+name: Gates
+
+# One command, the same gate list a developer runs before pushing:
+# `bash scripts/gates.sh --ci`. Installed by `repo-gates`.
+#
+# WHY ONE STEP AND ONE LIST. In the repo this came from, this job was once four
+# hand-copied commands kept "in step" with a gate script that declared thirteen.
+# It was not in step: seven gates ran on a developer's laptop and nowhere else,
+# and nothing anywhere said so. Two lists describing one thing, with no
+# mechanical link. The fix is that there is one thing to run.
+#
+# `--ci` means: no stamp (it would name a commit in a throwaway runner's git
+# dir), and skip the gates scripts/gates.sh names in CI_SKIP_NAMES, each with a
+# stated reason printed as a visible `skip (ci)` row. A gate added to gates.sh
+# runs here the moment it lands; one that cannot has to say so out loud, in a
+# list gates.sh asserts against its own.
+#
+# No browser is installed here. A gate that launches one belongs in
+# CI_SKIP_NAMES, and scripts/check-ci-skips.mjs refuses a gate set where one is
+# missing from it.
+#
+# Both triggers, on purpose: a change pushed straight to the main branch never
+# passes through a pull request, so a PR-only workflow would not run for it.
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+jobs:
+  gates:
+    runs-on: ubuntu-latest
+    # A cap that kills a green run is a worse failure than an idle minute.
+    # Raise it if this repo's gate set is slower.
+    timeout-minutes: 30
+    concurrency:
+      group: gates-${{ github.ref }}
+      cancel-in-progress: true
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # A gate that asks whether one commit is an ancestor of another cannot
+          # answer at depth 1: the object is absent, and the answer is
+          # unknowable, not 'no'.
+          fetch-depth: 0
+          # The pull request's own HEAD commit, not the merge commit the host
+          # builds for a pull_request run. The gates certify a commit a
+          # developer made with hooks, the same commit the stamp names. The
+          # server-side merge is made by no local git, so no hook ran on it and
+          # no gate can certify it; the merge-locally rule covers that tree.
+          # On a push run there is no pull request and this is the pushed commit.
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile
+      - name: Gates (scripts/gates.sh)
+        run: bash scripts/gates.sh --ci

@@ -39,7 +39,7 @@ export interface CapabilityMismatchEvent {
     readonly longContext: boolean;
   };
   /**
-   * `entryId` → reason. Reasons: `'privacy'`, `'frontier'`, `'tools'`,
+   * Catalog entry id → reason. Reasons: `'privacy'`, `'frontier'`, `'tools'`,
    * `'json'`, `'vision'`, `'longContext'`. See
    * `src/pipeline/policy.ts` for the exact semantics.
    */

@@ -270,7 +270,8 @@ interface ResolvedPrep {
  */
 function normalizePrep(input: AiRouterOptions['prep']): ResolvedPrep {
   if (input === undefined) return { mode: 'sequential', respectsConnection: true };
-  if (typeof input === 'string') return { mode: input, respectsConnection: true };
+  if (input === 'sequential' || input === 'concurrent' || input === 'off')
+    return { mode: input, respectsConnection: true };
   const mode = input.mode ?? 'sequential';
   const respectsConnection = input.respectsConnection ?? true;
   return {
@@ -426,10 +427,10 @@ function withOverrides(
   };
   const pin = overrides.pin ?? parent.pin;
   if (pin !== undefined) {
-    const minted = typeof pin === 'string' ? modelId(pin) : null;
-    const pinId = minted?.isOk() ? minted.value : typeof pin === 'string' ? null : pin;
+    const minted = modelId(pin);
+    const pinId = minted.isOk() ? minted.value : null;
     if (pinId === null || !ctx.resolved.registry.byId.has(pinId)) {
-      throw new MissingPinnedModelError(typeof pin === 'string' ? pin : String(pin));
+      throw new MissingPinnedModelError(pin);
     }
     return buildModelAndControl(ctx, { ...merged, pin: pinId });
   }

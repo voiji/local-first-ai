@@ -1,0 +1,4 @@
+{
+  "_": "The e2e specs that existed BEFORE the red-arm registry and carry no recorded falsification. A DOWN-ONLY list: a path may leave it (by gaining a docs/oracles/<id>.json entry, or by the spec being deleted) and none may join it, except through `node scripts/check-red-arms.mjs --write --reason \"<why>\"`, which seeds it once on a clean tree and records the reason and commit under `seed`; a later spec is absorbed only with `--raise-baseline`. It ships EMPTY: repo-gates does not know this repo's specs. While it is empty AND docs/oracles/ holds no record, scripts/check-red-arms.mjs measures nothing and ends with a SKIP line.",
+  "specsWithoutRedArm": []
+}
