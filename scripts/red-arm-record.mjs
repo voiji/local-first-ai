@@ -72,10 +72,27 @@ export function extractValue(output, pattern) {
  */
 /**
  * @param {{ manifest: any, red: { exitCode: number, output: string },
- *          green: { exitCode: number, output: string }, specSource: string }} args
+ *          green: { exitCode: number, output: string }, specSource: string,
+ *          environmentCause?: (output: string) => string | null }} args
+ *  `environmentCause` is handed in, not imported: this module must load on its own
+ *  (the installer's copy of `e2e-environment.mjs` is a template until installed).
  */
-export function buildRecord({ manifest, red, green, specSource }) {
+export function buildRecord({ manifest, red, green, specSource, environmentCause = () => null }) {
   const t = manifest.expected_failure_text;
+  // A run the environment killed before any test ran says nothing about the restore
+  // or the aim, so name that cause first: the two refusals below would blame them.
+  for (const [arm, run] of [
+    ['broken', red],
+    ['restored', green],
+  ]) {
+    const cause = run.exitCode !== 0 && !run.output.includes(`Error: ${t}`) ? environmentCause(run.output) : null;
+    if (cause) {
+      throw new RedArmRefusal(
+        `The ${arm} arm failed because of its environment, not the mutation: ${cause}.\n` +
+          'Nothing was recorded. Fix that, then record again.',
+      );
+    }
+  }
 
   if (red.exitCode === 0) {
     throw new RedArmRefusal(

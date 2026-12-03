@@ -76,7 +76,19 @@ export const ENV_SIGNATURES = [
   {
     label: 'from config.webServer',
     needles: ['from config.webServer'],
-    because: 'the dev server never came up',
+    because:
+      'the dev server never answered on the port Playwright waits for ' +
+      '(webServer.command must start it on E2E_PORT, and nothing names that port in the timeout)',
+  },
+  {
+    // Measured on Playwright 1.63.0: with `reuseExistingServer: false` it stops
+    // before any test runs when the port is taken, whoever holds it. That is exit 1
+    // with 0 failures, which the stamp check would otherwise call "found no tests".
+    label: 'port already used',
+    needles: ['is already used'],
+    because:
+      'something already holds the port and webServer.reuseExistingServer is false ' +
+      '(stop it or set E2E_PORT to a free port; only `true` adopts a server already up)',
   },
   {
     // MEASURED in the origin repo (a Vite app): four of seven failures in one
@@ -119,6 +131,14 @@ export const ENV_SIGNATURES = [
 
 /** @param {string} text */
 const signatureIn = (text) => ENV_SIGNATURES.find((sig) => sig.needles.every((n) => text.includes(n))) ?? null;
+
+/**
+ * Why a run that printed `text` failed, when the cause is its environment: for a
+ * caller that has output and no JSON report (the red-arm recorder).
+ * @param {string} text
+ * @returns {string | null}
+ */
+export const environmentCause = (text) => signatureIn(text)?.because ?? null;
 
 /**
  * Every spec in a Playwright JSON report, however deeply the suites nest.
