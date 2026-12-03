@@ -3,7 +3,8 @@
   "allowedPaths": {
     "app/api/chat/route.ts": "docs/DEPLOYMENT.md example: a file in the consumer's Next.js app, not in this repo",
     "app/api/anthropic-proxy/route.ts": "docs/DEPLOYMENT.md example: a file in the consumer's Next.js app, not in this repo",
-    "app/api/chat-fallback/route.ts": "docs/DEPLOYMENT.md example: a file in the consumer's Next.js app, not in this repo"
+    "app/api/chat-fallback/route.ts": "docs/DEPLOYMENT.md example: a file in the consumer's Next.js app, not in this repo",
+    "playwright-dist/ai-router.js": "gitignored browser bundle that the test:browser script and the sweep command in CLAUDE.md build"
   },
   "allowedSymbols": {
     "TransformersJSModelSettings": "type exported by @browser-ai/transformers-js",

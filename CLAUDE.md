@@ -327,3 +327,4 @@ the diff between its two passes to memory. Before copying logic, `/one-fact-one-
 - Dev server: `bun run playwright/serve.ts` (the Playwright fixture server), port 3334 (`DEFAULT_PORT` in `scripts/app-identity.mjs`, or `E2E_PORT`).
 - Review and lane reports: `docs/reviews/` and `docs/lanes/`. The review-undone and lane-pending gates read them.
 - Memory: facts go to `bd remember` / `bd recall`. The Claude Code MEMORY.md is a pointer index and holds none.
+- Browser sweep: `bun build src/index.ts --target=browser --format=esm --outfile=playwright-dist/ai-router.js && E2E_DEV_CMD="bun playwright/serve.ts" bash scripts/e2e-full.sh`. Without `E2E_DEV_CMD` the sweep starts `vite`, which is not this repo's fixture server. Without the bundle every spec fails to import it.
