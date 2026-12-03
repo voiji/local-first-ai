@@ -1,4 +1,4 @@
-import type { LanguageModelV3 } from '@ai-sdk/provider';
+import type { LanguageModelV4 } from '@ai-sdk/provider';
 import { ADAPTERS } from './adapters';
 import type { BuildContext, LanguageModelBuilder, LocalAdapterId } from './adapters/types';
 import { type AvailabilitySnapshot, canLoad, isAvailable, NO_AVAILABILITY } from './availability';
@@ -109,7 +109,7 @@ export interface Control {
   readonly current: Signal<ControlCurrent>;
   readonly progress: Signal<number | null>;
   readonly candidates: Signal<readonly ControlCandidate[]>;
-  with(overrides: Partial<Config>): { model: LanguageModelV3; control: Control };
+  with(overrides: Partial<Config>): { model: LanguageModelV4; control: Control };
   /**
    * Trigger the background prep download immediately. Bypasses the
    * `prep` setting — `warm()` is the explicit consumer-driven
@@ -281,7 +281,7 @@ function normalizePrep(input: AiRouterOptions['prep']): ResolvedPrep {
   };
 }
 
-export function aiRouter(input: Config, opts: AiRouterOptions = {}): { model: LanguageModelV3; control: Control } {
+export function aiRouter(input: Config, opts: AiRouterOptions = {}): { model: LanguageModelV4; control: Control } {
   const resolved = resolveConfig(input);
   const initial = opts.availability ?? NO_AVAILABILITY;
   // Live snapshot — cachedModels is mutated when prep completes so the
@@ -379,7 +379,7 @@ export function aiRouter(input: Config, opts: AiRouterOptions = {}): { model: La
   return buildModelAndControl(ctx, buildRouterConfig(resolved));
 }
 
-function buildModelAndControl(ctx: RouterCtx, config: RouterConfig): { model: LanguageModelV3; control: Control } {
+function buildModelAndControl(ctx: RouterCtx, config: RouterConfig): { model: LanguageModelV4; control: Control } {
   const buildCtx: BuildContext = {
     hasGPU: ctx.availability.device.hasGPU,
     ...(ctx.workers && { workers: ctx.workers }),
@@ -408,7 +408,7 @@ function withOverrides(
   ctx: RouterCtx,
   parent: RouterConfig,
   overrides: Partial<Config>,
-): { model: LanguageModelV3; control: Control } {
+): { model: LanguageModelV4; control: Control } {
   // When `quality` appears in overrides we normalize it fresh; when it
   // doesn't, the child inherits the parent's (already-normalized) form.
   // Explicitly clearing via `quality: undefined` falls through to the
@@ -504,7 +504,7 @@ function suffix(id: ModelId): string {
   return slash === -1 ? id : id.slice(slash + 1);
 }
 
-function resolveModel(builders: Builders, entry: RegistryEntry, ctx: BuildContext): LanguageModelV3 {
+function resolveModel(builders: Builders, entry: RegistryEntry, ctx: BuildContext): LanguageModelV4 {
   const builder = builders.get(entry.provider);
   if (builder) return builder.languageModel(suffix(entry.id), ctx);
   throw new Error(`ai-router: no provider client wired for entry ${entry.id} (provider ${entry.provider})`);

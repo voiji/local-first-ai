@@ -1,6 +1,6 @@
 # ai-router
 
-Routing library producing a Vercel AI SDK `LanguageModelV3` that picks the best available model from configured cloud providers + local browser inference. Built on `ai@^6` / `@ai-sdk/provider@^3`.
+Routing library producing a Vercel AI SDK `LanguageModelV4` that picks the best available model from configured cloud providers + local browser inference. Built on `ai@^7` / `@ai-sdk/provider@^4`.
 
 ## Read these first
 
@@ -323,7 +323,7 @@ the diff between its two passes to memory. Before copying logic, `/one-fact-one-
 
 ## This project
 
-- What it is: a routing library that produces a Vercel AI SDK `LanguageModelV3`, which picks the best available model from cloud providers and local browser inference.
+- What it is: a routing library that produces a Vercel AI SDK `LanguageModelV4`, which picks the best available model from cloud providers and local browser inference.
 - Dev server: `bun run playwright/serve.ts` (the Playwright fixture server), port 3334 (`DEFAULT_PORT` in `scripts/app-identity.mjs`, or `E2E_PORT`).
 - Review and lane reports: `docs/reviews/` and `docs/lanes/`. The review-undone and lane-pending gates read them.
 - Memory: facts go to `bd remember` / `bd recall`. The Claude Code MEMORY.md is a pointer index and holds none.

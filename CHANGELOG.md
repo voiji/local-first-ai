@@ -2,7 +2,7 @@
 
 ## 1.0.0 — first public release
 
-A structural routing layer for LLM calls. Reads each call's shape and picks a capable, healthy model from configured cloud providers + local browser inference, respecting privacy and cost preferences. Returns a Vercel AI SDK `LanguageModelV3` that drops into `generateText` / `streamText` / `generateObject` unchanged.
+A structural routing layer for LLM calls. Reads each call's shape and picks a capable, healthy model from configured cloud providers + local browser inference, respecting privacy and cost preferences. Returns a Vercel AI SDK `LanguageModelV4` that drops into `generateText` / `streamText` (including structured `output`) unchanged. Built on `ai@^7` / `@ai-sdk/provider@^4`. Requires Node 22 or later, which `ai@7` requires.
 
 ### What's in 1.0.0
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import type { LanguageModelV3, LanguageModelV3CallOptions, LanguageModelV3GenerateResult } from '@ai-sdk/provider';
+import type { LanguageModelV4, LanguageModelV4CallOptions, LanguageModelV4GenerateResult } from '@ai-sdk/provider';
 import { APICallError } from '@ai-sdk/provider';
 import { groqAdapter } from '../src/adapters/groq';
 import { hyperbolicAdapter } from '../src/adapters/hyperbolic';
@@ -23,7 +23,7 @@ import { type ModelId, modelIdOrThrow } from '../src/types/branded';
  * breaks loudly rather than silently passing on stale data.
  */
 
-const okResult = (text: string): LanguageModelV3GenerateResult => ({
+const okResult = (text: string): LanguageModelV4GenerateResult => ({
   content: [{ type: 'text', text }],
   finishReason: { unified: 'stop', raw: undefined },
   usage: {
@@ -34,9 +34,9 @@ const okResult = (text: string): LanguageModelV3GenerateResult => ({
 });
 
 const fakeModel = (
-  impl: (opts: LanguageModelV3CallOptions) => Promise<LanguageModelV3GenerateResult>,
-): LanguageModelV3 => ({
-  specificationVersion: 'v3',
+  impl: (opts: LanguageModelV4CallOptions) => Promise<LanguageModelV4GenerateResult>,
+): LanguageModelV4 => ({
+  specificationVersion: 'v4',
   provider: 'fake',
   modelId: 'fake',
   supportedUrls: {},
@@ -53,11 +53,11 @@ const rateLimit = (url: string) =>
     isRetryable: true,
   });
 
-const callOptions = (): LanguageModelV3CallOptions => ({
+const callOptions = (): LanguageModelV4CallOptions => ({
   prompt: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }],
 });
 
-function makeDeps(entries: readonly RegistryEntry[], models: Map<ModelId, LanguageModelV3>): RouterDeps {
+function makeDeps(entries: readonly RegistryEntry[], models: Map<ModelId, LanguageModelV4>): RouterDeps {
   const byProvider = new Map<RegistryEntry['provider'], RegistryEntry[]>();
   for (const e of entries) {
     const list = byProvider.get(e.provider) ?? [];
@@ -99,7 +99,7 @@ describe('mixed-provider failover cascade', () => {
     if (top === undefined || mid === undefined || bottom === undefined) throw new Error('ranked has 3 entries');
 
     const callOrder: string[] = [];
-    const models = new Map<ModelId, LanguageModelV3>([
+    const models = new Map<ModelId, LanguageModelV4>([
       [
         top.id,
         fakeModel(() => {
@@ -167,7 +167,7 @@ describe('mixed-provider failover cascade', () => {
 
     const allEntries = [...freeEntries, paidEntry];
     const callOrder: string[] = [];
-    const models = new Map<ModelId, LanguageModelV3>();
+    const models = new Map<ModelId, LanguageModelV4>();
     for (const e of freeEntries) {
       models.set(
         e.id,
@@ -203,7 +203,7 @@ describe('mixed-provider failover cascade', () => {
       firstEntry(openrouterAdapter.catalog),
       firstEntry(hyperbolicAdapter.catalog),
     ];
-    const models = new Map<ModelId, LanguageModelV3>();
+    const models = new Map<ModelId, LanguageModelV4>();
     for (const e of freeEntries) {
       models.set(
         e.id,

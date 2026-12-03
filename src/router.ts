@@ -1,4 +1,4 @@
-import type { LanguageModelV3, LanguageModelV3CallOptions, LanguageModelV3GenerateResult } from '@ai-sdk/provider';
+import type { LanguageModelV4, LanguageModelV4CallOptions, LanguageModelV4GenerateResult } from '@ai-sdk/provider';
 import {
   type AvailabilitySnapshot,
   canLoad,
@@ -47,13 +47,13 @@ export interface RouterDeps {
   readonly availability?: AvailabilitySnapshot;
   /** Event emitter for `'attempt'` events. Optional; tests omit. */
   readonly events?: EventEmitter;
-  resolveModel(entry: RegistryEntry): LanguageModelV3;
+  resolveModel(entry: RegistryEntry): LanguageModelV4;
   now(): number;
 }
 
-export function createRouter(deps: RouterDeps): LanguageModelV3 {
+export function createRouter(deps: RouterDeps): LanguageModelV4 {
   return {
-    specificationVersion: 'v3',
+    specificationVersion: 'v4',
     provider: 'ai-router',
     modelId: 'router',
     supportedUrls: {},
@@ -64,8 +64,8 @@ export function createRouter(deps: RouterDeps): LanguageModelV3 {
 
 async function runFailover(
   deps: RouterDeps,
-  options: LanguageModelV3CallOptions,
-): Promise<LanguageModelV3GenerateResult> {
+  options: LanguageModelV4CallOptions,
+): Promise<LanguageModelV4GenerateResult> {
   const candidates = pickCandidates(deps, options);
   if (candidates.length === 0) {
     // Diagnostic: emit per-entry drop reasons so consumers can show
@@ -114,7 +114,7 @@ async function runFailover(
   throw new RouterError(attempts, 'all-exhausted');
 }
 
-export function pickCandidates(deps: RouterDeps, options: LanguageModelV3CallOptions): readonly RegistryEntry[] {
+export function pickCandidates(deps: RouterDeps, options: LanguageModelV4CallOptions): readonly RegistryEntry[] {
   const { registry, health, config, now } = deps;
   const availability = deps.availability ?? NO_AVAILABILITY;
 
@@ -172,7 +172,7 @@ export function pickCandidates(deps: RouterDeps, options: LanguageModelV3CallOpt
  * the gpt-tokenizer (or similar) at routing time — heavyweight for
  * a gate.
  */
-function estimateRequestedTokens(options: LanguageModelV3CallOptions): number {
+function estimateRequestedTokens(options: LanguageModelV4CallOptions): number {
   let inputChars = 0;
   for (const msg of options.prompt) {
     if (msg.role === 'system') {

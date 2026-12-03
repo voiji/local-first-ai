@@ -1,22 +1,22 @@
 import type {
-  LanguageModelV3CallOptions,
-  LanguageModelV3StreamPart,
-  LanguageModelV3StreamResult,
+  LanguageModelV4CallOptions,
+  LanguageModelV4StreamPart,
+  LanguageModelV4StreamResult,
 } from '@ai-sdk/provider';
 import { type AttemptRecord, classifyError, RouterError } from './errors';
 import type { RegistryEntry } from './registry';
 import { pickCandidates, type RouterDeps } from './router';
 
-const COMMITTING_TYPES: ReadonlySet<LanguageModelV3StreamPart['type']> = new Set(['text-delta', 'tool-call']);
+const COMMITTING_TYPES: ReadonlySet<LanguageModelV4StreamPart['type']> = new Set(['text-delta', 'tool-call']);
 
-export function isCommitPart(part: LanguageModelV3StreamPart): boolean {
+export function isCommitPart(part: LanguageModelV4StreamPart): boolean {
   return COMMITTING_TYPES.has(part.type);
 }
 
 export async function streamWithFailover(
   deps: RouterDeps,
-  options: LanguageModelV3CallOptions,
-): Promise<LanguageModelV3StreamResult> {
+  options: LanguageModelV4CallOptions,
+): Promise<LanguageModelV4StreamResult> {
   const candidates = pickCandidates(deps, options);
   if (candidates.length === 0) {
     throw new RouterError([], 'no-eligible-candidates');
@@ -37,18 +37,18 @@ export async function streamWithFailover(
 }
 
 type Outcome =
-  | { kind: 'committed'; result: LanguageModelV3StreamResult }
+  | { kind: 'committed'; result: LanguageModelV4StreamResult }
   | { kind: 'aborted'; error: unknown }
   | { kind: 'attempt'; attempt: AttemptRecord };
 
 async function tryCandidate(
   deps: RouterDeps,
   entry: RegistryEntry,
-  options: LanguageModelV3CallOptions,
+  options: LanguageModelV4CallOptions,
 ): Promise<Outcome> {
   const start = deps.now();
 
-  let result: LanguageModelV3StreamResult;
+  let result: LanguageModelV4StreamResult;
   try {
     result = await deps.resolveModel(entry).doStream(options);
   } catch (err) {
@@ -59,7 +59,7 @@ async function tryCandidate(
   }
 
   const reader = result.stream.getReader();
-  const buffered: LanguageModelV3StreamPart[] = [];
+  const buffered: LanguageModelV4StreamPart[] = [];
 
   while (true) {
     let chunk: Awaited<ReturnType<typeof reader.read>>;
@@ -117,10 +117,10 @@ function makeAttempt(deps: RouterDeps, entry: RegistryEntry, err: unknown, start
 }
 
 function buildCommittedStream(
-  buffered: readonly LanguageModelV3StreamPart[],
-  current: LanguageModelV3StreamPart,
-  reader: ReadableStreamDefaultReader<LanguageModelV3StreamPart>,
-): ReadableStream<LanguageModelV3StreamPart> {
+  buffered: readonly LanguageModelV4StreamPart[],
+  current: LanguageModelV4StreamPart,
+  reader: ReadableStreamDefaultReader<LanguageModelV4StreamPart>,
+): ReadableStream<LanguageModelV4StreamPart> {
   const replay = [...buffered, current];
   let replayIdx = 0;
   let released = false;

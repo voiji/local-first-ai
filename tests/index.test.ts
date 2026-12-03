@@ -1,15 +1,15 @@
 import { describe, expect, it } from 'bun:test';
-import type { LanguageModelV3CallOptions } from '@ai-sdk/provider';
+import type { LanguageModelV4CallOptions } from '@ai-sdk/provider';
 import { aiRouter } from '../src';
 
-const callOptions = (): LanguageModelV3CallOptions => ({
+const callOptions = (): LanguageModelV4CallOptions => ({
   prompt: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }],
 });
 
 describe('aiRouter()', () => {
-  it('returns a v3-spec model + control surface', () => {
+  it('returns a v4-spec model + control surface', () => {
     const r = aiRouter({ providers: { anthropic: 'sk-test' } });
-    expect(r.model.specificationVersion).toBe('v3');
+    expect(r.model.specificationVersion).toBe('v4');
     expect(r.model.provider).toBe('ai-router');
     expect(typeof r.control.status.get).toBe('function');
     expect(typeof r.control.current.get).toBe('function');
@@ -88,7 +88,7 @@ describe('aiRouter()', () => {
   it('control.with returns a child { model, control } that shares the parent registry', () => {
     const r = aiRouter({ providers: { anthropic: 'sk-test' } });
     const child = r.control.with({ costCeiling: 'high' });
-    expect(child.model.specificationVersion).toBe('v3');
+    expect(child.model.specificationVersion).toBe('v4');
     expect(typeof child.control.current.get).toBe('function');
   });
 

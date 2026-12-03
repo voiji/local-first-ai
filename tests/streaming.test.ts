@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'bun:test';
 import type {
-  LanguageModelV3,
-  LanguageModelV3CallOptions,
-  LanguageModelV3StreamPart,
-  LanguageModelV3StreamResult,
+  LanguageModelV4,
+  LanguageModelV4CallOptions,
+  LanguageModelV4StreamPart,
+  LanguageModelV4StreamResult,
 } from '@ai-sdk/provider';
 import { RouterError } from '../src/errors';
 import { createHealth } from '../src/health';
@@ -24,7 +24,7 @@ const buildRegistry = (entries: readonly RegistryEntry[]): Registry => {
   return { byId, byProvider };
 };
 
-const streamFrom = (parts: readonly LanguageModelV3StreamPart[]): LanguageModelV3StreamResult => ({
+const streamFrom = (parts: readonly LanguageModelV4StreamPart[]): LanguageModelV4StreamResult => ({
   stream: new ReadableStream({
     start(controller) {
       for (const p of parts) controller.enqueue(p);
@@ -34,9 +34,9 @@ const streamFrom = (parts: readonly LanguageModelV3StreamPart[]): LanguageModelV
 });
 
 const streamThatErrorsAfter = (
-  parts: readonly LanguageModelV3StreamPart[],
+  parts: readonly LanguageModelV4StreamPart[],
   error: unknown,
-): LanguageModelV3StreamResult => {
+): LanguageModelV4StreamResult => {
   let i = 0;
   return {
     stream: new ReadableStream({
@@ -53,9 +53,9 @@ const streamThatErrorsAfter = (
 };
 
 const fakeStreamModel = (
-  impl: (opts: LanguageModelV3CallOptions) => Promise<LanguageModelV3StreamResult>,
-): LanguageModelV3 => ({
-  specificationVersion: 'v3',
+  impl: (opts: LanguageModelV4CallOptions) => Promise<LanguageModelV4StreamResult>,
+): LanguageModelV4 => ({
+  specificationVersion: 'v4',
   provider: 'fake',
   modelId: 'fake',
   supportedUrls: {},
@@ -63,7 +63,7 @@ const fakeStreamModel = (
   doStream: impl,
 });
 
-const baseDeps = (overrides: Partial<RouterDeps> & { models?: Map<ModelId, LanguageModelV3> }): RouterDeps => {
+const baseDeps = (overrides: Partial<RouterDeps> & { models?: Map<ModelId, LanguageModelV4> }): RouterDeps => {
   const models = overrides.models ?? new Map();
   const registry = overrides.registry ?? buildRegistry([]);
   return {
@@ -79,12 +79,12 @@ const baseDeps = (overrides: Partial<RouterDeps> & { models?: Map<ModelId, Langu
   };
 };
 
-const callOptions = (): LanguageModelV3CallOptions => ({
+const callOptions = (): LanguageModelV4CallOptions => ({
   prompt: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }],
 });
 
-const collect = async (stream: ReadableStream<LanguageModelV3StreamPart>): Promise<LanguageModelV3StreamPart[]> => {
-  const parts: LanguageModelV3StreamPart[] = [];
+const collect = async (stream: ReadableStream<LanguageModelV4StreamPart>): Promise<LanguageModelV4StreamPart[]> => {
+  const parts: LanguageModelV4StreamPart[] = [];
   const reader = stream.getReader();
   while (true) {
     const { value, done } = await reader.read();
@@ -93,7 +93,7 @@ const collect = async (stream: ReadableStream<LanguageModelV3StreamPart>): Promi
   }
 };
 
-const collectExpectError = async (stream: ReadableStream<LanguageModelV3StreamPart>): Promise<unknown> => {
+const collectExpectError = async (stream: ReadableStream<LanguageModelV4StreamPart>): Promise<unknown> => {
   const reader = stream.getReader();
   try {
     while (true) {
@@ -133,13 +133,27 @@ describe('isCommitPart', () => {
     expect(isCommitPart({ type: 'stream-start', warnings: [] })).toBe(false);
     expect(isCommitPart({ type: 'response-metadata' })).toBe(false);
   });
+
+  it("returns false for the V4 'ping' keepalive (carries no content)", () => {
+    expect(isCommitPart({ type: 'ping' })).toBe(false);
+  });
+
+  // Current default, NOT a settled decision: these carry content, and ai@7 counts
+  // 'reasoning-file' as output for its firstChunkMs timer. An open needs-human board
+  // row about firstChunkMs covers this; read it before changing or relying on this.
+  it("current default: V4 content parts 'custom' and 'reasoning-file' do not commit", () => {
+    expect(isCommitPart({ type: 'custom', kind: 'acme.marker' })).toBe(false);
+    expect(
+      isCommitPart({ type: 'reasoning-file', mediaType: 'image/png', data: { type: 'data', data: new Uint8Array(0) } }),
+    ).toBe(false);
+  });
 });
 
 describe('streamWithFailover', () => {
   describe('happy path', () => {
     it('commits on first text-delta and replays it through the wrapped stream', async () => {
       const a = entry('anthropic/a');
-      const models = new Map<ModelId, LanguageModelV3>([
+      const models = new Map<ModelId, LanguageModelV4>([
         [
           a.id,
           fakeStreamModel(() =>
@@ -168,7 +182,7 @@ describe('streamWithFailover', () => {
 
     it('commits on first tool-call', async () => {
       const a = entry('anthropic/a');
-      const models = new Map<ModelId, LanguageModelV3>([
+      const models = new Map<ModelId, LanguageModelV4>([
         [
           a.id,
           fakeStreamModel(() =>
@@ -187,7 +201,7 @@ describe('streamWithFailover', () => {
       const a = entry('anthropic/a', { quality: 0.9 });
       const b = entry('anthropic/b', { quality: 0.5 });
       const aErr = Object.assign(new Error('boom'), { statusCode: 503 });
-      const models = new Map<ModelId, LanguageModelV3>([
+      const models = new Map<ModelId, LanguageModelV4>([
         [
           a.id,
           fakeStreamModel(() =>
@@ -211,7 +225,7 @@ describe('streamWithFailover', () => {
     it('falls over when stream throws (controller.error) before any content', async () => {
       const a = entry('anthropic/a', { quality: 0.9 });
       const b = entry('anthropic/b', { quality: 0.5 });
-      const models = new Map<ModelId, LanguageModelV3>([
+      const models = new Map<ModelId, LanguageModelV4>([
         [
           a.id,
           fakeStreamModel(() =>
@@ -242,7 +256,7 @@ describe('streamWithFailover', () => {
         statusCode: 429,
         responseHeaders: { 'retry-after': '600' },
       });
-      const models = new Map<ModelId, LanguageModelV3>([
+      const models = new Map<ModelId, LanguageModelV4>([
         [a.id, fakeStreamModel(() => Promise.reject(rateLimited))],
         [b.id, fakeStreamModel(() => Promise.resolve(streamFrom([{ type: 'text-delta', id: 't', delta: 'b' }])))],
       ]);
@@ -256,7 +270,7 @@ describe('streamWithFailover', () => {
     it('falls over when doStream() itself throws (setup error)', async () => {
       const a = entry('anthropic/a', { quality: 0.9 });
       const b = entry('anthropic/b', { quality: 0.5 });
-      const models = new Map<ModelId, LanguageModelV3>([
+      const models = new Map<ModelId, LanguageModelV4>([
         [a.id, fakeStreamModel(() => Promise.reject(Object.assign(new Error('boom'), { statusCode: 401 })))],
         [b.id, fakeStreamModel(() => Promise.resolve(streamFrom([{ type: 'text-delta', id: 't', delta: 'b' }])))],
       ]);
@@ -269,7 +283,7 @@ describe('streamWithFailover', () => {
     it('throws RouterError when every candidate fails pre-content', async () => {
       const a = entry('anthropic/a', { quality: 0.9 });
       const b = entry('anthropic/b', { quality: 0.5 });
-      const models = new Map<ModelId, LanguageModelV3>([
+      const models = new Map<ModelId, LanguageModelV4>([
         [
           a.id,
           fakeStreamModel(() =>
@@ -298,7 +312,7 @@ describe('streamWithFailover', () => {
 
     it('buffered non-content parts are replayed before the committing chunk on the chosen candidate', async () => {
       const a = entry('anthropic/a');
-      const models = new Map<ModelId, LanguageModelV3>([
+      const models = new Map<ModelId, LanguageModelV4>([
         [
           a.id,
           fakeStreamModel(() =>
@@ -331,7 +345,7 @@ describe('streamWithFailover', () => {
       const a = entry('anthropic/a', { quality: 0.9 });
       const b = entry('anthropic/b', { quality: 0.5 });
       const postErr = new Error('mid-stream-boom');
-      const models = new Map<ModelId, LanguageModelV3>([
+      const models = new Map<ModelId, LanguageModelV4>([
         [
           a.id,
           fakeStreamModel(() =>
@@ -354,7 +368,7 @@ describe('streamWithFailover', () => {
       // a pre-content failure signal. The wrapped stream should pass it
       // through unchanged.
       const a = entry('anthropic/a');
-      const models = new Map<ModelId, LanguageModelV3>([
+      const models = new Map<ModelId, LanguageModelV4>([
         [
           a.id,
           fakeStreamModel(() =>
@@ -384,7 +398,7 @@ describe('streamWithFailover', () => {
     it('propagates AbortError thrown by doStream() pre-content; no health mark', async () => {
       const a = entry('anthropic/a');
       const abortErr = new DOMException('aborted', 'AbortError');
-      const models = new Map<ModelId, LanguageModelV3>([[a.id, fakeStreamModel(() => Promise.reject(abortErr))]]);
+      const models = new Map<ModelId, LanguageModelV4>([[a.id, fakeStreamModel(() => Promise.reject(abortErr))]]);
       const health = createHealth();
       try {
         await streamWithFailover(baseDeps({ registry: buildRegistry([a]), models, health }), callOptions());

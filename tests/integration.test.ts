@@ -3,9 +3,9 @@ import { createAnthropic } from '@ai-sdk/anthropic';
 import { createOpenAI } from '@ai-sdk/openai';
 import {
   APICallError,
-  type LanguageModelV3,
-  type LanguageModelV3CallOptions,
-  type LanguageModelV3GenerateResult,
+  type LanguageModelV4,
+  type LanguageModelV4CallOptions,
+  type LanguageModelV4GenerateResult,
 } from '@ai-sdk/provider';
 import { classifyError, RouterError } from '../src/errors';
 import { createHealth } from '../src/health';
@@ -15,7 +15,7 @@ import { type ModelId, modelIdOrThrow } from '../src/types/branded';
 
 const status503 = (): Response => new Response('', { status: 503, statusText: 'Service Unavailable' });
 
-const callOptions = (): LanguageModelV3CallOptions => ({
+const callOptions = (): LanguageModelV4CallOptions => ({
   prompt: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }],
 });
 
@@ -61,7 +61,7 @@ describe('real provider error shape (smoke check)', () => {
 });
 
 describe('end-to-end router failover with a real anthropic provider', () => {
-  const okResult = (text: string): LanguageModelV3GenerateResult => ({
+  const okResult = (text: string): LanguageModelV4GenerateResult => ({
     content: [{ type: 'text', text }],
     finishReason: { unified: 'stop', raw: undefined },
     usage: {
@@ -71,8 +71,8 @@ describe('end-to-end router failover with a real anthropic provider', () => {
     warnings: [],
   });
 
-  const fakeSuccessModel: LanguageModelV3 = {
-    specificationVersion: 'v3',
+  const fakeSuccessModel: LanguageModelV4 = {
+    specificationVersion: 'v4',
     provider: 'fake',
     modelId: 'fake',
     supportedUrls: {},
@@ -129,7 +129,7 @@ describe('end-to-end router failover with a real anthropic provider', () => {
       fetch: (() => Promise.resolve(status503())) as unknown as typeof fetch,
     });
     const realAnthropicModel = realAnthropic('claude-sonnet-4-6');
-    const models = new Map<ModelId, LanguageModelV3>([
+    const models = new Map<ModelId, LanguageModelV4>([
       [realAnthropicEntry.id, realAnthropicModel],
       [fakeFallbackEntry.id, fakeSuccessModel],
     ]);
@@ -158,7 +158,7 @@ describe('end-to-end router failover with a real anthropic provider', () => {
       apiKey: 'test',
       fetch: (() => Promise.resolve(status503())) as unknown as typeof fetch,
     });
-    const models = new Map<ModelId, LanguageModelV3>([[realAnthropicEntry.id, realAnthropic('claude-sonnet-4-6')]]);
+    const models = new Map<ModelId, LanguageModelV4>([[realAnthropicEntry.id, realAnthropic('claude-sonnet-4-6')]]);
     const router = createRouter({
       registry: buildRegistry([realAnthropicEntry]),
       health: createHealth(),

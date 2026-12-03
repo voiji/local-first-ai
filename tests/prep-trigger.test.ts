@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import type { LanguageModelV3, LanguageModelV3StreamPart } from '@ai-sdk/provider';
+import type { LanguageModelV4, LanguageModelV4StreamPart } from '@ai-sdk/provider';
 import { createEvents, type EventEmitter, type PrepDeferredEvent } from '../src/events';
 import { wrapWithPrepTrigger } from '../src/prep-trigger';
 import type { Prepare, PrepareStatus } from '../src/prepare';
@@ -45,17 +45,17 @@ function makeFakePrepare(): FakePrepare {
 }
 
 interface FakeBase {
-  readonly model: LanguageModelV3;
+  readonly model: LanguageModelV4;
   readonly cancelObserved: { reason: unknown | null };
 }
 
-function makeFakeBase(parts: LanguageModelV3StreamPart[]): FakeBase {
+function makeFakeBase(parts: LanguageModelV4StreamPart[]): FakeBase {
   const cancelObserved: { reason: unknown | null } = { reason: null };
   let underlyingCanceled = false;
   return {
     cancelObserved,
     model: {
-      specificationVersion: 'v3',
+      specificationVersion: 'v4',
       provider: 'fake',
       modelId: 'fake',
       supportedUrls: {},
@@ -63,7 +63,7 @@ function makeFakeBase(parts: LanguageModelV3StreamPart[]): FakeBase {
       doStream: async () => {
         let i = 0;
         return {
-          stream: new ReadableStream<LanguageModelV3StreamPart>({
+          stream: new ReadableStream<LanguageModelV4StreamPart>({
             pull(controller) {
               if (underlyingCanceled) {
                 controller.close();
