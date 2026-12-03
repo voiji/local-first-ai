@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs';
 import { join, normalize } from 'node:path';
 
-const PORT = 3334;
+const PORT = Number(process.env.E2E_PORT || 3334);
 const ROOT = normalize(join(import.meta.dir, '..'));
 
 const HTML = `<!DOCTYPE html>

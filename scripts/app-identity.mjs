@@ -29,7 +29,7 @@
 export const APP_NAME = 'ai-router';
 
 /** @type {readonly string[]} */
-export const APP_MARKERS = [];
+export const APP_MARKERS = ['<title>ai-router playwright fixture</title>'];
 
 /**
  * Is `body` this app's response? `null` when no marker is stated: an empty
