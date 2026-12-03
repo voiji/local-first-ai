@@ -1,7 +1,7 @@
 {
   "_": "PER-FILE ratchet for scripts/check-review-undone.mjs, not a ban. A file named in perFile may carry at most that many undisposed undone items and the number may only FALL; a file NOT named there must carry zero, which is what makes a new report clean by default. It is per file and not one total on purpose: a scalar would pass when a new report adds an item in the same commit an old one loses one. boardCapacityDismissals is a SECOND species, kept apart from perFile: grandfathered dismissals whose reason rests on the board being down-only or full, which the gate otherwise refuses (its BOARD-CAPACITY section). This baseline ships EMPTY because repo-gates does not know this repo's reports. A repo adopting the gate over reports it already merged seeds it once: commit those reports, then `node scripts/check-review-undone.mjs --write --raise-baseline` on the clean tree, and write the reason here. After that `--write` may only ratchet down and refuses a dirty tree (scripts/lib/ratchet.mjs). baselineCommit names the commit the counts were measured at, an earlier one than the commit carrying this file, because a stamp cannot name the commit it is part of.",
   "baselineTotal": 0,
-  "baselineCommit": null,
+  "baselineCommit": "2ada643",
   "perFile": {},
   "boardCapacityDismissals": {}
 }
