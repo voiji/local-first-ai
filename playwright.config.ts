@@ -14,7 +14,10 @@ export default defineConfig({
     trace: 'on-first-retry',
   },
   webServer: {
-    command: 'bun run playwright/serve.ts',
+    // Build the bundle first: every path that starts this server (e2e-full.sh, a
+    // leased `playwright test`, record-red-arm) then tests the current src/, never a stale bundle.
+    command:
+      'bun build src/index.ts --target=browser --format=esm --outfile=playwright-dist/ai-router.js && bun run playwright/serve.ts',
     port: PORT,
     reuseExistingServer: true,
     stdout: 'pipe',
