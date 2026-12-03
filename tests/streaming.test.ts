@@ -133,6 +133,20 @@ describe('isCommitPart', () => {
     expect(isCommitPart({ type: 'stream-start', warnings: [] })).toBe(false);
     expect(isCommitPart({ type: 'response-metadata' })).toBe(false);
   });
+
+  it("returns false for the V4 'ping' keepalive (carries no content)", () => {
+    expect(isCommitPart({ type: 'ping' })).toBe(false);
+  });
+
+  // Current default, NOT a settled decision: these carry content, and ai@7 counts
+  // 'reasoning-file' as output for its firstChunkMs timer. An open needs-human board
+  // row about firstChunkMs covers this; read it before changing or relying on this.
+  it("current default: V4 content parts 'custom' and 'reasoning-file' do not commit", () => {
+    expect(isCommitPart({ type: 'custom', kind: 'acme.marker' })).toBe(false);
+    expect(
+      isCommitPart({ type: 'reasoning-file', mediaType: 'image/png', data: { type: 'data', data: new Uint8Array(0) } }),
+    ).toBe(false);
+  });
 });
 
 describe('streamWithFailover', () => {

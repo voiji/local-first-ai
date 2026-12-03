@@ -82,6 +82,30 @@ describe('inferCapabilities', () => {
       expect(inferCapabilities(opts).vision).toBe(true);
     });
 
+    it("returns vision=true for the V4 top-level media type 'image' (ai@7 default for image parts)", () => {
+      const opts: LanguageModelV4CallOptions = {
+        prompt: [
+          {
+            role: 'user',
+            content: [{ type: 'file', mediaType: 'image', data: { type: 'data', data: new Uint8Array(0) } }],
+          },
+        ],
+      };
+      expect(inferCapabilities(opts).vision).toBe(true);
+    });
+
+    it("returns vision=false for a media type that only starts with the letters 'image' (e.g. 'imagery/x')", () => {
+      const opts: LanguageModelV4CallOptions = {
+        prompt: [
+          {
+            role: 'user',
+            content: [{ type: 'file', mediaType: 'imagery/x', data: { type: 'data', data: new Uint8Array(0) } }],
+          },
+        ],
+      };
+      expect(inferCapabilities(opts).vision).toBe(false);
+    });
+
     it('returns vision=false for non-image file part (e.g. PDF)', () => {
       const opts: LanguageModelV4CallOptions = {
         prompt: [
