@@ -5,9 +5,9 @@
  * compares to `lock.outputChecksum`. Fast (no network); confirms the
  * committed file hasn't been edited since the last refresh.
  *
- * Use after `bun run refresh-benchmarks` or before tagging a release.
- * Not wired into `ci` — the refresh script is rate-limited and runs
- * manually; this script just verifies what's in the repo.
+ * Runs in `bun run ci` and as the `benchmarks-lock` row of the gate set
+ * (scripts/gates.sh). The refresh script is rate-limited and runs
+ * manually; this script only verifies what is in the repo.
  *
  * Exit codes:
  *   0  file matches lock
