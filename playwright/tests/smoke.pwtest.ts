@@ -3,9 +3,8 @@ import { expect, test } from '@playwright/test';
 async function waitForReady(page: import('@playwright/test').Page): Promise<void> {
   await page.waitForFunction(
     () => {
-      const w = window as unknown as { aiRouter?: unknown; __aiRouterError?: string };
-      if (w.__aiRouterError) throw new Error(`ai-router bundle failed: ${w.__aiRouterError}`);
-      return Boolean(w.aiRouter);
+      if (window.__aiRouterError) throw new Error(`ai-router bundle failed: ${window.__aiRouterError}`);
+      return Boolean(window.aiRouter);
     },
     { timeout: 15_000 },
   );
@@ -22,8 +21,9 @@ test('probeDevice in Chromium returns the DeviceCapabilities shape without throw
   // returns the right shape and doesn't reject — semantic content
   // (`hasGPU: true`) is validated by the real-browser consumer dogfood.
   const result = await page.evaluate(async () => {
-    const { probeDevice } = (window as unknown as Record<string, { probeDevice: () => Promise<unknown> }>).aiRouter;
-    return probeDevice();
+    const mod = window.aiRouter;
+    if (!mod) throw new Error('ai-router bundle is not loaded');
+    return mod.probeDevice();
   });
   expect(result).toMatchObject({
     hasGPU: expect.any(Boolean),
@@ -34,10 +34,9 @@ test('probeDevice in Chromium returns the DeviceCapabilities shape without throw
 test('createBrowserCrossTab.withLock executes the callback and returns its value', async ({ page }) => {
   const result = await page.evaluate(async () => {
     type LockResult = string;
-    type CT = { withLock: <T>(name: string, fn: () => Promise<T>) => Promise<T> };
-    const { createBrowserCrossTab } = (window as unknown as Record<string, { createBrowserCrossTab: () => CT }>)
-      .aiRouter;
-    const ct = createBrowserCrossTab();
+    const mod = window.aiRouter;
+    if (!mod) throw new Error('ai-router bundle is not loaded');
+    const ct = mod.createBrowserCrossTab();
     const out: LockResult = await ct.withLock('ai-router-test:basic', async () => 'inside');
     return out;
   });
@@ -54,10 +53,9 @@ test('two pages racing on the same lock: only one runs at a time (mutual exclusi
 
   const [aResult, bResult] = await Promise.all([
     pageA.evaluate(async () => {
-      type CT = { withLock: <T>(name: string, fn: () => Promise<T>) => Promise<T> };
-      const { createBrowserCrossTab } = (window as unknown as Record<string, { createBrowserCrossTab: () => CT }>)
-        .aiRouter;
-      const ct = createBrowserCrossTab();
+      const mod = window.aiRouter;
+      if (!mod) throw new Error('ai-router bundle is not loaded');
+      const ct = mod.createBrowserCrossTab();
       const start = performance.now();
       await ct.withLock('ai-router-test:race', async () => {
         await new Promise((r) => setTimeout(r, 100));
@@ -65,10 +63,9 @@ test('two pages racing on the same lock: only one runs at a time (mutual exclusi
       return performance.now() - start;
     }),
     pageB.evaluate(async () => {
-      type CT = { withLock: <T>(name: string, fn: () => Promise<T>) => Promise<T> };
-      const { createBrowserCrossTab } = (window as unknown as Record<string, { createBrowserCrossTab: () => CT }>)
-        .aiRouter;
-      const ct = createBrowserCrossTab();
+      const mod = window.aiRouter;
+      if (!mod) throw new Error('ai-router bundle is not loaded');
+      const ct = mod.createBrowserCrossTab();
       // Start slightly after A so A acquires first
       await new Promise((r) => setTimeout(r, 10));
       const start = performance.now();
@@ -94,13 +91,9 @@ test('BroadcastChannel publish reaches subscribers in another page (not sender i
 
   // B subscribes
   const bReceived = pageB.evaluate(async () => {
-    type CT = {
-      subscribe: (channel: string, handler: (msg: unknown) => void) => () => void;
-      publish: (channel: string, msg: unknown) => void;
-    };
-    const { createBrowserCrossTab } = (window as unknown as Record<string, { createBrowserCrossTab: () => CT }>)
-      .aiRouter;
-    const ct = createBrowserCrossTab();
+    const mod = window.aiRouter;
+    if (!mod) throw new Error('ai-router bundle is not loaded');
+    const ct = mod.createBrowserCrossTab();
     const received: unknown[] = [];
     ct.subscribe('ai-router-test:broadcast', (msg) => received.push(msg));
     await new Promise((r) => setTimeout(r, 200));
@@ -109,10 +102,9 @@ test('BroadcastChannel publish reaches subscribers in another page (not sender i
 
   // A publishes after a short delay (B has time to subscribe first)
   await pageA.evaluate(async () => {
-    type CT = { publish: (channel: string, msg: unknown) => void };
-    const { createBrowserCrossTab } = (window as unknown as Record<string, { createBrowserCrossTab: () => CT }>)
-      .aiRouter;
-    const ct = createBrowserCrossTab();
+    const mod = window.aiRouter;
+    if (!mod) throw new Error('ai-router bundle is not loaded');
+    const ct = mod.createBrowserCrossTab();
     await new Promise((r) => setTimeout(r, 50));
     ct.publish('ai-router-test:broadcast', { hello: 'from-a' });
   });
@@ -126,9 +118,9 @@ test('aiRouter() constructs in browser with local: true', async ({ page }) => {
   // on headless WebGPU availability — we're validating the construction
   // path, not the probe.
   const result = await page.evaluate(async () => {
-    type AiRouter = (input: unknown, opts?: unknown) => { control: { current: { get: () => unknown } } };
-    const { aiRouter } = (window as unknown as Record<string, { aiRouter: AiRouter }>).aiRouter;
-    const r = aiRouter(
+    const mod = window.aiRouter;
+    if (!mod) throw new Error('ai-router bundle is not loaded');
+    const r = mod.aiRouter(
       { providers: { local: true } },
       { availability: { device: { hasGPU: true, gpuMaxBuffer: 8_000_000_000 }, cachedModels: new Set() } },
     );
