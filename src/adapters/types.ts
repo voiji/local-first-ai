@@ -1,4 +1,4 @@
-import type { LanguageModelV3 } from '@ai-sdk/provider';
+import type { LanguageModelV4 } from '@ai-sdk/provider';
 import type { AvailabilitySnapshot } from '../availability';
 import type { RegistryEntry } from '../registry';
 import type { ProviderApiConfig } from '../schemas';
@@ -34,7 +34,7 @@ export type LocalAdapterId = 'transformers-js' | 'webllm';
 
 /**
  * Each engine ai-router routes to ships as a single Adapter file. The
- * adapter owns its catalog, knows how to construct the AI-SDK V3
+ * adapter owns its catalog, knows how to construct the AI-SDK V4
  * provider, and (for local engines) knows how to probe its own cache.
  *
  * Adding a new transport = drop a new adapter file. Routing / ranking /
@@ -66,7 +66,7 @@ export interface BuildContext {
 }
 
 /**
- * Builds a per-call `LanguageModelV3` from a catalog suffix and the
+ * Builds a per-call `LanguageModelV4` from a catalog suffix and the
  * runtime build context. Each adapter returns one of these from
  * `createProvider`; the router calls a single method without ever
  * seeing the underlying provider client or any per-engine settings
@@ -79,7 +79,7 @@ export interface BuildContext {
  * boundary; this hides it inside the adapter.
  */
 export interface LanguageModelBuilder {
-  languageModel(suffix: string, ctx: BuildContext): LanguageModelV3;
+  languageModel(suffix: string, ctx: BuildContext): LanguageModelV4;
 }
 
 export interface AdapterBase {

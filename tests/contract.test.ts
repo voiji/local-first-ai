@@ -29,9 +29,9 @@ describe('DESIGN.md§29 — aiRouter signature', () => {
     expect(r).toHaveProperty('control');
   });
 
-  it("model is a LanguageModelV3 (specificationVersion === 'v3')", () => {
+  it("model is a LanguageModelV4 (specificationVersion === 'v4')", () => {
     const r = aiRouter({ providers: { anthropic: 'sk-test' } });
-    expect(r.model.specificationVersion).toBe('v3');
+    expect(r.model.specificationVersion).toBe('v4');
     expect(typeof r.model.doGenerate).toBe('function');
     expect(typeof r.model.doStream).toBe('function');
   });

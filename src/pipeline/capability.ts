@@ -1,4 +1,4 @@
-import type { LanguageModelV3CallOptions } from '@ai-sdk/provider';
+import type { LanguageModelV4CallOptions } from '@ai-sdk/provider';
 import { LONG_CONTEXT_CHARS } from './constants';
 
 export { LONG_CONTEXT_CHARS };
@@ -10,7 +10,7 @@ export interface RequiredCapabilities {
   readonly longContext: boolean;
 }
 
-export function inferCapabilities(options: LanguageModelV3CallOptions): RequiredCapabilities {
+export function inferCapabilities(options: LanguageModelV4CallOptions): RequiredCapabilities {
   const tools = (options.tools?.length ?? 0) > 0;
   const json = options.responseFormat?.type === 'json';
 

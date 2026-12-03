@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import type { LanguageModelV3, LanguageModelV3CallOptions, LanguageModelV3GenerateResult } from '@ai-sdk/provider';
+import type { LanguageModelV4, LanguageModelV4CallOptions, LanguageModelV4GenerateResult } from '@ai-sdk/provider';
 import { APICallError } from '@ai-sdk/provider';
 import { openrouterAdapter } from '../src/adapters/openrouter';
 import { RouterError } from '../src/errors';
@@ -21,7 +21,7 @@ import { type ModelId, modelIdOrThrow } from '../src/types/branded';
  * break test expectations.
  */
 
-const okResult = (text: string): LanguageModelV3GenerateResult => ({
+const okResult = (text: string): LanguageModelV4GenerateResult => ({
   content: [{ type: 'text', text }],
   finishReason: { unified: 'stop', raw: undefined },
   usage: {
@@ -32,9 +32,9 @@ const okResult = (text: string): LanguageModelV3GenerateResult => ({
 });
 
 const fakeModel = (
-  impl: (opts: LanguageModelV3CallOptions) => Promise<LanguageModelV3GenerateResult>,
-): LanguageModelV3 => ({
-  specificationVersion: 'v3',
+  impl: (opts: LanguageModelV4CallOptions) => Promise<LanguageModelV4GenerateResult>,
+): LanguageModelV4 => ({
+  specificationVersion: 'v4',
   provider: 'fake',
   modelId: 'fake',
   supportedUrls: {},
@@ -51,7 +51,7 @@ const rateLimit = () =>
     isRetryable: true,
   });
 
-const callOptions = (): LanguageModelV3CallOptions => ({
+const callOptions = (): LanguageModelV4CallOptions => ({
   prompt: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }],
 });
 
@@ -60,7 +60,7 @@ function rankedCatalog(): readonly RegistryEntry[] {
   return [...openrouterAdapter.catalog].sort((a, b) => b.quality - a.quality);
 }
 
-function makeDeps(entries: readonly RegistryEntry[], models: Map<ModelId, LanguageModelV3>): RouterDeps {
+function makeDeps(entries: readonly RegistryEntry[], models: Map<ModelId, LanguageModelV4>): RouterDeps {
   const byProvider = new Map<RegistryEntry['provider'], RegistryEntry[]>();
   for (const e of entries) {
     const list = byProvider.get(e.provider) ?? [];
@@ -103,7 +103,7 @@ describe('OpenRouter failover scenario', () => {
     if (!top || !second) throw new Error('expected at least two catalog entries');
 
     const callOrder: string[] = [];
-    const models = new Map<ModelId, LanguageModelV3>(
+    const models = new Map<ModelId, LanguageModelV4>(
       ranked.map((e) => [
         e.id,
         fakeModel(() => {
@@ -144,7 +144,7 @@ describe('OpenRouter failover scenario', () => {
 
     const allEntries = [...ranked, paidEntry];
     const callOrder: string[] = [];
-    const models = new Map<ModelId, LanguageModelV3>(
+    const models = new Map<ModelId, LanguageModelV4>(
       ranked.map((e) => [
         e.id,
         fakeModel(() => {
@@ -175,7 +175,7 @@ describe('OpenRouter failover scenario', () => {
 
   it('throws RouterError with all rate-limit attempts when only free entries configured', async () => {
     const ranked = rankedCatalog();
-    const models = new Map<ModelId, LanguageModelV3>(
+    const models = new Map<ModelId, LanguageModelV4>(
       ranked.map((e) => [e.id, fakeModel(() => Promise.reject(rateLimit()))]),
     );
     const r = createRouter(makeDeps(ranked, models));

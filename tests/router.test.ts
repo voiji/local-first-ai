@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import type { LanguageModelV3, LanguageModelV3CallOptions, LanguageModelV3GenerateResult } from '@ai-sdk/provider';
+import type { LanguageModelV4, LanguageModelV4CallOptions, LanguageModelV4GenerateResult } from '@ai-sdk/provider';
 import { APICallError } from '@ai-sdk/provider';
 import type { AvailabilitySnapshot } from '../src/availability';
 import { RouterError } from '../src/errors';
@@ -20,7 +20,7 @@ const buildRegistry = (entries: readonly RegistryEntry[]): Registry => {
   return { byId, byProvider };
 };
 
-const okResult = (text: string): LanguageModelV3GenerateResult => ({
+const okResult = (text: string): LanguageModelV4GenerateResult => ({
   content: [{ type: 'text', text }],
   finishReason: { unified: 'stop', raw: undefined },
   usage: {
@@ -31,9 +31,9 @@ const okResult = (text: string): LanguageModelV3GenerateResult => ({
 });
 
 const fakeModel = (
-  impl: (opts: LanguageModelV3CallOptions) => Promise<LanguageModelV3GenerateResult>,
-): LanguageModelV3 => ({
-  specificationVersion: 'v3',
+  impl: (opts: LanguageModelV4CallOptions) => Promise<LanguageModelV4GenerateResult>,
+): LanguageModelV4 => ({
+  specificationVersion: 'v4',
   provider: 'fake',
   modelId: 'fake',
   supportedUrls: {},
@@ -51,7 +51,7 @@ const apiCallError = (statusCode: number, responseHeaders?: Record<string, strin
     isRetryable: true,
   });
 
-const baseDeps = (overrides: Partial<RouterDeps> & { models?: Map<ModelId, LanguageModelV3> }): RouterDeps => {
+const baseDeps = (overrides: Partial<RouterDeps> & { models?: Map<ModelId, LanguageModelV4> }): RouterDeps => {
   const models = overrides.models ?? new Map();
   const registry = overrides.registry ?? buildRegistry([]);
   return {
@@ -69,14 +69,14 @@ const baseDeps = (overrides: Partial<RouterDeps> & { models?: Map<ModelId, Langu
   };
 };
 
-const callOptions = (): LanguageModelV3CallOptions => ({
+const callOptions = (): LanguageModelV4CallOptions => ({
   prompt: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }],
 });
 
 describe('createRouter', () => {
-  it('returns a v3-spec model with stable identity fields', () => {
+  it('returns a v4-spec model with stable identity fields', () => {
     const r = createRouter(baseDeps({ registry: buildRegistry([entry('anthropic/x')]) }));
-    expect(r.specificationVersion).toBe('v3');
+    expect(r.specificationVersion).toBe('v4');
     expect(r.provider).toBe('ai-router');
     expect(typeof r.modelId).toBe('string');
   });
@@ -85,7 +85,7 @@ describe('createRouter', () => {
     it('returns the first candidate that succeeds', async () => {
       const a = entry('anthropic/a', { quality: 0.9 });
       const b = entry('anthropic/b', { quality: 0.5 });
-      const models = new Map<ModelId, LanguageModelV3>([
+      const models = new Map<ModelId, LanguageModelV4>([
         [a.id, fakeModel(() => Promise.resolve(okResult('from-a')))],
         [b.id, fakeModel(() => Promise.resolve(okResult('from-b')))],
       ]);
@@ -98,7 +98,7 @@ describe('createRouter', () => {
     it('falls over to the second candidate when first throws APICallError 503', async () => {
       const a = entry('anthropic/a', { quality: 0.9 });
       const b = entry('anthropic/b', { quality: 0.5 });
-      const models = new Map<ModelId, LanguageModelV3>([
+      const models = new Map<ModelId, LanguageModelV4>([
         [a.id, fakeModel(() => Promise.reject(apiCallError(503)))],
         [b.id, fakeModel(() => Promise.resolve(okResult('from-b')))],
       ]);
@@ -114,7 +114,7 @@ describe('createRouter', () => {
     it('throws RouterError when every candidate fails', async () => {
       const a = entry('anthropic/a', { quality: 0.9 });
       const b = entry('anthropic/b', { quality: 0.5 });
-      const models = new Map<ModelId, LanguageModelV3>([
+      const models = new Map<ModelId, LanguageModelV4>([
         [a.id, fakeModel(() => Promise.reject(apiCallError(503)))],
         [b.id, fakeModel(() => Promise.reject(apiCallError(429)))],
       ]);
@@ -140,7 +140,7 @@ describe('createRouter', () => {
       const a = entry('anthropic/a', { quality: 0.9 });
       const b = entry('anthropic/b', { quality: 0.5 });
       const tenMinutes = 10 * 60 * 1000;
-      const models = new Map<ModelId, LanguageModelV3>([
+      const models = new Map<ModelId, LanguageModelV4>([
         [a.id, fakeModel(() => Promise.reject(apiCallError(429, { 'retry-after': '600' })))],
         [b.id, fakeModel(() => Promise.resolve(okResult('from-b')))],
       ]);
@@ -154,7 +154,7 @@ describe('createRouter', () => {
     it('propagates AbortError without marking health', async () => {
       const a = entry('anthropic/a');
       const abortError = new DOMException('aborted', 'AbortError');
-      const models = new Map<ModelId, LanguageModelV3>([[a.id, fakeModel(() => Promise.reject(abortError))]]);
+      const models = new Map<ModelId, LanguageModelV4>([[a.id, fakeModel(() => Promise.reject(abortError))]]);
       const health = createHealth();
       const r = createRouter(baseDeps({ registry: buildRegistry([a]), models, health }));
       try {
@@ -191,12 +191,12 @@ describe('createRouter', () => {
         quality: 0.9,
       });
       const b = entry('anthropic/with-tools', { quality: 0.5 });
-      const models = new Map<ModelId, LanguageModelV3>([
+      const models = new Map<ModelId, LanguageModelV4>([
         [a.id, fakeModel(() => Promise.resolve(okResult('a')))],
         [b.id, fakeModel(() => Promise.resolve(okResult('b')))],
       ]);
       const r = createRouter(baseDeps({ registry: buildRegistry([a, b]), models }));
-      const opts: LanguageModelV3CallOptions = {
+      const opts: LanguageModelV4CallOptions = {
         ...callOptions(),
         tools: [{ type: 'function', name: 'noop', inputSchema: { type: 'object' } }],
       };
@@ -212,7 +212,7 @@ describe('createRouter', () => {
       const b = entry('anthropic/b', { quality: 0.5 });
       const health = createHealth();
       health.mark(a.id, 'auth', 0);
-      const models = new Map<ModelId, LanguageModelV3>([
+      const models = new Map<ModelId, LanguageModelV4>([
         [a.id, fakeModel(() => Promise.resolve(okResult('a')))],
         [b.id, fakeModel(() => Promise.resolve(okResult('b')))],
       ]);
@@ -227,7 +227,7 @@ describe('createRouter', () => {
     it('uses the pinned candidate even when ranking would prefer another', async () => {
       const a = entry('anthropic/a', { quality: 0.9 });
       const b = entry('anthropic/b', { quality: 0.5 });
-      const models = new Map<ModelId, LanguageModelV3>([
+      const models = new Map<ModelId, LanguageModelV4>([
         [a.id, fakeModel(() => Promise.resolve(okResult('a')))],
         [b.id, fakeModel(() => Promise.resolve(okResult('b')))],
       ]);
@@ -247,7 +247,7 @@ describe('createRouter', () => {
       const a = entry('anthropic/a');
       const health = createHealth();
       health.mark(a.id, 'auth', 0);
-      const models = new Map<ModelId, LanguageModelV3>([[a.id, fakeModel(() => Promise.reject(apiCallError(429)))]]);
+      const models = new Map<ModelId, LanguageModelV4>([[a.id, fakeModel(() => Promise.reject(apiCallError(429)))]]);
       const r = createRouter(
         baseDeps({
           registry: buildRegistry([a]),
@@ -312,7 +312,7 @@ describe('createRouter', () => {
           events: fakeEvents,
         }),
       );
-      const longPrompt: LanguageModelV3CallOptions = {
+      const longPrompt: LanguageModelV4CallOptions = {
         prompt: [{ role: 'user', content: [{ type: 'text', text: 'x'.repeat(33_000) }] }],
       };
       try {
@@ -341,7 +341,7 @@ describe('createRouter', () => {
         vramMB: 900,
         capabilities: { tools: true, vision: false, audio: false, json: true, contextWindow: 8192 },
       });
-      const models = new Map<ModelId, LanguageModelV3>([
+      const models = new Map<ModelId, LanguageModelV4>([
         [webllmEntry.id, fakeModel(() => Promise.resolve(okResult('webllm-served')))],
       ]);
       const availability: AvailabilitySnapshot = {
@@ -380,7 +380,7 @@ describe('createRouter', () => {
         sizeMB: 800,
         vramMB: 900,
       });
-      const models = new Map<ModelId, LanguageModelV3>([
+      const models = new Map<ModelId, LanguageModelV4>([
         [cached.id, fakeModel(() => Promise.resolve(okResult('from-cached')))],
         [uncached.id, fakeModel(() => Promise.resolve(okResult('from-uncached')))],
       ]);
@@ -432,20 +432,20 @@ describe('createRouter', () => {
       transformersJs: true,
     };
 
-    const shortPrompt = (): LanguageModelV3CallOptions => ({
+    const shortPrompt = (): LanguageModelV4CallOptions => ({
       prompt: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }],
     });
-    const longPrompt = (): LanguageModelV3CallOptions => ({
+    const longPrompt = (): LanguageModelV4CallOptions => ({
       // ~200k characters → ~50k tokens estimated → peak still fits
       prompt: [{ role: 'user', content: [{ type: 'text', text: 'x'.repeat(200_000) }] }],
     });
-    const veryLongPrompt = (): LanguageModelV3CallOptions => ({
+    const veryLongPrompt = (): LanguageModelV4CallOptions => ({
       // ~800k characters → ~200k tokens → peak overflows
       prompt: [{ role: 'user', content: [{ type: 'text', text: 'x'.repeat(800_000) }] }],
     });
 
     const setup = () => {
-      const models = new Map<ModelId, LanguageModelV3>();
+      const models = new Map<ModelId, LanguageModelV4>();
       models.set(
         tjsTight.id,
         fakeModel(() => Promise.resolve(okResult('local'))),
@@ -506,7 +506,7 @@ describe('createRouter', () => {
     };
 
     const setup = () => {
-      const models = new Map<ModelId, LanguageModelV3>();
+      const models = new Map<ModelId, LanguageModelV4>();
       models.set(
         webllmLike.id,
         fakeModel(() => Promise.resolve(okResult('local'))),

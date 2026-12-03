@@ -1,10 +1,10 @@
-import type { LanguageModelV3, LanguageModelV3StreamPart } from '@ai-sdk/provider';
+import type { LanguageModelV4, LanguageModelV4StreamPart } from '@ai-sdk/provider';
 import type { EventEmitter } from './events';
 import type { Prepare } from './prepare';
 import type { RegistryEntry } from './registry';
 
 /**
- * Wraps a base LanguageModelV3 so the first `doGenerate` / `doStream`
+ * Wraps a base LanguageModelV4 so the first `doGenerate` / `doStream`
  * call fires `prepare.start(target.id)` at the moment the prep mode
  * dictates. The sequential default avoids prep racing the active call
  * for bandwidth + RAM on constrained devices.
@@ -21,16 +21,16 @@ import type { RegistryEntry } from './registry';
  *     opt-in).
  *
  * Internal module — exported for testing the wiring directly with
- * fake LanguageModelV3 + fake Prepare. Not re-exported from
+ * fake LanguageModelV4 + fake Prepare. Not re-exported from
  * src/index.ts, so the public package API is unchanged.
  */
 export function wrapWithPrepTrigger(
-  base: LanguageModelV3,
+  base: LanguageModelV4,
   prepare: Prepare,
   target: RegistryEntry,
   mode: 'sequential' | 'concurrent',
   events?: EventEmitter,
-): LanguageModelV3 {
+): LanguageModelV4 {
   let triggered = false;
   let deferredEmitted = false;
   const trigger = (): void => {
@@ -69,7 +69,7 @@ export function wrapWithPrepTrigger(
       const result = await base.doStream(opts);
       if (mode !== 'sequential') return result;
       const reader = result.stream.getReader();
-      const wrapped = new ReadableStream<LanguageModelV3StreamPart>({
+      const wrapped = new ReadableStream<LanguageModelV4StreamPart>({
         async pull(controller) {
           const { value, done } = await reader.read();
           if (done) {

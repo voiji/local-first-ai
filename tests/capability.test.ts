@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'bun:test';
-import type { LanguageModelV3CallOptions } from '@ai-sdk/provider';
+import type { LanguageModelV4CallOptions } from '@ai-sdk/provider';
 import { inferCapabilities, LONG_CONTEXT_CHARS } from '../src/pipeline/capability';
 
-const userText = (text: string): LanguageModelV3CallOptions => ({
+const userText = (text: string): LanguageModelV4CallOptions => ({
   prompt: [{ role: 'user', content: [{ type: 'text', text }] }],
 });
 
@@ -20,17 +20,17 @@ describe('inferCapabilities', () => {
 
   describe('tools', () => {
     it('returns tools=false for undefined tools', () => {
-      const opts: LanguageModelV3CallOptions = { ...userText('hi') };
+      const opts: LanguageModelV4CallOptions = { ...userText('hi') };
       expect(inferCapabilities(opts).tools).toBe(false);
     });
 
     it('returns tools=false for empty tools array (equivalent to undefined per DESIGN.md§108)', () => {
-      const opts: LanguageModelV3CallOptions = { ...userText('hi'), tools: [] };
+      const opts: LanguageModelV4CallOptions = { ...userText('hi'), tools: [] };
       expect(inferCapabilities(opts).tools).toBe(false);
     });
 
     it('returns tools=true for non-empty tools array', () => {
-      const opts: LanguageModelV3CallOptions = {
+      const opts: LanguageModelV4CallOptions = {
         ...userText('hi'),
         tools: [{ type: 'function', name: 'noop', inputSchema: { type: 'object' } }],
       };
@@ -44,25 +44,25 @@ describe('inferCapabilities', () => {
     });
 
     it("returns json=false for responseFormat type 'text'", () => {
-      const opts: LanguageModelV3CallOptions = { ...userText('hi'), responseFormat: { type: 'text' } };
+      const opts: LanguageModelV4CallOptions = { ...userText('hi'), responseFormat: { type: 'text' } };
       expect(inferCapabilities(opts).json).toBe(false);
     });
 
     it("returns json=true for responseFormat type 'json'", () => {
-      const opts: LanguageModelV3CallOptions = { ...userText('hi'), responseFormat: { type: 'json' } };
+      const opts: LanguageModelV4CallOptions = { ...userText('hi'), responseFormat: { type: 'json' } };
       expect(inferCapabilities(opts).json).toBe(true);
     });
   });
 
   describe('vision', () => {
     it('returns vision=true for image file part on user message', () => {
-      const opts: LanguageModelV3CallOptions = {
+      const opts: LanguageModelV4CallOptions = {
         prompt: [
           {
             role: 'user',
             content: [
               { type: 'text', text: 'describe' },
-              { type: 'file', mediaType: 'image/png', data: new Uint8Array(0) },
+              { type: 'file', mediaType: 'image/png', data: { type: 'data', data: new Uint8Array(0) } },
             ],
           },
         ],
@@ -71,11 +71,11 @@ describe('inferCapabilities', () => {
     });
 
     it("returns vision=true for image media wildcard 'image/*'", () => {
-      const opts: LanguageModelV3CallOptions = {
+      const opts: LanguageModelV4CallOptions = {
         prompt: [
           {
             role: 'user',
-            content: [{ type: 'file', mediaType: 'image/*', data: new Uint8Array(0) }],
+            content: [{ type: 'file', mediaType: 'image/*', data: { type: 'data', data: new Uint8Array(0) } }],
           },
         ],
       };
@@ -83,13 +83,13 @@ describe('inferCapabilities', () => {
     });
 
     it('returns vision=false for non-image file part (e.g. PDF)', () => {
-      const opts: LanguageModelV3CallOptions = {
+      const opts: LanguageModelV4CallOptions = {
         prompt: [
           {
             role: 'user',
             content: [
               { type: 'text', text: 'extract' },
-              { type: 'file', mediaType: 'application/pdf', data: new Uint8Array(0) },
+              { type: 'file', mediaType: 'application/pdf', data: { type: 'data', data: new Uint8Array(0) } },
             ],
           },
         ],
@@ -98,11 +98,11 @@ describe('inferCapabilities', () => {
     });
 
     it('returns vision=true for image file on assistant message', () => {
-      const opts: LanguageModelV3CallOptions = {
+      const opts: LanguageModelV4CallOptions = {
         prompt: [
           {
             role: 'assistant',
-            content: [{ type: 'file', mediaType: 'image/jpeg', data: new Uint8Array(0) }],
+            content: [{ type: 'file', mediaType: 'image/jpeg', data: { type: 'data', data: new Uint8Array(0) } }],
           },
         ],
       };
@@ -124,7 +124,7 @@ describe('inferCapabilities', () => {
     });
 
     it('counts system role string content', () => {
-      const opts: LanguageModelV3CallOptions = {
+      const opts: LanguageModelV4CallOptions = {
         prompt: [
           { role: 'system', content: 'a'.repeat(LONG_CONTEXT_CHARS + 1) },
           { role: 'user', content: [{ type: 'text', text: 'hi' }] },
@@ -135,7 +135,7 @@ describe('inferCapabilities', () => {
 
     it('sums text parts across messages', () => {
       const half = LONG_CONTEXT_CHARS / 2;
-      const opts: LanguageModelV3CallOptions = {
+      const opts: LanguageModelV4CallOptions = {
         prompt: [
           { role: 'user', content: [{ type: 'text', text: 'a'.repeat(half) }] },
           { role: 'assistant', content: [{ type: 'text', text: 'b'.repeat(half + 2) }] },
@@ -145,7 +145,7 @@ describe('inferCapabilities', () => {
     });
 
     it('does not count file part data toward char total', () => {
-      const opts: LanguageModelV3CallOptions = {
+      const opts: LanguageModelV4CallOptions = {
         prompt: [
           {
             role: 'user',
@@ -154,7 +154,7 @@ describe('inferCapabilities', () => {
               {
                 type: 'file',
                 mediaType: 'image/png',
-                data: new Uint8Array(LONG_CONTEXT_CHARS + 1000),
+                data: { type: 'data', data: new Uint8Array(LONG_CONTEXT_CHARS + 1000) },
               },
             ],
           },
@@ -166,13 +166,13 @@ describe('inferCapabilities', () => {
 
   describe('combined', () => {
     it('returns all-true when call needs every capability', () => {
-      const opts: LanguageModelV3CallOptions = {
+      const opts: LanguageModelV4CallOptions = {
         prompt: [
           {
             role: 'user',
             content: [
               { type: 'text', text: 'a'.repeat(LONG_CONTEXT_CHARS + 1) },
-              { type: 'file', mediaType: 'image/png', data: new Uint8Array(0) },
+              { type: 'file', mediaType: 'image/png', data: { type: 'data', data: new Uint8Array(0) } },
             ],
           },
         ],

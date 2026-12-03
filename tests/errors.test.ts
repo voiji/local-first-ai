@@ -50,7 +50,7 @@ describe('classifyError', () => {
       expect(r.status).toBe(429);
     });
 
-    it('reads APICallError.statusCode (V3 ai-sdk provider error shape)', () => {
+    it('reads APICallError.statusCode (ai-sdk provider error shape)', () => {
       const err = new APICallError({
         message: 'rate limit',
         url: 'https://api.example/v1/messages',

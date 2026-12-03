@@ -76,7 +76,7 @@ export class EmptyCandidatePoolError extends Error {
 
 /**
  * Reads response headers off a thrown error without type casts. Lookup
- * order matches `httpStatus`: `.responseHeaders` (ai-sdk V3 APICallError)
+ * order matches `httpStatus`: `.responseHeaders` (ai-sdk APICallError)
  * → `.response.headers` (axios-shaped). Returns a case-insensitive
  * `get(name)` view; the underlying carrier is always a plain
  * `Record<string,string>` in the two shapes we support.
@@ -129,7 +129,7 @@ function parseRetryAfter(raw: string | undefined, now: number): number | undefin
 
 /**
  * Extracts a numeric HTTP status from a thrown error without type casts.
- * Lookup order: `.status` (generic SDKs) → `.statusCode` (ai-sdk V3
+ * Lookup order: `.status` (generic SDKs) → `.statusCode` (ai-sdk
  * APICallError) → `.response.status` (axios-shaped).
  */
 function httpStatus(err: Error): number | undefined {
