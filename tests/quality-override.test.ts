@@ -5,25 +5,8 @@ import { InvalidProviderConfigError } from '../src/errors';
 import type { RequiredCapabilities } from '../src/pipeline/capability';
 import { rankByTier } from '../src/pipeline/ranking';
 import { normalizeQuality, type QualityFn, resolveScore } from '../src/quality';
-import type { RegistryEntry } from '../src/registry';
 import { modelIdOrThrow } from '../src/types/branded';
-
-const entry = (id: string, quality: number, overrides: Partial<RegistryEntry> = {}): RegistryEntry => ({
-  id: modelIdOrThrow(id),
-  provider: 'anthropic',
-  local: false,
-  quality,
-  capabilities: { tools: true, vision: true, audio: false, json: true, contextWindow: 200_000 },
-  costTier: 'medium',
-  frontier: false,
-  typicalFirstTokenMs: 700,
-  sizeMB: null,
-  vramMB: null,
-  builtIn: false,
-  qualitySource: 'editorial',
-  capabilitySource: 'provider',
-  ...overrides,
-});
+import { entryWithQuality as entry } from './helpers/registry-entry';
 
 const NO_CAPS: RequiredCapabilities = { tools: false, vision: false, json: false, longContext: false };
 const TOOLS_CAPS: RequiredCapabilities = { tools: true, vision: false, json: false, longContext: false };

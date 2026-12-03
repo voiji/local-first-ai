@@ -2,25 +2,8 @@ import { describe, expect, it } from 'bun:test';
 import * as fc from 'fast-check';
 import { type AvailabilitySnapshot, NO_AVAILABILITY } from '../src/availability';
 import { rank, rankByTier } from '../src/pipeline/ranking';
-import type { RegistryEntry } from '../src/registry';
 import { modelIdOrThrow } from '../src/types/branded';
-
-const entry = (id: string, quality: number, overrides: Partial<RegistryEntry> = {}): RegistryEntry => ({
-  id: modelIdOrThrow(id),
-  provider: 'anthropic',
-  local: false,
-  quality,
-  capabilities: { tools: true, vision: true, audio: false, json: true, contextWindow: 200_000 },
-  costTier: 'medium',
-  frontier: false,
-  typicalFirstTokenMs: 700,
-  sizeMB: null,
-  vramMB: null,
-  builtIn: false,
-  qualitySource: 'editorial',
-  capabilitySource: 'provider',
-  ...overrides,
-});
+import { entryWithQuality as entry } from './helpers/registry-entry';
 
 const localEntry = (id: string, quality: number) => entry(id, quality, { provider: 'webllm', local: true });
 
