@@ -56,6 +56,7 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSyn
 import { dirname, isAbsolute, join } from 'node:path';
 import process, { argv, exit } from 'node:process';
 import { fileURLToPath } from 'node:url';
+import { environmentCause } from './e2e-environment.mjs';
 import { buildRecord, RedArmRefusal } from './red-arm-record.mjs';
 
 // Anchored on the repo root, like `check-red-arms.mjs`, NOT on the process cwd:
@@ -265,6 +266,7 @@ try {
     red,
     green,
     specSource: readFileSync(at(manifest.spec), 'utf8'),
+    environmentCause,
   });
   const out = join('docs/oracles', `${manifest.id}.json`);
   writeFileSync(at(out), `${JSON.stringify(record, null, '\t')}\n`);

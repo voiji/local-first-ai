@@ -13,6 +13,13 @@
 # caller of `--stamp-from`. Every other way of invoking Playwright — targeted,
 # grepped, sharded, by hand — stamps nothing and is unaffected by this file.
 #
+# WHO STARTS THE DEV SERVER: Playwright's `webServer`, here and on every other
+# path (a leased `playwright test`, the red-arm recorder). No script starts one.
+# This file only checks, before the run, that :$E2E_PORT is free or held by this
+# worktree's own server, and it refuses a foreign one. So `webServer.command`
+# must listen on E2E_PORT, and `reuseExistingServer` may be either: `false` fails
+# loudly when a server is already up, `true` adopts this worktree's own.
+#
 # It also takes the e2e lease, because a starved concurrent run fails UNIFORMLY
 # in a way indistinguishable from a real regression (scripts/e2e-lease.sh's
 # header), and stamping THAT would write a fake regression into the baseline.
@@ -89,30 +96,22 @@ fi
 
 echo "e2e-full: sweeping at $(git rev-parse --short HEAD). Log: $log"
 
-# ── THE DEV SERVER IS OURS, AND ITS LIFETIME IS OURS ─────────────────────────
+# ── THE PORT IS CHECKED HERE, THE SERVER IS STARTED BY PLAYWRIGHT ────────────
 #
-# Letting Playwright own the server — `webServer` spawning it, and
-# `reuseExistingServer: true` adopting whatever else happened to answer — cost
-# the origin repo two kinds of run in one day. A FOREIGN server on the port
-# produced a 120-second `config.webServer` timeout and a log naming nothing; and
-# twice, a Playwright-owned dev server DIED mid-sweep and the sweep went on to
-# report hundreds of "failures" that were a refused TCP connection. The one run
-# that survived had its server started OUTSIDE the sweep, with Playwright merely
-# reusing it.
+# A server this script started would sit on the port when Playwright's
+# `webServer` looks, and with `reuseExistingServer: false` (Playwright's default,
+# and a careful choice: it fails loudly on a foreign server) Playwright stops with
+# "is already used" before any test runs. So the script that checks the port
+# does not fill it. What it still owns is the question a globalSetup cannot ask
+# in time: is whatever answers on the port THIS app, from THIS worktree?
 #
-# So that shape is the default here rather than something a caller has to know.
-# Deterministic on purpose: check what is on the port, start one only if it is
-# free, wait until it answers as OURS, and stop exactly the process this script
-# started — BY PID. Never by port and never by name: killing by either has
-# killed another lane's dev server. A server that was already up is adopted and
-# left running; it is not ours to stop, and killing a developer's own
-# long-lived server is silent loss.
+# Two things Playwright cannot say are said here and in scripts/e2e-environment.mjs:
+# a FOREIGN server on the port is refused with its pid, cwd and command (below),
+# and a run that dies before any test ran is named for what it was, from the
+# report's own error line, instead of "found no tests" (--stamp-from).
 #
-# STARTED BEFORE THE LEASE IS TAKEN, deliberately. `scripts/e2e-lease.sh with`
-# snapshots the port's listener before running "$@" and reaps only a listener
-# that appeared SINCE — so a server that exists before that snapshot is
-# protected from the reaper by construction. The cost is an idle dev server
-# while this run queues behind another lane's lease.
+# Nothing here is started, so nothing here has to be stopped: Playwright stops the
+# server it started, and the lease reaps a listener that outlives the run.
 port="${E2E_PORT:-$(node -e "import('./scripts/app-identity.mjs').then((m) => process.stdout.write(m.DEFAULT_PORT))")}"
 if [ -z "$port" ]; then
 	echo "e2e-full: no port. E2E_PORT is unset, there is no .lane-env, and DEFAULT_PORT in" >&2
@@ -121,64 +120,17 @@ if [ -z "$port" ]; then
 	exit 1
 fi
 export E2E_PORT="$port"
-dev_log="$git_dir/e2e-full.dev.log"
-dev_pid=''
-stop_dev_server() {
-	[ -z "$dev_pid" ] && return 0
-	# Tolerates an already-dead pid: the whole point of this trap is the paths
-	# where something went wrong, and `kill` on a corpse must not be the error.
-	kill "$dev_pid" 2>/dev/null || true
-	echo "e2e-full: stopped the dev server this run started (pid $dev_pid)."
-	dev_pid=''
-}
-trap stop_dev_server EXIT INT TERM
 
 node scripts/e2e-environment.mjs --serves "$port"
 case $? in
 0)
-	echo "e2e-full: reusing the dev server that was already up — this run did not start it,"
-	echo "  so it will still be running when this run ends."
+	echo "e2e-full: a dev server of this worktree is already up on :$port. Playwright adopts it"
+	echo "  only with webServer.reuseExistingServer: true; with false it stops and says the port"
+	echo "  is already used. This run does not stop it."
 	;;
 3)
-	# WHICH SERVER TO START. `E2E_DEV_CMD` first: one command line, run with
-	# `exec` so the pid recorded below IS the server's and the stop-by-pid above
-	# reaches it. A package-manager wrapper (`<pm> run dev`) forks the real
-	# server as a child that a kill of the wrapper can leave behind, so name the
-	# server binary itself. It sees the port as $E2E_PORT and $PORT. Otherwise a
-	# local Vite, exactly as the origin repo starts it. Otherwise nothing is
-	# guessed: the run stops and says what to set.
-	if [ -n "${E2E_DEV_CMD:-}" ]; then
-		PORT="$port" bash -c "exec $E2E_DEV_CMD" >"$dev_log" 2>&1 &
-	elif [ -x ./node_modules/.bin/vite ]; then
-		./node_modules/.bin/vite dev --port "$port" --strictPort >"$dev_log" 2>&1 &
-	else
-		echo "e2e-full: nothing is listening on :$port and there is no way to start this app's" >&2
-		echo "  dev server that is not a guess (no E2E_DEV_CMD, no node_modules/.bin/vite)." >&2
-		echo "  Start it on :$port yourself (it is adopted and left running), or set" >&2
-		echo "  E2E_DEV_CMD to the server command line, reading the port from \$E2E_PORT." >&2
-		exit 1
-	fi
-	dev_pid=$!
-	echo "e2e-full: started the dev server, pid $dev_pid on :$port. Its output: $dev_log"
-	echo "  (Playwright reuses it; it is stopped by pid when this run ends.)"
-	waited=0
-	until node scripts/e2e-environment.mjs --serves "$port" >/dev/null 2>&1; do
-		if ! kill -0 "$dev_pid" 2>/dev/null; then
-			echo "e2e-full: the dev server died ${waited}s after starting, before any test ran." >&2
-			echo "  Its output is in $dev_log:" >&2
-			tail -20 "$dev_log" >&2
-			exit 1
-		fi
-		if [ "$waited" -ge 120 ]; then
-			echo "e2e-full: the dev server on :$port never answered as this app within 120s." >&2
-			echo "  Its output is in $dev_log:" >&2
-			tail -20 "$dev_log" >&2
-			exit 1
-		fi
-		sleep 2
-		waited=$((waited + 2))
-	done
-	echo "e2e-full: dev server answered as this worktree's app after ${waited}s."
+	echo "e2e-full: :$port is free. Playwright's webServer starts the dev server and stops it when"
+	echo "  the run ends, so webServer.command must listen on E2E_PORT (see the installer's notes)."
 	;;
 *)
 	# --serves already said which process holds the port and why it must not be

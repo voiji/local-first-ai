@@ -92,9 +92,13 @@
  * still in the file. `covers.not_falsified` is prose and is not validated
  * beyond being present.
  *
- * It scans `tests/e2e/` only (`SPEC_DIR`). A unit test that fails for a new
- * reason is a smaller and differently-shaped problem. Widening this later is a
- * decision with its own baseline, not a default.
+ * It scans the host's e2e specs only, as `scripts/lib/spec-set.mjs` derives
+ * them from the Playwright config (`testDir`, `testMatch`; default
+ * `tests/e2e/**\/*.spec.ts`), the same derivation the installer's browser-reach
+ * rows use. A unit test that fails for a new reason is a smaller and
+ * differently-shaped problem. Widening this later is a decision with its own
+ * baseline, not a default. A config the reader cannot parse fails the gate
+ * closed; `RED_ARMS_SPECS` names the set by hand.
  */
 
 import { spawnSync } from 'node:child_process';
@@ -102,9 +106,9 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { git, repoRoot } from './lib/git-env.mjs';
 import { refuseAll, writeDecision } from './lib/ratchet.mjs';
+import { OVERRIDE_ENV, specSet } from './lib/spec-set.mjs';
 
 const ROOT = repoRoot();
-const SPEC_DIR = 'tests/e2e';
 const REGISTRY_DIR = 'docs/oracles';
 const ALLOWLIST = 'scripts/red-arm-allowlist.json';
 
@@ -117,10 +121,10 @@ const BACKFILL_IDS = new Set([]);
 
 const REQUIRED_STRINGS = ['id', 'spec', 'assertion', 'expected_failure_text'];
 
-const tracked = (dir, ext) =>
-  git(['ls-files', '-z', '--', dir], { cwd: ROOT, encoding: 'utf8' })
+const tracked = (dir, keep) =>
+  git(['ls-files', '-z', ...(dir ? ['--', dir] : [])], { cwd: ROOT, encoding: 'utf8' })
     .split('\0')
-    .filter((f) => f.endsWith(ext))
+    .filter((f) => f !== '' && keep(f))
     .sort();
 
 /**
@@ -145,8 +149,23 @@ const fail = (lines) => {
   process.exit(1);
 };
 
-const specs = tracked(SPEC_DIR, '.spec.ts');
-const entryFiles = tracked(REGISTRY_DIR, '.json');
+// Which files are the host's specs is `scripts/lib/spec-set.mjs`'s question, the one the
+// installer also asks: a host whose Playwright `testDir` is not `tests/e2e` otherwise reads
+// `skip` forever, because zero specs were counted and zero is what a skip reports.
+const specSetOf = specSet(ROOT);
+if (specSetOf.unreadable.length > 0) {
+  // FAIL CLOSED. Falling back to `tests/e2e` here is the very defect this module ends, and
+  // `skip` would hide it again behind a row that reads as nothing wrong.
+  fail([
+    "check-red-arms: cannot tell which files are this host's e2e specs; refusing to guess:",
+    ...specSetOf.unreadable.map((u) => `    ${u}`),
+    '    The playwright config is read as TEXT (never run). Write `testDir` and `testMatch` as',
+    '    string literals, regexes or arrays of them, or name the spec set yourself:',
+    `    ${OVERRIDE_ENV}='playwright/tests/**/*.pwtest.ts' node scripts/check-red-arms.mjs`,
+  ]);
+}
+const specs = tracked(specSetOf.source === 'default' ? 'tests/e2e' : '', specSetOf.isSpec);
+const entryFiles = tracked(REGISTRY_DIR, (f) => f.endsWith('.json'));
 
 let allow;
 try {
@@ -170,7 +189,7 @@ if (entryFiles.length === 0 && allowed.size === 0) {
   // Nothing claims a red arm and nothing is exempted: this gate measured nothing
   // and must not read as a pass.
   console.log(
-    `red-arms: ${specs.length} tracked e2e spec(s), 0 registry entries under ${REGISTRY_DIR}/, empty allowlist.`,
+    `red-arms: ${specs.length} tracked e2e spec(s) [${specSetOf.describe}], 0 registry entries under ${REGISTRY_DIR}/, empty allowlist.`,
   );
   console.log(`SKIP: no oracle claims a red arm (no ${REGISTRY_DIR}/*.json, empty ${ALLOWLIST}) — nothing held`);
   process.exit(0);
@@ -228,7 +247,7 @@ for (const f of entryFiles) {
   if (typeof e.spec !== 'string' || typeof e.assertion !== 'string') {
     // Already reported as a missing required field.
   } else if (!specs.includes(e.spec)) {
-    at(`field \`spec\` names "${e.spec}", which git does not track under ${SPEC_DIR}/`);
+    at(`field \`spec\` names "${e.spec}", which git does not track as a spec here (${specSetOf.describe})`);
   } else {
     if (!norm(readFileSync(join(ROOT, e.spec), 'utf8')).includes(norm(e.assertion))) {
       at(
@@ -497,7 +516,7 @@ function anchorOf(expr) {
   return null;
 }
 
-const manifests = tracked(MANIFEST_DIR, '.manifest.json');
+const manifests = tracked(MANIFEST_DIR, (f) => f.endsWith('.manifest.json'));
 let anchorsChecked = 0;
 const anchorManifests = [];
 
