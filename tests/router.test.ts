@@ -6,24 +6,8 @@ import { RouterError } from '../src/errors';
 import { createHealth } from '../src/health';
 import type { Registry, RegistryEntry } from '../src/registry';
 import { createRouter, type RouterDeps } from '../src/router';
-import { type ModelId, modelIdOrThrow } from '../src/types/branded';
-
-const entry = (id: string, overrides: Partial<RegistryEntry> = {}): RegistryEntry => ({
-  id: modelIdOrThrow(id),
-  provider: 'anthropic',
-  local: false,
-  quality: 0.5,
-  capabilities: { tools: true, vision: true, audio: false, json: true, contextWindow: 200_000 },
-  costTier: 'medium',
-  frontier: false,
-  typicalFirstTokenMs: 700,
-  sizeMB: null,
-  vramMB: null,
-  builtIn: false,
-  qualitySource: 'editorial',
-  capabilitySource: 'provider',
-  ...overrides,
-});
+import type { ModelId } from '../src/types/branded';
+import { entry } from './helpers/registry-entry';
 
 const buildRegistry = (entries: readonly RegistryEntry[]): Registry => {
   const byId = new Map(entries.map((e) => [e.id, e]));

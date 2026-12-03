@@ -1,11 +1,8 @@
 {
   "_": "Excess duplicate declarations under the test tree. A family of n identical normalised bodies contributes n-1. KEYED `<declaration names>@<8 hex of the body hash>` — see scripts/check-test-clones.mjs for why. This allowlist ships EMPTY: repo-gates does not know this repo's test-clone history. Commit the install first — this write refuses a dirty tree — then seed once with `node scripts/check-test-clones.mjs --write --raise-baseline` (every family in an existing repo reads as an ADD against an empty file, so the first write needs --raise-baseline), write a reason for any site that has to stay, and commit the seed. After that, --write may only ratchet the numbers down.",
-  "baselineTotal": 2,
-  "baselineFamilies": 2,
-  "baselineCommit": "2741245",
+  "baselineTotal": 0,
+  "baselineFamilies": 0,
+  "baselineCommit": "9e6e97b",
   "minBody": 300,
-  "perLabel": {
-    "entry@5eae2509": 1,
-    "entry@d342a2ec": 1
-  }
+  "perLabel": {}
 }
