@@ -6,6 +6,10 @@
  * with `as` here (allowed only in this directory), and return Ok/Err.
  */
 import { Result } from 'better-result';
+import * as v from 'valibot';
+import { AnyNumberSchema } from '../schemas';
+
+const NonEmptyStringSchema = v.pipe(v.string(), v.minLength(1));
 
 interface MinimalGPUAdapter {
   limits: { maxBufferSize: number };
@@ -26,25 +30,25 @@ export function getGPU(): Result<MinimalGPU, 'unsupported'> {
 export function getNavigatorMemoryGB(): Result<number, 'unavailable'> {
   if (typeof navigator === 'undefined') return Result.err('unavailable');
   const mem = (navigator as Navigator & { deviceMemory?: number }).deviceMemory;
-  return typeof mem === 'number' ? Result.ok(mem) : Result.err('unavailable');
+  return v.is(AnyNumberSchema, mem) ? Result.ok(mem) : Result.err('unavailable');
 }
 
 export function getNavigatorUserAgent(): Result<string, 'unavailable'> {
   if (typeof navigator === 'undefined') return Result.err('unavailable');
   const ua = navigator.userAgent;
-  return typeof ua === 'string' && ua.length > 0 ? Result.ok(ua) : Result.err('unavailable');
+  return v.is(NonEmptyStringSchema, ua) ? Result.ok(ua) : Result.err('unavailable');
 }
 
 export function getNavigatorMaxTouchPoints(): Result<number, 'unavailable'> {
   if (typeof navigator === 'undefined') return Result.err('unavailable');
   const tp = navigator.maxTouchPoints;
-  return typeof tp === 'number' ? Result.ok(tp) : Result.err('unavailable');
+  return v.is(AnyNumberSchema, tp) ? Result.ok(tp) : Result.err('unavailable');
 }
 
 export function getNavigatorConcurrency(): Result<number, 'unavailable'> {
   if (typeof navigator === 'undefined') return Result.err('unavailable');
   const n = navigator.hardwareConcurrency;
-  return typeof n === 'number' && n > 0 ? Result.ok(n) : Result.err('unavailable');
+  return v.is(AnyNumberSchema, n) && n > 0 ? Result.ok(n) : Result.err('unavailable');
 }
 
 interface MinimalStorage {
@@ -161,7 +165,7 @@ export function addConnectionChangeListener(handler: (ev: Event) => void): Resul
   const target = conn as MinimalConnection & Partial<ConnectionEventTarget>;
   const add = target.addEventListener;
   const remove = target.removeEventListener;
-  if (typeof add !== 'function' || typeof remove !== 'function') return Result.err('unavailable');
+  if (!v.is(v.function(), add) || !v.is(v.function(), remove)) return Result.err('unavailable');
   add.call(target, 'change', handler);
   return Result.ok(() => {
     remove.call(target, 'change', handler);
@@ -175,7 +179,7 @@ export function addUnhandledRejectionListener(
   const target = globalThis as Partial<UnhandledRejectionTarget>;
   const add = target.addEventListener;
   const remove = target.removeEventListener;
-  if (typeof add !== 'function' || typeof remove !== 'function') return Result.err('unavailable');
+  if (!v.is(v.function(), add) || !v.is(v.function(), remove)) return Result.err('unavailable');
   add.call(globalThis, 'unhandledrejection', handler);
   return Result.ok(() => {
     remove.call(globalThis, 'unhandledrejection', handler);

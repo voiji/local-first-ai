@@ -1,0 +1,79 @@
+pre-commit:
+  # NOT parallel: two passes that both rewrite the same staged files with
+  # --write/--fix + stage_fixed will, run concurrently, have whichever writes
+  # last silently discard the other's fixes. Sequential = deterministic.
+  parallel: false
+  commands:
+    biome:
+      run: bunx biome check --write --no-errors-on-unmatched --files-ignore-unknown=true {staged_files}
+      stage_fixed: true
+    slop:
+      run: bunx oxlint
+    # Whole-repo, not {staged_files}: this asserts every path and symbol NAMED
+    # IN A COMMENT still resolves — a property of the tree, not of one file. It is
+    # here as well as in the gate set because it is ~3s and it is aimed at the
+    # moment of insight: a comment written while learning something is the most
+    # confident prose anyone writes and the least able to tell whether the name
+    # it just used resolves for a reader. A guard aimed at that moment should
+    # fire near it.
+    drift-referents:
+      run: bunx vitest run tests/drift-referents.test.ts --silent
+
+pre-merge-commit:
+  # git runs `pre-merge-commit` for a merge commit made by `git merge` itself,
+  # and not `pre-commit` (a merge that CONFLICTS is finished by `git commit`,
+  # which runs `pre-commit` instead). Without this block a clean
+  # three-way merge is checked by NOTHING: two branches can each add one
+  # far-apart entry that is individually clean, git auto-merges them with no
+  # conflict, and the duplicate lands unchecked.
+  #
+  # No --write/--fix here: a merge in progress should fail loud and leave the
+  # merge UNCOMMITTED for a human to fix, not get silently rewritten mid-merge.
+  #
+  # Note what still does NOT go through here: a FAST-FORWARD merge invokes no
+  # hook at all (safe by construction — it only lands a commit that passed its
+  # own commit-time hooks), and the host's server-side "Merge pull request"
+  # button runs no local git process whatsoever. Merge locally.
+  commands:
+    lint:
+      run: bunx biome check --no-errors-on-unmatched --files-ignore-unknown=true .
+    # A merge must not land a review or lane report that still names an undone
+    # item nobody has disposed of. HERE as well as in the gate set, because
+    # pre-commit does not fire for a CLEAN merge, and a merge is the moment the
+    # branch's claims become the main branch's. During the merge a `-> fixed: <sha>`
+    # on the incoming branch counts as reachable. A CONFLICTED merge is finished
+    # by `git commit`, which runs pre-commit instead; the gate row covers that.
+    review-undone:
+      run: node scripts/check-review-undone.mjs
+
+commit-msg:
+  # The stage exists for one command. Git runs `pre-commit` (or, for a merge,
+  # `pre-merge-commit`), then `prepare-commit-msg`, then `commit-msg`, and
+  # aborts the commit if an earlier hook exits non-zero — so a commit carrying
+  # the trailer this writes is a commit whose commit-stage hooks ran and passed.
+  # Every hook stage can be switched off from the command line; without the
+  # trailer nothing can afterwards tell such a commit from any other. With it,
+  # the `hook-receipts` gate refuses a branch carrying one.
+  #
+  # NOT A BLOCKING CHECK. This job rewrites the message and exits 0. Refusing
+  # is the gate's job, later, where a red does not cost someone their staged
+  # work. Cost: one `sh` and one `git interpret-trailers` per commit.
+  commands:
+    receipt:
+      run: scripts/hook-receipt.sh {1}
+
+pre-push:
+  commands:
+    # ONE command, milliseconds, no network. The gate set itself is
+    # `scripts/gates.sh` (run it as `bun run gates`); this only confirms it
+    # passed on exactly this commit.
+    #
+    # WHY NOT THE GATES THEMSELVES: git resolves the remote refs BEFORE invoking
+    # the hook, so a long hook leaves that connection idle and the push is killed
+    # by SIGPIPE (exit 141) having transferred NOTHING — every command green, git
+    # printing no message, because a signalled process has none.
+    #
+    # Escape hatch is git's own `--no-verify`. No custom env var: one obvious,
+    # greppable bypass beats two.
+    gates-stamp:
+      run: scripts/check-gates.sh

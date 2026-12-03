@@ -1,3 +1,6 @@
+import * as v from 'valibot';
+import { AnyNumberSchema } from './schemas';
+
 export type ErrorClass =
   | 'auth'
   | 'network'
@@ -79,23 +82,28 @@ export class EmptyCandidatePoolError extends Error {
  * `Record<string,string>` in the two shapes we support.
  */
 function responseHeaders(err: Error): { get(name: string): string | undefined } | undefined {
-  const obj: object = err;
-  const aiSdk = 'responseHeaders' in obj ? obj.responseHeaders : undefined;
-  if (aiSdk !== null && typeof aiSdk === 'object') return caseInsensitive(aiSdk);
-  const resp = 'response' in obj ? obj.response : undefined;
-  if (resp !== null && typeof resp === 'object') {
-    const nested = 'headers' in resp ? resp.headers : undefined;
-    if (nested !== null && typeof nested === 'object') return caseInsensitive(nested);
-  }
+  if (v.is(AiSdkHeadersCarrierSchema, err)) return caseInsensitive(err.responseHeaders);
+  if (v.is(NestedHeadersCarrierSchema, err)) return caseInsensitive(err.response.headers);
   return undefined;
 }
 
-function caseInsensitive(headers: object): { get(name: string): string | undefined } {
+/**
+ * Any non-null, non-function object: the acceptance set of
+ * `x !== null && typeof x === 'object'`. Header values are read off the
+ * original object (`v.is` narrows, it does not copy), so non-string
+ * values are skipped at lookup time rather than rejected here.
+ */
+const HeaderBagSchema = v.looseObject({});
+type HeaderBag = v.InferInput<typeof HeaderBagSchema>;
+const AiSdkHeadersCarrierSchema = v.looseObject({ responseHeaders: HeaderBagSchema });
+const NestedHeadersCarrierSchema = v.looseObject({ response: v.looseObject({ headers: HeaderBagSchema }) });
+
+function caseInsensitive(headers: HeaderBag): { get(name: string): string | undefined } {
   return {
     get(name) {
       const target = name.toLowerCase();
-      for (const [k, v] of Object.entries(headers)) {
-        if (k.toLowerCase() === target && typeof v === 'string') return v;
+      for (const [key, value] of Object.entries(headers)) {
+        if (key.toLowerCase() === target && v.is(v.string(), value)) return value;
       }
       return undefined;
     },
@@ -125,18 +133,15 @@ function parseRetryAfter(raw: string | undefined, now: number): number | undefin
  * APICallError) → `.response.status` (axios-shaped).
  */
 function httpStatus(err: Error): number | undefined {
-  const obj: object = err;
-  const direct = 'status' in obj ? obj.status : undefined;
-  if (typeof direct === 'number') return direct;
-  const aiSdk = 'statusCode' in obj ? obj.statusCode : undefined;
-  if (typeof aiSdk === 'number') return aiSdk;
-  const resp = 'response' in obj ? obj.response : undefined;
-  if (resp !== null && typeof resp === 'object') {
-    const nested = 'status' in resp ? resp.status : undefined;
-    if (typeof nested === 'number') return nested;
-  }
+  if (v.is(DirectStatusCarrierSchema, err)) return err.status;
+  if (v.is(AiSdkStatusCarrierSchema, err)) return err.statusCode;
+  if (v.is(NestedStatusCarrierSchema, err)) return err.response.status;
   return undefined;
 }
+
+const DirectStatusCarrierSchema = v.looseObject({ status: AnyNumberSchema });
+const AiSdkStatusCarrierSchema = v.looseObject({ statusCode: AnyNumberSchema });
+const NestedStatusCarrierSchema = v.looseObject({ response: v.looseObject({ status: AnyNumberSchema }) });
 
 /**
  * Maps a thrown provider error to a ClassifiedError. Total function: any

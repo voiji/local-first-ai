@@ -38,9 +38,8 @@ import catalogJson from './openrouter-catalog.json';
  *
  *   3. Two routers in userland — pinned free + ranked fallback.
  *
- * A library-level `preferFree` toggle is intentionally NOT provided.
- * See docs/patterns/reviewer-driven-trap.md — editorial preferences
- * belong in consumer config, not library surface.
+ * A library-level toggle that prefers free routes is intentionally NOT provided.
+ * Editorial preferences belong in consumer config, not library surface.
  */
 const catalog: readonly RegistryEntry[] = v
   .parse(CatalogJsonSchema, catalogJson)

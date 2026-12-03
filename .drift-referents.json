@@ -1,0 +1,20 @@
+{
+  "notOurs": [".archive/"],
+  "allowedPaths": {
+    "app/api/chat/route.ts": "docs/DEPLOYMENT.md example: a file in the consumer's Next.js app, not in this repo",
+    "app/api/anthropic-proxy/route.ts": "docs/DEPLOYMENT.md example: a file in the consumer's Next.js app, not in this repo",
+    "app/api/chat-fallback/route.ts": "docs/DEPLOYMENT.md example: a file in the consumer's Next.js app, not in this repo",
+    "playwright-dist/ai-router.js": "gitignored browser bundle that the test:browser script and the sweep command in CLAUDE.md build"
+  },
+  "allowedSymbols": {
+    "TransformersJSModelSettings": "type exported by @browser-ai/transformers-js",
+    "TransformersJSWorkerHandler": "class exported by @browser-ai/transformers-js",
+    "WebWorkerMLCEngineHandler": "class exported by @mlc-ai/web-llm",
+    "PromiseRejectionEvent": "DOM type, mirrored by a minimal shape in src/dom-glue",
+    "NetworkInformation": "DOM type (Network Information API), mirrored by a minimal shape in src/dom-glue",
+    "FetchFunction": "type exported by @ai-sdk/provider-utils",
+    "SchemaImpl": "placeholder name in the IsEqual usage example of src/schemas.ts",
+    "agentsV2": "field name in a provider /models response, quoted by the probe test",
+    "embedContent": "Gemini API method name, quoted by the probe test"
+  }
+}

@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 /**
- * Refresh src/registry/benchmarks.json from public benchmark sources.
+ * Refresh data/benchmarks.json from public benchmark sources.
  *
  * Sources, in priority order for the composite `quality` derivation:
  *

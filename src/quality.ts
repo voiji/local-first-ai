@@ -1,6 +1,8 @@
+import * as v from 'valibot';
 import type { AvailabilitySnapshot } from './availability';
 import type { RequiredCapabilities } from './pipeline/capability';
 import type { RegistryEntry } from './registry';
+import { QualityFnSchema } from './schemas';
 
 /**
  * Context passed to a consumer-supplied `quality` function. Carries the
@@ -43,7 +45,7 @@ export type QualityConfig = Record<string, number> | QualityFn;
  */
 export function normalizeQuality(input: QualityConfig | undefined): QualityFn | undefined {
   if (input === undefined) return undefined;
-  if (typeof input === 'function') return input;
+  if (v.is(QualityFnSchema, input)) return input;
   return (entry) => {
     const value = input[entry.id];
     return value === undefined ? null : value;

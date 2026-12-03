@@ -1,0 +1,7 @@
+{
+  "database": "dolt",
+  "backend": "dolt",
+  "dolt_mode": "embedded",
+  "dolt_database": "ai_router",
+  "project_id": "03427330-aba4-4271-9451-29b19e60d25d"
+}

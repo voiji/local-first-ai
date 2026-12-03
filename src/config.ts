@@ -134,7 +134,7 @@ export function resolveConfig(input: Config): ResolvedConfig {
   for (const name of CLOUD_PROVIDERS) {
     const value = cfg.providers[name];
     if (value === undefined) continue;
-    const apiConfig: ProviderApiConfig = typeof value === 'string' ? { apiKey: value } : value;
+    const apiConfig: ProviderApiConfig = v.is(v.string(), value) ? { apiKey: value } : value;
     if (PLACEHOLDER_KEYS.has(apiConfig.apiKey)) {
       throw new InvalidProviderConfigError(
         name,

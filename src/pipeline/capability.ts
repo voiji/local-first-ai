@@ -18,7 +18,7 @@ export function inferCapabilities(options: LanguageModelV3CallOptions): Required
   let charCount = 0;
 
   for (const msg of options.prompt) {
-    if (typeof msg.content === 'string') {
+    if (msg.role === 'system') {
       charCount += msg.content.length;
       continue;
     }

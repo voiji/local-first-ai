@@ -113,7 +113,8 @@
     "refresh-catalogs": "bun run scripts/refresh-catalogs.ts",
     "ci": "bun run lint && bun run typecheck && bun run test && bun run build && bun run check-bundle && bun run verify-benchmarks",
     "check-bundle": "bun run scripts/check-bundle.ts",
-    "prepublishOnly": "bun run ci && bun run test:install"
+    "prepublishOnly": "bun run ci && bun run test:install",
+    "gates": "bash scripts/gates.sh"
   },
   "devDependencies": {
     "@ai-sdk/anthropic": "^3.0.75",

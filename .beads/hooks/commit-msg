@@ -1,0 +1,121 @@
+#!/bin/sh
+# repo-gates:lefthook-chain commit-msg
+#
+# Runs lefthook's `commit-msg` jobs where bd owns the git hooks directory
+# (core.hooksPath). Installed by `repo-gates init` as the hook itself when bd
+# has no shim of this name, or beside bd's shim as `commit-msg.old`: bd runs that
+# file as its chained hook and returns its exit status. bd's shim is never
+# edited. Putting lefthook's call and bd's section in ONE file leaves the exit
+# status to whichever part runs last, and bd's part ends in an `if` that exits
+# 0, so a red lefthook job there would block nothing.
+#
+# The lookup is the wrapper `lefthook install` generates, with the main
+# checkout's node_modules tried first, found through git: a linked worktree
+# usually has none of its own. Only lookups that run an already installed lefthook
+# are kept. lefthook's own wrapper also tries `swift package`, `mint`, `uv run`,
+# `bundle exec`, `go tool`, `mise` and `devbox`; those can build, download or
+# write into the tree (`swift package` and `uv run` were measured creating
+# .build/ and .venv/ plus uv.lock in the host), and a hook must not dirty it.
+
+if [ "$LEFTHOOK_VERBOSE" = "1" -o "$LEFTHOOK_VERBOSE" = "true" ]; then
+  set -x
+fi
+
+if [ "$LEFTHOOK" = "0" ]; then
+  exit 0
+fi
+
+# bd's shim runs nothing when bd is not on PATH, its chained hook included, so
+# on such a machine lefthook's pre-commit and pre-push jobs run nowhere. That is
+# the documented residual (owner's ruling, rg-slj): nothing here blocks, every
+# place repo-gates' own code still runs says so. This is the one wording in this
+# file; scripts/gates.sh carries its own copy of the same three lines.
+bd_off_path_warning()
+{
+  cat >&2 <<'WARN'
+repo-gates: bd is not on PATH.
+  On this machine the pre-commit and pre-push checks did not run, so a push without a green gate stamp will not be refused here.
+  Install bd or put it on PATH: brew install beads (https://github.com/gastownhall/beads).
+WARN
+}
+
+hooks_dir="$(dirname "$0")"
+bd_shim_for()
+{
+  grep -q '^# --- BEGIN BEADS INTEGRATION' "$hooks_dir/$1" 2>/dev/null
+}
+chained_job_for()
+{
+  grep -q '^# repo-gates:lefthook-chain' "$hooks_dir/$1.old" 2>/dev/null
+}
+
+# If pre-commit is bd's shim, lefthook's pre-commit jobs did not run for this
+# commit, so the commit-msg jobs (which write the Hook-Receipt trailer) are
+# skipped too: a receipt must not say the commit-stage hooks ran when they
+# did not.
+if ! command -v bd >/dev/null 2>&1; then
+  # The skip below keeps its own condition (bd's pre-commit shim): a receipt's
+  # meaning depends on pre-commit having run. The warning takes the predicate
+  # scripts/gates.sh uses: a bd shim with a repo-gates chained job beside it.
+  warn=0
+  if { bd_shim_for pre-commit && chained_job_for pre-commit; } || { bd_shim_for pre-push && chained_job_for pre-push; }; then
+    warn=1
+  fi
+  if [ "commit-msg" = "commit-msg" ] && bd_shim_for pre-commit; then
+    echo "lefthook-chain: bd is not on PATH, so bd's pre-commit shim ran nothing, lefthook's pre-commit jobs included; skipping the commit-msg jobs, so no Hook-Receipt is written." >&2
+    if [ "$warn" = 1 ]; then bd_off_path_warning; fi
+    exit 0
+  fi
+  # Any other hook of this file that runs without bd (pre-merge-commit, or a commit-msg beside no pre-commit shim): warn, then run.
+  if [ "$warn" = 1 ]; then
+    bd_off_path_warning
+  fi
+fi
+
+call_lefthook()
+{
+  osArch=$(uname | tr '[:upper:]' '[:lower:]')
+  cpuArch=$(uname -m | sed 's/aarch64/arm64/;s/x86_64/x64/')
+  if test -n "$LEFTHOOK_BIN"
+  then
+    "$LEFTHOOK_BIN" "$@"
+  elif lefthook -h >/dev/null 2>&1
+  then
+    lefthook "$@"
+  # The MAIN checkout, found through git, never a literal path: a worktree path here dangles once the worktree is removed.
+  elif "$(git rev-parse --path-format=absolute --git-common-dir)/../node_modules/lefthook-${osArch}-${cpuArch}/bin/lefthook" -h >/dev/null 2>&1
+  then
+    "$(git rev-parse --path-format=absolute --git-common-dir)/../node_modules/lefthook-${osArch}-${cpuArch}/bin/lefthook" "$@"
+  else
+    dir="$(git rev-parse --show-toplevel)"
+    if test -f "$dir/node_modules/lefthook-${osArch}-${cpuArch}/bin/lefthook"
+    then
+      "$dir/node_modules/lefthook-${osArch}-${cpuArch}/bin/lefthook" "$@"
+    elif test -f "$dir/node_modules/@evilmartians/lefthook/bin/lefthook-${osArch}-${cpuArch}/lefthook"
+    then
+      "$dir/node_modules/@evilmartians/lefthook/bin/lefthook-${osArch}-${cpuArch}/lefthook" "$@"
+    elif test -f "$dir/node_modules/@evilmartians/lefthook-installer/bin/lefthook"
+    then
+      "$dir/node_modules/@evilmartians/lefthook-installer/bin/lefthook" "$@"
+    elif test -f "$dir/node_modules/lefthook/bin/index.js"
+    then
+      "$dir/node_modules/lefthook/bin/index.js" "$@"
+    elif yarn lefthook -h >/dev/null 2>&1
+    then
+      yarn lefthook "$@"
+    elif pnpm lefthook -h >/dev/null 2>&1
+    then
+      pnpm lefthook "$@"
+    else
+      # Exit 0: the hook fails open, as lefthook's own wrapper does. The jobs
+      # that did not run write nothing, so a commit-msg here adds no
+      # Hook-Receipt trailer.
+      echo "Can't find lefthook in PATH: the commit-msg jobs did not run" >&2
+    fi
+  fi
+}
+
+# --no-auto-install: a plain `run` tries to re-install the hooks first. In a
+# custom hooks path lefthook refuses that (and says so on every run); with
+# --force it would rename bd's shims away.
+call_lefthook run --no-auto-install "commit-msg" "$@"

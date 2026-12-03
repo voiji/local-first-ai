@@ -1,4 +1,9 @@
+import * as v from 'valibot';
 import { getBroadcastChannelCtor, getNavigatorLocks, type MinimalBroadcastChannel } from './dom-glue';
+import { AnyNumberSchema } from './schemas';
+
+/** Progress broadcast published by `withCrossTab`'s leader: `{ p }`. */
+const ProgressMessageSchema = v.looseObject({ p: AnyNumberSchema });
 
 /**
  * Cross-tab coordination primitive. Lets multiple tabs of the same
@@ -105,7 +110,7 @@ export function withCrossTab<T extends string>(
     const channel = `ai-router:prep:${target}`;
 
     const off = crossTab.subscribe(channel, (msg) => {
-      if (msg !== null && typeof msg === 'object' && 'p' in msg && typeof msg.p === 'number') {
+      if (v.is(ProgressMessageSchema, msg)) {
         onProgress(msg.p);
       }
     });

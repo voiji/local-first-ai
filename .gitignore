@@ -35,13 +35,16 @@ logs/
 .vscode/
 .zed/
 .cursor/
-.claude/
+.claude/*
+# repo-gates ai layer: shared settings, hooks and skills are tracked
+!.claude/settings.json
+!.claude/hooks/
+!.claude/skills/
 
 # in-progress design specs (working files; published docs live elsewhere)
 docs/superpowers/
 
 # AI markdown files
-CLAUDE.md
 AGENTS.md
 
 # auto-generated pattern essays from git-ai background extension
@@ -52,3 +55,10 @@ docs/patterns/
 .archive/
 
 .serena/
+
+# Beads / Dolt files (added by bd init)
+.dolt/
+*.db
+.beads-credential-key
+.beads/proxieddb/
+*.gate.lock*

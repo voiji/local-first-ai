@@ -175,7 +175,7 @@ export function pickCandidates(deps: RouterDeps, options: LanguageModelV3CallOpt
 function estimateRequestedTokens(options: LanguageModelV3CallOptions): number {
   let inputChars = 0;
   for (const msg of options.prompt) {
-    if (typeof msg.content === 'string') {
+    if (msg.role === 'system') {
       inputChars += msg.content.length;
       continue;
     }
