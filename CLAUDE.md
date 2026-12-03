@@ -33,7 +33,7 @@ Full notes in `docs/QUALITY_DATA.md`.
 - **Bun** runtime; `bun test`, `bun run lint`, `bun run typecheck`, `bun run ci`.
 - **biome** for lint/format; **tsgo** (`@typescript/native-preview`) for typecheck; **tsup** for build.
 - **better-result** for `Result<T, E>` (lowercase factories on `Result` namespace; `match({ ok, err })`; field access `.value`/`.error`).
-- **Valibot** for boundary parsing (Config, JSON files). Heuristic field reads on unstructured throws use `'k' in obj` + `typeof` inline (see `httpStatus` in `src/errors.ts`).
+- **Valibot** for boundary parsing (Config, JSON files). Heuristic field reads on unstructured throws use one narrow `v.looseObject({ field: schema })` per field with `v.is` (see `httpStatus` in `src/errors.ts`).
 - **Branded `ModelId`** via `modelId()` (Result-returning) or `modelIdOrThrow()` (compile-time-trusted).
 - **Three commits per logical chunk; frequent and revertable.** Don't squash.
 
@@ -320,3 +320,10 @@ the diff between its two passes to memory. Before copying logic, `/one-fact-one-
    that was blocked, with the exact command and its error. Commit and push only with
    the authority to.
 <!-- /repo-gates:process -->
+
+## This project
+
+- What it is: a routing library that produces a Vercel AI SDK `LanguageModelV3`, which picks the best available model from cloud providers and local browser inference.
+- Dev server: `bun run playwright/serve.ts` (the Playwright fixture server), port 3334 (`DEFAULT_PORT` in `scripts/app-identity.mjs`, or `E2E_PORT`).
+- Review and lane reports: `docs/reviews/` and `docs/lanes/`. The review-undone and lane-pending gates read them.
+- Memory: facts go to `bd remember` / `bd recall`. The Claude Code MEMORY.md is a pointer index and holds none.
