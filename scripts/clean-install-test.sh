@@ -42,12 +42,12 @@ EOF
 # in its imports. Versions match ai-router's peer ranges.
 echo "[clean-install] installing ai-router + peers..."
 npm install --silent "file:$REPO_ROOT/$TARBALL" \
-  ai@^6 \
-  '@ai-sdk/anthropic@^3' \
-  '@ai-sdk/openai@^3' \
-  '@browser-ai/core@^2' \
-  '@browser-ai/transformers-js@^2' \
-  '@browser-ai/web-llm@^2' \
+  ai@^7 \
+  '@ai-sdk/anthropic@^4' \
+  '@ai-sdk/openai@^4' \
+  '@browser-ai/core@^3' \
+  '@browser-ai/transformers-js@^3' \
+  '@browser-ai/web-llm@^3' \
   '@huggingface/transformers@^4' \
   '@mlc-ai/web-llm@^0.2.79' \
   typescript@^5

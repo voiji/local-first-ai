@@ -1,6 +1,6 @@
 # ai-router
 
-Structural routing for LLM calls. Returns a Vercel AI SDK `LanguageModelV3` that drops into `generateText` / `streamText` / `generateObject` unchanged — but picks the candidate per call from your configured providers based on the call's actual shape (tools, vision, schema, prompt length) and your policy (`privacy`, `costCeiling`).
+Structural routing for LLM calls. Returns a Vercel AI SDK `LanguageModelV4` that drops into `generateText` / `streamText` (including structured `output`) unchanged — but picks the candidate per call from your configured providers based on the call's actual shape (tools, vision, schema, prompt length) and your policy (`privacy`, `costCeiling`).
 
 ## Quickstart
 
@@ -72,7 +72,7 @@ The library is **deliberately not**:
 your code: generateText({ model, prompt })
     │
     ▼
-ai-router router (one LanguageModelV3 wrapping many candidates)
+ai-router router (one LanguageModelV4 wrapping many candidates)
     │
     ▼
 1. infer capabilities      tools? vision? json? long context?
@@ -293,7 +293,7 @@ See `examples/quality-override.ts` for a runnable decision-tree example.
 
 ```ts
 function aiRouter(config: Config, options?: AiRouterOptions): {
-  model: LanguageModelV3;
+  model: LanguageModelV4;
   control: Control;
 };
 

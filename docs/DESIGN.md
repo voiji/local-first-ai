@@ -4,7 +4,7 @@
 
 A structural routing layer for LLM calls. Reads each call's shape and picks a capable, healthy model from configured cloud providers + local browser inference, respecting the consumer's privacy and costCeiling preferences. Within those constraints, the library applies an editorial quality ranking that consumers can override.
 
-The library produces a Vercel AI SDK `LanguageModelV3` that drops into `generateText`, `streamText`, `generateObject`, and the rest of the AI SDK surface unchanged. It does not invent its own LLM abstraction.
+The library produces a Vercel AI SDK `LanguageModelV4` that drops into `generateText`, `streamText`, and the rest of the AI SDK surface unchanged. It does not invent its own LLM abstraction.
 
 ### What "smart" means here
 
@@ -27,7 +27,7 @@ What the library deliberately doesn't do: predict quality from prompt content (u
 
 ## Architecture
 
-- Built on Vercel AI SDK 6 with the `LanguageModelV3` model spec; `peerDependencies: { "ai": "^6.0.0" }`. Migration to V4/SDK 7 is mechanical when upstream local-engine adapters support it.
+- Built on Vercel AI SDK 7 with the `LanguageModelV4` model spec; `peerDependencies: { "ai": "^7.0.0" }`, with `@ai-sdk/*@^4` and `@browser-ai/*@^3` (the first local-engine adapters that support SDK 7). SDK 7 requires Node 22 or later. The router accepts and emits V4 only; it has no V3 compatibility layer.
 - Cloud providers are first-party AI SDK adapters (`@ai-sdk/anthropic`, `@ai-sdk/openai`, etc.). The library does not bundle them.
 - Local inference covers three engines: WebLLM (`@browser-ai/web-llm`), Chrome Built-in Prompt API (`@browser-ai/core` → Gemini Nano / Phi Silica), and transformers.js (`@browser-ai/transformers-js`). From the consumer's API, `local: true` enables all three; `local: { webllm, transformersJs, promptApi }` selects a subset.
 - A small curated registry (bundled, ~20-30KB gzipped per typical config) records per-model capability bits, size, pricing tier, and quality score.
@@ -39,7 +39,7 @@ The library's contribution is the routing decision and the progressive-enhanceme
 ## The interface
 
 ```ts
-function aiRouter(config: Config): { model: LanguageModelV3; control: Control };
+function aiRouter(config: Config): { model: LanguageModelV4; control: Control };
 
 interface Config {
   // Required
@@ -79,7 +79,7 @@ interface Control {
   progress:   Signal<number | null>;          // 0..1 during preparation; null otherwise
   candidates: Signal<Array<{ id: string; score: number; available: boolean }>>;
 
-  with(overrides: Partial<Config>): { model: LanguageModelV3; control: Control };
+  with(overrides: Partial<Config>): { model: LanguageModelV4; control: Control };
   warm(): void;                                // trigger background prep immediately
 
   on(event: 'upgrade',             handler: (e: { from: string; to: string }) => void): () => void;
@@ -111,7 +111,7 @@ const { text } = await generateText({ model, prompt: 'Hello' });
 
 ### Why `{ model, control }` instead of one object
 
-The model is a `LanguageModelV3` — that's its whole job. Adding router-specific methods to it would mean every consumer who passes it to `generateText` sees an object with `subscribe`, `pin`, `on`, etc. that aren't part of the model contract. Splitting them keeps the model clean: `model` is what you pass to AI SDK functions, `control` is what you reach for when you need router-specific behavior.
+The model is a `LanguageModelV4` — that's its whole job. Adding router-specific methods to it would mean every consumer who passes it to `generateText` sees an object with `subscribe`, `pin`, `on`, etc. that aren't part of the model contract. Splitting them keeps the model clean: `model` is what you pass to AI SDK functions, `control` is what you reach for when you need router-specific behavior.
 
 ### Why these six config fields and not more
 
@@ -155,7 +155,7 @@ For each call, the router picks a candidate in three steps. The first call's cho
 
 **Step 1: capability inference.** The router inspects the call's options and excludes candidates that can't satisfy them:
 - `tools: [...]` (non-empty) → tool-use-capable model required. `tools: []` and `tools: undefined` are equivalent (no tool requirement).
-- `generateObject` with a schema → structured-output capable required.
+- a JSON response format (`generateText` / `streamText` with an object `output`) → structured-output capable required.
 - Message contains image content → vision capable required.
 - Input length exceeds 8K tokens (rough character-based estimate, ~4 chars per token) → sufficient context window required. The threshold is a single global value, not per-provider; provider-side context limits enforce themselves.
 - Streaming (`streamText` vs `generateText`) does not affect candidate selection. All registry candidates support streaming via the AI SDK abstraction; engine-level streaming-quality differences sit below the routing decision.
