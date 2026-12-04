@@ -246,7 +246,7 @@ Ran on 2026-12-04 in Google Chrome 158 headless (`channel: 'chrome'`, WebGPU ada
 
 (B2), the defect. That short call returned no text, 0 characters, finish `other` with raw reason `abort`, and no error (3 of 3). A fourth call, 3 s later, did the same in 3 ms. Before any cancel the same call returned "apple" in 52 ms (3 of 3). Scenario `abort-generate` shows it without a consumer cancel: the caller aborts a stream on its first text, and the next two `doGenerate` calls return empty text with finish `other` in 0 ms (2 of 2). A stream after that returns its full 188 characters, and a `doGenerate` after that stream returns "apple". On transformers.js the same scenario returned "Apple." for every call (3 of 3). The scenario asserts this now: each call with no stream returns the text of the call before the abort. With the assertion the WebLLM run fails and the transformers.js run passes ("Apple" 3 of 3, on the `uint8` build).
 
-(B2), the cause, read in the code. `interruptGenerate` sets one flag on the MLC engine (`@mlc-ai/web-llm/lib/index.js:12524`). The stream path clears the flag when it starts (`:12304`). The path with no stream reads the flag first (`:12574`), finds it set, stops, and returns an empty message with `finish_reason: "abort"`. It never reaches `_generate`, which is the only place that clears the flag for that path (`:12261`). The provider maps that to finish `other` (`@browser-ai/web-llm` `dist/index.mjs:1742`). The router treats only `error` and `interrupted` as a failed finish, so the empty answer goes to the caller as a success. So after any aborted or cancelled WebLLM stream, every call with no stream on that engine returns empty until a stream runs. Read in the code, not run on an older build: the flag is MLC's own, so a caller abort of a running stream had this result before the fixes, and b9da4b1 gave it to a plain consumer cancel, which now sends the same interrupt. Not fixed here.
+(B2), the cause, read in the code. `interruptGenerate` sets one flag on the MLC engine (`@mlc-ai/web-llm/lib/index.js:12524`). The stream path clears the flag when it starts (`:12304`). The path with no stream reads the flag first (`:12574`), finds it set, stops, and returns an empty message with `finish_reason: "abort"`. It never reaches `_generate`, which is the only place that clears the flag for that path (`:12261`). The provider maps that to finish `other` (`@browser-ai/web-llm` `dist/index.mjs:1742`). The router treats only `error` and `interrupted` as a failed finish, so the empty answer goes to the caller as a success. So after any aborted or cancelled WebLLM stream, every call with no stream on that engine returns empty until a stream runs. Read in the code, not run on an older build: the flag is MLC's own, so a caller abort of a running stream had this result before the fixes, and b9da4b1 gave it to a plain consumer cancel, which now sends the same interrupt. Not fixed in round two. Fixed later: see R2.
 
 ### C. An abort during a model load
 
@@ -298,7 +298,7 @@ What the catalog holds now (`src/adapters/transformers-js-catalog.json`):
 | Llama-3.2-1B | `q4f16` (1,089,755,422 bytes), unchanged | `q4f16` (same file), was `q8` | 1039, unchanged |
 | Qwen2.5-1.5B | `uint8` (1,578,954,395 bytes), was `q4f16` | `q8` (1,578,954,293 bytes), unchanged | 1506, was 1165 |
 
-`sizeMB` is the bytes of the webgpu build divided by 1,048,576, as before. `vramMB`, `peakMemoryMB` and `kvBytesPerCtxToken` were not changed. They still describe the `q4f16` build, so for SmolLM2-360M and Qwen2.5-1.5B they are too low.
+`sizeMB` is the bytes of the webgpu build divided by 1,048,576, as before. `vramMB`, `peakMemoryMB` and `kvBytesPerCtxToken` were not changed in round two. They described the `q4f16` build then, so for SmolLM2-360M and Qwen2.5-1.5B they were too low. Changed later: see R1.
 
 What the search shows and does not show.
 
@@ -329,7 +329,7 @@ A caller reaches both cases with the public option `localWorkers` (`src/index.ts
 
 The scenario asserts both results now: every call ends, and each model answers with its own text after the other one loaded. The first runs had no such assertion and exited 0 with the defect present. With the assertion, a third WebLLM run and a second transformers.js run both failed, as they must: "first-model-after-second: NOT ENDED after 120000 ms" (the second model loaded in 3.0 s from the Cache API in that run) and "the first model answered with other text" (131 characters in 0.94 s, twice). One more transformers.js run, with `q4` for SmolLM2-360M, was stopped after 23 minutes: the first load in the Worker had not ended, and the file was not in the profile. That run shows nothing. A slow download in a Worker was not looked into.
 
-Both defects need a caller that passes a Worker and uses two models of one engine on one page. Read in the code, not run: a router with no pin does that by itself when it fails over from one model of an engine to the next.
+Both defects need a caller that passes a Worker and uses two models of one engine on one page. Read in the code, not run: a router with no pin does that by itself when it fails over from one model of an engine to the next. Both are fixed later: see R3.
 
 ### F. Why the call that met the failed load did not go on to WebLLM
 
@@ -364,11 +364,85 @@ The memory fields of each entry now describe the larger of its two builds. The r
 
 `kvBytesPerCtxToken` does not depend on the build and was not changed. `typicalFirstTokenMs` follows `vramMB` by steps at 1000 and 2000, and no entry crossed a step. The figures are still extrapolated from file size. No browser measured them.
 
+### R2. WebLLM answers again after an interrupted call
+
+**VERIFY-DONE: (R2) after an aborted or cancelled WebLLM stream, a call with no stream answers in full. `abort-generate`: "apple" for both calls after the abort, 4 of 4 in 2 runs (round two: empty text, 2 of 2). `cancel`: "apple" for the short call after the cancel, 6 of 6 in 2 runs (round two: empty text, 4 of 4).
+
+The remedy, chosen by reading the MLC source and the provider source.
+
+- MLC writes its interrupt flag in four places (`@mlc-ai/web-llm/lib/index.js`). The constructor of the engine clears it (`:12021`). The start of a generation with no stream clears it (`:12261`). The start of a stream clears it (`:12304`). The interrupt call sets it (`:12524`). Nothing else writes it: not the reset of the chat, not the unload.
+- So MLC has no public call that only clears the flag. Candidate (a) of the brief exists in one form only: a stream. The start of a stream is the one thing a caller can reach that clears a set flag.
+- Candidate (b) does not exist. Every interrupt goes through the one call that sets the flag, and no path of MLC resets it after an interrupted call. An aborted call with no stream leaves the flag set too (`:12261` clears, `:12267` reads, nothing clears after).
+- MLC does not read the `signal` field that the provider passes with a request. The only use of the caller's signal is the provider's own listener, which makes the interrupt call (`@browser-ai/web-llm` `dist/index.mjs:1677`, `:1844`).
+- Serving every call with no stream from a stream also avoids the read at `:12574`. It was not chosen: it replaces the provider's handling of tool calls and usage for every call, to cure a state that exists only after an interrupt.
+
+What the adapter does now (`clearedAfterInterrupt` in `src/adapters/webllm.ts`).
+
+1. After a call whose signal is aborted when the call is over, it runs one stream of one token with no signal and reads it to its end. The trigger is the state of the signal and not the finish reason: with a Worker the interrupt is a message, and it can land after a generation that ended in full.
+2. The clearing stream runs before the call settles, or before its stream closes. That is inside the call's turn of the engine queue, so no other call can meet the set flag.
+3. A model that has not loaded has no engine and no flag, so nothing is cleared there. Without this rule the clearing stream started a second load after a load that failed for a caller that had left (found by review of the first version, fixed in 1944e2f).
+4. If a call with no stream still comes back with raw finish `abort` while its own signal is not aborted, the adapter tries once more to clear the flag and throws a `FailedFinishError` with the dropped result. The router then fails over. The empty answer is never returned, and the call is not retried.
+
+Tests: `tests/webllm-engine.test.ts`, 11 tests for this rule. The fake models the flag as the source has it: the path with no stream reads the flag before the place that clears it, the stream clears it first, and the abort listener only sets it. One test shows that the fake has the defect with no wrapper. Red first with the wrapper turned off: 8 of the 10 tests of the first version failed.
+
+Seen in Chrome 158 headless, 2 runs of each scenario, SmolLM2-360M from the Cache API, 0 requests. The bundle of run 1 was built from the tree of 7558462. The bundle of run 2 was built from the tree of 257afa7.
+
+- `abort-generate`. The call before the abort returned "apple" in 61 ms and 64 ms. The aborted stream ended 102 ms and 104 ms after its start with "Sure," and finish `other`. In round two it ended after 76 ms, so the clearing stream costs about 30 ms here. The two calls after the abort returned "apple" in 53 ms to 59 ms with finish `stop` (4 of 4). Round two: empty text in 0 ms (2 of 2). The stream after them returned its 188 characters, and the call after that stream returned "apple".
+- `cancel`, output limit 600 tokens. A stream was cancelled after 5 text parts, 108 ms to 162 ms after its start. The short call right after the cancel returned "apple" in 94 ms to 101 ms (6 of 6). Round two: empty text in 7 ms to 11 ms. The same call with no cancel before it took 54 ms to 64 ms, so that call waits about 40 ms for the clearing stream. No 10 ms timer ran late in any watch. The scenario asserts the text of these calls now.
+- `abort`, 1 run, as a check that the queue rules still hold. The call that was not aborted returned its 188 characters in 6 of 6 pairs. The aborted waiting call rejected with `AbortError` in 3 of 3.
+- `abort-generate` on transformers.js, 1 run, wasm: "Apple" for every call (3 of 3), as in round two.
+
+The red runs are the round-two runs of the same two scenarios. `src/` did not change between those runs and this fix, except the catalog file.
+
+Not seen in a browser: rule 4. It needs a clearing stream that fails, and none failed. It is covered by two unit tests only.
+
+### R3. A Worker from the caller runs one model
+
+**VERIFY-DONE: (R3) with one Worker for the engine, the first model keeps its own answers after an attempt on a second model, and every call ends. WebLLM: 116 characters in 8 of 8 calls on the first model, the second model refused in 0 ms to 9 ms (6 of 6), 2 runs. transformers.js: 161 characters in 8 of 8 calls, the second model refused in 0 ms to 1 ms (6 of 6), 2 runs. No run sent a request.
+
+The rule was decided before this work. With a Worker, an engine serves one model per page.
+
+- `createWorkerOwners` in `src/adapters/serial-model.ts` is the one mechanism, and both adapters use it. It records which model holds each Worker.
+- The first model whose load starts on a Worker holds it until the page reloads.
+- A call on any other model of that engine rejects with `LocalWorkerHeldError` (`src/errors.ts`, exported from `src/index.ts`). The check runs on arrival and again when the call's turn comes, before the provider is asked. So nothing loads and nothing is downloaded, and the router moves to the next candidate.
+- `canLoadEntry` and `isEntryAvailable` answer false for every other model of the engine while a Worker is held.
+- WebLLM: if the holder's load fails, the Worker is free again. To see a load as a load, the adapter runs the load step itself before the first call on a model, as the transformers.js adapter does since T6. It does that only with a Worker.
+- transformers.js: a failed load does not free the Worker. It marks the engine unusable (T6), which refuses every model anyway. The same model on the other device kind is a second load, so it is refused too.
+- With no Worker nothing is held and nothing is refused. The WebLLM adapter runs no load step of its own there.
+
+`webllmAdapter` is now built by `createWebllmAdapter(createModel?)`, like the transformers.js adapter, so a test gets a fresh adapter around a fake provider model.
+
+Tests: 8 for WebLLM in `tests/webllm-engine.test.ts` and 9 for transformers.js in `tests/transformers-engine.test.ts`. They cover: the other models read as not available, a direct attempt fails at once with no load (both call paths), the refusal on arrival while the holder's call runs, two first calls at once, the release after a failed WebLLM load, no release after a failed generation, a call that aborts before its load takes no Worker, and no change with no Worker. Red first with the mechanism turned off: 13 of 54 tests of the two files failed.
+
+Seen in Chrome 158 headless, scenario `worker-two` of `playwright/tests/local-shared.pwtest.ts`, with the Worker scripts of round two. The scenario asserts the new rule: every call on the first model ends with the first model's own text, every attempt on the second model fails in under 1 s with the error that names the holder, and no request names the second model's repository.
+
+- WebLLM, 2 runs, SmolLM2-360M then Llama-3.2-1B. The first model answered with its own 116 characters in all 4 calls of each run: 1.5 s and 1.6 s for the call that loads, then 0.45 s to 0.54 s. The 3 attempts on the second model failed in 9 ms for the first and 0 ms to 1 ms for the other two. The error was `RouterError` with cause `LocalWorkerHeldError`, and its `detail` named the holder. 0 requests on the page. Round two: the call on the first model after the second did not end in 120 s (3 of 3 calls).
+- transformers.js on webgpu, 2 runs, SmolLM2-360M `q4` then Llama-3.2-1B. The first model answered with its own 161 characters in all 4 calls of each run: 3.5 s and 3.9 s for the call that loads, then 1.37 s to 1.55 s. The 3 attempts on the second model failed in 0 ms to 1 ms with the same error. 0 requests on the page. Round two: the first model returned the second model's 131 characters (2 of 2 calls).
+- WebLLM, a failed load gives the Worker back, 1 run, new scenario `worker-release`. A router pinned to Qwen2.5-1.5B went first. The network guard of the spec refused its first file (1 request). Its load failed after 140 ms with the provider's error ("Failed to initialize WebLLM engine"). SmolLM2-360M then loaded on the same Worker in 1.3 s and answered with its 116 characters in 3 of 3 calls. A second attempt on Qwen2.5-1.5B failed in 8 ms with `LocalWorkerHeldError`, held by SmolLM2-360M.
+
+The red runs are the round-two runs of `worker-two`, which failed on both engines with the assertion of that time.
+
+Limits and assumptions.
+
+- Availability has no place for a reason. `canLoadEntry` returns true or false (`src/adapters/types.ts`, outside this lane's allowlist). The reason is the message of `LocalWorkerHeldError`: "the 'webllm' Worker is held by model X until the page reloads". A caller reads it in `RouterError.detail`.
+- Availability is asked per entry, with no Worker, so it answers for the page and not for one router. A router with no Worker, on a page where another router's Worker is held, sees the other models of that engine as not available, though it could load them. Two routers with two Workers for one engine each see the other's holder as available, and an attempt on it is refused.
+- Background downloads. `pickPrepTargets` (`src/prep-targets.ts`) filters on memory and does not ask `canLoadEntry`, so a model that the rule keeps out can still be picked as a prep target. Read in the code, not run: the prep loader calls `doGenerate` on the adapter's model, so the pick is refused at once and downloads nothing. To keep it out of the target list, `pickPrepTargets` has to ask `canLoadEntry`. That file is outside this lane's allowlist and was not changed. It is the same change as ai-router-40f.
+- With a Worker and prep on, the model that holds the Worker is the one whose load starts first. If a prep load of a large model starts before the first call, that model holds the Worker, and a call on a cached small model is refused while the large one downloads. Read in the code, not run.
+- A refused attempt is a failed attempt, so health marks that candidate for 30 s like any other. Not examined.
+- Not seen in a browser: `canLoadEntry` turning false (the spec gives its routers a fixed availability), and a failed transformers.js load on a Worker. Both are covered by unit tests only.
+
+### R4. Test results of round three
+
+- `bun test tests/`: 1109 pass, 0 fail, 71 files. Round two ended with 1079 pass and 1 fail of 1080.
+- `bun run typecheck`, `bun run lint`: clean.
+- `bunx vitest run tests/drift-referents.test.ts`: 39 passed.
+- Chrome: 12 leased runs, all with exit 0. No model was downloaded. No active marker of owed verification is left in this report.
+
 ## Board changes owed
 
 - New row (upstream): `@huggingface/transformers` 4.2.0 keeps its session chain rejected after one failed session, so no other transformers.js model loads until reload. The adapter now contains it (T6). Default: the engine stays off for the page after any load failure. Cost: medium, one failed download turns transformers.js off until reload. Condition: human (report upstream), then remove the mark when a version without the defect is the minimum.
 - New row: an abort during a model load does not stop the load, on both engines. The provider's load step takes no signal. With T6 the transformers.js call now rejects when the load ends. WebLLM is unchanged. Default: the load runs to its end. Cost: low, a cancelled first call still pays the download. Condition: human (needs a load that can be cancelled upstream).
-- New row: the transformers.js memory fields describe q4f16, and on wasm the entries now name q8, which is larger. Default: the fields stay. Cost: medium, the memory gate admits a model that needs more. Condition: the catalog rewrite (plan task T16) gives each entry the figures of its larger build.
+- Settled by R1 (0e71168), no row needed: the transformers.js memory fields described q4f16 while the entries named larger builds. Each entry now has the figures of its larger build.
 - New row: `scripts/refresh-local-catalogs.ts` would write Phi-4-mini back and drop `dtype`. Default: nobody runs it. Cost: medium. Condition: the script is deleted (plan task T14).
 - ai-router-3e3, settled: the per-call instance, the hidden cause (`RouterError.detail`), the later transformers.js attempts that each downloaded a model (T6), and the failing entry itself (T8). Still open: the single attempt, which needs the reporter's log, and the cause of the missing chunk, which is upstream.
 - Settled, the browser run confirms it: on a shared instance an abort stops the wrong call (Task Q). The `abort` scenario of `playwright/tests/local-shared.pwtest.ts` shows the other call complete in 6 of 6 pairs on both engines.
@@ -382,16 +456,18 @@ The memory fields of each entry now describe the larger of its two builds. The r
 
 ### From round two
 
-- New row, from B2: on WebLLM every `doGenerate` after an aborted or cancelled stream returns empty text with finish `other` and no error, until a stream runs (4 of 4 after a consumer cancel, 2 of 2 after a caller abort). The MLC engine reads its interrupt flag before it clears it on the path with no stream. Read in the code, not run on an older build: a caller abort had this result before, and since b9da4b1 a consumer cancel has it too. Default: the empty answer goes to the caller as a success. Cost: high, a chat that stops one answer gets empty answers from `generateText` after it. Condition: the `abort-generate` scenario of `playwright/tests/local-shared.pwtest.ts` on webllm returns "apple" for both calls after the abort.
-- New row, from E1: with a Worker from `localWorkers`, a second WebLLM model takes the Worker's only message listener. A call on the first model then never ends, and every later WebLLM call on the page waits behind it in the engine's queue, which has no timeout (3 of 3 calls did not end in 120 s). Default: nothing changes. Cost: high for a caller that passes a WebLLM Worker and uses two models, none for a caller with no Worker. Condition: the `worker-two` scenario on webllm ends every call.
-- New row, from E2: with a Worker from `localWorkers`, the transformers.js worker handler holds one model. After a second model loads, a call on the first model runs the second and returns its text with no error (2 of 2). Default: nothing changes. Cost: high for a caller that passes a transformers.js Worker and uses two models: the answer comes from a model the router did not name. Condition: in the `worker-two` scenario on transformers-js the call on the first model after the second returns the first model's own text.
+- Fixed in 7558462 and 1944e2f, no row needed, from B2: on WebLLM every `doGenerate` after an aborted or cancelled stream returned empty text with no error. The adapter clears the engine's flag inside the call's turn. `abort-generate` on webllm returns "apple" for both calls after the abort (4 of 4). See R2.
+- Fixed in 257afa7, no row needed, from E1: with a Worker from `localWorkers`, a second WebLLM model took the Worker's only message listener and a call on the first model never ended. A Worker now runs one model, and the second model is refused at once. In `worker-two` on webllm every call ends. See R3.
+- Fixed in 257afa7, no row needed, from E2: with a Worker from `localWorkers`, a call on the first transformers.js model returned the second model's text. Same rule. In `worker-two` on transformers-js the first model returns its own text after the attempt on the second. See R3.
+- New row, the cost of the fix for E1 and E2: with a Worker from `localWorkers`, an engine serves one model per page, so an upgrade from a small prepared model to a larger one of the same engine cannot happen in the same page. The larger model reads as not available and its prep load is refused at once. The other way round is the same: if the prep load of a large model starts first, a cached small model is refused while the large one downloads. Default: the behavior stays. Cost: medium for a caller that passes a Worker, the page keeps the first model until a reload. None for a caller with no Worker. Condition: human (decide whether a Worker per model, or a Worker that the adapter can end and start again, is worth building).
+- ai-router-40f, add: `pickPrepTargets` also ignores the Worker rule, because it does not ask `canLoadEntry`. A model that the rule keeps out can be picked as a prep target. The pick is refused at once and downloads nothing. The one-line change of that row (ask `canLoadEntry`) covers this too.
 - New row, from D: Qwen2.5-1.5B on webgpu has no fast build that works. The catalog names `uint8`, which is right and takes 7.5 s for a short answer. `q4f16` is fast and returns rows of "!". `q4` does not load. Default: the entry keeps `uint8` on webgpu. Cost: medium, the best transformers.js entry is slow on a GPU, and its ranking fields do not say so. Condition: human (try `bnb4` and `fp16`, or take the entry off webgpu).
-- New row, from D: `tests/transformers-engine.test.ts:622` pins the dtype pairs of T7 and fails against the catalog of round two (1 fail of 1080). Default: the test stays red. Cost: high, the gate set is red on this branch. Condition: `bun test tests/` passes.
+- Fixed in 0e71168, no row needed, from D: the catalog test pinned the dtype pairs of T7 and failed against the catalog of round two. It expects the pairs of D now. `bun test tests/` passes.
 - New row, from D: a dtype that does not load turns transformers.js off for the page (T6), and nothing checks a catalog dtype against a browser. Four of 19 tries did not load. Default: a dtype is trusted as written. Cost: medium. Condition: human (decide whether the `dtype` scenario runs for every entry and device kind before a catalog change lands).
 - New row, from the runs: the e2e lease is not fair. A chain of runs that takes the lease again right after it gives it back kept another holder waiting for 8 minutes, because a waiter polls every 5 s. Default: nothing changes. Cost: low, a sweep waits longer than it needs to. Condition: human.
-- Changed by D, the row "on webgpu the `q4f16` build of two entries generates wrong text": the catalog no longer names those builds. Both entries pass the `dtype` scenario on webgpu with the new values, 1 run each. It is settled once the failing test above is changed.
+- Changed by D, the row "on webgpu the `q4f16` build of two entries generates wrong text": the catalog no longer names those builds. Both entries pass the `dtype` scenario on webgpu with the new values, 1 run each. Settled with 0e71168, no row needed.
 - Changed by D, the row "on wasm the `q8` build of Llama-3.2-1B loads and answers 0 of 3 prompts": the entry names `q4f16` on wasm now and passes (3 of 3, 1 run). Qwen2.5-1.5B `q8` on wasm passes the fixed rule (3 of 3). SmolLM2-360M names `uint8` on wasm now.
-- Changed by D, the row "the transformers.js memory fields describe q4f16": `sizeMB` now describes the webgpu build of each entry. `vramMB`, `peakMemoryMB` and `kvBytesPerCtxToken` still describe `q4f16`. For SmolLM2-360M and Qwen2.5-1.5B they are too low on both device kinds. The condition stays.
+- Changed by D, the row "the transformers.js memory fields describe q4f16": `sizeMB`, `vramMB` and `peakMemoryMB` of each entry now describe the larger of its two builds (0e71168, arithmetic in R1). Settled, no row needed. The figures are extrapolated from file size, as before.
 - Settled by B1: a consumer cancel of a transformers.js stream stops the generation. The main thread was blocked for 0.3 s after the cancel, not 98 s (3 of 3).
 - Changed by C, the row "an abort during a model load does not stop the load": on transformers.js the caller is now answered 1 ms after the abort, and the next call shares the one load. The load itself still runs to its end. WebLLM is unchanged and was not run.
 - Changed by F, the row "the call that meets the failed load rejects, though a WebLLM model can load": the cause is known. A call takes its candidate list once (`src/router.ts:69`), and the list holds only the entries that are available at that moment when there is one (`src/router.ts:151`). The decision is still a human one.
