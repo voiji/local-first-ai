@@ -6,9 +6,12 @@ Spec: `docs/specs/2026-12-04-curated-ladder-design.md`. Status: approved by the 
 
 | Task | State |
 |---|---|
-| T0 | not started |
-| T1 to T9 | not started |
-| T10 to T15 | not started |
+| T0 | spec and plan tracked (881633a). The merge of `load-fallback` waits for round two of the Chrome checks. |
+| T1 to T5, T2b | merged (c3763e4). Board rows closed (d8bb6c3). Sweep: 5 passed, 0 failed, 3 skipped. Mutation run owed. |
+| T6 to T8 | on `lane/load-fallback` (74699c0) with review fixes. Round one in Chrome: cancel did not stop generation, and some dtype builds return garbage. Round two runs. |
+| T9 | proposal written (`lane/ladder`, 6e91010). Waits for the owner. |
+| T10, T11 | in progress on `lane/floor`. |
+| T12 to T15 | not started. They wait for the merge of `load-fallback`. |
 | T16, T17 | not started |
 
 ## Plan header: surprises from the seam-scan
