@@ -150,9 +150,14 @@ function buildCommittedStream(
         release();
       }
     },
-    cancel(reason) {
-      release();
-      void reader.cancel(reason);
+    // Cancel the upstream FIRST, then release. A released reader cannot cancel:
+    // `reader.cancel()` rejects on it, and the provider stream keeps running.
+    async cancel(reason) {
+      try {
+        await reader.cancel(reason);
+      } finally {
+        release();
+      }
     },
   });
 }
