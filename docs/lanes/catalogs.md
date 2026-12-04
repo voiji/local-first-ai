@@ -115,7 +115,7 @@ Not run, 2 of 23: `e2e-freshness` and `mutation-score`. Both need runs this lane
 
 `bun run ci` passed: lint, type check, 1276 tests, build.
 
-**VERIFY-DONE: `bun run verify-local-catalogs` ran with network access on 2026-12-05. It exited 0 and printed "Every check passed". That line was wrong for one row: fix 3 of the review pass below found that the memory check of the gated Llama 3.2 row did not run in full. Each WebLLM id is in the prebuilt list. Each transformers.js dtype file exists (for example `onnx/model_q4.onnx`, 386495938 bytes). The memory rule gave the catalog value for every field of the three transformers.js entries. The family comparison listed the prebuilt builds that the catalog lacks, and it wrote no file.
+**VERIFY-DONE: `bun run verify-local-catalogs` ran with network access on 2026-12-05. It exited 0 and printed "Every check passed". That line was wrong for one row: fix 3 of the review pass below found that the memory check of the gated Llama 3.2 row did not run in full. Each WebLLM id is in the prebuilt list. Each transformers.js dtype file exists (for example `onnx/model_q4.onnx`, 386495938 bytes). The memory rule gave the catalog value for every field of the three transformers.js entries. The family comparison listed the prebuilt builds that the catalog lacks, and it wrote no file. After the review pass (c21bc01) the same run exits 3 by design: the memory check ran for 7 of 8 rows, and the gated WebLLM Llama 3.2 row (401) is counted as not checked. No check failed.
 
 ## Assumptions made in place of a question
 
