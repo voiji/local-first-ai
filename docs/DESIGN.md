@@ -130,7 +130,7 @@ The three override surfaces sit at different layers and don't compete:
 
 | Field | Layer | Semantic |
 |---|---|---|
-| `pin` | hard override | bypass eligibility + policy + ranking; still subject to health + failover |
+| `pin` | hard override | bypass eligibility + policy + ranking; one candidate only: a pinned call that fails does not fail over |
 | `quality` | soft override | replace within-tier score; library still handles eligibility, tier order, health |
 | (defaults) | editorial | bundled per-entry quality + composite derivation rule |
 

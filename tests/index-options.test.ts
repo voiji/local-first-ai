@@ -4,9 +4,21 @@ import { type AiRouterOptions, aiRouter, type Config, type PrepDeferredEvent, ty
 import transformersJsCatalogJson from '../src/adapters/transformers-js-catalog.json';
 import webllmCatalogJson from '../src/adapters/webllm-catalog.json';
 import type { AvailabilitySnapshot } from '../src/availability';
+import { DEFAULT_MIN_LOCAL_QUALITY } from '../src/pipeline/constants';
 import { type ModelId, modelIdOrThrow } from '../src/types/branded';
 import { untilEvent, untilSignal } from './helpers/await-signal';
 import { offlineAnthropic } from './helpers/offline-provider';
+
+/**
+ * What `current.belowFloor` reads for a webllm model on a router that serves
+ * it with no `minLocalQuality` and no `quality` override: its catalog
+ * quality against the default floor.
+ */
+const belowDefaultFloor = (id: string): boolean => {
+  const found = webllmCatalogJson.find((e) => e.id === id);
+  if (found === undefined) throw new Error(`${id} is not in the webllm catalog`);
+  return found.quality < DEFAULT_MIN_LOCAL_QUALITY;
+};
 
 /**
  * The options of `aiRouter()` and of `control.with()`, seen from outside:
@@ -115,6 +127,40 @@ describe('the connection decides whether a model is prepared in the background',
     expect(loaderRuns({ mode: 'concurrent', respectsConnection: false })).toBe(true);
     // 'off' stays off whatever the connection says.
     expect(loaderRuns({ mode: 'off', respectsConnection: false })).toBe(false);
+  });
+
+  it('a connection that is slow at construction says why to a listener attached in the same tick, once', async () => {
+    installConnection({ saveData: true });
+    const best = [...webllmCatalogJson].sort((a, b) => b.quality - a.quality)[0];
+    if (best === undefined) throw new Error('webllm catalog empty');
+    const r = aiRouter(mixed, { availability: roomyDevice, loadEngine: async () => {} });
+    const deferred: PrepDeferredEvent[] = [];
+    r.control.on('prep-deferred', (e) => deferred.push(e));
+
+    // The event waits one microtask, so the caller holds `control` first.
+    expect(deferred).toEqual([]);
+    await Promise.resolve();
+    expect(deferred).toEqual([{ target: best.id, reason: 'network' }]);
+
+    // Nothing announces it a second time: not warm(), not a call.
+    r.control.warm();
+    try {
+      await r.model.doGenerate(callOptions());
+    } catch {
+      /* the offline provider rejects the call */
+    }
+    expect(deferred).toEqual([{ target: best.id, reason: 'network' }]);
+  });
+
+  it('a slow connection at construction says nothing when preparation was switched off by the caller', async () => {
+    installConnection({ saveData: true });
+    const r = aiRouter(mixed, { availability: roomyDevice, prep: 'off' });
+    const deferred: PrepDeferredEvent[] = [];
+    r.control.on('prep-deferred', (e) => deferred.push(e));
+
+    await Promise.resolve();
+
+    expect(deferred).toEqual([]);
   });
 
   it('a connection that turns slow aborts the download in flight and says why', async () => {
@@ -247,6 +293,7 @@ describe('control.with(): what a child keeps and what it replaces', () => {
       provider: 'anthropic',
       local: false,
       degraded: false,
+      belowFloor: false,
     });
 
     // No GPU, nothing cached: no webllm model can be served, pinned or not.
@@ -257,6 +304,7 @@ describe('control.with(): what a child keeps and what it replaces', () => {
       provider: 'webllm',
       local: true,
       degraded: true,
+      belowFloor: belowDefaultFloor(pin),
     });
   });
 });
@@ -266,8 +314,10 @@ describe('what a failed preparation leaves behind', () => {
     // transformers-js entries are servable without a cache entry once the engine is supported.
     const availability: AvailabilitySnapshot = { ...roomyDevice, transformersJs: true };
     const tried: ModelId[] = [];
+    // minLocalQuality: 0 because this test is about health after a failed
+    // download. The default floor keeps the small models out of the candidates.
     const r = aiRouter(
-      { providers: { anthropic: offlineAnthropic, local: { transformersJs: true } } },
+      { providers: { anthropic: offlineAnthropic, local: { transformersJs: true } }, minLocalQuality: 0 },
       {
         availability,
         loadEngine: async (id) => {
@@ -313,7 +363,7 @@ describe('what a failed preparation leaves behind', () => {
       },
     );
     const before = r.control.current.get();
-    expect(before).toEqual({ id: smallest.id, provider: 'webllm', local: true, degraded: true });
+    expect(before).toEqual({ id: smallest.id, provider: 'webllm', local: true, degraded: true, belowFloor: false });
     r.control.on('upgrade', (e) => upgrades.push(e));
     const failed = untilEvent(r.control, 'prep-error');
     r.control.warm();

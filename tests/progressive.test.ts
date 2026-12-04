@@ -43,16 +43,25 @@ const allEntries = [
   ...v.parse(CatalogJsonSchema, transformersJsCatalogJson).map((e) => toRegistryEntry(e, 'transformers-js')),
 ];
 const byId = new Map(allEntries.map((e) => [e.id, e]));
-const prodPrepTargets = pickPrepTargets(byId, fullDevice);
+const prodPrepTargets = pickPrepTargets(
+  byId,
+  fullDevice,
+  { privacy: 'any', costCeiling: 'standard', minLocalQuality: 0 },
+  (e) => e.quality,
+);
 const firstPrepTarget = prodPrepTargets[0];
 if (firstPrepTarget === undefined) throw new Error('no prep target for fullDevice — refresh-local-catalogs');
 const TARGET = firstPrepTarget.id;
+// The tests below are about how preparation runs, not about which model is
+// good enough to prepare. The models that fit `fullDevice` sit below the
+// default `minLocalQuality`, so a router here that has a cloud provider and
+// expects a preparation turns the floor off.
 
 describe('aiRouter progressive enhancement', () => {
   it('cold start → fallback serves first call → prep ready → upgrade fires → current swaps', async () => {
     const upgrades: UpgradeEvent[] = [];
     const r = aiRouter(
-      { providers: { anthropic: offlineAnthropic, local: true } },
+      { providers: { anthropic: offlineAnthropic, local: true }, minLocalQuality: 0 },
       {
         availability: fullDevice,
         loadEngine: async (_id, _signal, onProgress) => {
@@ -91,7 +100,7 @@ describe('aiRouter progressive enhancement', () => {
   it('budget exceeded → prep downgrades → no upgrade event → current stays on fallback', async () => {
     const upgrades: UpgradeEvent[] = [];
     const r = aiRouter(
-      { providers: { anthropic: offlineAnthropic, local: true } },
+      { providers: { anthropic: offlineAnthropic, local: true }, minLocalQuality: 0 },
       {
         availability: fullDevice,
         loadEngine: (_id, signal) =>
@@ -167,7 +176,7 @@ describe('aiRouter progressive enhancement', () => {
   it('progress signal cycles null → 0 → ... → null on success', async () => {
     const progressTrace: (number | null)[] = [];
     const r = aiRouter(
-      { providers: { anthropic: offlineAnthropic, local: true } },
+      { providers: { anthropic: offlineAnthropic, local: true }, minLocalQuality: 0 },
       {
         availability: fullDevice,
         loadEngine: async (_id, _signal, onProgress) => {
@@ -198,7 +207,7 @@ describe('aiRouter progressive enhancement', () => {
   it("status signal cycles 'ready' → 'preparing' → 'ready' on success", async () => {
     const statusTrace: ('ready' | 'preparing')[] = [];
     const r = aiRouter(
-      { providers: { anthropic: offlineAnthropic, local: true } },
+      { providers: { anthropic: offlineAnthropic, local: true }, minLocalQuality: 0 },
       {
         availability: fullDevice,
         loadEngine: async (_id, _signal, onProgress) => {
@@ -224,7 +233,7 @@ describe('aiRouter progressive enhancement', () => {
     const upgrades: UpgradeEvent[] = [];
     let loaderCalls = 0;
     const r = aiRouter(
-      { providers: { anthropic: offlineAnthropic, local: true } },
+      { providers: { anthropic: offlineAnthropic, local: true }, minLocalQuality: 0 },
       {
         availability: { device: { hasGPU: false, gpuMaxBuffer: 0 }, cachedModels: new Set() },
         loadEngine: async () => {
@@ -249,7 +258,7 @@ describe('aiRouter progressive enhancement', () => {
   it('does not trigger prep when every local entry is already cached', async () => {
     let loaderCalls = 0;
     const r = aiRouter(
-      { providers: { anthropic: offlineAnthropic, local: true } },
+      { providers: { anthropic: offlineAnthropic, local: true }, minLocalQuality: 0 },
       {
         availability: { device: fullDevice.device, cachedModels: ALL_LOCAL_IDS },
         loadEngine: async () => {
@@ -271,20 +280,19 @@ describe('aiRouter progressive enhancement', () => {
   it('picks transformers-js entry as prep target when all webllm entries are cached', async () => {
     const preppedTargets: ModelId[] = [];
     const r = aiRouter(
-      { providers: { anthropic: offlineAnthropic, local: true } },
+      { providers: { anthropic: offlineAnthropic, local: true }, minLocalQuality: 0 },
       {
-        availability: { device: fullDevice.device, cachedModels: ALL_WEBLLM_IDS },
+        availability: { device: fullDevice.device, cachedModels: ALL_WEBLLM_IDS, transformersJs: true },
         loadEngine: async (target) => {
           preppedTargets.push(target);
         },
       },
     );
-    try {
-      await r.model.doGenerate(callOptions());
-    } catch {
-      /* ignored */
-    }
-    // loadEngine ran synchronously inside the trigger (see above).
+    // warm() starts the preparation without a call. With `transformersJs: true`
+    // a call would fail over to the transformers-js entries, which are servable
+    // now, and the real engine would try to reach the network.
+    r.control.warm();
+    // loadEngine ran synchronously inside warm().
 
     // Production rule applied here too: highest-quality transformers-js
     // entry whose peakMemoryMB fits the fixture's memory budget
@@ -301,7 +309,7 @@ describe('aiRouter progressive enhancement', () => {
   it('repeated calls do not re-trigger prep (idempotent first-call wrapper)', async () => {
     let loaderCalls = 0;
     const r = aiRouter(
-      { providers: { anthropic: offlineAnthropic, local: true } },
+      { providers: { anthropic: offlineAnthropic, local: true }, minLocalQuality: 0 },
       {
         availability: fullDevice,
         loadEngine: async (_id, _signal, onProgress) => {
@@ -333,7 +341,7 @@ describe('aiRouter progressive enhancement', () => {
   it('control.warm() triggers prep before any doGenerate call', async () => {
     let loaderCalls = 0;
     const r = aiRouter(
-      { providers: { anthropic: offlineAnthropic, local: true } },
+      { providers: { anthropic: offlineAnthropic, local: true }, minLocalQuality: 0 },
       {
         availability: fullDevice,
         loadEngine: async (_id, _signal, onProgress) => {
@@ -352,7 +360,7 @@ describe('aiRouter progressive enhancement', () => {
   it('control.warm() is idempotent — repeated calls do not re-prep', async () => {
     let loaderCalls = 0;
     const r = aiRouter(
-      { providers: { anthropic: offlineAnthropic, local: true } },
+      { providers: { anthropic: offlineAnthropic, local: true }, minLocalQuality: 0 },
       {
         availability: fullDevice,
         loadEngine: async (_id, _signal, onProgress) => {
@@ -374,7 +382,7 @@ describe('aiRouter progressive enhancement', () => {
     const prepErrors: PrepErrorEvent[] = [];
     const upgrades: UpgradeEvent[] = [];
     const r = aiRouter(
-      { providers: { anthropic: offlineAnthropic, local: true } },
+      { providers: { anthropic: offlineAnthropic, local: true }, minLocalQuality: 0 },
       {
         availability: fullDevice,
         loadEngine: async (id, _signal, onProgress) => {
@@ -407,7 +415,7 @@ describe('aiRouter progressive enhancement', () => {
     const tried: ModelId[] = [];
     const prepErrors: PrepErrorEvent[] = [];
     const r = aiRouter(
-      { providers: { anthropic: offlineAnthropic, local: true } },
+      { providers: { anthropic: offlineAnthropic, local: true }, minLocalQuality: 0 },
       {
         availability: fullDevice,
         loadEngine: async (id) => {
@@ -441,7 +449,7 @@ describe('aiRouter progressive enhancement', () => {
   it('control.warm() is a no-op when no prep target exists (everything cached)', async () => {
     let loaderCalls = 0;
     const r = aiRouter(
-      { providers: { anthropic: offlineAnthropic, local: true } },
+      { providers: { anthropic: offlineAnthropic, local: true }, minLocalQuality: 0 },
       {
         availability: { device: fullDevice.device, cachedModels: ALL_LOCAL_IDS },
         loadEngine: async () => {
@@ -477,7 +485,7 @@ describe('aiRouter progressive enhancement', () => {
       const deferred: { target: string; reason: string }[] = [];
       let loaderCalls = 0;
       const r = aiRouter(
-        { providers: { anthropic: offlineAnthropic, local: true } },
+        { providers: { anthropic: offlineAnthropic, local: true }, minLocalQuality: 0 },
         {
           availability: fullDevice,
           loadEngine: async () => {
@@ -486,12 +494,11 @@ describe('aiRouter progressive enhancement', () => {
         },
       );
       r.control.on('prep-deferred', (e) => deferred.push({ target: e.target, reason: e.reason }));
-      // The deferred event fires synchronously at aiRouter init —
-      // before the .on subscription. Inspect via a fresh re-subscribe
-      // via prepDeferred replay (we don't have replay). Instead,
-      // construct the router INSIDE the test after registering a
-      // subscriber on a separate emitter… not exposed. Easiest: use
-      // the doGenerate call path and confirm no loaderCall fires.
+      // The deferred event is delivered one microtask after aiRouter()
+      // returns, so this subscription receives it. Its payload is asserted
+      // in tests/index-options.test.ts ('a connection that is slow at
+      // construction says why to a listener attached in the same tick,
+      // once'). This test checks the other half: no loader call fires.
       try {
         await r.model.doGenerate(callOptions());
       } catch {
@@ -506,7 +513,7 @@ describe('aiRouter progressive enhancement', () => {
       setConnection({ effectiveType: '2g' });
       let loaderCalls = 0;
       const r = aiRouter(
-        { providers: { anthropic: offlineAnthropic, local: true } },
+        { providers: { anthropic: offlineAnthropic, local: true }, minLocalQuality: 0 },
         {
           availability: fullDevice,
           loadEngine: async () => {
@@ -528,7 +535,7 @@ describe('aiRouter progressive enhancement', () => {
       setConnection({ saveData: true });
       let loaderCalls = 0;
       const r = aiRouter(
-        { providers: { anthropic: offlineAnthropic, local: true } },
+        { providers: { anthropic: offlineAnthropic, local: true }, minLocalQuality: 0 },
         {
           availability: fullDevice,
           prep: { respectsConnection: false },
@@ -562,7 +569,7 @@ describe('aiRouter progressive enhancement', () => {
       });
       let aborted = false;
       const r = aiRouter(
-        { providers: { anthropic: offlineAnthropic, local: true } },
+        { providers: { anthropic: offlineAnthropic, local: true }, minLocalQuality: 0 },
         {
           availability: fullDevice,
           loadEngine: (_id, signal, onProgress) =>
@@ -592,7 +599,7 @@ describe('aiRouter progressive enhancement', () => {
       setConnection({ effectiveType: '4g' });
       let loaderCalls = 0;
       const r = aiRouter(
-        { providers: { anthropic: offlineAnthropic, local: true } },
+        { providers: { anthropic: offlineAnthropic, local: true }, minLocalQuality: 0 },
         {
           availability: fullDevice,
           loadEngine: async (_id, _signal, onProgress) => {
@@ -615,7 +622,7 @@ describe('aiRouter progressive enhancement', () => {
   describe('prepMode', () => {
     it("default 'sequential': prep status stays 'ready' synchronously after doGenerate is called", async () => {
       const r = aiRouter(
-        { providers: { anthropic: offlineAnthropic, local: true } },
+        { providers: { anthropic: offlineAnthropic, local: true }, minLocalQuality: 0 },
         {
           availability: fullDevice,
           loadEngine: async (_id, _signal, onProgress) => {
@@ -642,7 +649,7 @@ describe('aiRouter progressive enhancement', () => {
 
     it("'concurrent' mode: prep status flips to 'preparing' synchronously on doGenerate", async () => {
       const r = aiRouter(
-        { providers: { anthropic: offlineAnthropic, local: true } },
+        { providers: { anthropic: offlineAnthropic, local: true }, minLocalQuality: 0 },
         {
           availability: fullDevice,
           prep: 'concurrent',
@@ -663,7 +670,7 @@ describe('aiRouter progressive enhancement', () => {
     it("'off' mode: prep never starts, control.warm() is a no-op", async () => {
       let loaderCalls = 0;
       const r = aiRouter(
-        { providers: { anthropic: offlineAnthropic, local: true } },
+        { providers: { anthropic: offlineAnthropic, local: true }, minLocalQuality: 0 },
         {
           availability: fullDevice,
           prep: 'off',
