@@ -157,7 +157,7 @@ For each call, the router picks a candidate in three steps. The first call's cho
 - `tools: [...]` (non-empty) → tool-use-capable model required. `tools: []` and `tools: undefined` are equivalent (no tool requirement).
 - a JSON response format (`generateText` / `streamText` with an object `output`) → structured-output capable required.
 - Message contains image content → vision capable required.
-- Input length exceeds 8K tokens (rough character-based estimate, ~4 chars per token) → sufficient context window required. The threshold is a single global value, not per-provider; provider-side context limits enforce themselves.
+- Input length exceeds 8K tokens (rough character-based estimate, ~4 chars per token) → sufficient context window required. The threshold is a single global value, not per-provider; provider-side context limits enforce themselves. The length is the sum of three things: the system messages, the `text` parts and the `file` parts that carry inline text (`data: { type: 'text', text }`). The media type of such a `file` part does not matter. A `file` part whose data is bytes, a base64 string, a URL or a provider reference adds nothing to the length. The request-size estimate for the local memory gate uses the same sum.
 - Streaming (`streamText` vs `generateText`) does not affect candidate selection. All registry candidates support streaming via the AI SDK abstraction; engine-level streaming-quality differences sit below the routing decision.
 - A bare call with none of the above (`generateText({ prompt: 'hi' })`) imposes no capability requirements; all candidates pass step 1 and selection falls through to policy filtering and ranking.
 
@@ -239,6 +239,15 @@ A candidate can finish without any output chunk, for example when it sends only 
 If the caller's signal is aborted when the `finish` part arrives or the stream closes, the abort wins. The router rethrows the signal's reason and tries no other candidate.
 
 After the commit, a `finish` part with the reason `error` passes through to the caller unchanged.
+
+The non-streaming path (`doGenerate`) uses the same rule for a failed finish. One predicate, `isFailedFinish` in `src/errors.ts`, decides it for both paths.
+
+- A result with the finish reason `error` or `interrupted` is a failed attempt. The router marks the candidate unhealthy, reports an `attempt` event with `ok: false` and tries the next candidate. The attempt error names the unified reason and the raw reason. When every candidate fails, the router throws `RouterError` with the reason `all-exhausted`.
+- The result is not returned, even when it carries content. The attempt error is a `FailedFinishError`. It carries the finish reason and the dropped result, so a caller with no other candidate (a pinned model, for example) can read a partial answer from `RouterError.attempts`.
+- A failed finish is classified as `other`, which gives the default 30 second cooldown.
+- A failed result that carries content follows the same rule. Nothing reached the caller yet, so the router drops a partial answer and asks the next candidate for a complete one.
+- A result with any other finish reason is returned, with or without content.
+- If the caller's signal is aborted when a failed result arrives, the abort wins. The router rethrows the signal's reason, marks no health and tries no other candidate.
 
 ### Failure recovery
 

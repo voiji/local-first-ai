@@ -21,11 +21,12 @@ github · nvidia · sambanova · hyperbolic · mistral
 
 **Routing**
 
-- Capability-aware: tools, vision, JSON, longContext inferred from each call.
+- Capability-aware: tools, vision, JSON, longContext inferred from each call. The prompt length counts system text, `text` parts and `file` parts that carry inline text. A long document sent as an inline text file sets `longContext` and raises the request-size estimate, as the same text in a `text` part does.
 - Tier-aware: built-in > cached local + GPU > cloud > slow local > uncached local.
 - Health-aware: per-provider error classification + cooldown. Honors `Retry-After` (integer-seconds or HTTP-date) up to 24h for rate-limit, 60s for transient network outages.
 - Cost-aware: `costPreference: 'free'` biases within-tier ranking toward `costTier='free'` candidates, enabling free-tier hopping across multiple cloud providers — when one provider's daily quota exhausts (429), the router rotates to the next free candidate.
 - Streaming-coherent: one assistant message comes from one model. A stream commits at its first output chunk, by the same rule as `ai@7`: a non-empty text, reasoning or tool-input delta, a file, a reasoning file or a tool call. Reasoning reaches the caller live and stops `timeout.firstChunkMs`. A failure before the commit fails over. A failure after it, including one after reasoning starts, propagates. A stream that reaches a normal finish with no output chunk is delivered whole. A finish with the reason `error` or `interrupted` before any output chunk fails over.
+- Finish-aware without streaming: a `doGenerate` result with the finish reason `error` or `interrupted` is a failed attempt, with or without content. The router marks the candidate unhealthy and tries the next one, by the same rule as a stream before any output chunk. If the caller's signal is aborted at that moment, the signal's reason propagates. The attempt error is a `FailedFinishError` that carries the finish reason and the dropped result.
 - Abort-aware: an error is an abort when the caller's `abortSignal` is aborted or the error is named `AbortError`; it propagates as is, marks no health and tries no further candidate. A provider's own `TimeoutError` fails over.
 - Quality-overrideable: per-entry record OR custom function with `ctx.required` + `ctx.availability`.
 

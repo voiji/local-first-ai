@@ -2,7 +2,8 @@ import { describe, expect, it } from 'bun:test';
 import type { LanguageModelV4, LanguageModelV4CallOptions, LanguageModelV4GenerateResult } from '@ai-sdk/provider';
 import { APICallError } from '@ai-sdk/provider';
 import type { AvailabilitySnapshot } from '../src/availability';
-import { RouterError } from '../src/errors';
+import { FailedFinishError, RouterError } from '../src/errors';
+import { type AttemptEvent, createEvents } from '../src/events';
 import { createHealth } from '../src/health';
 import type { Registry, RegistryEntry } from '../src/registry';
 import { createRouter, type RouterDeps } from '../src/router';
@@ -239,6 +240,197 @@ describe('createRouter', () => {
       const result = await router.doGenerate(callOptions());
       expect(result.content).toEqual([{ type: 'text', text: 'from-b' }]);
       expect(health.isHealthy(a.id, 0)).toBe(false);
+    });
+  });
+
+  describe('a failed finish from doGenerate', () => {
+    // docs/DESIGN.md, "Streaming": a result whose finish reason is `error` or
+    // `interrupted` is a failed attempt, as it is for a stream before any output chunk.
+    type Unified = LanguageModelV4GenerateResult['finishReason']['unified'];
+    const finished = (unified: Unified, raw: string | undefined, text?: string): LanguageModelV4GenerateResult => ({
+      ...okResult('unused'),
+      content: text === undefined ? [] : [{ type: 'text', text }],
+      finishReason: { unified, raw },
+    });
+    const rejected = async (p: PromiseLike<unknown>): Promise<unknown> => {
+      try {
+        await p;
+      } catch (e) {
+        return e;
+      }
+      throw new Error('expected a rejection');
+    };
+    const twoCandidates = (aResult: LanguageModelV4GenerateResult, bResult = okResult('from-b')) => {
+      const a = entry('anthropic/a', { quality: 0.9 });
+      const b = entry('anthropic/b', { quality: 0.5 });
+      const calls = { a: 0, b: 0 };
+      const models = new Map<ModelId, LanguageModelV4>([
+        [
+          a.id,
+          fakeModel(() => {
+            calls.a += 1;
+            return Promise.resolve(aResult);
+          }),
+        ],
+        [
+          b.id,
+          fakeModel(() => {
+            calls.b += 1;
+            return Promise.resolve(bResult);
+          }),
+        ],
+      ]);
+      const health = createHealth();
+      const events = createEvents();
+      const log: AttemptEvent[] = [];
+      events.on('attempt', (e) => log.push(e));
+      const router = createRouter(baseDeps({ registry: buildRegistry([a, b]), models, health, events }));
+      return { a, b, calls, health, log, router };
+    };
+
+    const failedCases: ReadonlyArray<readonly [string, LanguageModelV4GenerateResult, string]> = [
+      [
+        'error with empty content',
+        finished('error', 'server_error'),
+        "generation finished with reason 'error' (raw: 'server_error')",
+      ],
+      [
+        'error with content',
+        finished('error', undefined, 'partial'),
+        "generation finished with reason 'error' (raw: none)",
+      ],
+      [
+        'interrupted with empty content',
+        finished('interrupted', undefined),
+        "generation finished with reason 'interrupted' (raw: none)",
+      ],
+      [
+        'interrupted with content',
+        finished('interrupted', 'eof', 'partial'),
+        "generation finished with reason 'interrupted' (raw: 'eof')",
+      ],
+    ];
+
+    for (const [name, aResult, message] of failedCases) {
+      it(`${name}: marks health, reports the attempt and returns the next candidate`, async () => {
+        const { a, b, calls, health, log, router } = twoCandidates(aResult);
+        const result = await router.doGenerate(callOptions());
+        expect(result.content).toEqual([{ type: 'text', text: 'from-b' }]);
+        expect(calls).toEqual({ a: 1, b: 1 });
+        expect(health.isHealthy(a.id, 0)).toBe(false);
+        expect(health.isHealthy(b.id, 0)).toBe(true);
+        expect(log).toHaveLength(2);
+        expect(log[0]?.id).toBe(a.id);
+        expect(log[0]?.ok).toBe(false);
+        const error = log[0]?.error;
+        expect(error).toBeInstanceOf(Error);
+        expect(error instanceof Error && error.message).toBe(message);
+        expect(log[1]).toEqual({ id: b.id, ok: true });
+      });
+    }
+
+    for (const unified of ['stop', 'length', 'content-filter', 'tool-calls', 'other'] as const) {
+      it(`a '${unified}' finish is a success, even with empty content`, async () => {
+        const aResult = finished(unified, undefined);
+        const { a, calls, health, log, router } = twoCandidates(aResult);
+        expect(await router.doGenerate(callOptions())).toBe(aResult);
+        expect(calls).toEqual({ a: 1, b: 0 });
+        expect(health.isHealthy(a.id, 0)).toBe(true);
+        expect(log).toEqual([{ id: a.id, ok: true }]);
+      });
+    }
+
+    it('keeps each dropped result on its attempt error, so a caller can still read a partial answer', async () => {
+      const aResult = finished('error', 'server_error');
+      const bResult = finished('interrupted', 'eof', 'partial');
+      const { router } = twoCandidates(aResult, bResult);
+      const e = await rejected(router.doGenerate(callOptions()));
+      expect(e).toBeInstanceOf(RouterError);
+      if (!(e instanceof RouterError)) return;
+      const errors = e.attempts.map((x) => x.error);
+      expect(errors[0]).toBeInstanceOf(FailedFinishError);
+      expect(errors[1]).toBeInstanceOf(FailedFinishError);
+      if (!(errors[0] instanceof FailedFinishError) || !(errors[1] instanceof FailedFinishError)) return;
+      expect(errors[0].result).toBe(aResult);
+      expect(errors[0].finishReason).toEqual({ unified: 'error', raw: 'server_error' });
+      expect(errors[1].result).toBe(bResult);
+      expect(errors[1].finishReason).toEqual({ unified: 'interrupted', raw: 'eof' });
+      expect(errors[1].name).toBe('FailedFinishError');
+    });
+
+    it('throws RouterError all-exhausted when every candidate has a failed finish', async () => {
+      const { a, b, health, log, router } = twoCandidates(
+        finished('error', 'server_error'),
+        finished('interrupted', undefined, 'partial'),
+      );
+      const e = await rejected(router.doGenerate(callOptions()));
+      expect(e).toBeInstanceOf(RouterError);
+      if (!(e instanceof RouterError)) return;
+      expect(e.reason).toBe('all-exhausted');
+      expect(e.attempts.map((x) => x.candidate)).toEqual([a.id, b.id]);
+      expect(e.attempts.map((x) => (x.error instanceof Error ? x.error.message : null))).toEqual([
+        "generation finished with reason 'error' (raw: 'server_error')",
+        "generation finished with reason 'interrupted' (raw: none)",
+      ]);
+      expect(e.attempts.map((x) => x.classification.kind)).toEqual(['other', 'other']);
+      expect(e.cause).toBe(e.attempts[1]?.error);
+      expect(health.isHealthy(a.id, 0)).toBe(false);
+      expect(health.isHealthy(b.id, 0)).toBe(false);
+      expect(log.map((x) => [x.id, x.ok])).toEqual([
+        [a.id, false],
+        [b.id, false],
+      ]);
+    });
+
+    it('a failed finish after a thrown failure: both are attempts, in order', async () => {
+      const a = entry('anthropic/a', { quality: 0.9 });
+      const b = entry('anthropic/b', { quality: 0.5 });
+      const boom = apiCallError(503);
+      const models = new Map<ModelId, LanguageModelV4>([
+        [a.id, fakeModel(() => Promise.reject(boom))],
+        [b.id, fakeModel(() => Promise.resolve(finished('error', 'overloaded')))],
+      ]);
+      const e = await rejected(
+        createRouter(baseDeps({ registry: buildRegistry([a, b]), models })).doGenerate(callOptions()),
+      );
+      expect(e).toBeInstanceOf(RouterError);
+      if (!(e instanceof RouterError)) return;
+      expect(e.attempts).toHaveLength(2);
+      expect(e.attempts[0]?.error).toBe(boom);
+      const second = e.attempts[1]?.error;
+      expect(second instanceof Error && second.message).toBe(
+        "generation finished with reason 'error' (raw: 'overloaded')",
+      );
+    });
+
+    it("the caller's abort wins: throws the signal's reason, marks no health, tries no other candidate", async () => {
+      const { a, calls, health, log, router } = twoCandidates(finished('error', 'server_error'));
+      const controller = new AbortController();
+      const reason = new Error('caller gave up');
+      controller.abort(reason);
+      const e = await rejected(router.doGenerate({ ...callOptions(), abortSignal: controller.signal }));
+      expect(e).toBe(reason);
+      expect(calls).toEqual({ a: 1, b: 0 });
+      expect(health.isHealthy(a.id, 0)).toBe(true);
+      expect(log).toEqual([]);
+    });
+
+    it('a signal that is not aborted changes nothing: the failed finish fails over', async () => {
+      const { a, calls, health, router } = twoCandidates(finished('interrupted', undefined));
+      const controller = new AbortController();
+      const result = await router.doGenerate({ ...callOptions(), abortSignal: controller.signal });
+      expect(result.content).toEqual([{ type: 'text', text: 'from-b' }]);
+      expect(calls).toEqual({ a: 1, b: 1 });
+      expect(health.isHealthy(a.id, 0)).toBe(false);
+    });
+
+    it('a normal finish under an aborted signal is still returned', async () => {
+      const aResult = finished('stop', undefined, 'from-a');
+      const { calls, router } = twoCandidates(aResult);
+      const controller = new AbortController();
+      controller.abort();
+      expect(await router.doGenerate({ ...callOptions(), abortSignal: controller.signal })).toBe(aResult);
+      expect(calls).toEqual({ a: 1, b: 0 });
     });
   });
 

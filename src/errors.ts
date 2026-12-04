@@ -1,3 +1,4 @@
+import type { LanguageModelV4FinishReason, LanguageModelV4GenerateResult } from '@ai-sdk/provider';
 import * as v from 'valibot';
 import { AnyNumberSchema } from './schemas';
 
@@ -161,6 +162,52 @@ const NestedStatusCarrierSchema = v.looseObject({ response: v.looseObject({ stat
 export function isAbort(err: unknown, signal?: AbortSignal): boolean {
   if (signal?.aborted === true) return true;
   return err instanceof Error && err.name === 'AbortError';
+}
+
+/**
+ * The one rule for "this finish reason is a failure". A finish reason of `error` or
+ * `interrupted` says the candidate did not complete its answer. `interrupted` means
+ * the provider stream ended without a completion signal. Every other reason is a
+ * normal finish.
+ *
+ * Both paths use this rule. `doStream` applies it to a `finish` part that arrives
+ * before any output chunk. `doGenerate` applies it to every result. In both, nothing
+ * has reached the caller yet, so the candidate is a failed attempt.
+ */
+export function isFailedFinish(reason: LanguageModelV4FinishReason): boolean {
+  return reason.unified === 'error' || reason.unified === 'interrupted';
+}
+
+/**
+ * The attempt error for a failed finish. It carries the finish reason. On the
+ * non-streaming path it also carries the dropped `result`, so a caller that has no
+ * other candidate (a pinned model, for example) can still read a partial answer and
+ * its usage from `RouterError.attempts`.
+ */
+export class FailedFinishError extends Error {
+  constructor(
+    message: string,
+    public readonly finishReason: LanguageModelV4FinishReason,
+    public readonly result?: LanguageModelV4GenerateResult,
+  ) {
+    super(message);
+    this.name = 'FailedFinishError';
+  }
+}
+
+/**
+ * Builds the attempt error for a failed finish. The message names the unified
+ * reason and the raw reason. `where` says which path saw the finish: a stream fails
+ * this way only before any output, and the message says so.
+ */
+export function failedFinishError(
+  where: 'stream' | 'generation',
+  reason: LanguageModelV4FinishReason,
+  result?: LanguageModelV4GenerateResult,
+): FailedFinishError {
+  const raw = reason.raw === undefined ? 'none' : `'${reason.raw}'`;
+  const head = `${where} finished with reason '${reason.unified}' (raw: ${raw})`;
+  return new FailedFinishError(where === 'stream' ? `${head} before any output` : head, reason, result);
 }
 
 /**

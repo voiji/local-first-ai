@@ -39,6 +39,64 @@ describe('properties: inferCapabilities', () => {
     );
   });
 
+  it('longContext depends on the total only, however the chars split between system, text and inline text file', () => {
+    fc.assert(
+      fc.property(fc.integer({ min: -3, max: 3 }), fc.nat(), fc.nat(), (delta, a, b) => {
+        const total = LONG_CONTEXT_CHARS + delta;
+        const inSystem = a % (total + 1);
+        const inFile = b % (total - inSystem + 1);
+        const opts: LanguageModelV4CallOptions = {
+          prompt: [
+            { role: 'system', content: 's'.repeat(inSystem) },
+            {
+              role: 'user',
+              content: [
+                { type: 'text', text: 'u'.repeat(total - inSystem - inFile) },
+                { type: 'file', mediaType: 'text/plain', data: { type: 'text', text: 'f'.repeat(inFile) } },
+              ],
+            },
+          ],
+        };
+        expect(inferCapabilities(opts).longContext).toBe(delta > 0);
+      }),
+    );
+  });
+
+  it('moving text from a text part into an inline text file part changes no capability', () => {
+    fc.assert(
+      fc.property(
+        fc.string({ maxLength: 40 }),
+        // Half the runs sit near the threshold, where a lost character flips the answer.
+        fc.oneof(
+          fc.integer({ min: 0, max: 50 }),
+          fc.integer({ min: LONG_CONTEXT_CHARS - 45, max: LONG_CONTEXT_CHARS + 5 }),
+        ),
+        fc.nat(),
+        fc.constantFrom('text/plain', 'text', 'application/json', 'image/svg+xml'),
+        fc.constantFrom('user' as const, 'assistant' as const),
+        (seed, pad, cut, mediaType, role) => {
+          const text = seed + 'x'.repeat(pad);
+          const at = cut % (text.length + 1);
+          // The file part is in both prompts, so vision is the same on both sides.
+          const prompt = (inText: string, inFile: string): LanguageModelV4CallOptions => ({
+            prompt: [
+              {
+                role,
+                content: [
+                  { type: 'text', text: inText },
+                  { type: 'file', mediaType, data: { type: 'text', text: inFile } },
+                ],
+              },
+            ],
+          });
+          const before = inferCapabilities(prompt(text, ''));
+          expect(before.longContext).toBe(text.length > LONG_CONTEXT_CHARS);
+          expect(inferCapabilities(prompt(text.slice(0, at), text.slice(at)))).toEqual(before);
+        },
+      ),
+    );
+  });
+
   it('non-text, non-file parts never set vision', () => {
     fc.assert(
       fc.property(fc.string({ maxLength: 20 }), fc.integer({ min: 1, max: 4 }), (text, n) => {
