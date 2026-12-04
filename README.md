@@ -84,7 +84,7 @@ ai-router router (one LanguageModelV4 wrapping many candidates)
     ▼
 walk candidates in order, call doGenerate / doStream
     │
-    ├── success    → return content (with first-content-commit on streams)
+    ├── success    → return content (a stream commits at its first output chunk)
     ├── 503/network → mark unhealthy, advance to next candidate
     ├── 401/auth   → mark permanently unhealthy, advance
     └── all fail   → throw RouterError(attempts)
@@ -366,7 +366,7 @@ The following are part of the v1 contract; break only at major versions:
 - `RegistryEntry` shape exported via `ai-router/registry`, including the `qualitySource` enum (`'aa' | 'hf-blend' | 'editorial'`).
 - `Signal<T>` contract (immutable snapshots; `subscribe` fires on change only).
 - `RouterError.attempts` and `ErrorClass` enum values.
-- Streaming first-content-commit semantics.
+- Streaming commit semantics: a stream commits to one model at its first output chunk (text, reasoning, tool input, file or tool call), or at a normal finish.
 
 Quality data is an **editorial baseline** — the bundled registry updates freely with new models and refined scores. The raw multi-source `benchmarks.json` shape is internal; consumers override per-entry quality via the `quality` config field, not by editing registry files.
 

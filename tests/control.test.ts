@@ -3,6 +3,7 @@ import { aiRouter } from '../src';
 import transformersJsCatalogJson from '../src/adapters/transformers-js-catalog.json';
 import webllmCatalogJson from '../src/adapters/webllm-catalog.json';
 import { MissingPinnedModelError } from '../src/errors';
+import { offlineAnthropic } from './helpers/offline-provider';
 
 describe('control.with(overrides)', () => {
   it("with({ costCeiling: 'high' }) produces a child whose current differs from parent", () => {
@@ -141,16 +142,15 @@ describe('control.current fallback prefers loadable over ranked[0]', () => {
 
 describe('candidates reactivity', () => {
   it('candidates signal fires when health is updated through the router', async () => {
-    const r = aiRouter({ providers: { anthropic: 'sk-test' } });
+    const r = aiRouter({ providers: { anthropic: offlineAnthropic } });
     const trace: number[] = [];
     r.control.candidates.subscribe((cs) => {
       trace.push(cs.filter((c) => c.available).length);
     });
 
-    // Trigger a real failover that marks anthropic unhealthy. doGenerate to
-    // anthropic with an invalid key returns 401 in the real provider; the
-    // router classifies + marks. Fire-and-forget — we only care about the
-    // health side-effect.
+    // Trigger a failover that marks anthropic unhealthy. The offline fetch
+    // rejects every request, and the router classifies the failure and marks
+    // health. Only the health side effect matters here.
     try {
       await r.model.doGenerate({ prompt: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }] });
     } catch {

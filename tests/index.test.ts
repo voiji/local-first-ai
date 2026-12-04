@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import type { LanguageModelV4CallOptions } from '@ai-sdk/provider';
 import { aiRouter } from '../src';
+import { offlineAnthropic, offlineFetch } from './helpers/offline-provider';
 
 const callOptions = (): LanguageModelV4CallOptions => ({
   prompt: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }],
@@ -8,7 +9,7 @@ const callOptions = (): LanguageModelV4CallOptions => ({
 
 describe('aiRouter()', () => {
   it('returns a v4-spec model + control surface', () => {
-    const r = aiRouter({ providers: { anthropic: 'sk-test' } });
+    const r = aiRouter({ providers: { anthropic: offlineAnthropic } });
     expect(r.model.specificationVersion).toBe('v4');
     expect(r.model.provider).toBe('ai-router');
     expect(typeof r.control.status.get).toBe('function');
@@ -18,17 +19,17 @@ describe('aiRouter()', () => {
   });
 
   it("status is 'ready' (no preparation in Slice 1)", () => {
-    const r = aiRouter({ providers: { anthropic: 'sk-test' } });
+    const r = aiRouter({ providers: { anthropic: offlineAnthropic } });
     expect(r.control.status.get()).toBe('ready');
   });
 
   it('progress is null (no progressive enhancement in Slice 1)', () => {
-    const r = aiRouter({ providers: { anthropic: 'sk-test' } });
+    const r = aiRouter({ providers: { anthropic: offlineAnthropic } });
     expect(r.control.progress.get()).toBeNull();
   });
 
   it('candidates reflects ranked entries from the resolved registry', () => {
-    const r = aiRouter({ providers: { anthropic: 'sk-test' }, costCeiling: 'high' });
+    const r = aiRouter({ providers: { anthropic: offlineAnthropic }, costCeiling: 'high' });
     const cs = r.control.candidates.get();
     expect(cs.length).toBeGreaterThan(0);
     for (let i = 1; i < cs.length; i++) {
@@ -46,7 +47,7 @@ describe('aiRouter()', () => {
   });
 
   it("candidates respects costCeiling: 'standard' (frontier excluded)", () => {
-    const r = aiRouter({ providers: { anthropic: 'sk-test' } });
+    const r = aiRouter({ providers: { anthropic: offlineAnthropic } });
     const cs = r.control.candidates.get();
     for (const c of cs) {
       expect(c.id).not.toBe('anthropic/claude-opus-4-7');
@@ -54,7 +55,7 @@ describe('aiRouter()', () => {
   });
 
   it('current names the highest-ranked currently-available candidate', () => {
-    const r = aiRouter({ providers: { anthropic: 'sk-test' }, costCeiling: 'high' });
+    const r = aiRouter({ providers: { anthropic: offlineAnthropic }, costCeiling: 'high' });
     const cur = r.control.current.get();
     expect(cur.id).toBe('anthropic/claude-opus-4-7');
     expect(cur.provider).toBe('anthropic');
@@ -62,7 +63,7 @@ describe('aiRouter()', () => {
   });
 
   it('control.on(event, handler) returns unsubscribe functions', () => {
-    const r = aiRouter({ providers: { anthropic: 'sk-test' } });
+    const r = aiRouter({ providers: { anthropic: offlineAnthropic } });
     const off1 = r.control.on('upgrade', () => {});
     const off2 = r.control.on('attempt', () => {});
     expect(typeof off1).toBe('function');
@@ -86,7 +87,7 @@ describe('aiRouter()', () => {
   });
 
   it('control.with returns a child { model, control } that shares the parent registry', () => {
-    const r = aiRouter({ providers: { anthropic: 'sk-test' } });
+    const r = aiRouter({ providers: { anthropic: offlineAnthropic } });
     const child = r.control.with({ costCeiling: 'high' });
     expect(child.model.specificationVersion).toBe('v4');
     expect(typeof child.control.current.get).toBe('function');
@@ -96,8 +97,8 @@ describe('aiRouter()', () => {
     expect(() => aiRouter({ providers: {} })).toThrow();
   });
 
-  it('rejects doGenerate with an upstream error when providers reject (no real fetch wired)', async () => {
-    const r = aiRouter({ providers: { anthropic: 'invalid-key-no-real-call' } });
+  it('rejects doGenerate with an upstream error when providers reject (offline fetch, no network)', async () => {
+    const r = aiRouter({ providers: { anthropic: { apiKey: 'invalid-key-no-real-call', fetch: offlineFetch } } });
     await expect(r.model.doGenerate(callOptions())).rejects.toThrow();
   });
 });
