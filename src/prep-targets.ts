@@ -1,4 +1,6 @@
 import { type AvailabilitySnapshot, canLoad } from './availability';
+import { NO_CAPS } from './pipeline/constants';
+import { filterEligible, type PolicyConfig, type ScoreFn } from './pipeline/policy';
 import type { RegistryEntry } from './registry';
 import type { ModelId } from './types/branded';
 
@@ -15,6 +17,15 @@ import type { ModelId } from './types/branded';
  * answers for its own entries (webllm: GPU, GPU buffer, memory;
  * transformers-js: `availability.transformersJs`, memory). A target
  * that fails it would be downloaded and then never offered.
+ *
+ * Policy applies, through `filterEligible` with no capability required:
+ * a target that the root configuration drops is never served by the root
+ * router, so it is not downloaded. In practice this is the
+ * `minLocalQuality` floor, because no other policy filter drops a local
+ * entry outside a call. While a cloud entry is eligible, no entry whose
+ * `score` is below the floor is a target. `score` is the resolved score
+ * (the caller's `quality` override applied), the same one the router
+ * compares. The order of the list still follows the catalog quality.
  *
  * Health filtering is NOT applied here — health is dynamic and
  * checked at each rotation step against the live `health.isHealthy()`
@@ -38,10 +49,15 @@ import type { ModelId } from './types/branded';
 export function pickPrepTargets(
   byId: ReadonlyMap<ModelId, RegistryEntry>,
   availability: AvailabilitySnapshot,
+  config: PolicyConfig,
+  score: ScoreFn,
 ): readonly RegistryEntry[] {
   if (!availability.device.hasGPU) return [];
-  const candidates = [...byId.values()]
+  const all = [...byId.values()];
+  const eligible = new Set(filterEligible(NO_CAPS, config, all, score));
+  const candidates = all
     .filter((e) => e.local && !e.builtIn)
+    .filter((e) => eligible.has(e))
     .filter((e) => !availability.cachedModels.has(e.id))
     .filter((e) => e.vramMB === null || availability.device.gpuMaxBuffer >= e.vramMB * 1024 * 1024)
     .filter((e) => canLoad(e, availability));

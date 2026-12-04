@@ -104,6 +104,9 @@ describe('localPreference interactions', () => {
         providers: { anthropic: 'sk-ant-test', local: true },
         localPreference: 'quality',
         costCeiling: 'standard',
+        // The floor is off so that the built-in model stays in the ranking.
+        // With it gone, the cached model wins under either preference.
+        minLocalQuality: 0,
       },
       { availability: cached('webllm/Phi-4-mini-instruct-q4f16_1-MLC') },
     );

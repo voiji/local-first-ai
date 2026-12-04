@@ -4,6 +4,7 @@ import * as fc from 'fast-check';
 import {
   aiRouter,
   type CapabilityMismatchEvent,
+  type Config,
   InvalidProviderConfigError,
   RouterError,
   type UpgradeEvent,
@@ -15,11 +16,12 @@ import { createEvents } from '../src/events';
 import { createHealth, type Health } from '../src/health';
 import { DEFAULT_MIN_LOCAL_QUALITY } from '../src/pipeline/constants';
 import { diagnoseEligibility, filterEligible, isBelowLocalFloor, type PolicyConfig } from '../src/pipeline/policy';
+import { pickPrepTargets } from '../src/prep-targets';
 import type { Registry, RegistryEntry } from '../src/registry';
 import { createRouter, pickCandidates, type RouterDeps } from '../src/router';
 import type { ModelId } from '../src/types/branded';
 import { arbitraryAvailabilityWithCache, arbitraryEntry } from './arbitraries';
-import { untilSignal } from './helpers/await-signal';
+import { untilEvent, untilSignal } from './helpers/await-signal';
 import { offlineAnthropic } from './helpers/offline-provider';
 import { entry } from './helpers/registry-entry';
 
@@ -575,5 +577,207 @@ describe('the floor through aiRouter()', () => {
     expect(root.control.current.get().id).toBe(bestFitting.id);
     expect(child.control.current.get().id).toBe(cloudBest.id);
     expect(upgrades.filter((e) => e.from === cloudBest.id)).toEqual([]);
+  });
+});
+
+describe('preparation targets and the floor', () => {
+  const weak = local('webllm/weak', 0.2);
+  const strong = local('webllm/strong', 0.8);
+  const c = cloud('anthropic/c');
+  const snapshot: AvailabilitySnapshot = { device: roomyDevice, cachedModels: new Set() };
+  const byIdOf = (...entries: readonly RegistryEntry[]): ReadonlyMap<ModelId, RegistryEntry> =>
+    new Map(entries.map((e) => [e.id, e]));
+  const catalogScore = (e: RegistryEntry): number => e.quality;
+  const targets = (
+    entries: readonly RegistryEntry[],
+    config: PolicyConfig,
+    score: (e: RegistryEntry) => number = catalogScore,
+  ): readonly string[] => idsOf(pickPrepTargets(byIdOf(...entries), snapshot, config, score));
+
+  it('offers no entry below the floor while a cloud entry is eligible', () => {
+    expect(targets([weak, strong, c], policy({ minLocalQuality: 0.5 }))).toEqual([strong.id]);
+    expect(targets([weak, c], policy({ minLocalQuality: 0.5 }))).toEqual([]);
+  });
+
+  it('offers an entry at the floor', () => {
+    expect(targets([weak, c], policy({ minLocalQuality: 0.2 }))).toEqual([weak.id]);
+  });
+
+  it('uses the default floor when the configuration names none', () => {
+    const below = local('webllm/below', DEFAULT_MIN_LOCAL_QUALITY - 0.01);
+    const equal = local('webllm/equal', DEFAULT_MIN_LOCAL_QUALITY);
+
+    expect(targets([below, equal, c], policy())).toEqual([equal.id]);
+  });
+
+  it('offers every loadable entry when the floor is off', () => {
+    expect(targets([weak, strong, c], policy({ minLocalQuality: 0 }))).toEqual([strong.id, weak.id]);
+  });
+
+  it('offers every loadable entry when no cloud entry is eligible', () => {
+    const frontier = cloud('anthropic/frontier', { frontier: true });
+
+    expect(targets([weak, strong], policy({ minLocalQuality: 0.5 }))).toEqual([strong.id, weak.id]);
+    expect(targets([weak, strong, c], policy({ minLocalQuality: 0.5, privacy: 'local' }))).toEqual([
+      strong.id,
+      weak.id,
+    ]);
+    expect(targets([weak, strong, frontier], policy({ minLocalQuality: 0.5 }))).toEqual([strong.id, weak.id]);
+  });
+
+  it('compares the resolved score, not the catalog quality', () => {
+    const score = (e: RegistryEntry): number => (e.id === weak.id ? 0.9 : e.id === strong.id ? 0.1 : e.quality);
+
+    expect(targets([weak, strong, c], policy({ minLocalQuality: 0.5 }), score)).toEqual([weak.id]);
+  });
+});
+
+describe('preparation through aiRouter() and the floor', () => {
+  /** Builds a router on `midDevice`, asks for a preparation, and reports what the loader was asked for. */
+  const prepared = async (config: Config): Promise<readonly string[]> => {
+    const loaded: string[] = [];
+    const r = aiRouter(config, {
+      availability: midSnapshot,
+      loadEngine: async (target) => {
+        loaded.push(target);
+      },
+    });
+    r.control.warm();
+    // A loader that resolves at once is done within two microtasks.
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(r.control.status.get()).toBe('ready');
+    return loaded;
+  };
+
+  it('downloads no model below the floor while a cloud model is eligible', async () => {
+    expect(await prepared({ providers: withCloudAndWebllm, minLocalQuality: floorAbove })).toEqual([]);
+  });
+
+  it('downloads no model below the default floor while a cloud model is eligible', async () => {
+    if (bestFitting.quality >= DEFAULT_MIN_LOCAL_QUALITY) {
+      throw new Error('a webllm model that fits midDevice passes the default floor: adjust the fixture');
+    }
+    expect(await prepared({ providers: withCloudAndWebllm })).toEqual([]);
+  });
+
+  it('downloads the model at the floor', async () => {
+    expect(await prepared({ providers: withCloudAndWebllm, minLocalQuality: floorAt })).toEqual([bestFitting.id]);
+  });
+
+  it("follows the caller's quality override", async () => {
+    const raised = { providers: withCloudAndWebllm, minLocalQuality: floorAbove, quality: { [bestFitting.id]: 1 } };
+    const lowered = { providers: withCloudAndWebllm, minLocalQuality: floorAt, quality: () => 0 };
+
+    expect(await prepared(raised)).toEqual([bestFitting.id]);
+    expect(await prepared(lowered)).toEqual([]);
+  });
+
+  it('a local-only router downloads the best model that fits, below the floor or not', async () => {
+    const localOnly = { local: { webllm: true } } as const;
+
+    expect(await prepared({ providers: localOnly, minLocalQuality: floorAbove })).toEqual([bestFitting.id]);
+    expect(await prepared({ providers: withCloudAndWebllm, privacy: 'local', minLocalQuality: floorAbove })).toEqual([
+      bestFitting.id,
+    ]);
+  });
+});
+
+describe('control.current.belowFloor', () => {
+  const localOnly = { local: { webllm: true } } as const;
+  const off = { availability: midSnapshot, prep: 'off' } as const;
+  const bestLocal = { id: bestFitting.id, provider: 'webllm', local: true } as const;
+
+  it('is true on a local-only router whose best fitting model is below the floor', () => {
+    const r = aiRouter({ providers: localOnly, minLocalQuality: floorAbove }, off);
+
+    expect(r.control.current.get()).toEqual({ ...bestLocal, degraded: true, belowFloor: true });
+  });
+
+  it("is true under privacy: 'local' with a cloud provider configured", () => {
+    const r = aiRouter({ providers: withCloudAndWebllm, privacy: 'local', minLocalQuality: floorAbove }, off);
+
+    expect(r.control.current.get()).toEqual({ ...bestLocal, degraded: true, belowFloor: true });
+  });
+
+  it('is false on a local-only router whose model meets the floor, and with the floor off', () => {
+    const atFloor = aiRouter({ providers: localOnly, minLocalQuality: floorAt }, off);
+    const floorOff = aiRouter({ providers: localOnly, minLocalQuality: 0 }, off);
+
+    expect(atFloor.control.current.get()).toEqual({ ...bestLocal, degraded: true, belowFloor: false });
+    expect(floorOff.control.current.get()).toEqual({ ...bestLocal, degraded: true, belowFloor: false });
+  });
+
+  it("follows the caller's quality override", () => {
+    const r = aiRouter(
+      { providers: localOnly, minLocalQuality: floorAbove, quality: { [bestFitting.id]: floorAbove } },
+      off,
+    );
+
+    expect(r.control.current.get()).toEqual({ ...bestLocal, degraded: true, belowFloor: false });
+  });
+
+  it('is false for a cloud model', () => {
+    const r = aiRouter({ providers: withCloudAndWebllm, minLocalQuality: 1 }, off);
+
+    expect(r.control.current.get()).toEqual({
+      id: cloudBest.id,
+      provider: 'anthropic',
+      local: false,
+      degraded: false,
+      belowFloor: false,
+    });
+  });
+
+  it('is true for a pinned model below the floor, which the floor does not drop', () => {
+    const availability = cachedOnMid(bestFitting.id);
+    const below = aiRouter(
+      { providers: withCloudAndWebllm, minLocalQuality: floorAbove, pin: bestFitting.id },
+      { availability, prep: 'off' },
+    );
+    const at = aiRouter(
+      { providers: withCloudAndWebllm, minLocalQuality: floorAt, pin: bestFitting.id },
+      { availability, prep: 'off' },
+    );
+    const pinnedCloud = aiRouter({ providers: withCloudAndWebllm, minLocalQuality: 1, pin: cloudBest.id }, off);
+
+    expect(below.control.current.get()).toEqual({ ...bestLocal, degraded: false, belowFloor: true });
+    expect(at.control.current.get()).toEqual({ ...bestLocal, degraded: false, belowFloor: false });
+    expect(pinnedCloud.control.current.get().belowFloor).toBe(false);
+  });
+
+  it('a child reports against its own floor', () => {
+    const r = aiRouter({ providers: localOnly, minLocalQuality: floorAbove }, off);
+
+    expect(r.control.with({ minLocalQuality: 0 }).control.current.get().belowFloor).toBe(false);
+    expect(r.control.with({}).control.current.get().belowFloor).toBe(true);
+  });
+
+  it('is true for the built-in model on a local-only router with a floor above it', () => {
+    const availability: AvailabilitySnapshot = { device: midDevice, cachedModels: new Set(), promptApi: true };
+    const r = aiRouter(
+      { providers: { local: { promptApi: true } }, minLocalQuality: nano.quality + 0.01 },
+      { availability },
+    );
+
+    expect(r.control.current.get()).toEqual({
+      id: nano.id,
+      provider: 'prompt-api',
+      local: true,
+      degraded: false,
+      belowFloor: true,
+    });
+  });
+
+  it('stays true when a local-only router moves to the model it prepared', async () => {
+    const r = aiRouter(
+      { providers: localOnly, minLocalQuality: floorAbove },
+      { availability: midSnapshot, loadEngine: async () => {} },
+    );
+    const upgraded = untilEvent(r.control, 'upgrade');
+    r.control.warm();
+    await upgraded;
+
+    expect(r.control.current.get()).toEqual({ ...bestLocal, degraded: false, belowFloor: true });
   });
 });

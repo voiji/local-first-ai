@@ -184,8 +184,9 @@ export interface Config {
    * model below the floor still does not serve, and the call fails.
    *
    * With no eligible cloud model (no cloud provider, or `privacy: 'local'`)
-   * the floor drops nothing, and the best local model that fits serves.
-   * A pinned model bypasses the floor.
+   * the floor drops nothing. The best local model that fits serves, and
+   * `control.current` reports `belowFloor: true` when its score is below
+   * the floor. A pinned model bypasses the floor and reports the same flag.
    *
    * Default: `DEFAULT_MIN_LOCAL_QUALITY` in `src/pipeline/constants.ts`.
    * `0` turns the floor off.

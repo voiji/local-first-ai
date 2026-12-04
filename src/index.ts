@@ -16,8 +16,8 @@ import {
   type UpgradeEvent,
 } from './events';
 import { createHealth, createSessionHealthStorage, type Health } from './health';
-import type { RequiredCapabilities } from './pipeline/capability';
-import { filterEligible, type ScoreFn } from './pipeline/policy';
+import { NO_CAPS } from './pipeline/constants';
+import { filterEligible, isBelowLocalFloor, type ScoreFn } from './pipeline/policy';
 import { rankByTier } from './pipeline/ranking';
 import { pickPrepTargets } from './prep-targets';
 import { wrapWithPrepTrigger } from './prep-trigger';
@@ -70,8 +70,6 @@ export { type ModelId, modelId, modelIdOrThrow, type ProviderName } from './type
 
 const SESSION_HEALTH_KEY = 'ai-router:health:v1';
 
-const NO_CAPS: RequiredCapabilities = { tools: false, json: false, vision: false, longContext: false };
-
 export interface ControlCandidate {
   readonly id: string;
   readonly score: number;
@@ -92,6 +90,14 @@ export interface ControlCurrent {
    * the user to add a cloud key, or explicitly call `control.warm()`.
    */
   readonly degraded: boolean;
+  /**
+   * `true` when the live model is a local model whose score is below the
+   * `minLocalQuality` floor. The router serves such a model in two cases:
+   * no cloud model is eligible (no cloud provider, or `privacy: 'local'`),
+   * or the model is pinned. An interface can warn that answers come from a
+   * weak model. Always `false` for a cloud model, and with the floor at 0.
+   */
+  readonly belowFloor: boolean;
 }
 
 /**
@@ -358,7 +364,14 @@ export function aiRouter(input: Config, opts: AiRouterOptions = {}): { model: La
   const health = createHealth({ storage: createSessionHealthStorage(SESSION_HEALTH_KEY) });
   const builders = createBuilders(resolved);
   const events = createEvents();
-  const prepTargets = pickPrepTargets(resolved.registry.byId, liveAvailability).filter((e) => builders.has(e.provider));
+  // The preparation targets follow the root configuration: its policy, its
+  // floor, and its `quality` override resolved outside any one call.
+  const rootConfig = buildRouterConfig(resolved);
+  const rootScore: ScoreFn = (e) =>
+    resolveScore(e, { required: NO_CAPS, availability: liveAvailability }, rootConfig.quality);
+  const prepTargets = pickPrepTargets(resolved.registry.byId, liveAvailability, rootConfig, rootScore).filter((e) =>
+    builders.has(e.provider),
+  );
   const prepTarget = prepTargets[0];
   const prepBuildCtx: BuildContext = {
     hasGPU: liveAvailability.device.hasGPU,
@@ -440,7 +453,7 @@ export function aiRouter(input: Config, opts: AiRouterOptions = {}): { model: La
     ...(prepTarget && { prepTarget }),
     ...(opts.localWorkers && { workers: opts.localWorkers }),
   };
-  return buildModelAndControl(ctx, buildRouterConfig(resolved), written);
+  return buildModelAndControl(ctx, rootConfig, written);
 }
 
 function buildModelAndControl(
@@ -590,6 +603,7 @@ function sameCurrent(a: ControlCurrent, b: ControlCurrent): boolean {
     provider: a.provider === b.provider,
     local: a.local === b.local,
     degraded: a.degraded === b.degraded,
+    belowFloor: a.belowFloor === b.belowFloor,
   };
   return Object.values(same).every((equal) => equal);
 }
@@ -616,6 +630,18 @@ function buildControl(deps: BuildControlDeps): Control {
   const servesAt = (e: RegistryEntry, now: number): boolean =>
     health.isHealthy(e.id, now) && isAvailable(e, availability);
 
+  // The default view of the scores: the override resolved against NO_CAPS
+  // (no specific call). `candidates[].score` and the `minLocalQuality` floor
+  // both read it here. Per-call ranking may differ when the consumer's
+  // quality function reads ctx.required — that's expected and documented.
+  const rankContext: RankContext = { required: NO_CAPS, availability };
+  const score: ScoreFn = (e) => resolveScore(e, rankContext, config.quality);
+
+  // `current.belowFloor` for one entry. With a cloud model eligible, policy
+  // drops every such entry, so only a pin or a local-only router gets here
+  // with `true`.
+  const belowFloor = (e: RegistryEntry): boolean => isBelowLocalFloor(e, config, score);
+
   // What `current` says about one entry at one moment. Degraded says whether
   // the entry itself serves now. A pinned model is judged on its own state,
   // not on its rank: a healthy pinned model that is not the top-ranked one,
@@ -627,14 +653,8 @@ function buildControl(deps: BuildControlDeps): Control {
     provider: e.provider,
     local: e.local,
     degraded: !servesAt(e, now),
+    belowFloor: belowFloor(e),
   });
-
-  // The default view of the scores: the override resolved against NO_CAPS
-  // (no specific call). `candidates[].score` and the `minLocalQuality` floor
-  // both read it here. Per-call ranking may differ when the consumer's
-  // quality function reads ctx.required — that's expected and documented.
-  const rankContext: RankContext = { required: NO_CAPS, availability };
-  const score: ScoreFn = (e) => resolveScore(e, rankContext, config.quality);
 
   // The entries this control's router can serve by policy, the floor
   // included. One call for `recompute` and for `outranksCurrent`.
@@ -761,6 +781,7 @@ function buildControl(deps: BuildControlDeps): Control {
       prepare,
       resolved.registry.byId,
       outranksCurrent,
+      belowFloor,
       status,
       current,
       progress,
@@ -793,6 +814,7 @@ function wirePrepareIntoControl(
   prepare: Prepare,
   byId: ReadonlyMap<ModelId, RegistryEntry>,
   outranksCurrent: (target: RegistryEntry) => boolean,
+  belowFloor: (target: RegistryEntry) => boolean,
   status: ReturnType<typeof createSignal<'ready' | 'preparing'>>,
   current: ReturnType<typeof createSignal<ControlCurrent>>,
   progress: ReturnType<typeof createSignal<number | null>>,
@@ -818,6 +840,7 @@ function wirePrepareIntoControl(
           provider: target.provider,
           local: target.local,
           degraded: false,
+          belowFloor: belowFloor(target),
         };
         current.set(to);
         events.emitUpgrade({ from: from.id, to: to.id });

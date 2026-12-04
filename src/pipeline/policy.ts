@@ -64,7 +64,7 @@ export function diagnoseEligibility(
 /**
  * `true` for a local entry whose score is below the floor of `config`. It
  * says nothing about the cloud: whether the floor drops the entry is
- * decided by `dropReasons`.
+ * decided by `dropReasons`. `control.current` reads this for `belowFloor`.
  * The boundary is inclusive: a score equal to the floor is not below it.
  */
 export function isBelowLocalFloor(entry: RegistryEntry, config: PolicyConfig, score: ScoreFn): boolean {

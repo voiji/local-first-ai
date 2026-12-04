@@ -13,6 +13,8 @@ import {
 } from '../src';
 import { anthropicAdapter, webllmAdapter } from '../src/adapters';
 import { type AvailabilitySnapshot, canLoad } from '../src/availability';
+import { DEFAULT_MIN_LOCAL_QUALITY } from '../src/pipeline/constants';
+import type { RegistryEntry } from '../src/registry';
 import type { ModelId } from '../src/types/branded';
 import { anthropicEndpoint } from './helpers/anthropic-endpoint';
 import { untilEvent, untilSignal } from './helpers/await-signal';
@@ -26,6 +28,13 @@ import { offlineAnthropic, offlineFetch } from './helpers/offline-provider';
  */
 
 const MIB = 1024 * 1024;
+
+/**
+ * What `current.belowFloor` reads for a local model on a router that serves
+ * it with no `minLocalQuality` and no `quality` override: its catalog
+ * quality against the default floor.
+ */
+const belowDefaultFloor = (e: RegistryEntry): boolean => e.quality < DEFAULT_MIN_LOCAL_QUALITY;
 
 const callOptions = (): LanguageModelV4CallOptions => ({
   prompt: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }],
@@ -64,7 +73,13 @@ describe('a local-only router whose every download fails', () => {
       { availability: midDevice, loadEngine: failingLoader },
     );
     const before = r.control.current.get();
-    expect(before).toEqual({ id: bestFitting.id, provider: 'webllm', local: true, degraded: true });
+    expect(before).toEqual({
+      id: bestFitting.id,
+      provider: 'webllm',
+      local: true,
+      degraded: true,
+      belowFloor: belowDefaultFloor(bestFitting),
+    });
 
     r.control.on('upgrade', (e) => upgrades.push(e));
     const exhausted = untilEvent(r.control, 'prep-error', (e) => e.final);
@@ -91,6 +106,7 @@ describe('a local-only router whose every download fails', () => {
       provider: 'webllm',
       local: true,
       degraded: true,
+      belowFloor: belowDefaultFloor(bestFitting),
     });
   });
 
@@ -112,7 +128,13 @@ describe('a local-only router whose every download fails', () => {
       /* no model can serve: the call fails, and marks the model it tried */
     }
 
-    expect(r.control.current.get()).toEqual({ id: bestOverall.id, provider: 'webllm', local: true, degraded: true });
+    expect(r.control.current.get()).toEqual({
+      id: bestOverall.id,
+      provider: 'webllm',
+      local: true,
+      degraded: true,
+      belowFloor: belowDefaultFloor(bestOverall),
+    });
     expect(upgrades).toEqual([]);
   });
 });
@@ -138,6 +160,7 @@ describe('a pinned model and the degraded flag', () => {
       provider: 'anthropic',
       local: false,
       degraded: false,
+      belowFloor: false,
     });
     // The same pin given at construction reads the same.
     expect(aiRouter({ ...cloud, pin: second }).control.current.get()).toEqual({
@@ -145,6 +168,7 @@ describe('a pinned model and the degraded flag', () => {
       provider: 'anthropic',
       local: false,
       degraded: false,
+      belowFloor: false,
     });
   });
 
@@ -158,6 +182,7 @@ describe('a pinned model and the degraded flag', () => {
       provider: 'anthropic',
       local: false,
       degraded: false,
+      belowFloor: false,
     });
   });
 
@@ -177,7 +202,7 @@ describe('a pinned model and the degraded flag', () => {
     }
     await failed;
 
-    const inCooldown = { id: second, provider: 'anthropic', local: false, degraded: true };
+    const inCooldown = { id: second, provider: 'anthropic', local: false, degraded: true, belowFloor: false };
     // The control that existed before the failure says so, not only a new one.
     expect(pinned.control.current.get()).toEqual(inCooldown);
     expect(r.control.with({ pin: second }).control.current.get()).toEqual(inCooldown);
@@ -220,7 +245,13 @@ describe('the degraded flag of a control that already exists follows the health 
     setSystemTime(new Date(t0));
     const { config, failing, best, third } = threeModels();
     const r = aiRouter(config);
-    const healthy: ControlCurrent = { id: best, provider: 'anthropic', local: false, degraded: false };
+    const healthy: ControlCurrent = {
+      id: best,
+      provider: 'anthropic',
+      local: false,
+      degraded: false,
+      belowFloor: false,
+    };
     const inCooldown: ControlCurrent = { ...healthy, degraded: true };
     expect(r.control.current.get()).toEqual(healthy);
     const seen: ControlCurrent[] = [];
@@ -252,7 +283,13 @@ describe('the degraded flag of a control that already exists follows the health 
     setSystemTime(new Date(t0));
     const { config, failing, second, third } = threeModels();
     const r = aiRouter({ ...config, pin: second });
-    const healthy: ControlCurrent = { id: second, provider: 'anthropic', local: false, degraded: false };
+    const healthy: ControlCurrent = {
+      id: second,
+      provider: 'anthropic',
+      local: false,
+      degraded: false,
+      belowFloor: false,
+    };
     const inCooldown: ControlCurrent = { ...healthy, degraded: true };
     expect(r.control.current.get()).toEqual(healthy);
     const seen: ControlCurrent[] = [];
@@ -304,7 +341,7 @@ describe('a pinned control and a preparation that finishes', () => {
     const pin = topCloudModel();
     const download = heldDownload();
     const r = aiRouter({ providers, pin }, { availability: roomy, loadEngine: download.loadEngine });
-    const pinned: ControlCurrent = { id: pin, provider: 'anthropic', local: false, degraded: false };
+    const pinned: ControlCurrent = { id: pin, provider: 'anthropic', local: false, degraded: false, belowFloor: false };
     expect(r.control.current.get()).toEqual(pinned);
     const upgrades: UpgradeEvent[] = [];
     r.control.on('upgrade', (e) => upgrades.push(e));
@@ -323,7 +360,7 @@ describe('a pinned control and a preparation that finishes', () => {
     const download = heldDownload();
     const r = aiRouter({ providers }, { availability: roomy, loadEngine: download.loadEngine });
     const child = r.control.with({ pin });
-    const pinned: ControlCurrent = { id: pin, provider: 'anthropic', local: false, degraded: false };
+    const pinned: ControlCurrent = { id: pin, provider: 'anthropic', local: false, degraded: false, belowFloor: false };
     expect(r.control.current.get()).toEqual(pinned);
     expect(child.control.current.get()).toEqual(pinned);
     const upgrades: UpgradeEvent[] = [];
@@ -335,7 +372,13 @@ describe('a pinned control and a preparation that finishes', () => {
     await untilSignal(r.control.status, (s) => s === 'ready');
 
     // The prepared model is the best webllm model: the device loads all of them.
-    expect(r.control.current.get()).toEqual({ id: bestOverall.id, provider: 'webllm', local: true, degraded: false });
+    expect(r.control.current.get()).toEqual({
+      id: bestOverall.id,
+      provider: 'webllm',
+      local: true,
+      degraded: false,
+      belowFloor: false,
+    });
     expect(child.control.current.get()).toEqual(pinned);
     // One event, the parent's. The emitter is shared, so a second one would show here.
     expect(upgrades).toEqual([{ from: pin, to: bestOverall.id }]);
@@ -393,6 +436,7 @@ describe('a router depends on its configuration as it was when aiRouter() was ca
       provider: 'webllm',
       local: true,
       degraded: true,
+      belowFloor: belowDefaultFloor(bestOverall),
     });
   });
 

@@ -4,9 +4,21 @@ import { type AiRouterOptions, aiRouter, type Config, type PrepDeferredEvent, ty
 import transformersJsCatalogJson from '../src/adapters/transformers-js-catalog.json';
 import webllmCatalogJson from '../src/adapters/webllm-catalog.json';
 import type { AvailabilitySnapshot } from '../src/availability';
+import { DEFAULT_MIN_LOCAL_QUALITY } from '../src/pipeline/constants';
 import { type ModelId, modelIdOrThrow } from '../src/types/branded';
 import { untilEvent, untilSignal } from './helpers/await-signal';
 import { offlineAnthropic } from './helpers/offline-provider';
+
+/**
+ * What `current.belowFloor` reads for a webllm model on a router that serves
+ * it with no `minLocalQuality` and no `quality` override: its catalog
+ * quality against the default floor.
+ */
+const belowDefaultFloor = (id: string): boolean => {
+  const found = webllmCatalogJson.find((e) => e.id === id);
+  if (found === undefined) throw new Error(`${id} is not in the webllm catalog`);
+  return found.quality < DEFAULT_MIN_LOCAL_QUALITY;
+};
 
 /**
  * The options of `aiRouter()` and of `control.with()`, seen from outside:
@@ -281,6 +293,7 @@ describe('control.with(): what a child keeps and what it replaces', () => {
       provider: 'anthropic',
       local: false,
       degraded: false,
+      belowFloor: false,
     });
 
     // No GPU, nothing cached: no webllm model can be served, pinned or not.
@@ -291,6 +304,7 @@ describe('control.with(): what a child keeps and what it replaces', () => {
       provider: 'webllm',
       local: true,
       degraded: true,
+      belowFloor: belowDefaultFloor(pin),
     });
   });
 });
@@ -349,7 +363,7 @@ describe('what a failed preparation leaves behind', () => {
       },
     );
     const before = r.control.current.get();
-    expect(before).toEqual({ id: smallest.id, provider: 'webllm', local: true, degraded: true });
+    expect(before).toEqual({ id: smallest.id, provider: 'webllm', local: true, degraded: true, belowFloor: false });
     r.control.on('upgrade', (e) => upgrades.push(e));
     const failed = untilEvent(r.control, 'prep-error');
     r.control.warm();

@@ -4,9 +4,21 @@ import { aiRouter, type UpgradeEvent } from '../src';
 import transformersJsCatalogJson from '../src/adapters/transformers-js-catalog.json';
 import webllmCatalogJson from '../src/adapters/webllm-catalog.json';
 import type { AvailabilitySnapshot } from '../src/availability';
+import { DEFAULT_MIN_LOCAL_QUALITY } from '../src/pipeline/constants';
 import { type ModelId, modelIdOrThrow } from '../src/types/branded';
 import { untilEvent, untilSignal } from './helpers/await-signal';
 import { offlineAnthropic } from './helpers/offline-provider';
+
+/**
+ * What `current.belowFloor` reads for a webllm model on a router that serves
+ * it with no `minLocalQuality` and no `quality` override: its catalog
+ * quality against the default floor.
+ */
+const belowDefaultFloor = (id: string): boolean => {
+  const found = webllmCatalogJson.find((e) => e.id === id);
+  if (found === undefined) throw new Error(`${id} is not in the webllm catalog`);
+  return found.quality < DEFAULT_MIN_LOCAL_QUALITY;
+};
 
 /**
  * What `aiRouter()` wires together, seen from outside: a call reaches the
@@ -195,7 +207,13 @@ describe('after a health cooldown ran out', () => {
 
     // A child built now starts on the best HEALTHY model.
     const child = r.control.with({});
-    expect(child.control.current.get()).toEqual({ id: second, provider: 'anthropic', local: false, degraded: false });
+    expect(child.control.current.get()).toEqual({
+      id: second,
+      provider: 'anthropic',
+      local: false,
+      degraded: false,
+      belowFloor: false,
+    });
     expect(child.control.candidates.get().find((c) => c.id === best)?.available).toBe(false);
 
     const upgrades: UpgradeEvent[] = [];
@@ -212,7 +230,13 @@ describe('after a health cooldown ran out', () => {
     const pinned = r.control.with({ pin: third });
     await Promise.resolve(pinned.model.doGenerate(callOptions())).catch(() => {});
 
-    expect(child.control.current.get()).toEqual({ id: best, provider: 'anthropic', local: false, degraded: false });
+    expect(child.control.current.get()).toEqual({
+      id: best,
+      provider: 'anthropic',
+      local: false,
+      degraded: false,
+      belowFloor: false,
+    });
     expect(upgrades).toEqual([{ from: second, to: best }]);
     expect(child.control.candidates.get().find((c) => c.id === best)?.available).toBe(true);
     expect(child.control.candidates.get().find((c) => c.id === third)?.available).toBe(false);
@@ -305,7 +329,13 @@ describe('control after a preparation', () => {
     r.control.warm();
     const { to } = await upgraded;
 
-    expect(r.control.current.get()).toEqual({ id: to, provider: 'webllm', local: true, degraded: false });
+    expect(r.control.current.get()).toEqual({
+      id: to,
+      provider: 'webllm',
+      local: true,
+      degraded: false,
+      belowFloor: false,
+    });
     expect(r.control.candidates.get().filter((c) => c.id.startsWith('webllm/') && c.available)).toEqual([
       { id: to, score: expect.any(Number), available: true },
     ]);
@@ -338,7 +368,13 @@ describe('control after a preparation', () => {
     // The failed target was the degraded current: nothing may "promote" it.
     expect<string>(failed).toBe(before.id);
     expect(upgrades).toEqual([{ from: before.id, to: loaded }]);
-    expect(r.control.current.get()).toEqual({ id: loaded, provider: 'webllm', local: true, degraded: false });
+    expect(r.control.current.get()).toEqual({
+      id: loaded,
+      provider: 'webllm',
+      local: true,
+      degraded: false,
+      belowFloor: belowDefaultFloor(loaded),
+    });
     expect(r.control.candidates.get().find((c) => c.id === failed)?.available).toBe(false);
   });
 });
