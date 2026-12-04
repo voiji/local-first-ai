@@ -138,10 +138,9 @@ export interface LocalAdapter extends AdapterBase {
    */
   isEntryAvailable(entry: RegistryEntry, av: AvailabilitySnapshot): boolean;
   /**
-   * Map a catalog id to the underlying base model id on HuggingFace, used
-   * by the benchmark refresh script to look up HF Open LLM Leaderboard +
-   * LMSYS Arena ELO scores. Returns null when the adapter has no benchmark
-   * mapping (e.g. prompt-api / Gemini Nano isn't on HF leaderboards).
+   * Map a catalog id to the underlying base model id on HuggingFace.
+   * Returns null when the adapter has no such model (e.g. prompt-api:
+   * Gemini Nano is not on HuggingFace).
    */
   baseModelIdFor(catalogId: ModelId): string | null;
   /** Construct a builder. Local adapters take no config. */

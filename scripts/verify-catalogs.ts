@@ -6,8 +6,8 @@
  * hand: a person reads the mismatches and edits the catalog file.
  *
  * Quality is NOT checked here — providers don't publish leaderboard
- * rankings via their listing endpoint. A cloud row's quality follows
- * its step (`qualitySource: 'tier'`).
+ * rankings via their listing endpoint. `qualitySource` and `qualityRef`
+ * of each row say where its quality number comes from.
  *
  * Usage:
  *   bun run verify-catalogs

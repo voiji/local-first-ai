@@ -7,10 +7,10 @@ import type { ModelId, ProviderName } from '../types/branded';
  * (for example, replace every estimated number with its own).
  *
  *   'published'  The number follows a published score. `qualityRef` names it.
- *   'estimated'  No published score covers the model. The number follows its
- *                size and family. `qualityRef` says so.
- *   'tier'       A cloud entry. The number comes from the entry's step
- *                (best, standard, cheap), not from a benchmark.
+ *   'estimated'  No published score backs the number. `qualityRef` says
+ *                where it comes from.
+ *   'tier'       The number is the value of the entry's step (best 0.9,
+ *                standard 0.7, cheap 0.5), not a benchmark score.
  *
  * The catalogs are kept by hand. No script writes them.
  *

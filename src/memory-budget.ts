@@ -61,8 +61,8 @@ export function fitsMemoryBudget(entry: RegistryEntry, av: MemoryAvailability): 
  * prebuiltAppConfig doesn't expose architecture fields (num_layers,
  * num_kv_heads, head_dim). webllm routes under baseline-only gating —
  * a long-context request that would OOM on webllm is undetected here.
- * Closing the gap requires fetching each MLC model's HF config.json
- * at refresh time.
+ * Closing the gap requires each MLC model's HF config.json, which
+ * the catalog check reads and the catalog does not hold.
  */
 export function fitsMemoryBudgetAtCtx(entry: RegistryEntry, av: MemoryAvailability, ctxTokens: number): boolean {
   if (entry.peakMemoryMB === undefined) return true;

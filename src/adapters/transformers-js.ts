@@ -36,9 +36,8 @@ const parsedCatalog = v.parse(CatalogJsonSchema, catalogJson);
 const catalog: readonly RegistryEntry[] = parsedCatalog.map((e) => toRegistryEntry(e, 'transformers-js'));
 
 /**
- * Catalog id → HF base model id for benchmark lookup. Built directly
- * from the catalog JSON's `baseModelId` field — the refresh script
- * bakes this in, no hand-maintained map.
+ * Catalog id → HF base model id. Built directly from the catalog
+ * JSON's `baseModelId` field, so there is no second map to keep.
  */
 const BASE_MODEL_BY_CATALOG_ID: ReadonlyMap<string, string> = new Map(
   parsedCatalog

@@ -38,7 +38,4 @@ export const env = {
   // requires a token. Optional here; omit the provider entirely if not used.
   OPENROUTER_API_KEY: read('OPENROUTER_API_KEY'),
   GITHUB_TOKEN: read('GITHUB_TOKEN'),
-  // Artificial Analysis. Nothing reads this key: the benchmark script
-  // that used it is gone, and the routing path never did.
-  AA_API_KEY: read('AA_API_KEY'),
 };

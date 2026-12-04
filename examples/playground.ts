@@ -32,8 +32,8 @@ const { model, control } = aiRouter(
     costCeiling: 'high', // allow frontier
     localPreference: 'quality', // collapse tier 0+1, quality decides
     quality: {
-      // per-entry editorial bumps. Defaults are AA / HF-blend; consumer
-      // overrides for their own evals.
+      // Per-entry overrides. The defaults come from the hand-kept
+      // catalogs. A consumer overrides them from their own evals.
       'webllm/Phi-4-mini-instruct-q4f16_1-MLC': 0.6,
     },
     // pin: 'webllm/Phi-4-mini-instruct-q4f16_1-MLC',  // bypass selection entirely
