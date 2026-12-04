@@ -13,7 +13,7 @@ import {
   createCallQueue,
   createWorkerOwners,
   type LoadableModel,
-  serialModel,
+  loadFirst,
   type WorkerTenant,
   withCalls,
 } from './serial-model';
@@ -254,16 +254,21 @@ const ENGINE = 'webllm';
  * passes `createModel` to get a fresh adapter around a fake provider model; that
  * is the only reason to call this more than once.
  *
+ * ## The load step
+ *
+ * The adapter runs the load step itself (`loadFirst`) before the first call on a
+ * model, inside the call's turn, with a Worker and with none. The provider runs
+ * the same load inside its own first call, but there a caller that aborted during
+ * the load still got a full generation: MLC ignores a signal that aborted before
+ * the generation began.
+ *
  * ## A Worker runs one model
  *
  * With a Worker from the caller (`ctx.workers.webllm`), the first model whose load
  * starts on it holds it (see `createWorkerOwners`). Every other model reads as
  * not available and its calls reject at once with `LocalWorkerHeldError`, and the
- * provider is not asked. To know when a load starts and whether it failed, the
- * adapter runs the load step itself (`createSessionWithProgress`) before the
- * first call on a model, inside the call's turn. A failed load ends the hold: the
- * engine can still be used, so another model may take the Worker. With no Worker
- * none of this runs: the provider loads inside the call, as it always did.
+ * provider is not asked. A failed load ends the hold: the engine can still be
+ * used, so another model may take the Worker.
  */
 export function createWebllmAdapter(
   createModel: (suffix: string, settings: WebLLMSettings | undefined) => LoadableModel = (suffix, settings) =>
@@ -286,7 +291,7 @@ export function createWebllmAdapter(
    * `serialModel`). MLC has one interrupt flag per engine, so with two calls at once
    * an abort of one call cut the other. With a Worker, `ctx.workers.webllm` is one
    * Worker for every model and the worker handler of `@mlc-ai/web-llm` owns ONE
-   * engine. That Worker runs one model (see `onWorker`), and this queue is what
+   * engine. That Worker runs one model (see `owners`), and this queue is what
    * puts two first calls in order: the model whose turn comes first takes the
    * Worker, and the other is refused in its own turn. With no Worker each instance
    * has an engine of its own and a queue per model would do. The rule is the same
@@ -297,54 +302,6 @@ export function createWebllmAdapter(
   /** Which model holds each Worker the caller gave. Nothing is held with no Worker. */
   const owners = createWorkerOwners(ENGINE);
 
-  /**
-   * `calls`, on a Worker: each call first takes the Worker for its model and
-   * loads the model if it has not loaded. Runs inside the call's turn, so two
-   * models never start two loads on one Worker.
-   */
-  const onWorker = (
-    inner: LoadableModel,
-    calls: LanguageModelV4,
-    worker: Worker,
-    tenant: WorkerTenant,
-  ): LanguageModelV4 => {
-    const held = async (): Promise<void> => {
-      owners.claim(worker, tenant);
-      if ((await inner.availability()) === 'available') return;
-      try {
-        await inner.createSessionWithProgress();
-      } catch (err) {
-        owners.release(worker, tenant);
-        throw err;
-      }
-    };
-    const queued = serialModel(
-      withCalls(calls, {
-        doGenerate: async (options) => {
-          await held();
-          return calls.doGenerate(options);
-        },
-        doStream: async (options) => {
-          await held();
-          return calls.doStream(options);
-        },
-      }),
-      queue,
-    );
-    // Checked on arrival too, so a call does not wait its turn to learn that its
-    // Worker is held by another model.
-    return withCalls(queued, {
-      doGenerate: async (options) => {
-        owners.assertFree(worker, tenant);
-        return queued.doGenerate(options);
-      },
-      doStream: async (options) => {
-        owners.assertFree(worker, tenant);
-        return queued.doStream(options);
-      },
-    });
-  };
-
   const modelFor = (suffix: string, ctx: BuildContext): LanguageModelV4 => {
     const worker = ctx.workers?.webllm;
     const hit = models.get(suffix);
@@ -352,7 +309,14 @@ export function createWebllmAdapter(
     const inner = createModel(suffix, buildWebllmSettings(ctx, suffix));
     const calls = clearedAfterInterrupt(inner);
     const id = `${ENGINE}/${suffix}`;
-    const model = worker === undefined ? serialModel(calls, queue) : onWorker(inner, calls, worker, { key: id, id });
+    const tenant: WorkerTenant = { key: id, id };
+    // What this engine adds to the load step: a call is refused while the Worker
+    // is held by another model, and a failed load gives the Worker back.
+    const model = loadFirst(inner, calls, queue, {
+      refuse: () => owners.assertFree(worker, tenant),
+      claim: () => owners.claim(worker, tenant),
+      loadFailed: () => owners.release(worker, tenant),
+    });
     models.set(suffix, { worker, model });
     return model;
   };

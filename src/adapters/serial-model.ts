@@ -1,4 +1,4 @@
-import type { LanguageModelV4 } from '@ai-sdk/provider';
+import type { LanguageModelV4, LanguageModelV4CallOptions } from '@ai-sdk/provider';
 import { LocalWorkerHeldError } from '../errors';
 
 /**
@@ -98,6 +98,118 @@ export type LoadableModel = LanguageModelV4 & {
   /** Downloads the model and creates its session or engine. Rejects when either fails. */
   createSessionWithProgress(): Promise<object>;
 };
+
+/** What differs between the engines in the load step of `loadFirst`. */
+export interface LoadRules {
+  /**
+   * Throws when the model cannot run in this page (its engine is unusable, or its
+   * Worker is held by another model). Called on arrival, and again in the turn.
+   */
+  refuse(): void;
+  /** Called right before a load starts. Throws as `refuse` does. */
+  claim(): void;
+  /**
+   * Called with the reason when the load step itself rejected. Never called for
+   * an abort of the caller: the load takes no signal, so it cannot fail BECAUSE
+   * the caller left.
+   */
+  loadFailed(reason: unknown): void;
+}
+
+/**
+ * `calls`, with the model loaded first. This is the ONE load step of both local
+ * adapters. Each call takes one turn of `queue` for its load, if the model needs
+ * one, and for the provider call after it. So two calls never start two loads.
+ *
+ * `inner` is the provider model: it answers `availability` and runs the load.
+ * `calls` is what serves once the model has loaded: `inner` itself, or a wrapper
+ * around its two call methods. The adapter runs the load step itself
+ * (`createSessionWithProgress`), so that it sees a load failure AS a load
+ * failure. A failure of `calls` after that is a generation failure.
+ *
+ * The rules:
+ *   1. On arrival, `rules.refuse` runs: a call does not wait its turn to learn
+ *      that its engine is gone or that its Worker is held by another model.
+ *   2. In its turn the call asks the model whether it has loaded. An abort
+ *      before that answer rejects with the signal's reason. No load starts and
+ *      the model is not asked to generate. The provider does not look at a signal
+ *      that aborted before the generation began, so without this check it
+ *      generates in full for a caller that has left.
+ *   3. `rules.claim` runs right before the load step: the Worker is held from
+ *      the moment a load starts on it, and by no call that left before that.
+ *   4. A caller that aborts during the load is answered at once, with the
+ *      signal's reason. The provider cannot stop a load, so the load goes on and
+ *      keeps the turn until it settles: the next call does not start a second
+ *      load. The claim stays, because the load still runs.
+ *   5. When the load has ended, a call whose signal is aborted rejects with the
+ *      reason and never reaches `calls`. This check is outside the catch of the
+ *      load, so an abort alone never reaches `rules.loadFailed`.
+ *   6. A load that rejects calls `rules.loadFailed`, also after its caller has
+ *      left, and the call rejects with the load's reason.
+ *
+ * Two promises per call, on purpose. The queued one holds the turn until the
+ * load and the provider call are over. The returned one is the caller's: it
+ * follows the queued one, except that an abort during the load rejects it at
+ * once. After that the queued promise still rejects, when the load ends, with
+ * the abort reason or the load failure. The race has handled it, so it is not an
+ * unhandled rejection.
+ */
+export function loadFirst(
+  inner: LoadableModel,
+  calls: LanguageModelV4,
+  queue: CallQueue,
+  rules: LoadRules,
+): LanguageModelV4 {
+  const loaded = async (signal: AbortSignal | undefined, leave: (reason: unknown) => void): Promise<void> => {
+    rules.refuse();
+    const ready = (await inner.availability()) === 'available';
+    rules.refuse();
+    signal?.throwIfAborted();
+    if (ready) return;
+    const onAbort = (): void => leave(signal?.reason);
+    rules.claim();
+    signal?.addEventListener('abort', onAbort, { once: true });
+    try {
+      await inner.createSessionWithProgress();
+    } catch (err) {
+      rules.loadFailed(err);
+      throw err;
+    } finally {
+      signal?.removeEventListener('abort', onAbort);
+    }
+    signal?.throwIfAborted();
+  };
+
+  const run = <T>(
+    options: LanguageModelV4CallOptions,
+    start: (model: LanguageModelV4, options: LanguageModelV4CallOptions) => PromiseLike<T>,
+  ): Promise<T> => {
+    rules.refuse();
+    let leave: (reason: unknown) => void = () => {};
+    const left = new Promise<never>((_resolve, reject) => {
+      leave = reject;
+    });
+    const queued = serialModel(
+      withCalls(calls, {
+        doGenerate: async (o) => {
+          await loaded(o.abortSignal, leave);
+          return calls.doGenerate(o);
+        },
+        doStream: async (o) => {
+          await loaded(o.abortSignal, leave);
+          return calls.doStream(o);
+        },
+      }),
+      queue,
+    );
+    return Promise.race([start(queued, options), left]);
+  };
+
+  return withCalls(calls, {
+    doGenerate: async (options) => run(options, (model, o) => model.doGenerate(o)),
+    doStream: async (options) => run(options, (model, o) => model.doStream(o)),
+  });
+}
 
 type Release = () => void;
 

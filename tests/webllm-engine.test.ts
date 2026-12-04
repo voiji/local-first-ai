@@ -549,6 +549,161 @@ describe('webllm: a Worker from the caller runs one model', () => {
     expect(second.counts.loads).toBe(0);
   });
 
+  /** A load that the test ends by hand. */
+  function manualLoad() {
+    let resolve: () => void = () => {};
+    let reject: (reason: unknown) => void = () => {};
+    const promise = new Promise<void>((res, rej) => {
+      resolve = res;
+      reject = rej;
+    });
+    return { load: () => promise, resolve, reject };
+  }
+  const turns = async (count: number): Promise<void> => {
+    for (let i = 0; i < count; i += 1) await turn();
+  };
+  /** What `call` has resolved with so far: `'pending'` while it has not settled. */
+  const settledNow = (call: PromiseLike<unknown>): Promise<unknown> =>
+    Promise.race([Promise.resolve(call), turn().then(() => 'pending')]);
+
+  // The load step is one function for both engines (`loadFirst`), and WebLLM
+  // runs it with a Worker and with none.
+  for (const [setup, workerOf] of [
+    ['with a Worker', fakeWorker],
+    ['with no Worker', () => undefined],
+  ] as const) {
+    describe(`the load step, ${setup}`, () => {
+      for (const path of ['doGenerate', 'doStream'] as const) {
+        it(`${path}: a caller that aborts during the load is rejected at once, and no generation runs for it`, async () => {
+          const load = manualLoad();
+          const first = unloaded(load.load);
+          const { model } = adapterWith({ [SMALL]: first, [NEXT]: unloaded() });
+          const worker = workerOf();
+          const caller = new AbortController();
+          const reason = new Error('caller left during the load');
+
+          const call = failure(model(SMALL, worker)[path](callOptions('a long answer for nobody', caller.signal, 25)));
+          await turns(3);
+          expect(first.counts).toEqual({ generates: 0, streams: 0, loads: 1 });
+
+          caller.abort(reason);
+          // The load has not ended, and the caller has its answer.
+          expect(await settledNow(call)).toBe(reason);
+
+          // The load keeps the turn: a second call on the model starts no second
+          // load and no generation while the load runs.
+          const again = model(SMALL, worker).doGenerate(callOptions('apple'));
+          await turns(5);
+          expect(first.counts).toEqual({ generates: 0, streams: 0, loads: 1 });
+          expect(await settledNow(again)).toBe('pending');
+
+          load.resolve();
+          expect(textOf(await again)).toBe('apple');
+          // One generation, the one of the second call. The caller that left got
+          // none, and no clearing stream ran for it.
+          expect(first.counts).toEqual({ generates: 1, streams: 0, loads: 1 });
+          expect(first.log).toEqual(['generate:start:apple', 'generate:end:apple']);
+        });
+
+        it(`${path}: a call that aborts before the loaded model is asked never reaches it`, async () => {
+          const fake = unloaded();
+          const { model } = adapterWith({ [SMALL]: fake });
+          const worker = workerOf();
+          await model(SMALL, worker).doGenerate(callOptions('apple'));
+          // One turn, so the first call has given its turn back and the next call
+          // gets the turn on arrival. A call that still waits is refused by the queue.
+          await turn();
+          const before = { ...fake.counts };
+
+          // The call has the turn. The abort comes before the model is asked.
+          const caller = new AbortController();
+          const reason = new Error('caller left');
+          const call = failure(model(SMALL, worker)[path](callOptions('a long answer', caller.signal)));
+          caller.abort(reason);
+
+          expect(await call).toBe(reason);
+          expect(fake.counts).toEqual(before);
+          expect(fake.interrupted()).toBe(false);
+          // The turn is free again.
+          expect(textOf(await model(SMALL, worker).doGenerate(callOptions('pear')))).toBe('pear');
+        });
+      }
+
+      it('a load that fails after its caller has left is not left unhandled, and the next call loads again', async () => {
+        const load = manualLoad();
+        let fail = true;
+        const first = unloaded(() => (fail ? load.load() : Promise.resolve()));
+        const { model } = adapterWith({ [SMALL]: first });
+        const worker = workerOf();
+        const caller = new AbortController();
+        const reason = new Error('caller left during the load');
+
+        const call = failure(model(SMALL, worker).doGenerate(callOptions('apple', caller.signal)));
+        await turns(3);
+        caller.abort(reason);
+        expect(await call).toBe(reason);
+
+        // Nobody waits for the load any more. bun fails a test in which a
+        // rejection is left unhandled, so the turns after the failure are the check.
+        load.reject(new Error('the load failed'));
+        await turns(5);
+
+        fail = false;
+        expect(textOf(await model(SMALL, worker).doGenerate(callOptions('apple')))).toBe('apple');
+        expect(first.counts).toEqual({ generates: 1, streams: 0, loads: 2 });
+      });
+    });
+  }
+
+  it('an owner whose caller aborts during the load keeps the Worker', async () => {
+    const load = manualLoad();
+    const first = unloaded(load.load);
+    const second = unloaded();
+    const { adapter, model } = adapterWith({ [SMALL]: first, [NEXT]: second });
+    const worker = fakeWorker();
+    const caller = new AbortController();
+    const reason = new Error('caller left during the load');
+
+    const call = failure(model(SMALL, worker).doGenerate(callOptions('apple', caller.signal)));
+    await turns(3);
+    caller.abort(reason);
+    expect(await call).toBe(reason);
+
+    // The load still runs on the Worker, so the Worker is still held.
+    expect(await failure(model(NEXT, worker).doGenerate(callOptions('pear')))).toBeInstanceOf(LocalWorkerHeldError);
+    expect(adapter.canLoadEntry(entryOf(adapter, SMALL), gpu)).toBe(true);
+    expect(adapter.canLoadEntry(entryOf(adapter, NEXT), gpu)).toBe(false);
+
+    load.resolve();
+    await turns(5);
+    // And after the load: the model loaded, so it is the holder for the page.
+    expect(await failure(model(NEXT, worker).doGenerate(callOptions('pear')))).toBeInstanceOf(LocalWorkerHeldError);
+    expect(textOf(await model(SMALL, worker).doGenerate(callOptions('apple')))).toBe('apple');
+    expect(first.counts.loads).toBe(1);
+    expect(second.counts).toEqual({ generates: 0, streams: 0, loads: 0 });
+  });
+
+  it('a load that fails after its caller has left gives the Worker back', async () => {
+    const load = manualLoad();
+    const first = unloaded(load.load);
+    const second = unloaded();
+    const { adapter, model } = adapterWith({ [SMALL]: first, [NEXT]: second });
+    const worker = fakeWorker();
+    const caller = new AbortController();
+
+    const call = failure(model(SMALL, worker).doGenerate(callOptions('apple', caller.signal)));
+    await turns(3);
+    caller.abort(new Error('caller left during the load'));
+    await call;
+    expect(adapter.canLoadEntry(entryOf(adapter, NEXT), gpu)).toBe(false);
+
+    load.reject(new Error('the load failed'));
+    await turns(5);
+
+    expect(adapter.canLoadEntry(entryOf(adapter, NEXT), gpu)).toBe(true);
+    expect(textOf(await model(NEXT, worker).doGenerate(callOptions('pear')))).toBe('pear');
+  });
+
   it('with no Worker nothing changes: two models both load and answer, and both stay available', async () => {
     const first = unloaded();
     const second = unloaded();
