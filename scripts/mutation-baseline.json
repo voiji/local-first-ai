@@ -1,7 +1,22 @@
 {
   "_": "Per-file RATCHET on SURVIVING MUTANTS (a mutant is one small deliberate bug that Stryker writes into a source file; it survives when no test fails). The count per file may FALL and may not RISE, and a file not named here fails. See scripts/check-mutation.mjs and docs/MUTATION.md. The numbers come from a full `bun run mutation` on a clean tree, never from a hand edit: commit first, run `bun run mutation`, then `node scripts/check-mutation.mjs --write` (the first seed needs `--write --raise-baseline`, because against an empty file every count reads as an ADD).",
-  "baselineTotal": 0,
-  "mutants": 0,
-  "baselineCommit": null,
-  "perFile": {}
+  "why": "initial seed at 6412332: the first full run on a clean tree, after the properties in tests/properties-*.test.ts landed. The run before them left 148 surviving.",
+  "baselineTotal": 52,
+  "mutants": 748,
+  "baselineCommit": "6412332",
+  "perFile": {
+    "src/availability.ts": 4,
+    "src/config.ts": 17,
+    "src/errors.ts": 7,
+    "src/health.ts": 3,
+    "src/memory-budget.ts": 1,
+    "src/pipeline/capability.ts": 0,
+    "src/pipeline/constants.ts": 0,
+    "src/pipeline/policy.ts": 0,
+    "src/pipeline/ranking.ts": 4,
+    "src/quality.ts": 0,
+    "src/registry/quality.ts": 9,
+    "src/schemas.ts": 6,
+    "src/types/branded.ts": 1
+  }
 }
