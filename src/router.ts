@@ -6,7 +6,7 @@ import {
   isAvailable,
   NO_AVAILABILITY,
 } from './availability';
-import { type AttemptRecord, classifyError, RouterError } from './errors';
+import { type AttemptRecord, classifyError, isAbort, RouterError } from './errors';
 import type { EventEmitter } from './events';
 import type { Health } from './health';
 import { inferCapabilities } from './pipeline/capability';
@@ -93,7 +93,7 @@ async function runFailover(
       deps.events?.emitAttempt({ id: entry.id, ok: true });
       return result;
     } catch (err) {
-      if (err instanceof DOMException && err.name === 'AbortError') throw err;
+      if (isAbort(err, options.abortSignal)) throw err;
       const classification = classifyError(err);
       deps.health.mark(
         entry.id,

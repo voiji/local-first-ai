@@ -479,8 +479,10 @@ describe('router: attempt events', () => {
 });
 
 describe('router: what counts as an abort', () => {
-  // Whether a plain Error named AbortError, or a DOMException TimeoutError, is an abort
-  // is an open question (see the lane report). This test pins neither answer.
+  // The rule (docs/DESIGN.md, "Concurrency and abort"): an error is an abort when the caller's
+  // own abortSignal is aborted, whatever the error, or when the error is named AbortError
+  // (DOMException or plain Error). Anything else is a candidate failure, a DOMException
+  // TimeoutError with the caller's signal not aborted included.
   const failures = [() => new DOMException('offline', 'NetworkError')];
 
   it('a DOMException that is not an abort moves on to the next candidate', async () => {
@@ -494,6 +496,37 @@ describe('router: what counts as an abort', () => {
       const r = createRouter(mkDeps({ entries: [a, b], models }));
       expect(textOf(await r.doGenerate(callOptions()))).toBe('from-b');
     }
+  });
+
+  it('a DOMException TimeoutError with no aborted caller signal is a candidate failure: next candidate runs', async () => {
+    const a = entry('anthropic/a', { quality: 0.9 });
+    const b = entry('anthropic/b', { quality: 0.5 });
+    const models = new Map<ModelId, LanguageModelV4>([
+      [a.id, fakeModel(() => Promise.reject(new DOMException('slow', 'TimeoutError')))],
+      [b.id, fakeModel(() => Promise.resolve(okResult('from-b')))],
+    ]);
+    const r = createRouter(mkDeps({ entries: [a, b], models }));
+    expect(textOf(await r.doGenerate(callOptions()))).toBe('from-b');
+  });
+
+  it('a plain Error named AbortError is rethrown as is and later candidates are never tried', async () => {
+    const a = entry('anthropic/a', { quality: 0.9 });
+    const b = entry('anthropic/b', { quality: 0.5 });
+    const plain = Object.assign(new Error('x'), { name: 'AbortError' });
+    let bCalls = 0;
+    const models = new Map<ModelId, LanguageModelV4>([
+      [a.id, fakeModel(() => Promise.reject(plain))],
+      [
+        b.id,
+        fakeModel(() => {
+          bCalls += 1;
+          return Promise.resolve(okResult('from-b'));
+        }),
+      ],
+    ]);
+    const e = await rejection(createRouter(mkDeps({ entries: [a, b], models })).doGenerate(callOptions()));
+    expect(e).toBe(plain);
+    expect(bCalls).toBe(0);
   });
 
   it('a real AbortError is rethrown as is and later candidates are never tried', async () => {

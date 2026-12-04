@@ -167,6 +167,81 @@ describe('createRouter', () => {
     });
   });
 
+  describe('what counts as an abort', () => {
+    const rejected = async (p: PromiseLike<unknown>): Promise<unknown> => {
+      try {
+        await p;
+      } catch (e) {
+        return e;
+      }
+      throw new Error('expected a rejection');
+    };
+    const twoCandidates = (aImpl: () => Promise<LanguageModelV4GenerateResult>) => {
+      const a = entry('anthropic/a', { quality: 0.9 });
+      const b = entry('anthropic/b', { quality: 0.5 });
+      const calls = { b: 0 };
+      const models = new Map<ModelId, LanguageModelV4>([
+        [a.id, fakeModel(aImpl)],
+        [
+          b.id,
+          fakeModel(() => {
+            calls.b += 1;
+            return Promise.resolve(okResult('from-b'));
+          }),
+        ],
+      ]);
+      const health = createHealth();
+      const router = createRouter(baseDeps({ registry: buildRegistry([a, b]), models, health }));
+      return { a, b, calls, health, router };
+    };
+
+    it('an aborted caller signal makes any error an abort: same error, no health mark, no next candidate', async () => {
+      const boom = new Error('boom');
+      const { a, calls, health, router } = twoCandidates(() => Promise.reject(boom));
+      const controller = new AbortController();
+      controller.abort();
+      const e = await rejected(router.doGenerate({ ...callOptions(), abortSignal: controller.signal }));
+      expect(e).toBe(boom);
+      expect(health.isHealthy(a.id, 0)).toBe(true);
+      expect(calls.b).toBe(0);
+    });
+
+    it('a signal aborted with a TimeoutError reason and a candidate rejecting with it is an abort', async () => {
+      const reason = new DOMException('slow', 'TimeoutError');
+      const { a, calls, health, router } = twoCandidates(() => Promise.reject(reason));
+      const controller = new AbortController();
+      controller.abort(reason);
+      const e = await rejected(router.doGenerate({ ...callOptions(), abortSignal: controller.signal }));
+      expect(e).toBe(reason);
+      expect(health.isHealthy(a.id, 0)).toBe(true);
+      expect(calls.b).toBe(0);
+    });
+
+    it('a plain Error named AbortError with no signal is an abort', async () => {
+      const plain = Object.assign(new Error('x'), { name: 'AbortError' });
+      const { a, calls, health, router } = twoCandidates(() => Promise.reject(plain));
+      const e = await rejected(router.doGenerate(callOptions()));
+      expect(e).toBe(plain);
+      expect(health.isHealthy(a.id, 0)).toBe(true);
+      expect(calls.b).toBe(0);
+    });
+
+    it('a TimeoutError DOMException with a signal that is not aborted fails over and marks health', async () => {
+      const { a, health, router } = twoCandidates(() => Promise.reject(new DOMException('slow', 'TimeoutError')));
+      const controller = new AbortController();
+      const result = await router.doGenerate({ ...callOptions(), abortSignal: controller.signal });
+      expect(result.content).toEqual([{ type: 'text', text: 'from-b' }]);
+      expect(health.isHealthy(a.id, 0)).toBe(false);
+    });
+
+    it('a TimeoutError DOMException with no signal fails over and marks health', async () => {
+      const { a, health, router } = twoCandidates(() => Promise.reject(new DOMException('slow', 'TimeoutError')));
+      const result = await router.doGenerate(callOptions());
+      expect(result.content).toEqual([{ type: 'text', text: 'from-b' }]);
+      expect(health.isHealthy(a.id, 0)).toBe(false);
+    });
+  });
+
   describe('eligibility', () => {
     it('throws RouterError no-eligible-candidates when filters exclude all', async () => {
       const a = entry('anthropic/a', { frontier: true });

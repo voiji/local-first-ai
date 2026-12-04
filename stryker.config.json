@@ -20,7 +20,10 @@
     "src/events.ts",
     "src/prep-trigger.ts",
     "src/prep-targets.ts",
-    "src/signal.ts"
+    "src/signal.ts",
+    "src/prepare.ts",
+    "src/cross-tab.ts",
+    "src/streaming.ts"
   ],
   "ignorePatterns": [
     "dist",

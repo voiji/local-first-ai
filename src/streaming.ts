@@ -3,7 +3,7 @@ import type {
   LanguageModelV4StreamPart,
   LanguageModelV4StreamResult,
 } from '@ai-sdk/provider';
-import { type AttemptRecord, classifyError, RouterError } from './errors';
+import { type AttemptRecord, classifyError, isAbort, RouterError } from './errors';
 import type { RegistryEntry } from './registry';
 import { pickCandidates, type RouterDeps } from './router';
 
@@ -52,7 +52,7 @@ async function tryCandidate(
   try {
     result = await deps.resolveModel(entry).doStream(options);
   } catch (err) {
-    if (err instanceof DOMException && err.name === 'AbortError') {
+    if (isAbort(err, options.abortSignal)) {
       return { kind: 'aborted', error: err };
     }
     return makeAttempt(deps, entry, err, start);
@@ -67,14 +67,22 @@ async function tryCandidate(
       chunk = await reader.read();
     } catch (err) {
       reader.releaseLock();
-      if (err instanceof DOMException && err.name === 'AbortError') {
+      if (isAbort(err, options.abortSignal)) {
         return { kind: 'aborted', error: err };
       }
       return makeAttempt(deps, entry, err, start);
     }
 
+    // A provider can report the caller's abort without throwing: it closes the
+    // stream, or it sends an error part. Both go through the same rule as a throw.
     if (chunk.done) {
       reader.releaseLock();
+      // There is no error here to test by name, so only the first half of the
+      // `isAbort` rule can apply: the caller's own signal is aborted.
+      const signal = options.abortSignal;
+      if (signal?.aborted === true) {
+        return { kind: 'aborted', error: signal.reason };
+      }
       return makeAttempt(deps, entry, new Error('stream ended before any content part'), start);
     }
 
@@ -82,6 +90,9 @@ async function tryCandidate(
 
     if (part.type === 'error') {
       reader.releaseLock();
+      if (isAbort(part.error, options.abortSignal)) {
+        return { kind: 'aborted', error: part.error };
+      }
       return makeAttempt(deps, entry, part.error, start);
     }
 
@@ -150,9 +161,14 @@ function buildCommittedStream(
         release();
       }
     },
-    cancel(reason) {
-      release();
-      void reader.cancel(reason);
+    // Cancel the upstream FIRST, then release. A released reader cannot cancel:
+    // `reader.cancel()` rejects on it, and the provider stream keeps running.
+    async cancel(reason) {
+      try {
+        await reader.cancel(reason);
+      } finally {
+        release();
+      }
     },
   });
 }

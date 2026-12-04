@@ -144,17 +144,37 @@ const AiSdkStatusCarrierSchema = v.looseObject({ statusCode: AnyNumberSchema });
 const NestedStatusCarrierSchema = v.looseObject({ response: v.looseObject({ status: AnyNumberSchema }) });
 
 /**
+ * The one rule for "what counts as an abort". An error from a candidate is an
+ * abort when either holds:
+ *   1. the caller's own `abortSignal` is aborted, whatever the error is (this
+ *      covers `AbortSignal.timeout(...)` and any abort reason), or
+ *   2. the error is named `AbortError`, whether a `DOMException` or a plain Error.
+ * Anything else is a candidate failure, including a `DOMException` named
+ * `TimeoutError` while the caller's signal is not aborted (the provider's own
+ * timeout: mark health, fail over). The caller asked to stop, which is not a
+ * candidate failure, so an abort propagates the original error, marks no
+ * health and tries no further candidate.
+ *
+ * `err instanceof Error` covers `DOMException` in browsers, Node 22+ and Bun:
+ * in all of them `DOMException` inherits from `Error`, so no separate check is used.
+ */
+export function isAbort(err: unknown, signal?: AbortSignal): boolean {
+  if (signal?.aborted === true) return true;
+  return err instanceof Error && err.name === 'AbortError';
+}
+
+/**
  * Maps a thrown provider error to a ClassifiedError. Total function: any
  * input — including non-Errors — returns a value rather than throwing.
  *
  * Heuristic precedence:
- *   1. AbortError → 'other' (caller-driven cancellation)
+ *   1. AbortError (by name, see `isAbort`) → 'other' (caller-driven cancellation)
  *   2. Status code (.status, .statusCode, .response.status) → 'auth'/'rate-limit'/'network'
  *   3. Message substring → 'timeout'/'rate-limit'/'auth'
  *   4. Fallback → 'other'
  */
 export function classifyError(err: unknown): ClassifiedError {
-  if (err instanceof DOMException && err.name === 'AbortError') {
+  if (isAbort(err)) {
     return { kind: 'other', cause: err };
   }
   if (!(err instanceof Error)) {

@@ -7,7 +7,7 @@ The property tests in `tests/properties*.test.ts` use fast-check. A property tes
 ## Run it
 
 ```sh
-bun run mutation                           # full run over the scope, about 6 minutes
+bun run mutation                           # full run over the scope, about 10 minutes
 bun run mutation --mutate src/health.ts    # one file, under a minute, writes no stamp
 ```
 
@@ -15,9 +15,11 @@ Stryker writes an HTML report. The `htmlReporter.fileName` field in `stryker.con
 
 ## Scope
 
-The scope is the `mutate` list in `stryker.config.json`. It holds the logic modules: the pipeline, the router, the configuration, the schemas, the quality lookups, the health records, the memory budget, the errors, the events, the prep trigger and the prep targets, the abort signal helper, and the branded types.
+The scope is the `mutate` list in `stryker.config.json`. It holds the logic modules: the pipeline, the router, the streaming failover, the configuration, the schemas, the quality lookups, the health records, the memory budget, the errors, the events, the preparation code (`prepare`, the prep trigger and the prep targets), the cross-tab coordination, the abort signal helper, and the branded types.
 
-The adapters, the probes, `src/index.ts`, `src/streaming.ts`, `src/prepare.ts` and `src/cross-tab.ts` are outside the scope. In the full-source baseline run they scored lower than the logic modules (the adapters scored 38%). Example tests fit that I/O code better than properties do. Two of those files also had mutants that timed out, and a timeout depends on the load of the machine.
+The adapters, the probes and `src/index.ts` are outside the scope. In the full-source baseline run they scored lower than the logic modules (the adapters scored 38%). Example tests fit that I/O code better than properties do.
+
+Three mutants in `src/streaming.ts` end as `Timeout`, which counts as killed. Each one makes the read loop hang, so the result does not depend on the load of the machine.
 
 ## How the run works
 

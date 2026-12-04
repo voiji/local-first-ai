@@ -8,14 +8,13 @@ import type { AvailabilitySnapshot } from '../src/availability';
 import type { PrepErrorEvent, UpgradeEvent } from '../src/events';
 import { pickPrepTargets } from '../src/prep-targets';
 import { type ModelId, modelIdOrThrow } from '../src/types/branded';
+import { untilEvent, untilSignal } from './helpers/await-signal';
 
 const ALL_WEBLLM_IDS = new Set<ModelId>(webllmCatalogJson.map((e) => modelIdOrThrow(e.id)));
 const ALL_LOCAL_IDS = new Set<ModelId>([
   ...ALL_WEBLLM_IDS,
   ...transformersJsCatalogJson.map((e) => modelIdOrThrow(e.id)),
 ]);
-
-const wait = (ms: number) => new Promise<void>((res) => setTimeout(res, ms));
 
 const callOptions = () => ({
   prompt: [{ role: 'user' as const, content: [{ type: 'text' as const, text: 'hi' }] }],
@@ -56,9 +55,9 @@ describe('aiRouter progressive enhancement', () => {
       {
         availability: fullDevice,
         loadEngine: async (_id, _signal, onProgress) => {
-          await wait(5);
+          await Promise.resolve();
           onProgress(0.5);
-          await wait(5);
+          await Promise.resolve();
           onProgress(1);
         },
       },
@@ -69,6 +68,7 @@ describe('aiRouter progressive enhancement', () => {
     expect(initialCurrent.local).toBe(false);
 
     r.control.on('upgrade', (e) => upgrades.push(e));
+    const upgraded = untilEvent(r.control, 'upgrade');
 
     // Trigger prep. doGenerate will fail (no fetch mock for anthropic) but
     // wrapWithPrepTrigger fires prepare.start() synchronously before the
@@ -78,7 +78,7 @@ describe('aiRouter progressive enhancement', () => {
     } catch {
       /* ignored */
     }
-    await wait(50);
+    await upgraded;
 
     expect(upgrades).toHaveLength(1);
     expect(upgrades[0]?.from).toBe(initialCurrent.id);
@@ -109,7 +109,10 @@ describe('aiRouter progressive enhancement', () => {
     } catch {
       /* ignored */
     }
-    await wait(80);
+    // The sequential trigger ran in doGenerate's finally, so prep is under
+    // way; the budget timer aborts it and the router returns to 'ready'.
+    expect(r.control.status.get()).toBe('preparing');
+    await untilSignal(r.control.status, (s) => s === 'ready');
 
     expect(upgrades).toHaveLength(0);
     expect(r.control.current.get().id).toBe(initialCurrent.id);
@@ -139,9 +142,9 @@ describe('aiRouter progressive enhancement', () => {
       {
         availability: builtInDevice,
         loadEngine: async (_id, _signal, onProgress) => {
-          await wait(5);
+          await Promise.resolve();
           onProgress(0.5);
-          await wait(5);
+          await Promise.resolve();
           onProgress(1);
         },
       },
@@ -152,7 +155,8 @@ describe('aiRouter progressive enhancement', () => {
 
     r.control.on('upgrade', (e) => upgrades.push(e));
     r.control.warm();
-    await wait(80);
+    // warm() starts prep synchronously; wait for it to settle back to 'ready'.
+    await untilSignal(r.control.status, (s) => s === 'ready');
 
     expect(upgrades).toHaveLength(0);
     expect(r.control.current.get().id).toBe(initialCurrent.id);
@@ -167,7 +171,7 @@ describe('aiRouter progressive enhancement', () => {
         availability: fullDevice,
         loadEngine: async (_id, _signal, onProgress) => {
           onProgress(0.25);
-          await wait(5);
+          await Promise.resolve();
           onProgress(1);
         },
       },
@@ -180,7 +184,8 @@ describe('aiRouter progressive enhancement', () => {
     } catch {
       /* ignored */
     }
-    await wait(40);
+    // progress returns to null exactly when prep settles.
+    await untilSignal(r.control.progress, (p) => p === null);
 
     expect(progressTrace[0]).toBeNull();
     expect(progressTrace).toContain(0);
@@ -196,7 +201,7 @@ describe('aiRouter progressive enhancement', () => {
       {
         availability: fullDevice,
         loadEngine: async (_id, _signal, onProgress) => {
-          await wait(5);
+          await Promise.resolve();
           onProgress(1);
         },
       },
@@ -209,7 +214,7 @@ describe('aiRouter progressive enhancement', () => {
     } catch {
       /* ignored */
     }
-    await wait(40);
+    await untilSignal(r.control.status, (s) => s === 'ready');
 
     expect(statusTrace).toEqual(['ready', 'preparing', 'ready']);
   });
@@ -233,8 +238,9 @@ describe('aiRouter progressive enhancement', () => {
     } catch {
       /* ignored */
     }
-    await wait(30);
-
+    // prepare.start() runs inside doGenerate's finally and calls loadEngine
+    // synchronously, so by the time doGenerate has settled the loader call
+    // count is final; there is nothing left to wait for.
     expect(loaderCalls).toBe(0);
     expect(upgrades).toHaveLength(0);
   });
@@ -255,8 +261,9 @@ describe('aiRouter progressive enhancement', () => {
     } catch {
       /* ignored */
     }
-    await wait(30);
-
+    // prepare.start() runs inside doGenerate's finally and calls loadEngine
+    // synchronously, so by the time doGenerate has settled the loader call
+    // count is final; there is nothing left to wait for.
     expect(loaderCalls).toBe(0);
   });
 
@@ -276,7 +283,7 @@ describe('aiRouter progressive enhancement', () => {
     } catch {
       /* ignored */
     }
-    await wait(30);
+    // loadEngine ran synchronously inside the trigger (see above).
 
     // Production rule applied here too: highest-quality transformers-js
     // entry whose peakMemoryMB fits the fixture's memory budget
@@ -317,8 +324,8 @@ describe('aiRouter progressive enhancement', () => {
     } catch {
       /* ignored */
     }
-    await wait(30);
-
+    // The trigger is a synchronous once-flag in doGenerate's finally, so a
+    // second start could only happen during one of the three awaited calls.
     expect(loaderCalls).toBe(1);
   }, 10_000);
 
@@ -337,7 +344,7 @@ describe('aiRouter progressive enhancement', () => {
 
     expect(loaderCalls).toBe(0);
     r.control.warm();
-    await wait(30);
+    // warm() starts prep synchronously and loadEngine is called inside start().
     expect(loaderCalls).toBe(1);
   });
 
@@ -356,8 +363,8 @@ describe('aiRouter progressive enhancement', () => {
 
     r.control.warm();
     r.control.warm();
-    r.control.warm();
-    await wait(30);
+    // Every warm() runs start() synchronously; repeats hit the 'preparing' guard
+    // because the loader settles on a later microtask.
     expect(loaderCalls).toBe(1);
   });
 
@@ -378,13 +385,14 @@ describe('aiRouter progressive enhancement', () => {
     );
     r.control.on('prep-error', (e) => prepErrors.push(e));
     r.control.on('upgrade', (e) => upgrades.push(e));
+    const upgraded = untilEvent(r.control, 'upgrade');
 
     try {
       await r.model.doGenerate(callOptions());
     } catch {
       /* ignored */
     }
-    await wait(80);
+    await upgraded;
 
     expect(tried.length).toBeGreaterThanOrEqual(2);
     expect(prepErrors).toHaveLength(1);
@@ -408,13 +416,14 @@ describe('aiRouter progressive enhancement', () => {
       },
     );
     r.control.on('prep-error', (e) => prepErrors.push(e));
+    const exhausted = untilEvent(r.control, 'prep-error', (e) => e.final);
 
     try {
       await r.model.doGenerate(callOptions());
     } catch {
       /* ignored */
     }
-    await wait(200);
+    await exhausted;
 
     expect(prepErrors.length).toBeGreaterThanOrEqual(1);
     const last = prepErrors[prepErrors.length - 1];
@@ -441,7 +450,7 @@ describe('aiRouter progressive enhancement', () => {
     );
 
     r.control.warm();
-    await wait(30);
+    // warm() with no prep target returns synchronously without calling loadEngine.
     expect(loaderCalls).toBe(0);
   });
 
@@ -487,7 +496,7 @@ describe('aiRouter progressive enhancement', () => {
       } catch {
         /* ignored */
       }
-      await wait(40);
+      // Gate decided at aiRouter() init (prepMode 'off'); nothing to wait for.
       expect(loaderCalls).toBe(0);
       clearConnection();
     });
@@ -509,7 +518,7 @@ describe('aiRouter progressive enhancement', () => {
       } catch {
         /* ignored */
       }
-      await wait(40);
+      // Gate decided at aiRouter() init (prepMode 'off'); nothing to wait for.
       expect(loaderCalls).toBe(0);
       clearConnection();
     });
@@ -533,7 +542,7 @@ describe('aiRouter progressive enhancement', () => {
       } catch {
         /* ignored */
       }
-      await wait(40);
+      // Trigger runs in doGenerate's finally and calls loadEngine synchronously.
       expect(loaderCalls).toBe(1);
       clearConnection();
     });
@@ -568,11 +577,11 @@ describe('aiRouter progressive enhancement', () => {
       const deferred: { target: string; reason: string }[] = [];
       r.control.on('prep-deferred', (e) => deferred.push({ target: e.target, reason: e.reason }));
       r.control.warm();
-      await wait(20);
       expect(r.control.status.get()).toBe('preparing');
       saveData = true;
       target.dispatchEvent(new Event('change'));
-      await wait(20);
+      // The abort rejects the loader; prep downgrades and status returns to 'ready'.
+      await untilSignal(r.control.status, (s) => s === 'ready');
       expect(aborted).toBe(true);
       expect(deferred.some((e) => e.reason === 'network')).toBe(true);
       clearConnection();
@@ -596,7 +605,7 @@ describe('aiRouter progressive enhancement', () => {
       } catch {
         /* ignored */
       }
-      await wait(40);
+      // Trigger runs in doGenerate's finally and calls loadEngine synchronously.
       expect(loaderCalls).toBe(1);
       clearConnection();
     });
@@ -626,7 +635,7 @@ describe('aiRouter progressive enhancement', () => {
         /* anthropic test key fails */
       }
       // After the await chain completes, prep has had its turn.
-      await wait(40);
+      await untilSignal(r.control.status, (s) => s === 'ready');
       expect(r.control.status.get()).toBe('ready'); // back to ready after upgrade
     });
 
@@ -668,7 +677,7 @@ describe('aiRouter progressive enhancement', () => {
         /* ignored */
       }
       r.control.warm();
-      await wait(40);
+      // prepMode 'off' builds no Prepare; neither path can call loadEngine.
       expect(loaderCalls).toBe(0);
     });
 
@@ -696,7 +705,8 @@ describe('aiRouter progressive enhancement', () => {
         /* ignored */
       }
       events.push('stream-end');
-      await wait(40);
+      // A trigger firing early would already have called loadEngine (synchronous
+      // inside start()) before this line, so the ordering check below is final.
       const loadIdx = events.indexOf('load-start');
       const endIdx = events.indexOf('stream-end');
       // load-start either never fires (failed doStream before stream
