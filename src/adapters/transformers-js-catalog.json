@@ -10,15 +10,15 @@
     "costTier": "free",
     "frontier": false,
     "typicalFirstTokenMs": 250,
-    "sizeMB": 260,
+    "sizeMB": 369,
     "vramMB": 286,
     "peakMemoryMB": 1088,
     "peakMemoryConfidence": "extrapolated",
     "kvBytesPerCtxToken": 40960,
     "slowOnCpu": true,
     "dtype": {
-      "webgpu": "q4f16",
-      "wasm": "q8"
+      "webgpu": "q4",
+      "wasm": "uint8"
     }
   },
   {
@@ -40,7 +40,7 @@
     "slowOnCpu": true,
     "dtype": {
       "webgpu": "q4f16",
-      "wasm": "q8"
+      "wasm": "q4f16"
     }
   },
   {
@@ -54,14 +54,14 @@
     "costTier": "free",
     "frontier": false,
     "typicalFirstTokenMs": 300,
-    "sizeMB": 1165,
+    "sizeMB": 1506,
     "vramMB": 1282,
     "peakMemoryMB": 3574,
     "peakMemoryConfidence": "extrapolated",
     "kvBytesPerCtxToken": 28672,
     "slowOnCpu": true,
     "dtype": {
-      "webgpu": "q4f16",
+      "webgpu": "uint8",
       "wasm": "q8"
     }
   }
