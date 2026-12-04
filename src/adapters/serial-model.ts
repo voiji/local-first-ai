@@ -338,36 +338,40 @@ function untilEnd<T>(source: ReadableStream<T>, release: Release, stop: (reason:
 }
 
 /**
- * A model as a tenant of a Worker. `id` is its catalog id, which availability and
- * the error name. `key` tells two loads apart: two builds of one model are two
- * loads, so an adapter that loads per device puts the device in the key.
+ * A model as a tenant of a Worker. `id` is its catalog id, which the error names.
+ * `key` tells two loads apart: two builds of one model are two loads, so an
+ * adapter that loads per device puts the device in the key.
  */
 export interface WorkerTenant {
   readonly key: string;
   readonly id: string;
 }
 
-/** Which model holds each Worker of one engine. Made by `createWorkerOwners`. */
+/** Which model holds the Workers of one engine. Made by `createWorkerOwners`. */
 export interface WorkerOwners {
   /**
-   * Throws `LocalWorkerHeldError` when `worker` is held by another tenant. Does
-   * nothing when it is free, held by `tenant`, or `undefined`.
+   * Throws `LocalWorkerHeldError` when a Worker of the engine is held by another
+   * tenant. Does nothing when no Worker is held or `tenant` is the holder.
    */
-  assertFree(worker: Worker | undefined, tenant: WorkerTenant): void;
-  /** `assertFree`, and then `tenant` holds `worker`. Call it when a load starts. */
+  assertFree(tenant: WorkerTenant): void;
+  /**
+   * `assertFree`, and then `tenant` holds `worker`. Call it when a load starts.
+   * With no Worker (`undefined`) it holds nothing.
+   */
   claim(worker: Worker | undefined, tenant: WorkerTenant): void;
-  /** `worker` is free again, if `tenant` holds it. For a load that failed. */
+  /** `tenant` no longer holds `worker`. For a load that failed. */
   release(worker: Worker | undefined, tenant: WorkerTenant): void;
   /**
-   * True when at least one Worker of the engine is held and no Worker is held by
-   * the model `id`. Such a model reads as not available: it can load on no Worker
-   * that is in use.
+   * True when a Worker of the engine is held and the tenant with this `key` is
+   * not the holder. It is the same rule as `assertFree`, as an answer: the
+   * availability check reads it, so availability and an attempt cannot disagree.
    */
-  blocks(id: string): boolean;
+  blocks(key: string): boolean;
 }
 
 /**
- * One Worker runs ONE model, for the life of the page.
+ * One Worker runs ONE model, for the life of the page. And an engine with a held
+ * Worker runs that model only.
  *
  * A caller can give one Worker per local engine, and the adapter gives it to
  * every model of that engine. Both provider packages break when a second model
@@ -377,26 +381,30 @@ export interface WorkerOwners {
  * holds one model, and a call on the first model returns the second model's text
  * with no error. Both were seen in Chrome (`docs/lanes/load-fallback.md`).
  *
- * So the first model whose load STARTS on a Worker holds it. Any other model that
- * is asked to run on that Worker is refused with `LocalWorkerHeldError` before
- * its provider is touched. Nothing ends a hold but `release`, which an adapter
- * calls only when the holder's own load failed and the engine can still be used.
+ * So the first model whose load STARTS on a Worker is the holder. Any other model
+ * of the engine is refused with `LocalWorkerHeldError` before its provider is
+ * touched. Nothing ends a hold but `release`, which an adapter calls only when
+ * the holder's own load failed and the engine can still be used.
  *
- * With no Worker (`undefined`) nothing is held and nothing is refused.
+ * The rule is for the PAGE, not for one Worker. Availability is asked per entry
+ * with no Worker (`canLoadEntry` gets the entry and the availability snapshot),
+ * so `blocks` cannot know which Worker the router that asks has. An attempt
+ * follows the same rule, so that the two agree. The limit this accepts: on a page
+ * with two routers, a router with no Worker or with a second Worker cannot run
+ * another model of the engine once the first router's Worker holds one, though
+ * the engine could load it there. That includes a model that had loaded with no
+ * Worker before the hold began.
  *
- * `blocks` cannot see which Worker a router has: availability is asked per entry,
- * with no Worker. It answers for the page. Two routers that give two Workers to
- * one engine each see the other's holder as available, and the attempt on it is
- * then refused. A router with no Worker on a page where another router's Worker
- * is held sees the other models as not available, though it could load them.
+ * The holder can load on a second Worker or with no Worker: that is the same
+ * model. While nothing is held, nothing is refused.
  */
 export function createWorkerOwners(engine: string): WorkerOwners {
-  const holders = new Map<Worker, WorkerTenant>();
+  /** The holder and every Worker it holds. Both empty, or both set. */
+  let holder: WorkerTenant | null = null;
+  const held = new Set<Worker>();
 
-  const assertFree = (worker: Worker | undefined, tenant: WorkerTenant): void => {
-    if (worker === undefined) return;
-    const holder = holders.get(worker);
-    if (holder !== undefined && holder.key !== tenant.key) {
+  const assertFree = (tenant: WorkerTenant): void => {
+    if (holder !== null && holder.key !== tenant.key) {
       throw new LocalWorkerHeldError(engine, holder.id, tenant.id);
     }
   };
@@ -404,16 +412,16 @@ export function createWorkerOwners(engine: string): WorkerOwners {
   return {
     assertFree,
     claim(worker, tenant) {
-      assertFree(worker, tenant);
-      if (worker !== undefined) holders.set(worker, tenant);
+      assertFree(tenant);
+      if (worker === undefined) return;
+      holder = tenant;
+      held.add(worker);
     },
     release(worker, tenant) {
-      if (worker !== undefined && holders.get(worker)?.key === tenant.key) holders.delete(worker);
+      if (worker === undefined || holder?.key !== tenant.key) return;
+      held.delete(worker);
+      if (held.size === 0) holder = null;
     },
-    blocks(id) {
-      if (holders.size === 0) return false;
-      for (const holder of holders.values()) if (holder.id === id) return false;
-      return true;
-    },
+    blocks: (key) => holder !== null && holder.key !== key,
   };
 }

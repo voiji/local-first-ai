@@ -660,6 +660,65 @@ describe('transformers-js: a Worker from the caller runs one model', () => {
     expect(second.counts.loads).toBe(0);
   });
 
+  describe('availability and a direct attempt agree, whatever Worker the router that asks has', () => {
+    // `canLoadEntry` gets no Worker: it answers for the page. So the attempt
+    // follows the same page rule. Once a Worker of the engine holds a model, the
+    // engine runs that model only, on every Worker and with none.
+    const succeeded = async (call: PromiseLike<unknown>): Promise<boolean> => (await outcome(call)).ok;
+
+    it('the holder serves and reads as loadable, every other model is refused and reads as not loadable', async () => {
+      for (const name of ['no Worker', 'another Worker', 'the same Worker'] as const) {
+        const first = fakeProviderModel(SMALL);
+        const second = fakeProviderModel(NEXT);
+        const { adapter, model } = adapterWith({ [SMALL]: first, [NEXT]: second });
+        const held = fakeWorker();
+        await model(SMALL, false, held).doGenerate(callOptions());
+        const worker = name === 'no Worker' ? undefined : name === 'another Worker' ? fakeWorker() : held;
+
+        const other = await outcome(model(NEXT, false, worker).doGenerate(callOptions()));
+        expect([name, adapter.canLoadEntry(entryOf(NEXT), usable)]).toEqual([name, other.ok]);
+        expect([name, other.ok === false && other.reason instanceof LocalWorkerHeldError]).toEqual([name, true]);
+        expect(second.counts).toEqual({ loads: 0, generates: 0, streams: 0 });
+
+        const holder = await succeeded(model(SMALL, false, worker).doGenerate(callOptions()));
+        expect([name, adapter.canLoadEntry(entryOf(SMALL), usable)]).toEqual([name, holder]);
+        expect([name, holder]).toEqual([name, true]);
+      }
+    });
+
+    it('the build of the holder for the other device kind is refused and reads as not loadable', async () => {
+      const fake = fakeProviderModel(SMALL);
+      const { adapter, model } = adapterWith({ [SMALL]: fake });
+      const held = fakeWorker();
+      await model(SMALL, true, held).doGenerate(callOptions());
+      const onGpu: AvailabilitySnapshot = { ...usable, device: { ...usable.device, hasGPU: true } };
+
+      // `usable` has no GPU: the entry would load its WASM build, a second load.
+      for (const worker of [undefined, fakeWorker(), held]) {
+        expect(adapter.canLoadEntry(entryOf(SMALL), usable)).toBe(false);
+        expect(await succeeded(model(SMALL, false, worker).doGenerate(callOptions()))).toBe(false);
+        expect(adapter.canLoadEntry(entryOf(SMALL), onGpu)).toBe(true);
+        expect(await succeeded(model(SMALL, true, worker).doGenerate(callOptions()))).toBe(true);
+      }
+    });
+
+    it('a model that loaded with no Worker is refused once a Worker of the engine holds another model', async () => {
+      // The limit of the page rule, pinned: the model that loaded first on the
+      // main thread loses, and it reads as not loadable too.
+      const first = fakeProviderModel(SMALL);
+      const second = fakeProviderModel(NEXT);
+      const { adapter, model } = adapterWith({ [SMALL]: first, [NEXT]: second });
+      expect(await model(NEXT).doGenerate(callOptions())).toEqual(okResult(NEXT));
+
+      expect(await model(SMALL, false, fakeWorker()).doGenerate(callOptions())).toEqual(okResult(SMALL));
+
+      expect(adapter.canLoadEntry(entryOf(NEXT), usable)).toBe(false);
+      const refused = await outcome(model(NEXT).doGenerate(callOptions()));
+      expect(refused.ok === false && refused.reason instanceof LocalWorkerHeldError).toBe(true);
+      expect(second.counts).toEqual({ loads: 1, generates: 1, streams: 0 });
+    });
+  });
+
   it('with no Worker nothing changes: two models both load and answer, and both stay available', async () => {
     const first = fakeProviderModel(SMALL);
     const second = fakeProviderModel(NEXT);

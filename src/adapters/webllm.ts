@@ -268,7 +268,9 @@ const ENGINE = 'webllm';
  * starts on it holds it (see `createWorkerOwners`). Every other model reads as
  * not available and its calls reject at once with `LocalWorkerHeldError`, and the
  * provider is not asked. A failed load ends the hold: the engine can still be
- * used, so another model may take the Worker.
+ * used, so another model may take the Worker. The hold is for the page: it
+ * refuses the other models on every Worker and with none, because availability
+ * is asked with no Worker and an attempt must agree with it.
  */
 export function createWebllmAdapter(
   createModel: (suffix: string, settings: WebLLMSettings | undefined) => LoadableModel = (suffix, settings) =>
@@ -309,11 +311,12 @@ export function createWebllmAdapter(
     const inner = createModel(suffix, buildWebllmSettings(ctx, suffix));
     const calls = clearedAfterInterrupt(inner);
     const id = `${ENGINE}/${suffix}`;
+    // One build per model, so the catalog id is the key. `canLoad` reads the same key.
     const tenant: WorkerTenant = { key: id, id };
     // What this engine adds to the load step: a call is refused while the Worker
     // is held by another model, and a failed load gives the Worker back.
     const model = loadFirst(inner, calls, queue, {
-      refuse: () => owners.assertFree(worker, tenant),
+      refuse: () => owners.assertFree(tenant),
       claim: () => owners.claim(worker, tenant),
       loadFailed: () => owners.release(worker, tenant),
     });

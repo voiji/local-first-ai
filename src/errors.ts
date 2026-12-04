@@ -132,6 +132,11 @@ export class LocalEngineUnusableError extends Error {
  * download, so failover moves to the next candidate. `engine` is the adapter id,
  * `heldBy` is the id of the model that holds the Worker, `model` is the id of the
  * model that was refused.
+ *
+ * The hold is for the page, not for one Worker. On a page with two routers, a
+ * router with no Worker, or with a second Worker for the same engine, gets this
+ * error too for every model but the holder. The availability check is asked with
+ * no Worker, so it answers for the page, and an attempt follows the same rule.
  */
 export class LocalWorkerHeldError extends Error {
   constructor(

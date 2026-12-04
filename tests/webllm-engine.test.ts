@@ -704,6 +704,85 @@ describe('webllm: a Worker from the caller runs one model', () => {
     expect(textOf(await model(NEXT, worker).doGenerate(callOptions('pear')))).toBe('pear');
   });
 
+  describe('availability and a direct attempt agree, whatever Worker the router that asks has', () => {
+    // `canLoadEntry` gets no Worker: it answers for the page. So the attempt
+    // follows the same page rule. Once a Worker of the engine holds a model, the
+    // engine runs that model only, on every Worker and with none.
+    it('the holder serves and reads as loadable, every other model is refused and reads as not loadable', async () => {
+      for (const name of ['no Worker', 'another Worker', 'the same Worker'] as const) {
+        const first = unloaded();
+        const second = unloaded();
+        const { adapter, model } = adapterWith({ [SMALL]: first, [NEXT]: second });
+        const held = fakeWorker();
+        await model(SMALL, held).doGenerate(callOptions('apple'));
+        const worker = name === 'no Worker' ? undefined : name === 'another Worker' ? fakeWorker() : held;
+
+        const other = await failure(model(NEXT, worker).doGenerate(callOptions('pear')));
+        expect([name, adapter.canLoadEntry(entryOf(adapter, NEXT), gpu)]).toEqual([name, other === null]);
+        expect([name, other instanceof LocalWorkerHeldError]).toEqual([name, true]);
+        expect(second.counts).toEqual({ generates: 0, streams: 0, loads: 0 });
+
+        const holder = await failure(model(SMALL, worker).doGenerate(callOptions('apple')));
+        expect([name, adapter.canLoadEntry(entryOf(adapter, SMALL), gpu)]).toEqual([name, holder === null]);
+        expect([name, holder]).toEqual([name, null]);
+      }
+    });
+
+    it('a model that loaded with no Worker is refused once a Worker of the engine holds another model', async () => {
+      // The limit of the page rule, pinned: the model that loaded first on the
+      // main thread loses, and it reads as not loadable too.
+      const first = unloaded();
+      const second = unloaded();
+      const { adapter, model } = adapterWith({ [SMALL]: first, [NEXT]: second });
+      expect(textOf(await model(NEXT).doGenerate(callOptions('pear')))).toBe('pear');
+
+      expect(textOf(await model(SMALL, fakeWorker()).doGenerate(callOptions('apple')))).toBe('apple');
+
+      expect(adapter.canLoadEntry(entryOf(adapter, NEXT), gpu)).toBe(false);
+      expect(await failure(model(NEXT).doGenerate(callOptions('pear')))).toBeInstanceOf(LocalWorkerHeldError);
+      expect(second.counts).toEqual({ generates: 1, streams: 0, loads: 1 });
+    });
+
+    it('a failed load of the holder frees the page: a model with no Worker loads again', async () => {
+      const first = unloaded(() => Promise.reject(new Error('the load failed')));
+      const second = unloaded();
+      const { adapter, model } = adapterWith({ [SMALL]: first, [NEXT]: second });
+
+      expect(await failure(model(SMALL, fakeWorker()).doGenerate(callOptions('apple')))).toEqual(
+        new Error('the load failed'),
+      );
+
+      expect(adapter.canLoadEntry(entryOf(adapter, NEXT), gpu)).toBe(true);
+      expect(textOf(await model(NEXT).doGenerate(callOptions('pear')))).toBe('pear');
+    });
+
+    it('the holder on a second Worker whose load fails there keeps its first Worker', async () => {
+      let fail = false;
+      const first = unloaded();
+      const again = unloaded(() => (fail ? Promise.reject(new Error('the second load failed')) : Promise.resolve()));
+      let builds = 0;
+      const adapter = createWebllmAdapter((suffix) => {
+        if (suffix !== SMALL) return unloaded().model;
+        builds += 1;
+        return builds === 1 ? first.model : again.model;
+      });
+      const builder = adapter.createProvider();
+      const on = (suffix: string, worker: Worker): LanguageModelV4 =>
+        builder.languageModel(suffix, { hasGPU: true, workers: { webllm: worker } });
+      const held = fakeWorker();
+      await on(SMALL, held).doGenerate(callOptions('apple'));
+
+      fail = true;
+      expect(await failure(on(SMALL, fakeWorker()).doGenerate(callOptions('apple')))).toEqual(
+        new Error('the second load failed'),
+      );
+
+      // The first Worker still runs the holder, so the page is still held.
+      expect(adapter.canLoadEntry(entryOf(adapter, NEXT), gpu)).toBe(false);
+      expect(await failure(on(NEXT, held).doGenerate(callOptions('pear')))).toBeInstanceOf(LocalWorkerHeldError);
+    });
+  });
+
   it('with no Worker nothing changes: two models both load and answer, and both stay available', async () => {
     const first = unloaded();
     const second = unloaded();

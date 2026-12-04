@@ -111,6 +111,15 @@ export type { LoadableModel };
 const ENGINE = 'transformers-js';
 
 /**
+ * A model as a tenant of the Worker, from its catalog id and the device it loads
+ * on. Two builds of one model are two loads, so the device is part of the key.
+ * The key is also the key of the adapter's map of model instances.
+ */
+function tenantOf(id: string, device: TransformersSettings['device']): WorkerTenant {
+  return { key: `${device}:${id.slice(ENGINE.length + 1)}`, id };
+}
+
+/**
  * The transformers.js adapter, with its own page state: the model instances and
  * the "engine is unusable" mark. The library uses ONE, `transformersJsAdapter`.
  * A test passes `createModel` to get a fresh adapter around a fake provider
@@ -144,7 +153,9 @@ const ENGINE = 'transformers-js';
  * (see `createWorkerOwners`). Every other model reads as not available and its
  * calls reject at once with `LocalWorkerHeldError`, and the provider is not
  * asked. A failed load does not end the hold: it marks the engine unusable, which
- * refuses every model anyway.
+ * refuses every model anyway. The hold is for the page: it refuses the other
+ * models on every Worker and with none, because availability is asked with no
+ * Worker and an attempt must agree with it.
  */
 export function createTransformersJsAdapter(
   createModel: (suffix: string, settings: TransformersSettings) => LoadableModel = (suffix, settings) =>
@@ -185,7 +196,7 @@ export function createTransformersJsAdapter(
   const rulesFor = (worker: Worker | undefined, tenant: WorkerTenant): LoadRules => ({
     refuse: () => {
       assertUsable();
-      owners.assertFree(worker, tenant);
+      owners.assertFree(tenant);
     },
     claim: () => owners.claim(worker, tenant),
     loadFailed: (reason) => {
@@ -212,20 +223,25 @@ export function createTransformersJsAdapter(
 
   const modelFor = (suffix: string, ctx: BuildContext): LanguageModelV4 => {
     const settings = buildTransformersSettings(ctx, DTYPE_BY_SUFFIX.get(suffix));
-    const key = `${settings.device}:${suffix}`;
+    const tenant = tenantOf(`${ENGINE}/${suffix}`, settings.device);
+    const key = tenant.key;
     const hit = models.get(key);
     if (hit !== undefined && hit.worker === settings.worker) return hit.model;
-    // Two builds of one model are two loads, so the device is part of the key.
-    const tenant: WorkerTenant = { key, id: `${ENGINE}/${suffix}` };
     const inner = createModel(suffix, settings);
     const model = loadFirst(inner, inner, queue, rulesFor(settings.worker, tenant));
     models.set(key, { worker: settings.worker, model });
     return model;
   };
 
-  /** The one gate behind `canLoadEntry` and `isEntryAvailable`. */
+  /**
+   * The one gate behind `canLoadEntry` and `isEntryAvailable`. The Worker rule
+   * reads the build the entry loads on this device, as an attempt does.
+   */
   const canLoad = (entry: RegistryEntry, av: AvailabilitySnapshot): boolean =>
-    broken === null && !owners.blocks(entry.id) && av.transformersJs === true && fitsMemoryBudget(entry, av);
+    broken === null &&
+    !owners.blocks(tenantOf(entry.id, pickTransformersDevice(av.device.hasGPU)).key) &&
+    av.transformersJs === true &&
+    fitsMemoryBudget(entry, av);
 
   return {
     id: ENGINE,
