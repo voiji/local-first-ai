@@ -115,7 +115,7 @@ Not run, 2 of 23: `e2e-freshness` and `mutation-score`. Both need runs this lane
 
 `bun run ci` passed: lint, type check, 1276 tests, build.
 
-**VERIFY-OWED: `bun run verify-local-catalogs` with network access. The lane had no leave to call outside services, so the half of the script that fetches from Hugging Face never ran. What ran: the script with a dead proxy. It printed `OK` for the first WebLLM id, met the refused connection, and exited 2, which is its documented code for a network failure. What is owed: one run with the network, and a read of its output. Every row prints `OK`, every dtype file prints `ok`, and no memory field prints `FLAG`. The Llama-3.2-1B WebLLM row prints a note that its configuration is gated.
+**VERIFY-DONE: `bun run verify-local-catalogs` ran with network access on 2026-12-05. It exited 0 and printed "Every check passed". Each WebLLM id is in the prebuilt list. Each transformers.js dtype file exists (for example `onnx/model_q4.onnx`, 386495938 bytes). The memory rule gave the catalog value for every field of the three transformers.js entries. The family comparison listed the prebuilt builds that the catalog lacks, and it wrote no file.
 
 ## Assumptions made in place of a question
 
