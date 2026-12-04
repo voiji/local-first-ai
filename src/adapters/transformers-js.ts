@@ -170,8 +170,11 @@ export function createTransformersJsAdapter(
    * `serialModel`). A queue per model is not enough. `ctx.workers['transformers-js']`
    * is one Worker for every model, and the worker handler of the provider package
    * has one stopping criteria and one current model for the Worker, so an abort of
-   * a call on one model cut the call that ran on another. The rule is the same
-   * with no Worker, so that there is one rule.
+   * a call on one model cut the call that ran on another. Since then a Worker runs
+   * one model (see `owners`), and this queue is what puts two first calls in
+   * order: the model whose turn comes first takes the Worker, and the other is
+   * refused in its own turn. The rule is the same with no Worker, so that there is
+   * one rule.
    */
   const queue = createCallQueue();
 

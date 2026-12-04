@@ -390,11 +390,11 @@ Seen in Chrome 158 headless, 2 runs of each scenario, SmolLM2-360M from the Cach
 - `abort-generate`. The call before the abort returned "apple" in 61 ms and 64 ms. The aborted stream ended 102 ms and 104 ms after its start with "Sure," and finish `other`. In round two it ended after 76 ms, so the clearing stream costs about 30 ms here. The two calls after the abort returned "apple" in 53 ms to 59 ms with finish `stop` (4 of 4). Round two: empty text in 0 ms (2 of 2). The stream after them returned its 188 characters, and the call after that stream returned "apple".
 - `cancel`, output limit 600 tokens. A stream was cancelled after 5 text parts, 108 ms to 162 ms after its start. The short call right after the cancel returned "apple" in 94 ms to 101 ms (6 of 6). Round two: empty text in 7 ms to 11 ms. The same call with no cancel before it took 54 ms to 64 ms, so that call waits about 40 ms for the clearing stream. No 10 ms timer ran late in any watch. The scenario asserts the text of these calls now.
 - `abort`, 1 run, as a check that the queue rules still hold. The call that was not aborted returned its 188 characters in 6 of 6 pairs. The aborted waiting call rejected with `AbortError` in 3 of 3.
-- `abort-generate` on transformers.js, 1 run, wasm: "Apple" for every call (3 of 3), as in round two.
+- `abort-generate` on transformers.js, 1 run, wasm: "Apple" for every call (3 of 3), as in round two. This run downloaded a model file that the machine already had: see R4.
 
 The red runs are the round-two runs of the same two scenarios. `src/` did not change between those runs and this fix, except the catalog file.
 
-Not seen in a browser: rule 4. It needs a clearing stream that fails, and none failed. It is covered by two unit tests only.
+Not seen in a browser: rule 4. It needs a clearing stream that fails, and none failed. It is covered by two unit tests only. Also not seen: the fix with a Worker. Every run of R2 had the engine on the main thread. The interrupt that lands after a generation has ended is a Worker case, and it rests on one unit test.
 
 ### R3. A Worker from the caller runs one model
 
@@ -416,8 +416,8 @@ Tests: 8 for WebLLM in `tests/webllm-engine.test.ts` and 9 for transformers.js i
 
 Seen in Chrome 158 headless, scenario `worker-two` of `playwright/tests/local-shared.pwtest.ts`, with the Worker scripts of round two. The scenario asserts the new rule: every call on the first model ends with the first model's own text, every attempt on the second model fails in under 1 s with the error that names the holder, and no request names the second model's repository.
 
-- WebLLM, 2 runs, SmolLM2-360M then Llama-3.2-1B. The first model answered with its own 116 characters in all 4 calls of each run: 1.5 s and 1.6 s for the call that loads, then 0.45 s to 0.54 s. The 3 attempts on the second model failed in 9 ms for the first and 0 ms to 1 ms for the other two. The error was `RouterError` with cause `LocalWorkerHeldError`, and its `detail` named the holder. 0 requests on the page. Round two: the call on the first model after the second did not end in 120 s (3 of 3 calls).
-- transformers.js on webgpu, 2 runs, SmolLM2-360M `q4` then Llama-3.2-1B. The first model answered with its own 161 characters in all 4 calls of each run: 3.5 s and 3.9 s for the call that loads, then 1.37 s to 1.55 s. The 3 attempts on the second model failed in 0 ms to 1 ms with the same error. 0 requests on the page. Round two: the first model returned the second model's 131 characters (2 of 2 calls).
+- WebLLM, 2 runs, SmolLM2-360M then Llama-3.2-1B. The first model answered with its own 116 characters in all 4 calls of each run: 1.5 s and 1.6 s for the call that loads, then 0.45 s to 0.54 s. The 3 attempts on the second model failed in 9 ms for the first and 0 ms to 1 ms for the other two. The error was `RouterError` with cause `LocalWorkerHeldError`, and its `detail` named the holder. 0 requests on the page. That count shows little here: the profile holds the second model in the Cache API, so a load of it sends no request either. What shows that nothing loaded is the time of the refusal, the error, and the load counts of the unit tests. Round two: the call on the first model after the second did not end in 120 s (3 of 3 calls).
+- transformers.js on webgpu, 2 runs, SmolLM2-360M `q4` then Llama-3.2-1B. The first model answered with its own 161 characters in all 4 calls of each run: 3.5 s and 3.9 s for the call that loads, then 1.37 s to 1.55 s. The 3 attempts on the second model failed in 0 ms to 1 ms with the same error. 0 requests on the page. This profile does not hold the second model, so here the count does show that nothing was downloaded. Round two: the first model returned the second model's 131 characters (2 of 2 calls).
 - WebLLM, a failed load gives the Worker back, 1 run, new scenario `worker-release`. A router pinned to Qwen2.5-1.5B went first. The network guard of the spec refused its first file (1 request). Its load failed after 140 ms with the provider's error ("Failed to initialize WebLLM engine"). SmolLM2-360M then loaded on the same Worker in 1.3 s and answered with its 116 characters in 3 of 3 calls. A second attempt on Qwen2.5-1.5B failed in 8 ms with `LocalWorkerHeldError`, held by SmolLM2-360M.
 
 The red runs are the round-two runs of `worker-two`, which failed on both engines with the assertion of that time.
@@ -429,6 +429,7 @@ Limits and assumptions.
 - Background downloads. `pickPrepTargets` (`src/prep-targets.ts`) filters on memory and does not ask `canLoadEntry`, so a model that the rule keeps out can still be picked as a prep target. Read in the code, not run: the prep loader calls `doGenerate` on the adapter's model, so the pick is refused at once and downloads nothing. To keep it out of the target list, `pickPrepTargets` has to ask `canLoadEntry`. That file is outside this lane's allowlist and was not changed. It is the same change as ai-router-40f.
 - With a Worker and prep on, the model that holds the Worker is the one whose load starts first. If a prep load of a large model starts before the first call, that model holds the Worker, and a call on a cached small model is refused while the large one downloads. Read in the code, not run.
 - A refused attempt is a failed attempt, so health marks that candidate for 30 s like any other. Not examined.
+- The `candidates` signal recomputes on a health change and on a prep status change (`src/index.ts`, `health.onChange` and `prepare.status.subscribe`). A first load that succeeds on a Worker causes neither. So the signal can show the other models of the engine as available until the next such change, for example the first refused attempt. A call is not affected: it asks availability again at its start. Read in the code, not run.
 - Not seen in a browser: `canLoadEntry` turning false (the spec gives its routers a fixed availability), and a failed transformers.js load on a Worker. Both are covered by unit tests only.
 
 ### R4. Test results of round three
@@ -436,7 +437,9 @@ Limits and assumptions.
 - `bun test tests/`: 1109 pass, 0 fail, 71 files. Round two ended with 1079 pass and 1 fail of 1080.
 - `bun run typecheck`, `bun run lint`: clean.
 - `bunx vitest run tests/drift-referents.test.ts`: 39 passed.
-- Chrome: 12 leased runs, all with exit 0. No model was downloaded. No active marker of owed verification is left in this report.
+- Chrome: 11 leased runs, all with exit 0. No active marker of owed verification is left in this report.
+- One file was downloaded that the machine already had. The `abort-generate` run on transformers.js used the profile of the WebLLM runs, which did not hold `model_uint8.onnx` of SmolLM2-360M. The run fetched it: 1 `Range: bytes=0-0` request and 1 full request, 363,115,262 bytes, and the first call took 67.6 s. The profile of the dtype search already held that file. The other 10 runs sent no request that left localhost, except the 1 request that the guard refused in `worker-release`.
+- The gate set (`bun run gates`) stops at its 7th row of 25, `e2e-freshness`: this worktree has no stamp of a full browser sweep. The 6 rows before it passed. Run one by one, these rows also passed: `check-red-arms`, `check-review-undone`, `check-lane-pending`, `check-mirrors`, `check-test-clones`, `check-type-laundering`, typecheck, test, build and `check-bundle`. The full sweep (`bash scripts/e2e-full.sh`) was not run.
 
 ## Board changes owed
 

@@ -284,12 +284,13 @@ export function createWebllmAdapter(
   /**
    * One queue for the engine: the calls of ALL its models run one at a time (see
    * `serialModel`). MLC has one interrupt flag per engine, so with two calls at once
-   * an abort of one call cut the other. A queue per model is not enough when there
-   * is a Worker: `ctx.workers.webllm` is one Worker for every model, the worker
-   * handler of `@mlc-ai/web-llm` owns ONE engine, and each model's interrupt message
-   * sets the flag of that engine, whichever model it runs. With no Worker each
-   * instance has an engine of its own and a queue per model would do. The rule is
-   * the same there, so that there is one rule, as for transformers.js.
+   * an abort of one call cut the other. With a Worker, `ctx.workers.webllm` is one
+   * Worker for every model and the worker handler of `@mlc-ai/web-llm` owns ONE
+   * engine. That Worker runs one model (see `onWorker`), and this queue is what
+   * puts two first calls in order: the model whose turn comes first takes the
+   * Worker, and the other is refused in its own turn. With no Worker each instance
+   * has an engine of its own and a queue per model would do. The rule is the same
+   * there, so that there is one rule, as for transformers.js.
    */
   const queue = createCallQueue();
 
