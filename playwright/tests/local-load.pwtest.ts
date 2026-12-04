@@ -408,6 +408,11 @@ function runEngineOff(page: Page, which: OffPage, repos: readonly string[], webl
         candidates.push({ when: 'before the first call', list: view(r.control) });
         calls.push(await call('no-pin-first', r.model));
         candidates.push({ when: 'after the first call', list: view(r.control) });
+        // The same router again. It still knows no cached WebLLM model, so only the engine
+        // mark can send this call past transformers.js. The network guard refuses every
+        // WebLLM model but SmolLM2-360M, so an attempt on a larger one fails in the guard.
+        calls.push(await call('no-pin-second', r.model));
+        candidates.push({ when: 'after the second call', list: view(r.control) });
         const next = make('no-pin-webllm-cached', undefined);
         calls.push(await call('no-pin-webllm-cached', next.model));
       } else {
@@ -508,8 +513,8 @@ test.describe('how a transformers.js model loads (the installed Google Chrome)',
         expect(first.ok, first.error ?? '').toBe(true);
         expect((first.text ?? '').trim().length).toBeGreaterThan(0);
         // Text that is present can still be wrong: empty, a row of one character, or about
-        // something else. One answer is checked against its prompt. The `apple` answer is
-        // recorded and not checked, because a working model can decline that prompt.
+        // something else. One answer is checked against its prompt. The other answers are
+        // recorded and not checked.
         const days = result.calls.find((c) => c.label === 'days');
         expect((days?.text ?? '').toLowerCase(), 'the answer does not name a day of the week').toContain('monday');
         // An empty profile: the model file came over the network in this run.
