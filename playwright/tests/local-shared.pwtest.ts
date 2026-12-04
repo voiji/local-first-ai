@@ -1,0 +1,513 @@
+/**
+ * Calls that share one local model instance, seen in a real browser.
+ *
+ * A sibling of `local-instance.pwtest.ts`. That spec counts model-file requests on
+ * transformers.js. This one also runs WebLLM, which needs WebGPU, and asks what two
+ * calls at once do to each other on the one shared instance. Run manually, under the
+ * e2e lease, one scenario per run:
+ *
+ *   . ./.lane-env   # in a lane
+ *   E2E_LEASE_WATCHDOG_S=3000 bash scripts/e2e-lease.sh with <holder> -- env LOCAL_MODEL=1 \
+ *     LOCAL_SHARED_PROFILE=<dir> LOCAL_SHARED_BROWSER=chrome-headed LOCAL_SHARED_ENGINE=webllm \
+ *     LOCAL_SHARED_SCENARIO=load bunx playwright test playwright/tests/local-shared.pwtest.ts
+ *
+ * Skipped unless LOCAL_MODEL=1 (CI does not run it: it downloads a model and wants a GPU).
+ *
+ * Switches:
+ *   LOCAL_SHARED_PROFILE=<dir>   required. The browser profile. Its Cache API keeps the model.
+ *   LOCAL_SHARED_BROWSER         chromium (default: the bundled headless Chromium, no WebGPU on
+ *                                most machines), chrome-headed, chrome-headless (the installed
+ *                                Google Chrome).
+ *   LOCAL_SHARED_ARGS=<a,b>      extra browser arguments.
+ *   LOCAL_SHARED_ENGINE          webllm (default) or transformers-js (device wasm).
+ *   LOCAL_SHARED_SCENARIO        gpu        the WebGPU probe only, no model
+ *                                load       two calls in sequence, then two at once
+ *                                interfere  ten pairs at once with two different prompts, and
+ *                                           the same prompts in sequence as the control
+ *                                abort      two streams at once, one aborted on its first text
+ *   LOCAL_SHARED_NETWORK         allow (default) or block. block refuses every request that
+ *                                leaves localhost, so a run from a warm cache cannot download.
+ *   LOCAL_SHARED_BUNDLE=<path>   serve this file as the browser bundle (the control arm, a
+ *                                bundle built without the instance map). Asserts nothing.
+ *   LOCAL_SHARED_OUT=<path>      write the full observation as JSON.
+ *
+ * What separates "one shared instance" from "a new instance that loads from the cache":
+ * a load from the Cache API sends no request, so the request count cannot tell. The page
+ * counts what every engine load must do, whatever the cache holds: `requestDevice` on a
+ * GPU adapter and `WebAssembly.instantiate` (WebLLM), and `Cache.match` for a model file.
+ * The control arm proves the counters see a second load.
+ */
+import { writeFileSync } from 'node:fs';
+import { type BrowserContext, chromium, expect, type Page, test } from '@playwright/test';
+
+declare global {
+  interface Window {
+    /** Set by the init script: one row per counted browser call. */
+    __sharedProbe?: { t: number; kind: string }[];
+    /** Set by the init script: `navigator.gpu.requestAdapter()` as JSON. */
+    __gpuProbe?: () => Promise<string>;
+  }
+}
+
+const ENGINES = ['webllm', 'transformers-js'] as const;
+type Engine = (typeof ENGINES)[number];
+const SCENARIOS = ['gpu', 'load', 'interfere', 'abort'] as const;
+type Scenario = (typeof SCENARIOS)[number];
+const BROWSERS = ['chromium', 'chrome-headed', 'chrome-headless'] as const;
+type BrowserChoice = (typeof BROWSERS)[number];
+
+function pick<T extends string>(all: readonly T[], raw: string | undefined, fallback: T): T {
+  return all.find((x) => x === raw) ?? fallback;
+}
+
+const ENGINE: Engine = pick(ENGINES, process.env.LOCAL_SHARED_ENGINE, 'webllm');
+const SCENARIO: Scenario = pick(SCENARIOS, process.env.LOCAL_SHARED_SCENARIO, 'gpu');
+const BROWSER: BrowserChoice = pick(BROWSERS, process.env.LOCAL_SHARED_BROWSER, 'chromium');
+const EXTRA_ARGS = (process.env.LOCAL_SHARED_ARGS ?? '').split(',').filter((a) => a !== '');
+const PROFILE = process.env.LOCAL_SHARED_PROFILE;
+const BLOCK = process.env.LOCAL_SHARED_NETWORK === 'block';
+const CONTROL_BUNDLE = process.env.LOCAL_SHARED_BUNDLE;
+const OUT = process.env.LOCAL_SHARED_OUT;
+
+const WEBLLM_ID = 'SmolLM2-360M-Instruct-q4f16_1-MLC';
+const TJS_REPO = 'onnx-community/SmolLM2-360M-Instruct-ONNX';
+const PIN = ENGINE === 'webllm' ? `webllm/${WEBLLM_ID}` : `transformers-js/${TJS_REPO}`;
+/** The only model paths a run may fetch. Everything else that leaves localhost is refused. */
+const ALLOWED = [
+  `https://huggingface.co/mlc-ai/${WEBLLM_ID}/`,
+  'https://raw.githubusercontent.com/mlc-ai/binary-mlc-llm-libs/main/web-llm-models/',
+  `https://huggingface.co/${TJS_REPO}/`,
+];
+
+/** Counts, in the page, the browser calls an engine load cannot avoid. */
+const INIT_SCRIPT = `
+(() => {
+  const rows = [];
+  window.__sharedProbe = rows;
+  const note = (kind) => rows.push({ t: Date.now(), kind });
+  const wrap = (owner, name, kind, when) => {
+    if (!owner || typeof owner[name] !== 'function') return;
+    const original = owner[name];
+    owner[name] = function (...args) {
+      if (!when || when(args)) note(kind);
+      return original.apply(this, args);
+    };
+  };
+  const isModelUrl = (args) => {
+    const first = args[0];
+    const url = typeof first === 'string' ? first : first && first.url ? first.url : String(first);
+    return /huggingface\\.co|binary-mlc-llm-libs/.test(url);
+  };
+  if (typeof GPUAdapter !== 'undefined') wrap(GPUAdapter.prototype, 'requestDevice', 'requestDevice');
+  if (typeof GPUDevice !== 'undefined') wrap(GPUDevice.prototype, 'createShaderModule', 'createShaderModule');
+  wrap(WebAssembly, 'instantiate', 'wasmInstantiate');
+  wrap(WebAssembly, 'instantiateStreaming', 'wasmInstantiate');
+  if (typeof Cache !== 'undefined') wrap(Cache.prototype, 'match', 'cacheMatchModelFile', isModelUrl);
+  window.__gpuProbe = async () => {
+    if (!('gpu' in navigator)) return JSON.stringify({ hasNavigatorGpu: false });
+    try {
+      const adapter = await navigator.gpu.requestAdapter();
+      if (!adapter) return JSON.stringify({ hasNavigatorGpu: true, adapter: null });
+      const info = adapter.info || {};
+      return JSON.stringify({
+        hasNavigatorGpu: true,
+        adapter: {
+          vendor: info.vendor, architecture: info.architecture, device: info.device,
+          description: info.description, isFallbackAdapter: adapter.isFallbackAdapter === true,
+          maxBufferSize: adapter.limits.maxBufferSize,
+          shaderF16: adapter.features.has('shader-f16'),
+        },
+      });
+    } catch (e) {
+      return JSON.stringify({ hasNavigatorGpu: true, adapter: null, error: String(e) });
+    }
+  };
+})();
+`;
+
+interface NetRow {
+  readonly at: number;
+  readonly url: string;
+  readonly kind: 'shard' | 'wasm-lib' | 'onnx' | 'model-other' | 'other';
+  readonly range: string | null;
+  readonly refused: boolean;
+}
+
+interface CallRow {
+  readonly label: string;
+  readonly mode: 'generate' | 'stream';
+  readonly prompt: string;
+  readonly ok: boolean;
+  readonly startedAt: number;
+  readonly firstTextAt: number | null;
+  readonly endedAt: number;
+  readonly ms: number;
+  readonly text: string | null;
+  readonly finish: string | null;
+  readonly outputTokens: number | null;
+  readonly abortedAtMs: number | null;
+  readonly error: string | null;
+}
+
+interface PageReport {
+  readonly gpu: string;
+  readonly probed: { hasGPU: boolean; gpuMaxBuffer: number };
+  readonly calls: CallRow[];
+  readonly probe: { t: number; kind: string }[];
+  readonly cacheNames: string[];
+  readonly cachedModelFiles: number;
+}
+
+async function runPage(page: Page): Promise<PageReport> {
+  await page.goto('/');
+  await page.waitForFunction(
+    () => {
+      if (window.__aiRouterError) throw new Error(`ai-router bundle failed: ${window.__aiRouterError}`);
+      return Boolean(window.aiRouter);
+    },
+    { timeout: 15_000 },
+  );
+  return page.evaluate(
+    async ({ pin, engine, scenario }) => {
+      const mod = window.aiRouter;
+      if (!mod) throw new Error('ai-router bundle is not loaded');
+      const gpu = window.__gpuProbe ? await window.__gpuProbe() : '{"initScript":false}';
+      const probedDevice = await mod.probeDevice();
+      const probed = { hasGPU: probedDevice.hasGPU, gpuMaxBuffer: probedDevice.gpuMaxBuffer };
+
+      // transformers.js stays on wasm whatever the browser says about WebGPU, or the
+      // model file changes (fp32 `model.onnx`, a different and larger download).
+      const device =
+        engine === 'webllm'
+          ? { hasGPU: probed.hasGPU, gpuMaxBuffer: probed.gpuMaxBuffer, memoryGB: 32, tabBudgetMB: 16384 }
+          : { hasGPU: false, gpuMaxBuffer: 0, memoryGB: 32, tabBudgetMB: 16384 };
+      const { model } = mod.aiRouter(
+        { providers: { local: true }, pin },
+        // prep off: with a GPU the prep loader would fetch its own target, a different and larger model.
+        { prep: 'off', availability: { device, cachedModels: new Set(), promptApi: false, transformersJs: true } },
+      );
+
+      const describe = (e: unknown): string => {
+        if (!(e instanceof Error)) return String(e).slice(0, 600);
+        const detail = 'detail' in e && typeof e.detail === 'string' ? ` | detail: ${e.detail}` : '';
+        const cause = e.cause !== undefined ? ` | cause: ${String(e.cause)}` : '';
+        return `${e.name}: ${e.message}${detail}${cause}`.slice(0, 900);
+      };
+
+      interface Row {
+        label: string;
+        mode: 'generate' | 'stream';
+        prompt: string;
+        ok: boolean;
+        startedAt: number;
+        firstTextAt: number | null;
+        endedAt: number;
+        ms: number;
+        text: string | null;
+        finish: string | null;
+        outputTokens: number | null;
+        abortedAtMs: number | null;
+        error: string | null;
+      }
+
+      const generate = async (label: string, prompt: string, maxOutputTokens: number): Promise<Row> => {
+        const startedAt = Date.now();
+        const base = { label, mode: 'generate' as const, prompt, startedAt, firstTextAt: null, abortedAtMs: null };
+        try {
+          const res = await model.doGenerate({
+            prompt: [{ role: 'user', content: [{ type: 'text', text: prompt }] }],
+            maxOutputTokens,
+            temperature: 0,
+          });
+          let text = '';
+          for (const part of res.content) if (part.type === 'text') text += part.text;
+          const endedAt = Date.now();
+          return {
+            ...base,
+            ok: true,
+            endedAt,
+            ms: endedAt - startedAt,
+            text,
+            finish: `${res.finishReason.unified}/${String(res.finishReason.raw)}`,
+            outputTokens: res.usage.outputTokens.total ?? null,
+            error: null,
+          };
+        } catch (e) {
+          const endedAt = Date.now();
+          return {
+            ...base,
+            ok: false,
+            endedAt,
+            ms: endedAt - startedAt,
+            text: null,
+            finish: null,
+            outputTokens: null,
+            error: describe(e),
+          };
+        }
+      };
+
+      /**
+       * A streamed call. `onFirstText` runs inside the reader loop, on the first text
+       * delta: a timer would starve while wasm holds the main thread.
+       */
+      const stream = async (
+        label: string,
+        prompt: string,
+        maxOutputTokens: number,
+        signal: AbortSignal | undefined,
+        onFirstText: (() => void) | undefined,
+      ): Promise<Row> => {
+        const startedAt = Date.now();
+        let text = '';
+        let finish: string | null = null;
+        let firstTextAt: number | null = null;
+        let error: string | null = null;
+        try {
+          const res = await model.doStream({
+            prompt: [{ role: 'user', content: [{ type: 'text', text: prompt }] }],
+            maxOutputTokens,
+            temperature: 0,
+            ...(signal !== undefined && { abortSignal: signal }),
+          });
+          const reader = res.stream.getReader();
+          for (;;) {
+            const next = await reader.read();
+            if (next.done) break;
+            const part = next.value;
+            if (part.type === 'text-delta') {
+              text += part.delta;
+              if (firstTextAt === null && part.delta !== '') {
+                firstTextAt = Date.now();
+                onFirstText?.();
+              }
+            } else if (part.type === 'finish') {
+              finish = `${part.finishReason.unified}/${String(part.finishReason.raw)}`;
+            } else if (part.type === 'error') {
+              error = describe(part.error);
+            }
+          }
+        } catch (e) {
+          error = describe(e);
+        }
+        const endedAt = Date.now();
+        return {
+          label,
+          mode: 'stream',
+          prompt,
+          ok: error === null,
+          startedAt,
+          firstTextAt,
+          endedAt,
+          ms: endedAt - startedAt,
+          text,
+          finish,
+          outputTokens: null,
+          abortedAtMs: null,
+          error,
+        };
+      };
+
+      const calls: Row[] = [];
+      const APPLE = 'Reply with only the word APPLE.';
+      const ZEBRA = 'Reply with only the word ZEBRA.';
+      const COUNT = 'Count from 1 to 20. Write the numbers separated by commas.';
+      const DAYS = 'List the seven days of the week, separated by commas.';
+
+      if (scenario === 'load') {
+        calls.push(await generate('sequential-1', 'Name one colour.', 16));
+        calls.push(await generate('sequential-2', 'Name one colour.', 16));
+        calls.push(
+          ...(await Promise.all([
+            generate('pair-a', 'Name one colour.', 16),
+            generate('pair-b', 'Name one colour.', 16),
+          ])),
+        );
+      } else if (scenario === 'interfere') {
+        calls.push(await generate('warm-up', 'Name one colour.', 8));
+        calls.push(await generate('baseline-apple', APPLE, 12));
+        calls.push(await generate('baseline-zebra', ZEBRA, 12));
+        for (let i = 1; i <= 10; i++) {
+          calls.push(
+            ...(await Promise.all([
+              generate(`concurrent-${i}-apple`, APPLE, 12),
+              generate(`concurrent-${i}-zebra`, ZEBRA, 12),
+            ])),
+          );
+        }
+        for (let i = 1; i <= 10; i++) {
+          calls.push(await generate(`sequential-${i}-apple`, APPLE, 12));
+          calls.push(await generate(`sequential-${i}-zebra`, ZEBRA, 12));
+        }
+      } else if (scenario === 'abort') {
+        calls.push(await generate('warm-up', 'Name one colour.', 8));
+        calls.push(await stream('baseline-count', COUNT, 70, undefined, undefined));
+        calls.push(await stream('baseline-days', DAYS, 70, undefined, undefined));
+        // The aborted call starts first and is aborted on its own first text.
+        for (let i = 1; i <= 3; i++) {
+          const ac = new AbortController();
+          const began = Date.now();
+          let firedAt: number | null = null;
+          const victim = stream(`abort-own-${i}-aborted-days`, DAYS, 70, ac.signal, () => {
+            firedAt = Date.now() - began;
+            ac.abort();
+          });
+          const survivor = stream(`abort-own-${i}-survivor-count`, COUNT, 70, undefined, undefined);
+          const [v, s] = await Promise.all([victim, survivor]);
+          calls.push({ ...v, abortedAtMs: firedAt }, s);
+        }
+        // The aborted call starts second and is aborted on the FIRST call's first text,
+        // so on an engine that queues its calls the aborted one has not started.
+        for (let i = 1; i <= 3; i++) {
+          const ac = new AbortController();
+          const began = Date.now();
+          let firedAt: number | null = null;
+          const survivor = stream(`abort-other-${i}-survivor-count`, COUNT, 70, undefined, () => {
+            firedAt = Date.now() - began;
+            ac.abort();
+          });
+          const victim = stream(`abort-other-${i}-aborted-days`, DAYS, 70, ac.signal, undefined);
+          const [s, v] = await Promise.all([survivor, victim]);
+          calls.push(s, { ...v, abortedAtMs: firedAt });
+        }
+        calls.push(await stream('after-count', COUNT, 70, undefined, undefined));
+      }
+
+      let cachedModelFiles = 0;
+      const cacheNames = typeof caches === 'undefined' ? [] : await caches.keys();
+      for (const name of cacheNames) {
+        const cache = await caches.open(name);
+        for (const req of await cache.keys()) {
+          if (/params_shard|\.wasm$|\/onnx\//.test(req.url)) cachedModelFiles++;
+        }
+      }
+      return { gpu, probed, calls, probe: window.__sharedProbe ?? [], cacheNames, cachedModelFiles };
+    },
+    { pin: PIN, engine: ENGINE, scenario: SCENARIO },
+  );
+}
+
+function classify(url: string): NetRow['kind'] {
+  if (/params_shard_\d+\.bin/.test(url)) return 'shard';
+  if (/binary-mlc-llm-libs.*\.wasm/.test(url)) return 'wasm-lib';
+  if (url.includes('/onnx/')) return 'onnx';
+  if (/huggingface\.co|hf\.co/.test(url)) return 'model-other';
+  return 'other';
+}
+
+/** Log every request that leaves localhost. Refuse all of them (block) or all but the pinned model. */
+async function watchNetwork(context: BrowserContext, net: NetRow[]): Promise<void> {
+  await context.route(
+    (url) => url.hostname !== 'localhost' && url.hostname !== '127.0.0.1',
+    async (route) => {
+      const req = route.request();
+      const url = req.url();
+      // The CDN hosts carry no repository name. They are reached only through a redirect
+      // from a huggingface.co URL that passed this guard.
+      const isCdn = /\.(hf|huggingface)\.co$/.test(new URL(url).hostname);
+      const refused = BLOCK || !(isCdn || ALLOWED.some((prefix) => url.startsWith(prefix)));
+      net.push({ at: Date.now(), url, kind: classify(url), range: req.headers().range ?? null, refused });
+      if (refused) await route.abort();
+      else await route.continue();
+    },
+  );
+}
+
+const within = (t: number, c: CallRow): boolean => t >= c.startedAt && t <= c.endedAt;
+
+test.describe(`calls that share one local model instance (${ENGINE}, SmolLM2-360M)`, () => {
+  test.skip(() => process.env.LOCAL_MODEL !== '1');
+
+  test(`${SCENARIO} on ${BROWSER}`, async ({ baseURL }) => {
+    test.setTimeout(45 * 60_000);
+    if (PROFILE === undefined) throw new Error('LOCAL_SHARED_PROFILE is required');
+    const context = await chromium.launchPersistentContext(PROFILE, {
+      headless: BROWSER !== 'chrome-headed',
+      ...(BROWSER !== 'chromium' && { channel: 'chrome' }),
+      args: EXTRA_ARGS,
+      ...(baseURL !== undefined && { baseURL }),
+    });
+    const net: NetRow[] = [];
+    const consoleLines: string[] = [];
+    let report: PageReport;
+    try {
+      await context.addInitScript({ content: INIT_SCRIPT });
+      await watchNetwork(context, net);
+      context.on('console', (msg) => {
+        if (consoleLines.length < 400) consoleLines.push(`${msg.type()}: ${msg.text().slice(0, 300)}`);
+      });
+      if (CONTROL_BUNDLE !== undefined) {
+        await context.route('**/playwright-dist/ai-router.js', (route) =>
+          route.fulfill({ path: CONTROL_BUNDLE, contentType: 'text/javascript' }),
+        );
+      }
+      report = await runPage(await context.newPage());
+    } finally {
+      await context.close();
+    }
+
+    const summary = report.calls.map((c) => {
+      const reqs = net.filter((r) => within(r.at, c));
+      const events = report.probe.filter((p) => within(p.t, c));
+      const count = (kind: string) => events.filter((p) => p.kind === kind).length;
+      return {
+        call: c.label,
+        ok: c.ok,
+        ms: c.ms,
+        firstTextMs: c.firstTextAt === null ? null : c.firstTextAt - c.startedAt,
+        abortedAtMs: c.abortedAtMs,
+        finish: c.finish,
+        outputTokens: c.outputTokens,
+        text: c.text,
+        shardRequests: reqs.filter((r) => r.kind === 'shard').length,
+        wasmLibRequests: reqs.filter((r) => r.kind === 'wasm-lib').length,
+        onnxRequests: reqs.filter((r) => r.kind === 'onnx').length,
+        otherModelRequests: reqs.filter((r) => r.kind === 'model-other').length,
+        refusedRequests: reqs.filter((r) => r.refused).length,
+        requestDevice: count('requestDevice'),
+        wasmInstantiate: count('wasmInstantiate'),
+        createShaderModule: count('createShaderModule'),
+        cacheMatchModelFile: count('cacheMatchModelFile'),
+        error: c.error,
+      };
+    });
+    const head = {
+      engine: ENGINE,
+      scenario: SCENARIO,
+      browser: BROWSER,
+      args: EXTRA_ARGS,
+      network: BLOCK ? 'block' : 'allow',
+      mode: CONTROL_BUNDLE !== undefined ? 'control' : 'fixed',
+      gpu: report.gpu,
+      probed: report.probed,
+      cacheNames: report.cacheNames,
+      cachedModelFiles: report.cachedModelFiles,
+      requestsTotal: net.length,
+      requestsRefused: net.filter((r) => r.refused).length,
+    };
+    if (OUT !== undefined) {
+      writeFileSync(
+        OUT,
+        JSON.stringify({ head, summary, calls: report.calls, net, probe: report.probe, consoleLines }, null, 2),
+      );
+    }
+    process.stdout.write(`${JSON.stringify({ head, summary }, null, 2)}\n`);
+
+    if (SCENARIO === 'gpu') return;
+    expect(report.calls.length).toBeGreaterThan(0);
+    if (CONTROL_BUNDLE !== undefined || BLOCK) return;
+    if (SCENARIO !== 'load' || ENGINE !== 'webllm') return;
+
+    // The fix, on WebLLM: the first call creates the engine, no later call on the page does.
+    const [first, ...later] = summary;
+    if (first === undefined) throw new Error('the load page returned no call');
+    expect(first.ok, first.error ?? '').toBe(true);
+    expect(first.requestDevice).toBeGreaterThan(0);
+    for (const c of later) {
+      expect(c.ok, c.error ?? '').toBe(true);
+      expect(c.requestDevice).toBe(0);
+      expect(c.wasmInstantiate).toBe(0);
+      expect(c.shardRequests + c.wasmLibRequests).toBe(0);
+    }
+  });
+});
