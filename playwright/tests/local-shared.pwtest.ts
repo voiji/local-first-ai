@@ -36,7 +36,19 @@
  *                                           (`localWorkers`): a call on the first model after the
  *                                           second one has loaded. Needs LOCAL_SHARED_WORKER
  *   LOCAL_SHARED_WORKER=<path>   worker-two only. A built Worker script that runs the engine's worker
- *                                handler. The page loads it as a module Worker.
+ *                                handler. The page loads it as a module Worker. The repository has no
+ *                                such script. To make one, write this entry file and build it:
+ *
+ *                                  import { WebWorkerMLCEngineHandler } from '@browser-ai/web-llm';
+ *                                  const handler = new WebWorkerMLCEngineHandler();
+ *                                  self.onmessage = (msg) => handler.onmessage(msg);
+ *
+ *                                  bun build <entry> --target=browser --format=esm --outfile=<path>
+ *
+ *                                For transformers-js the class is `TransformersJSWorkerHandler` of
+ *                                `@browser-ai/transformers-js`, used the same way. An entry file
+ *                                outside the repository imports the package by its full path under
+ *                                `node_modules`.
  *   LOCAL_SHARED_TJS_DEVICE      wasm (default) or webgpu. The device of the transformers.js engine.
  *   LOCAL_SHARED_LONG_TOKENS     the output limit of the long stream of `cancel` (default 300).
  *   LOCAL_SHARED_NETWORK         allow (default) or block. block refuses every request that
@@ -699,7 +711,8 @@ test.describe(`calls that share one local model instance (${ENGINE}, SmolLM2-360
       await context.addInitScript({ content: INIT_SCRIPT });
       await watchNetwork(context, net);
       context.on('console', (msg) => {
-        // A kept profile can reopen a tab of some dev server. Its lines are not this page's.
+        // Long runs on a kept profile log lines of a `[vite]` client. Where they come from was
+        // not found. The fixture page has no such client, so they are not this page's.
         if (msg.text().includes('[vite]')) return;
         if (consoleLines.length < 400) consoleLines.push(`${msg.type()}: ${msg.text().slice(0, 300)}`);
       });
@@ -779,6 +792,38 @@ test.describe(`calls that share one local model instance (${ENGINE}, SmolLM2-360
     if (SCENARIO === 'gpu') return;
     expect(report.calls.length).toBeGreaterThan(0);
     if (CONTROL_BUNDLE !== undefined || BLOCK) return;
+
+    const byLabel = (label: string) => {
+      const row = summary.find((c) => c.call === label);
+      if (row === undefined) throw new Error(`the page returned no call ${label}`);
+      return row;
+    };
+    if (SCENARIO === 'abort-generate') {
+      // A call with no stream still answers after an aborted stream.
+      const baseline = byLabel('baseline-apple');
+      expect(baseline.text ?? '').not.toBe('');
+      for (const label of ['generate-after-abort-1', 'generate-after-abort-2', 'generate-after-stream']) {
+        expect(byLabel(label).text, label).toBe(baseline.text);
+      }
+      return;
+    }
+    if (SCENARIO === 'facts') {
+      expect((byLabel('france').text ?? '').toLowerCase()).toContain('paris');
+      expect((byLabel('sky').text ?? '').toLowerCase()).toContain('blue');
+      expect((byLabel('hot').text ?? '').toLowerCase()).toContain('cold');
+      return;
+    }
+    if (SCENARIO === 'worker-two') {
+      // Every call ends, and each model keeps answering with its own text after the other one loaded.
+      for (const c of summary) expect(c.ok, `${c.call}: ${c.error ?? ''}`).toBe(true);
+      const firstOwn = byLabel('first-model-again').text;
+      const secondOwn = byLabel('second-model-again').text;
+      expect(firstOwn).not.toBe(secondOwn);
+      expect(byLabel('first-model-after-second').text, 'the first model answered with other text').toBe(firstOwn);
+      expect(byLabel('second-model-after-that').text).toBe(secondOwn);
+      expect(byLabel('first-model-last').text, 'the first model answered with other text').toBe(firstOwn);
+      return;
+    }
     if (SCENARIO !== 'load' || ENGINE !== 'webllm') return;
 
     // The fix, on WebLLM: the first call creates the engine, no later call on the page does.
