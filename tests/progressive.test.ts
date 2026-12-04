@@ -47,12 +47,16 @@ const prodPrepTargets = pickPrepTargets(byId, fullDevice);
 const firstPrepTarget = prodPrepTargets[0];
 if (firstPrepTarget === undefined) throw new Error('no prep target for fullDevice — refresh-local-catalogs');
 const TARGET = firstPrepTarget.id;
+// The tests below are about how preparation runs, not about which model is
+// good enough to prepare. The models that fit `fullDevice` sit below the
+// default `minLocalQuality`, so a router here that has a cloud provider and
+// expects a preparation turns the floor off.
 
 describe('aiRouter progressive enhancement', () => {
   it('cold start → fallback serves first call → prep ready → upgrade fires → current swaps', async () => {
     const upgrades: UpgradeEvent[] = [];
     const r = aiRouter(
-      { providers: { anthropic: offlineAnthropic, local: true } },
+      { providers: { anthropic: offlineAnthropic, local: true }, minLocalQuality: 0 },
       {
         availability: fullDevice,
         loadEngine: async (_id, _signal, onProgress) => {
@@ -373,7 +377,7 @@ describe('aiRouter progressive enhancement', () => {
     const prepErrors: PrepErrorEvent[] = [];
     const upgrades: UpgradeEvent[] = [];
     const r = aiRouter(
-      { providers: { anthropic: offlineAnthropic, local: true } },
+      { providers: { anthropic: offlineAnthropic, local: true }, minLocalQuality: 0 },
       {
         availability: fullDevice,
         loadEngine: async (id, _signal, onProgress) => {

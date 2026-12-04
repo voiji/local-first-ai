@@ -300,8 +300,10 @@ describe('what a failed preparation leaves behind', () => {
     // transformers-js entries are servable without a cache entry once the engine is supported.
     const availability: AvailabilitySnapshot = { ...roomyDevice, transformersJs: true };
     const tried: ModelId[] = [];
+    // minLocalQuality: 0 because this test is about health after a failed
+    // download. The default floor keeps the small models out of the candidates.
     const r = aiRouter(
-      { providers: { anthropic: offlineAnthropic, local: { transformersJs: true } } },
+      { providers: { anthropic: offlineAnthropic, local: { transformersJs: true } }, minLocalQuality: 0 },
       {
         availability,
         loadEngine: async (id) => {

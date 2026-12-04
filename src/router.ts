@@ -9,10 +9,10 @@ import {
 import { type AttemptRecord, classifyError, failedFinishError, isAbort, isFailedFinish, RouterError } from './errors';
 import type { EventEmitter } from './events';
 import type { Health } from './health';
-import { countPromptTextChars, inferCapabilities } from './pipeline/capability';
-import { diagnoseEligibility, filterEligible, type PolicyConfig } from './pipeline/policy';
+import { countPromptTextChars, inferCapabilities, type RequiredCapabilities } from './pipeline/capability';
+import { diagnoseEligibility, filterEligible, type PolicyConfig, type ScoreFn } from './pipeline/policy';
 import { rankByTier } from './pipeline/ranking';
-import type { QualityFn } from './quality';
+import { type QualityFn, resolveScore } from './quality';
 import type { Registry, RegistryEntry } from './registry';
 import { streamWithFailover } from './streaming';
 import type { ModelId } from './types/branded';
@@ -76,7 +76,8 @@ async function runFailover(
     if (deps.events !== undefined && deps.config.pin === undefined) {
       const caps = inferCapabilities(options);
       const allEntries = [...deps.registry.byId.values()];
-      const dropped = diagnoseEligibility(caps, deps.config, allEntries);
+      const availability = deps.availability ?? NO_AVAILABILITY;
+      const dropped = diagnoseEligibility(caps, deps.config, allEntries, callScore(deps.config, caps, availability));
       if (dropped.size > 0) {
         deps.events.emitCapabilityMismatch({ caps, droppedReasons: dropped });
       }
@@ -135,7 +136,7 @@ export function pickCandidates(deps: RouterDeps, options: LanguageModelV4CallOpt
 
   const allEntries = [...registry.byId.values()];
   const caps = inferCapabilities(options);
-  const eligible = filterEligible(caps, config, allEntries);
+  const eligible = filterEligible(caps, config, allEntries, callScore(config, caps, availability));
   const ranked = rankByTier(
     eligible,
     availability,
@@ -160,6 +161,15 @@ export function pickCandidates(deps: RouterDeps, options: LanguageModelV4CallOpt
   // uncached webllm as "ready" via the canLoad fallback in
   // buildControl — chicken-and-egg).
   return ranked.filter((e) => healthyAndFits(e) && canLoad(e, availability));
+}
+
+/**
+ * The score of an entry for one call, as ranking resolves it: the caller's
+ * `quality` override for these capabilities, or the catalog quality. The
+ * `minLocalQuality` floor compares this score.
+ */
+function callScore(config: RouterConfig, caps: RequiredCapabilities, availability: AvailabilitySnapshot): ScoreFn {
+  return (entry) => resolveScore(entry, { required: caps, availability }, config.quality);
 }
 
 /**

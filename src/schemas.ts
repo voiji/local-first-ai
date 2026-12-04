@@ -167,12 +167,30 @@ export interface Config {
    *     and paid bands.
    *
    * Tier ordering (built-in / cached-local / cloud / uncached-local) is
-   * structural and unaffected by this knob — a cached local model still
-   * beats a free cloud model.
+   * structural and unaffected by this knob — a cached local model that
+   * passes the `minLocalQuality` floor still beats a free cloud model.
    */
   costPreference?: 'quality' | 'free';
   pin?: string;
   quality?: QualityConfig;
+  /**
+   * The floor between local models and the cloud: a number from 0 to 1,
+   * both included. A local model whose score is below the floor does not
+   * serve while a cloud model is eligible by policy, and is not downloaded
+   * in the background. The score is the catalog quality, or your `quality`
+   * override where one applies. A score equal to the floor passes.
+   *
+   * The floor reads policy, not health. While the cloud is down a local
+   * model below the floor still does not serve, and the call fails.
+   *
+   * With no eligible cloud model (no cloud provider, or `privacy: 'local'`)
+   * the floor drops nothing, and the best local model that fits serves.
+   * A pinned model bypasses the floor.
+   *
+   * Default: `DEFAULT_MIN_LOCAL_QUALITY` in `src/pipeline/constants.ts`.
+   * `0` turns the floor off.
+   */
+  minLocalQuality?: number;
 }
 
 const ConfigSchemaImpl = v.object({
@@ -196,6 +214,7 @@ const ConfigSchemaImpl = v.object({
   costPreference: v.exactOptional(v.picklist(['quality', 'free'])),
   pin: v.exactOptional(v.string()),
   quality: v.exactOptional(QualityConfigSchema),
+  minLocalQuality: v.exactOptional(v.pipe(v.number(), v.minValue(0), v.maxValue(1))),
 });
 export const ConfigSchema: v.GenericSchema<Config> = ConfigSchemaImpl;
 const _checkConfig: IsEqual<v.InferOutput<typeof ConfigSchemaImpl>, Config> = true;

@@ -126,8 +126,10 @@ describe('localPreference interactions', () => {
   });
 
   it("auto default + no cached non-built-in — sticks with 'latency'", () => {
+    // minLocalQuality: 0 because this test is about localPreference. The default
+    // floor keeps the built-in model out while a cloud model is eligible.
     const r = aiRouter(
-      { providers: { anthropic: 'sk-ant-test', local: true } },
+      { providers: { anthropic: 'sk-ant-test', local: true }, minLocalQuality: 0 },
       {
         availability: { ...GPU_NO_CACHE, promptApi: true }, // built-in available, nothing cached
       },

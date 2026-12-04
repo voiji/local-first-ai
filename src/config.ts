@@ -81,6 +81,11 @@ export interface ResolvedConfig {
    * library reads `entry.quality` at the ranking step.
    */
   quality?: QualityFn;
+  /**
+   * The caller's floor between local models and the cloud, as written.
+   * `undefined` means the default, which `src/pipeline/policy.ts` applies.
+   */
+  minLocalQuality?: number;
 }
 
 /**
@@ -187,5 +192,6 @@ export function resolveConfig(input: unknown): ResolvedConfig {
     ...base,
     ...(cfg.pin !== undefined && { pin: cfg.pin }),
     ...(quality !== undefined && { quality }),
+    ...(cfg.minLocalQuality !== undefined && { minLocalQuality: cfg.minLocalQuality }),
   };
 }

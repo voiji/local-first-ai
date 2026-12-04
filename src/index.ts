@@ -17,7 +17,7 @@ import {
 } from './events';
 import { createHealth, createSessionHealthStorage, type Health } from './health';
 import type { RequiredCapabilities } from './pipeline/capability';
-import { filterEligible } from './pipeline/policy';
+import { filterEligible, type ScoreFn } from './pipeline/policy';
 import { rankByTier } from './pipeline/ranking';
 import { pickPrepTargets } from './prep-targets';
 import { wrapWithPrepTrigger } from './prep-trigger';
@@ -256,6 +256,7 @@ function childConfig(parent: Config, overrides: Partial<Config>): Config {
     costPreference: overrides.costPreference ?? parent.costPreference,
     pin: overrides.pin ?? parent.pin,
     quality: overrides.quality ?? parent.quality,
+    minLocalQuality: overrides.minLocalQuality ?? parent.minLocalQuality,
   };
   return {
     providers: parent.providers,
@@ -265,6 +266,7 @@ function childConfig(parent: Config, overrides: Partial<Config>): Config {
     ...(fields.costPreference !== undefined && { costPreference: fields.costPreference }),
     ...(fields.pin !== undefined && { pin: fields.pin }),
     ...(fields.quality !== undefined && { quality: fields.quality }),
+    ...(fields.minLocalQuality !== undefined && { minLocalQuality: fields.minLocalQuality }),
   };
 }
 
@@ -574,6 +576,7 @@ function buildRouterConfig(resolved: ResolvedConfig): RouterConfig {
     localPreference: resolved.localPreference,
     costPreference: resolved.costPreference,
     ...(resolved.quality !== undefined && { quality: resolved.quality }),
+    ...(resolved.minLocalQuality !== undefined && { minLocalQuality: resolved.minLocalQuality }),
   };
   if (resolved.pin === undefined) return base;
   const minted = modelId(resolved.pin);
@@ -626,8 +629,19 @@ function buildControl(deps: BuildControlDeps): Control {
     degraded: !servesAt(e, now),
   });
 
+  // The default view of the scores: the override resolved against NO_CAPS
+  // (no specific call). `candidates[].score` and the `minLocalQuality` floor
+  // both read it here. Per-call ranking may differ when the consumer's
+  // quality function reads ctx.required — that's expected and documented.
+  const rankContext: RankContext = { required: NO_CAPS, availability };
+  const score: ScoreFn = (e) => resolveScore(e, rankContext, config.quality);
+
+  // The entries this control's router can serve by policy, the floor
+  // included. One call for `recompute` and for `outranksCurrent`.
+  const eligibleNow = (): readonly RegistryEntry[] => filterEligible(NO_CAPS, config, allEntries, score);
+
   const recompute = (): { candidates: readonly ControlCandidate[]; current: ControlCurrent } => {
-    const eligible = filterEligible(NO_CAPS, config, allEntries);
+    const eligible = eligibleNow();
     const ranked = rankByTier(
       eligible,
       availability,
@@ -636,16 +650,11 @@ function buildControl(deps: BuildControlDeps): Control {
       config.localPreference,
       config.costPreference,
     );
-    // Candidates is a default-view UI signal: scores reflect the
-    // override resolved against NO_CAPS (no specific call). Per-call
-    // ranking may differ when the consumer's quality function reads
-    // ctx.required — that's expected and documented.
-    const ctx: RankContext = { required: NO_CAPS, availability };
     const now = Date.now();
     const servesNow = (e: RegistryEntry): boolean => servesAt(e, now);
     const cs: readonly ControlCandidate[] = ranked.map((e) => ({
       id: e.id,
-      score: resolveScore(e, ctx, config.quality),
+      score: score(e),
       available: servesNow(e),
     }));
     // Pin overrides selection — the router proceeds against a pinned
@@ -691,8 +700,14 @@ function buildControl(deps: BuildControlDeps): Control {
   // serves the pin whatever else becomes ready, so `current` stays on it and
   // no `upgrade` is announced. Each `with()` child has its own `config`, so a
   // pinned child stays while its unpinned parent moves.
+  //
+  // A target that this control's policy drops outranks nothing: the router
+  // never serves it. The preparation target follows the root configuration,
+  // so a child with a cloud model and a floor above the target sees a model
+  // become ready that it cannot use.
   const outranksCurrent = (target: RegistryEntry): boolean => {
     if (config.pin !== undefined) return false;
+    if (!eligibleNow().includes(target)) return false;
     const fromId = current.get().id;
     const fromEntry = allEntries.find((e) => e.id === fromId);
     if (fromEntry === undefined) return true;
