@@ -70,13 +70,15 @@ export function createPrepare(deps: PrepareDeps): Prepare {
   // `ctrl` is the identity of one run. The timer, the listener and `abortCtrl`
   // belong to the CURRENT run only, so a result that arrives from an earlier run
   // (its loader settled after the next `start`) must touch none of them.
+  //
+  // INVARIANT: `abortCtrl === ctrl` holds exactly while the status is `preparing`
+  // for that run. `start` sets both, and `cleanup` clears `abortCtrl` before any
+  // status change. So one identity check replaces every state-and-target check.
   const fail = (target: ModelId, ctrl: AbortController, err: unknown): void => {
     if (abortCtrl !== ctrl) return;
     const reason = abortReason;
     const wasAborted = ctrl.signal.aborted;
     cleanup();
-    const s = status.get();
-    if (s.state !== 'preparing' || s.target !== target) return;
     if (wasAborted) {
       status.set({ state: 'downgraded', target, reason: reason ?? 'aborted' });
       return;
@@ -103,11 +105,7 @@ export function createPrepare(deps: PrepareDeps): Prepare {
     // Catch fire-and-forget rejections that escape the provider's
     // awaited promise chain. Scoped to the in-flight target — once
     // cleanup runs, the listener detaches.
-    const rejectionResult = addUnhandledRejectionListener((ev) => {
-      const cur = status.get();
-      if (cur.state !== 'preparing' || cur.target !== target) return;
-      fail(target, ctrl, ev.reason);
-    });
+    const rejectionResult = addUnhandledRejectionListener((ev) => fail(target, ctrl, ev.reason));
     if (rejectionResult.isOk()) rejectionUnsub = rejectionResult.value;
 
     // Defensive: a non-`async` loadEngine that synchronously throws
@@ -135,10 +133,7 @@ export function createPrepare(deps: PrepareDeps): Prepare {
           status.set({ state: 'downgraded', target, reason: reason ?? 'aborted' });
           return;
         }
-        const s = status.get();
-        if (s.state === 'preparing' && s.target === target) {
-          status.set({ state: 'ready', target });
-        }
+        status.set({ state: 'ready', target });
       })
       .catch((err) => fail(target, ctrl, err));
   };
@@ -150,9 +145,9 @@ export function createPrepare(deps: PrepareDeps): Prepare {
   };
 
   const abort = (): void => {
-    if (status.get().state !== 'preparing') return;
+    if (abortCtrl === null) return;
     abortReason = 'aborted';
-    abortCtrl?.abort();
+    abortCtrl.abort();
   };
 
   return { start, exhaust, abort, status };

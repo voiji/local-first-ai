@@ -77,8 +77,11 @@ async function tryCandidate(
     // stream, or it sends an error part. Both go through the same rule as a throw.
     if (chunk.done) {
       reader.releaseLock();
-      if (isAbort(undefined, options.abortSignal)) {
-        return { kind: 'aborted', error: options.abortSignal?.reason };
+      // There is no error here to test by name, so only the first half of the
+      // `isAbort` rule can apply: the caller's own signal is aborted.
+      const signal = options.abortSignal;
+      if (signal?.aborted === true) {
+        return { kind: 'aborted', error: signal.reason };
       }
       return makeAttempt(deps, entry, new Error('stream ended before any content part'), start);
     }
