@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'bun:test';
 import { APICallError } from '@ai-sdk/provider';
+import * as fc from 'fast-check';
 import {
   classifyError,
   EmptyCandidatePoolError,
   InvalidProviderConfigError,
+  isAbort,
   MissingPinnedModelError,
   NoProvidersError,
   RouterError,
@@ -23,6 +25,11 @@ describe('classifyError', () => {
     it("returns kind='other' for DOMException AbortError", () => {
       const err = new DOMException('aborted', 'AbortError');
       expect(classifyError(err).kind).toBe('other');
+    });
+
+    it("returns kind='other' for a plain Error named AbortError, even with a retryable status", () => {
+      const err = Object.assign(new Error('x'), { name: 'AbortError', status: 429 });
+      expect(classifyError(err)).toEqual({ kind: 'other', cause: err });
     });
   });
 
@@ -266,5 +273,60 @@ describe('error classes', () => {
     expect(e.name).toBe('EmptyCandidatePoolError');
     expect(e.reason).toBe('privacy filter');
     expect(e.message).toContain('privacy filter');
+  });
+});
+
+describe('isAbort', () => {
+  it('is true for any error once the caller signal is aborted', () => {
+    const controller = new AbortController();
+    controller.abort();
+    expect(isAbort(new Error('boom'), controller.signal)).toBe(true);
+    expect(isAbort('a string', controller.signal)).toBe(true);
+    expect(isAbort(undefined, controller.signal)).toBe(true);
+  });
+
+  it('is true for a signal aborted with a TimeoutError reason and that reason as the error', () => {
+    const reason = new DOMException('slow', 'TimeoutError');
+    const controller = new AbortController();
+    controller.abort(reason);
+    expect(isAbort(reason, controller.signal)).toBe(true);
+  });
+
+  it('is true for an error named AbortError, DOMException or plain Error, with or without a signal', () => {
+    const plain = Object.assign(new Error('x'), { name: 'AbortError' });
+    const dom = new DOMException('aborted', 'AbortError');
+    expect(isAbort(plain)).toBe(true);
+    expect(isAbort(dom)).toBe(true);
+    expect(isAbort(plain, new AbortController().signal)).toBe(true);
+  });
+
+  it('is false for a TimeoutError DOMException when the signal is not aborted or absent', () => {
+    const timeout = new DOMException('slow', 'TimeoutError');
+    expect(isAbort(timeout)).toBe(false);
+    expect(isAbort(timeout, new AbortController().signal)).toBe(false);
+  });
+
+  it('is false for non-Errors and ordinary errors when the signal is not aborted', () => {
+    expect(isAbort('AbortError')).toBe(false);
+    expect(isAbort({ name: 'AbortError' })).toBe(false);
+    expect(isAbort(new Error('boom'), new AbortController().signal)).toBe(false);
+  });
+
+  it('matches the two-line rule over (signal aborted?, error name, error class)', () => {
+    const names = ['AbortError', 'TimeoutError', 'Error', 'NetworkError'];
+    fc.assert(
+      fc.property(
+        fc.constantFrom(...names),
+        fc.constantFrom('plain', 'dom'),
+        fc.constantFrom('none', 'live', 'aborted'),
+        (name, kind, signalState) => {
+          const err = kind === 'dom' ? new DOMException('m', name) : Object.assign(new Error('m'), { name });
+          const controller = new AbortController();
+          if (signalState === 'aborted') controller.abort();
+          const signal = signalState === 'none' ? undefined : controller.signal;
+          expect(isAbort(err, signal)).toBe(signalState === 'aborted' || name === 'AbortError');
+        },
+      ),
+    );
   });
 });

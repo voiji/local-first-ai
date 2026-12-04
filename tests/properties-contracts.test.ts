@@ -192,9 +192,9 @@ describe('classifyError: AbortError', () => {
     expect(c.kind).toBe('timeout');
   });
 
-  it('a plain Error merely named AbortError is classified by its message', () => {
+  it('a plain Error named AbortError is an abort, whatever its message says', () => {
     const err = Object.assign(new Error('request timeout'), { name: 'AbortError' });
-    expect(classifyError(err).kind).toBe('timeout');
+    expect(classifyError(err)).toEqual({ kind: 'other', cause: err });
   });
 });
 

@@ -408,6 +408,102 @@ describe('streamWithFailover', () => {
       }
       expect(health.isHealthy(a.id, 0)).toBe(true);
     });
+
+    const rejected = async (p: Promise<unknown>): Promise<unknown> => {
+      try {
+        await p;
+      } catch (e) {
+        return e;
+      }
+      throw new Error('expected a rejection');
+    };
+    const zeroUsage = {
+      inputTokens: { total: 1, noCache: 1, cacheRead: undefined, cacheWrite: undefined },
+      outputTokens: { total: 1, text: 1, reasoning: undefined },
+    };
+    const okStream = (): LanguageModelV4StreamResult =>
+      streamFrom([
+        { type: 'text-delta', id: '1', delta: 'from-b' },
+        { type: 'finish', finishReason: { unified: 'stop', raw: undefined }, usage: zeroUsage },
+      ]);
+    // Candidate a fails in the given way; candidate b is counted and succeeds.
+    const twoCandidates = (aImpl: () => Promise<LanguageModelV4StreamResult>) => {
+      const a = entry('anthropic/a', { quality: 0.9 });
+      const b = entry('anthropic/b', { quality: 0.5 });
+      const calls = { b: 0 };
+      const models = new Map<ModelId, LanguageModelV4>([
+        [a.id, fakeStreamModel(aImpl)],
+        [
+          b.id,
+          fakeStreamModel(() => {
+            calls.b += 1;
+            return Promise.resolve(okStream());
+          }),
+        ],
+      ]);
+      const health = createHealth();
+      const deps = baseDeps({ registry: buildRegistry([a, b]), models, health });
+      return { a, calls, health, deps };
+    };
+    const withSignal = (signal: AbortSignal): LanguageModelV4CallOptions => ({ ...callOptions(), abortSignal: signal });
+    const abortedSignal = (reason?: unknown): AbortSignal => {
+      const controller = new AbortController();
+      controller.abort(reason);
+      return controller.signal;
+    };
+
+    // Each way a candidate can fail before content: doStream rejects, or the first read rejects.
+    const failures: ReadonlyArray<readonly [string, (err: unknown) => Promise<LanguageModelV4StreamResult>]> = [
+      ['doStream rejects', (err) => Promise.reject(err)],
+      ['reader.read rejects', (err) => Promise.resolve(streamThatErrorsAfter([], err))],
+    ];
+
+    for (const [site, fail] of failures) {
+      describe(`what counts as an abort (${site})`, () => {
+        it('an aborted caller signal makes any error an abort: same error, no health mark, no next candidate', async () => {
+          const boom = new Error('boom');
+          const { a, calls, health, deps } = twoCandidates(() => fail(boom));
+          const e = await rejected(streamWithFailover(deps, withSignal(abortedSignal())));
+          expect(e).toBe(boom);
+          expect(health.isHealthy(a.id, 0)).toBe(true);
+          expect(calls.b).toBe(0);
+        });
+
+        it('a signal aborted with a TimeoutError reason and a candidate rejecting with it is an abort', async () => {
+          const reason = new DOMException('slow', 'TimeoutError');
+          const { a, calls, health, deps } = twoCandidates(() => fail(reason));
+          const e = await rejected(streamWithFailover(deps, withSignal(abortedSignal(reason))));
+          expect(e).toBe(reason);
+          expect(health.isHealthy(a.id, 0)).toBe(true);
+          expect(calls.b).toBe(0);
+        });
+
+        it('a plain Error named AbortError with no signal is an abort', async () => {
+          const plain = Object.assign(new Error('x'), { name: 'AbortError' });
+          const { a, calls, health, deps } = twoCandidates(() => fail(plain));
+          const e = await rejected(streamWithFailover(deps, callOptions()));
+          expect(e).toBe(plain);
+          expect(health.isHealthy(a.id, 0)).toBe(true);
+          expect(calls.b).toBe(0);
+        });
+
+        it('a TimeoutError DOMException with a signal that is not aborted fails over and marks health', async () => {
+          const { a, calls, health, deps } = twoCandidates(() => fail(new DOMException('slow', 'TimeoutError')));
+          const r = await streamWithFailover(deps, withSignal(new AbortController().signal));
+          expect((await collect(r.stream)).map((p) => p.type)).toEqual(['text-delta', 'finish']);
+          expect(calls.b).toBe(1);
+          expect(health.isHealthy(a.id, 0)).toBe(false);
+        });
+
+        it('a TimeoutError DOMException with no signal fails over and marks health', async () => {
+          const { a, calls, health, deps } = twoCandidates(() => fail(new DOMException('slow', 'TimeoutError')));
+          const r = await streamWithFailover(deps, callOptions());
+          expect((await collect(r.stream)).map((p) => p.type)).toEqual(['text-delta', 'finish']);
+          expect(calls.b).toBe(1);
+          expect(health.isHealthy(a.id, 0)).toBe(false);
+        });
+      });
+    }
   });
 
   describe('eligibility', () => {

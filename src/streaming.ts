@@ -3,7 +3,7 @@ import type {
   LanguageModelV4StreamPart,
   LanguageModelV4StreamResult,
 } from '@ai-sdk/provider';
-import { type AttemptRecord, classifyError, RouterError } from './errors';
+import { type AttemptRecord, classifyError, isAbort, RouterError } from './errors';
 import type { RegistryEntry } from './registry';
 import { pickCandidates, type RouterDeps } from './router';
 
@@ -52,7 +52,7 @@ async function tryCandidate(
   try {
     result = await deps.resolveModel(entry).doStream(options);
   } catch (err) {
-    if (err instanceof DOMException && err.name === 'AbortError') {
+    if (isAbort(err, options.abortSignal)) {
       return { kind: 'aborted', error: err };
     }
     return makeAttempt(deps, entry, err, start);
@@ -67,7 +67,7 @@ async function tryCandidate(
       chunk = await reader.read();
     } catch (err) {
       reader.releaseLock();
-      if (err instanceof DOMException && err.name === 'AbortError') {
+      if (isAbort(err, options.abortSignal)) {
         return { kind: 'aborted', error: err };
       }
       return makeAttempt(deps, entry, err, start);

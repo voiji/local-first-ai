@@ -26,6 +26,7 @@ github · nvidia · sambanova · hyperbolic · mistral
 - Health-aware: per-provider error classification + cooldown. Honors `Retry-After` (integer-seconds or HTTP-date) up to 24h for rate-limit, 60s for transient network outages.
 - Cost-aware: `costPreference: 'free'` biases within-tier ranking toward `costTier='free'` candidates, enabling free-tier hopping across multiple cloud providers — when one provider's daily quota exhausts (429), the router rotates to the next free candidate.
 - Streaming-coherent: one assistant message comes from one model.
+- Abort-aware: an error is an abort when the caller's `abortSignal` is aborted or the error is named `AbortError`; it propagates as is, marks no health and tries no further candidate. A provider's own `TimeoutError` fails over.
 - Quality-overrideable: per-entry record OR custom function with `ctx.required` + `ctx.availability`.
 
 **Progressive enhancement**
