@@ -4,8 +4,8 @@ import webllmCatalogJson from '../src/adapters/webllm-catalog.json';
 import type { AvailabilitySnapshot } from '../src/availability';
 import { modelIdOrThrow } from '../src/types/branded';
 
-// Catalog-derived: smallest + biggest webllm entries. The IDs shift
-// across refreshes; test asserts behaviour not specific model names.
+// Catalog-derived: smallest + biggest webllm entries. The IDs change
+// with catalog edits; test asserts behaviour not specific model names.
 const sortedByVram = [...webllmCatalogJson].sort((a, b) => (a.vramMB ?? 0) - (b.vramMB ?? 0));
 const smallestEntry = sortedByVram[0];
 const biggestEntry = sortedByVram[sortedByVram.length - 1];
@@ -72,8 +72,8 @@ describe('aiRouter with local: true', () => {
     it('falls back to highest-ranked entry even when none available (snapshot for UI)', () => {
       const r = aiRouter({ providers: { local: true } });
       // ranked[0] is the catalog's quality-top local entry; provider
-      // is whichever runtime currently leads the leaderboard (varies
-      // with refreshed benchmark data).
+      // is whichever runtime holds that entry (it changes with the
+      // catalog numbers).
       expect(['webllm', 'transformers-js']).toContain(r.control.current.get().provider);
     });
 

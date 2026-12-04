@@ -163,7 +163,7 @@ export interface Config {
    * Within-tier cost preference for ranking.
    *
    *   'quality' (default): rank by quality only — the library's
-   *     benchmark-derived defaults (or your `quality` override) decide.
+   *     catalog defaults (or your `quality` override) decide.
    *
    *   'free': free-tier (`costTier: 'free'`) candidates sort above paid
    *     ones within the same tier. Enables free-tier-first hopping

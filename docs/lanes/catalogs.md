@@ -2,7 +2,7 @@
 
 Tasks T12, T13, T15 and T14 of `docs/specs/2026-12-04-curated-ladder-plan.md`, in that order. Branch `lane/catalogs`, base `f9682a2`. Tier: tracer.
 
-Four commits, one per task: `a7c1ba8` (T12), `583324d` (T13), `538f68c` (T15), `7bddafb` (T14). This report is a fifth commit.
+Four commits, one per task: `a7c1ba8` (T12), `583324d` (T13), `538f68c` (T15), `7bddafb` (T14). Two more follow: this report, and a sweep of comments that still described the pipeline in words.
 
 ## Seam-scan surprises
 
@@ -14,7 +14,7 @@ These were read in the code before the first edit. The numbers continue the plan
 31. The caller's provider order is lost in a third place, which the plan does not name. `aiRouter()` in `src/index.ts` parses the configuration into a snapshot before `resolveConfig` sees it. So `resolveConfig` cannot read the caller's key order from its own input.
 32. `resolveConfig` listed the local engines as webllm, prompt-api, transformers-js. The registry ignored that list and followed the adapter list: webllm, transformers-js, prompt-api. With a registry that follows the list it is given, the list had to change to keep the registry as it was.
 33. Ranking already was a stable sort. The comparator of `rankByTier` returns 0 on a tie and `Array.prototype.sort` is stable. T13 needed no change to the sort.
-34. The `drift-referents` hook forces comment edits in files the lane was told not to touch. A trial deletion gave 32 findings. Six of them sit in `src/adapters/webllm.ts`, `src/adapters/transformers-js.ts` and `src/memory-budget.ts`, and four in two older lane reports.
+34. The `drift-referents` hook forces comment edits in files the lane was told not to touch. A trial deletion gave 32 findings. Five of them sit in `src/adapters/webllm.ts`, `src/adapters/transformers-js.ts` and `src/memory-budget.ts`, and four in two older lane reports.
 35. The hook checks only a path that has a slash. The header comments of the eleven cloud adapters name the include files without a directory, so the hook does not see them. They are false now and were not edited. See the owed rows.
 36. `tests/adapter-quality.test.ts` (deleted in T14) held three tests, and only one tested the pipeline. The other two pin catalog facts.
 37. `tests/catalog-assembly.test.ts` (deleted in T14) tested `assembleCatalog` only. The fixture tests of `extractGitHub` and `extractOpenRouter` live in `tests/provider-probes.test.ts`, which stays.
@@ -47,7 +47,7 @@ Tests: the schema accepts the three values and refuses the four old ones and a m
 - The local engines come after the cloud providers in a fixed order, wherever the caller wrote `local`. A local entry and a cloud entry never share a tier, so their order decides nothing.
 - `src/pipeline/ranking.ts` changed in its comment only. The comment now states the stable sort as a contract.
 
-Tests (`tests/provider-order.test.ts`, 16 tests): two providers whose entries all score 0.5 through the `quality` option rank in the caller's order, and the reverse configuration gives the reverse order. A property checks every order of four providers. A child and a grandchild keep the order. Without a tie the score decides. Ten of the 16 tests failed before the change.
+Tests (`tests/provider-order.test.ts`, 16 tests): two providers whose entries all score 0.5 through the `quality` option rank in the caller's order, and the reverse configuration gives the reverse order. A property checks every order of four providers. A child and a grandchild keep the order. Without a tie the score decides. Seven of the 16 tests failed before the change, each on the order of the providers.
 
 ### T15, the catalog script (`538f68c`)
 
@@ -129,7 +129,7 @@ Not run, 2 of 23: `e2e-freshness` and `mutation-score`. Both need runs this lane
 8. The script compares WebLLM builds without the old rule that an id must contain `Instruct`. The Qwen3.5 ids of the proposal do not contain it.
 9. A flagged memory field fails the script run (exit 1). The list of builds the catalog lacks never fails it.
 10. The tolerance is 2%. The catalog matches the rule exactly today, so any tolerance above rounding passes. 2% leaves room for a hand calculation that rounds in another order.
-11. `scripts/per-capability-shift.ts` was deleted as a helper of the dead pipeline (surprise 38).
+11. `scripts/per-capability-shift.ts` was deleted. This is a judgment call that goes past the brief: no pipeline file imported it, so it is not a helper that only the pipeline used. It was deleted because its one data source is the frozen leaderboard, and because README and DESIGN named it as the evidence for a deferred feature. If the owner wants the deleted file back, `git show 7bddafb^:scripts/per-capability-shift.ts` prints it.
 12. `docs/QUALITY_DATA.md` became a page of about 30 lines. Every section of the old page described the pipeline, so no smaller edit kept it true.
 13. `.archive/` was not touched. The hook does not scan it.
 
@@ -169,6 +169,7 @@ The spec rule that this reverses ("every quality number traces to a benchmark") 
 ## Outside the allowlist
 
 - `src/adapters/prompt-api.ts`: one literal, one new line, one comment line. Forced by the type check.
+- `src/index.ts`: the snapshot of `aiRouter()` calls `parseConfig`, and two imports went. The brief allows types and exports in that file. This is a change of behavior, and T13 needs it (surprise 31).
 - `src/adapters/webllm.ts`: two comment blocks. Forced by the hook. The file was on the list of files not to touch.
 - `src/adapters/transformers-js.ts`: one comment block. Forced by the hook. The file was on the list of files not to touch.
 - `src/memory-budget.ts`: two comment lines. Forced by the hook.
@@ -179,10 +180,10 @@ The spec rule that this reverses ("every quality number traces to a benchmark") 
 No board write was made in this lane.
 
 1. **The header comments of the eleven cloud adapters describe a generator that is gone.**
-   What it is: the adapter file of each cloud provider in `src/adapters/` says its catalog is generated from an include file, and names a refresh command. `src/adapters/anthropic.ts` is one of the eleven. One comment in `src/adapters/webllm.ts` says a map is used by the benchmark refresh. The hook does not see them (surprise 35).
+   What it is: the adapter file of each cloud provider in `src/adapters/` says its catalog is generated from an include file, and names a refresh command. `src/adapters/anthropic.ts` is one of the eleven. Five more comments describe the pipeline in words: the base model maps in `src/adapters/webllm.ts` and `src/adapters/transformers-js.ts`, `baseModelIdFor` in `src/adapters/types.ts`, one line in `src/adapters/openrouter.ts`, and one in `src/memory-budget.ts`. The hook does not see them (surprise 35).
    Default on silence: the comments stay false.
    Cost of a wrong default: a maintainer looks for a refresh command that does not exist, or thinks a hand edit of a catalog will be overwritten.
-   Condition: `git grep -n -E "include\.json|refresh-(catalogs|benchmarks)" -- src` prints nothing.
+   Condition: `git grep -n -i -E "include\.json|refresh-|refresh script|at refresh time|public-benchmark" -- src` prints nothing.
 
 2. **Two examples name the retired sources.**
    What it is: `examples/env.ts` reads `AA_API_KEY` for a script that is gone. A comment in `examples/playground.ts` says the defaults are "AA / HF-blend".

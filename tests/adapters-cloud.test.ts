@@ -79,7 +79,7 @@ describe('cloud adapters', () => {
 
   for (const adapter of cloudAdapters) {
     describe(adapter.id, () => {
-      // No length assertion: a refresh can leave a provider with no entry (cerebras has none today).
+      // No length assertion: a catalog can hold no entry for a provider (cerebras has none today).
       it('ships a catalog whose every entry is a cloud entry of this provider', () => {
         for (const entry of adapter.catalog) {
           expect(entry.provider).toBe(adapter.id);

@@ -108,7 +108,7 @@ describe('control.current fallback prefers loadable over ranked[0]', () => {
     );
     // Production rule: rank by quality desc, filter to canLoad +
     // memory-fits. Derive expected from current catalog instead of
-    // hard-coding a webllm slug that may shift between refreshes.
+    // hard-coding a webllm slug that a catalog edit can change.
     const expected = [...webllmCatalogJson]
       .sort((a, b) => b.quality - a.quality)
       .find((e) => e.vramMB <= 2000 && (e.peakMemoryMB === undefined || e.peakMemoryMB <= 8192));
