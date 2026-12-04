@@ -1,22 +1,35 @@
-import { type AvailabilitySnapshot, fitsMemoryBudget } from './availability';
+import { type AvailabilitySnapshot, canLoad } from './availability';
 import type { RegistryEntry } from './registry';
 import type { ModelId } from './types/branded';
 
 /**
  * Quality-desc ordered list of prep candidates — uncached, non-built-in
- * local entries that fit the GPU buffer + memory budget. The router
- * consumes the head first; the prep rotation driver pops the next one
- * when a target downgrades with `reason: 'error'`. Transport-agnostic —
- * both webllm and transformers-js entries are eligible. Built-in
- * engines (prompt-api / Gemini Nano) need no prep so they're excluded.
+ * local entries that the device can load. The router consumes the head
+ * first; the prep rotation driver pops the next one when a target
+ * downgrades with `reason: 'error'`. Transport-agnostic — both webllm
+ * and transformers-js entries are eligible. Built-in engines
+ * (prompt-api / Gemini Nano) need no prep so they're excluded.
+ *
+ * "Can load" is `canLoad` from src/availability.ts, the rule that
+ * `control.candidates` and `control.current` also follow: each adapter
+ * answers for its own entries (webllm: GPU, GPU buffer, memory;
+ * transformers-js: `availability.transformersJs`, memory). A target
+ * that fails it would be downloaded and then never offered.
  *
  * Health filtering is NOT applied here — health is dynamic and
  * checked at each rotation step against the live `health.isHealthy()`
- * gate. Static gates (cached / fits-GPU / fits-memory) live here.
+ * gate. Static gates (cached / can-load / fits-GPU-buffer) live here.
  *
  * GPU gate stays: when the device has no WebGPU, no entry preps even
  * if the adapter could run WASM-only. That decision is deliberate;
  * revisit when we need transformers-js prep on no-GPU devices.
+ *
+ * GPU-buffer gate stays for every entry that declares `vramMB`. For
+ * webllm it repeats what `canLoad` already decided. For transformers-js
+ * it is the only such check, because that adapter's `canLoadEntry`
+ * does not read `vramMB`. The line is redundant once
+ * `transformersJsAdapter.canLoadEntry` rejects an entry whose `vramMB`
+ * exceeds `gpuMaxBuffer`.
  *
  * Exported as a standalone module so tests can derive fixtures from
  * the same selection rule production uses. Not part of the public
@@ -31,7 +44,7 @@ export function pickPrepTargets(
     .filter((e) => e.local && !e.builtIn)
     .filter((e) => !availability.cachedModels.has(e.id))
     .filter((e) => e.vramMB === null || availability.device.gpuMaxBuffer >= e.vramMB * 1024 * 1024)
-    .filter((e) => fitsMemoryBudget(e, availability));
+    .filter((e) => canLoad(e, availability));
   candidates.sort((a, b) => b.quality - a.quality);
   return candidates;
 }
