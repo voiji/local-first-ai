@@ -115,7 +115,7 @@ Not run, 2 of 23: `e2e-freshness` and `mutation-score`. Both need runs this lane
 
 `bun run ci` passed: lint, type check, 1276 tests, build.
 
-**VERIFY-DONE: `bun run verify-local-catalogs` ran with network access on 2026-12-05. It exited 0 and printed "Every check passed". Each WebLLM id is in the prebuilt list. Each transformers.js dtype file exists (for example `onnx/model_q4.onnx`, 386495938 bytes). The memory rule gave the catalog value for every field of the three transformers.js entries. The family comparison listed the prebuilt builds that the catalog lacks, and it wrote no file.
+**VERIFY-DONE: `bun run verify-local-catalogs` ran with network access on 2026-12-05. It exited 0 and printed "Every check passed". That line was wrong for one row: fix 3 of the review pass below found that the memory check of the gated Llama 3.2 row did not run in full. Each WebLLM id is in the prebuilt list. Each transformers.js dtype file exists (for example `onnx/model_q4.onnx`, 386495938 bytes). The memory rule gave the catalog value for every field of the three transformers.js entries. The family comparison listed the prebuilt builds that the catalog lacks, and it wrote no file.
 
 ## Assumptions made in place of a question
 
@@ -208,6 +208,33 @@ A search of the repository outside `.archive/` and `docs/lanes/` for every delet
 - `examples/playground.ts` holds one comment on "AA / HF-blend" defaults. Outside the allowlist. Row 2 below carries it.
 - `scripts/mutation-baseline.json` names the deleted benchmark module. Row 3 below carries it.
 - `scripts/verify-catalogs.ts` says in its header that a cloud row is `tier`. `src/registry/index.ts` defines `estimated` as a number that follows size and family, and `tier` as a cloud entry. Both are false after fix 1 of this pass, and both files are outside the allowlist. Row 10 below carries them.
+
+### 3. The local check said "Every check passed" without the memory check
+
+`fetchArch` in `scripts/verify-local-catalogs.ts` returned `null` for every answer that was not 2xx. The caller printed a note and counted nothing. So a 404, a rate limit or a server error looked like a gated repository, and the run still ended with "Every check passed".
+
+What changed:
+
+- `scripts/local-catalog-checks.ts` holds the decisions, with no network. `configFetchOutcomeOf` maps a status to `read`, `gated` or `failed`. Only 401 and 403 are `gated`. `archOutcomeOf` adds a fourth outcome for a 2xx body that states no architecture. `countRows` and `runVerdictOf` give the last line and the exit code from the counts.
+- 404 is a failure, not a skip. The script asks for a configuration only after the row named the repository: a WebLLM row states `baseModelId`, and a transformers.js repository has just answered 200. So a 404 means a wrong name or a repository with no `config.json`.
+- Each row gives exactly one result, `checked` or `unchecked`. A row is `checked` only when the rule had an architecture and every memory field was compared. Unchecked: a row that failed an earlier check, a build with no `vram_required_MB`, a row with no `baseModelId`, a gated repository, a configuration with no architecture, a row with no `dtype`, and a row with no build file. The last one was a silent branch before.
+- The last line states both counts. "Every check passed" is printed only with no failure and no unchecked row. With an unchecked row the script exits 3. The flag `--allow-unchecked` makes that exit 0, and the line still states both counts.
+- Tests: 16 new ones in `tests/local-catalog-checks.test.ts`, with no network. Status to outcome over every status from 100 to 599, body to outcome, the counts, and the verdict over 54 combinations of counts and flag.
+
+One run with the network, anonymous, on 2026-12-05, exit code 3. The last lines:
+
+```
+      + onnx-community/Qwen2.5-0.5B-ONNX
+      + onnx-community/Qwen2.5-0.5B-Instruct-ONNX-GQA
+      + onnx-community/Qwen2.5-0.5B-Instruct-ONNX-MHA
+
+No check failed, but this is not a pass. The memory check ran for 7 of 8 rows and did not run for 1. Read the skip lines above. Pass --allow-unchecked to accept the unchecked rows.
+error: script "verify-local-catalogs" exited with code 3
+```
+
+The unchecked row is `webllm/Llama-3.2-1B-Instruct-q4f16_1-MLC`. Its base repository answered 401. Its `sizeMB` and `vramMB` were compared and agree. The catalog holds no `peakMemoryMB` and no `kvBytesPerCtxToken` for it, so that row has no peak figure at all. The run with the flag was not made.
+
+The script sends no token. A run that reads a gated repository needs one, and the script has no option for it.
 
 ## Board changes owed
 

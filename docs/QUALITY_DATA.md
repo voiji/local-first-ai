@@ -30,3 +30,5 @@ bun run verify-local-catalogs   # local rows against MLC's prebuilt list and Hug
 Both scripts print what they find and write no file.
 
 `verify-local-catalogs` also prints, for each family in a local catalog, the prebuilt builds that the catalog lacks. It prints the memory fields that the rule of `scripts/local-memory-rule.ts` expects beside the fields of the catalog, and flags a difference above 2%.
+
+The memory rule needs the `config.json` of the model. A gated repository answers 401 or 403 without a token, and the row then counts as not checked. Any other answer that is not 2xx is a failed check. The last line states how many rows the memory check ran for and how many it did not. It reads "Every check passed" only when the memory check ran for every row. With an unchecked row the script exits 3. `bun run verify-local-catalogs --allow-unchecked` accepts unchecked rows and exits 0. One row is unchecked today: the Llama 3.2 row of the WebLLM catalog, whose base repository is gated.

@@ -15,6 +15,13 @@
  *   4. The memory fields of each row agree with the extrapolation rule of
  *      `scripts/local-memory-rule.ts`. The expected value is printed beside
  *      the catalog's value, and a difference above the tolerance is flagged.
+ *      The rule needs the model's `config.json`. A repository that answers
+ *      401 or 403 is gated, and the row counts as not checked. Any other
+ *      answer that is not 2xx, a 404 included, is a failed check.
+ *
+ * A row counts as checked only when every memory field was compared. The last
+ * line gives both counts. "Every check passed" is printed only when no row is
+ * unchecked.
  *
  * What it prints for a person to judge (never a failure):
  *
@@ -26,18 +33,26 @@
  *
  * Usage:
  *   bun run scripts/verify-local-catalogs.ts
+ *   bun run scripts/verify-local-catalogs.ts --allow-unchecked
  *
  * Exit codes:
- *   0  every check passed
+ *   0  every check passed, or no check failed and `--allow-unchecked`
+ *      accepted the rows whose memory check did not run
  *   1  one or more checks failed
  *   2  a catalog file could not be read, or the network failed
+ *   3  no check failed, and the memory check did not run for some row
  */
 import { resolve } from 'node:path';
 import { prebuiltAppConfig } from '@mlc-ai/web-llm';
 import * as v from 'valibot';
 import { type CatalogJsonEntry, CatalogJsonSchema } from '../src/adapters/catalog';
 import {
+  ALLOW_UNCHECKED_FLAG,
+  type ArchOutcome,
+  archOutcomeOf,
   buildsTheCatalogLacks,
+  configFetchOutcomeOf,
+  countRows,
   type DtypeBuild,
   dtypeBuildsOf,
   engineNameOf,
@@ -45,19 +60,20 @@ import {
   type HfTreeEntry,
   isGeneralTextBuild,
   mlcQuantizationOf,
+  type PrebuiltMlcRecord,
+  type RowResult,
   rowsOutsideTheirFamily,
   rowsWithoutFamily,
+  runVerdictOf,
   TRANSFORMERS_JS_ID_PREFIX,
   WEBLLM_ID_PREFIX,
   webllmIdsNotPrebuilt,
 } from './local-catalog-checks';
 import {
-  archFromHfConfig,
   compareMemory,
   isFlagged,
   type MemoryComparison,
   type MemoryFields,
-  type ModelArch,
   transformersJsMemory,
   webllmMemory,
 } from './local-memory-rule';
@@ -87,15 +103,33 @@ async function hfJson<T>(path: string, schema: v.GenericSchema<T>): Promise<T> {
 }
 
 /**
- * The model configuration of a repository, or `null` when it cannot be read.
- * A gated repository (Meta Llama, for one) answers 401 without a token. The
- * caller then prints the fields that need it as not checked.
+ * Asks for the model configuration of a repository. `archOutcomeOf` decides
+ * what the answer means: only 401 and 403 count as a gated repository.
  */
-async function fetchArch(repoPath: string): Promise<ModelArch | null> {
+async function fetchArch(repoPath: string): Promise<ArchOutcome> {
   const res = await fetch(`${HF}/${repoPath}/resolve/main/config.json`, { redirect: 'follow' });
-  if (!res.ok) return null;
-  const raw: unknown = await res.json();
-  return archFromHfConfig(raw);
+  const body: unknown = configFetchOutcomeOf(res.status) === 'read' ? await res.json() : undefined;
+  return archOutcomeOf(res.status, body);
+}
+
+/**
+ * Prints why a row has no architecture, and returns the failures it adds: 1
+ * for a failed request, 0 for a gated repository or a configuration with no
+ * architecture. Each of the three leaves the row not checked.
+ */
+function printNoArch(outcome: Exclude<ArchOutcome, { kind: 'arch' }>, repoPath: string): number {
+  if (outcome.kind === 'failed') {
+    console.error(
+      `      FAIL  config.json of ${repoPath} gave HTTP ${outcome.status}, so the memory check did not run`,
+    );
+    return 1;
+  }
+  const why =
+    outcome.kind === 'gated'
+      ? `${repoPath} is gated (HTTP ${outcome.status})`
+      : `config.json of ${repoPath} states no architecture`;
+  console.log(`      skip  ${why}, so peakMemoryMB and kvBytesPerCtxToken were not checked`);
+  return 0;
 }
 
 function memoryOf(row: CatalogJsonEntry): Partial<MemoryFields> {
@@ -137,35 +171,49 @@ function printFamilies(
     console.log(`  NOTE  ${id} does not start with its own family name, so nothing matches it`);
 }
 
-async function checkWebllm(): Promise<number> {
+/** One WebLLM row: its id against the prebuilt list, then its memory fields. */
+async function checkWebllmRow(
+  row: CatalogJsonEntry,
+  prebuilt: readonly PrebuiltMlcRecord[],
+  missing: ReadonlySet<string>,
+): Promise<RowResult> {
+  const name = engineNameOf(row.id, WEBLLM_ID_PREFIX);
+  if (name === null) {
+    console.error(`  FAIL  ${row.id} does not start with ${WEBLLM_ID_PREFIX}`);
+    return { failures: 1, memory: 'unchecked' };
+  }
+  if (missing.has(row.id)) {
+    console.error(`  FAIL  ${row.id} is not in MLC's prebuilt list (${prebuilt.length} records)`);
+    return { failures: 1, memory: 'unchecked' };
+  }
+  console.log(`  OK    ${row.id}`);
+  const record = prebuilt.find((r) => r.model_id === name);
+  if (record?.vram_required_MB === undefined) {
+    console.log('      skip  MLC states no vram_required_MB for this build, so no memory field was checked');
+    return { failures: 0, memory: 'unchecked' };
+  }
+  if (row.baseModelId === undefined) {
+    console.log('      skip  the row states no baseModelId, so peakMemoryMB and kvBytesPerCtxToken were not checked');
+    const flagged = printMemory(compareMemory(memoryOf(row), webllmMemory(record.vram_required_MB, null)));
+    return { failures: flagged, memory: 'unchecked' };
+  }
+  const outcome = await fetchArch(row.baseModelId);
+  if (outcome.kind !== 'arch') {
+    const failed = printNoArch(outcome, row.baseModelId);
+    const flagged = printMemory(compareMemory(memoryOf(row), webllmMemory(record.vram_required_MB, null)));
+    return { failures: failed + flagged, memory: 'unchecked' };
+  }
+  const flagged = printMemory(compareMemory(memoryOf(row), webllmMemory(record.vram_required_MB, outcome.arch)));
+  return { failures: flagged, memory: 'checked' };
+}
+
+async function checkWebllm(): Promise<readonly RowResult[]> {
   console.log(`\n== WebLLM (${WEBLLM_CATALOG}) ==`);
   const rows = await readCatalog(WEBLLM_CATALOG);
   const prebuilt = prebuiltAppConfig.model_list;
-  let failures = 0;
-
   const missing = new Set(webllmIdsNotPrebuilt(rows, prebuilt));
-  for (const row of rows) {
-    const name = engineNameOf(row.id, WEBLLM_ID_PREFIX);
-    if (name === null) {
-      failures++;
-      console.error(`  FAIL  ${row.id} does not start with ${WEBLLM_ID_PREFIX}`);
-      continue;
-    }
-    if (missing.has(row.id)) {
-      failures++;
-      console.error(`  FAIL  ${row.id} is not in MLC's prebuilt list (${prebuilt.length} records)`);
-      continue;
-    }
-    console.log(`  OK    ${row.id}`);
-    const record = prebuilt.find((r) => r.model_id === name);
-    if (record?.vram_required_MB === undefined) {
-      console.log('      skip  MLC states no vram_required_MB for this build, so the memory rule has no input');
-      continue;
-    }
-    const arch = row.baseModelId === undefined ? null : await fetchArch(row.baseModelId);
-    if (arch === null) console.log(`      note  no model configuration for ${row.baseModelId ?? '(no baseModelId)'}`);
-    failures += printMemory(compareMemory(memoryOf(row), webllmMemory(record.vram_required_MB, arch)));
-  }
+  const results: RowResult[] = [];
+  for (const row of rows) results.push(await checkWebllmRow(row, prebuilt, missing));
 
   // Compare like with like: the quantizations the catalog itself uses, and
   // general text models only.
@@ -179,7 +227,7 @@ async function checkWebllm(): Promise<number> {
     rowsWithoutFamily(rows, WEBLLM_ID_PREFIX),
     rowsOutsideTheirFamily(rows, WEBLLM_ID_PREFIX),
   );
-  return failures;
+  return results;
 }
 
 /** HEADs a repository without following a redirect: a rename shows as 307. */
@@ -201,47 +249,46 @@ function printBuilds(builds: readonly DtypeBuild[]): number {
   return failures;
 }
 
-async function checkTransformersJsRow(row: CatalogJsonEntry, repoPath: string): Promise<number> {
+async function checkTransformersJsRow(row: CatalogJsonEntry): Promise<RowResult> {
+  const repoPath = engineNameOf(row.id, TRANSFORMERS_JS_ID_PREFIX);
+  if (repoPath === null) {
+    console.error(`  FAIL  ${row.id} does not start with ${TRANSFORMERS_JS_ID_PREFIX}`);
+    return { failures: 1, memory: 'unchecked' };
+  }
   const head = await headRepo(repoPath);
   if (head.status !== 200) {
     const where = head.location === null ? '' : `, now at ${head.location}`;
     console.error(`  FAIL  ${row.id} gave HTTP ${head.status}${where}`);
-    return 1;
+    return { failures: 1, memory: 'unchecked' };
   }
   console.log(`  OK    ${row.id}`);
   if (row.dtype === undefined) {
     console.log('      skip  the row names no dtype, so no build file and no memory field was checked');
-    return 0;
+    return { failures: 0, memory: 'unchecked' };
   }
   const tree: readonly HfTreeEntry[] = await hfJson(`/api/models/${repoPath}/tree/main/onnx`, HfTreeSchema);
   const builds = dtypeBuildsOf(row.dtype, tree);
-  let failures = printBuilds(builds);
-  const arch = await fetchArch(repoPath);
-  if (arch === null) {
-    console.log('      skip  no model configuration, so the memory rule has no input');
-    return failures;
+  const missingBuilds = printBuilds(builds);
+  const outcome = await fetchArch(repoPath);
+  if (outcome.kind !== 'arch') {
+    return { failures: missingBuilds + printNoArch(outcome, repoPath), memory: 'unchecked' };
   }
   const expected = transformersJsMemory(
     builds.filter((b) => b.exists).map((b) => b.bytes),
-    arch,
+    outcome.arch,
   );
-  if (expected !== null) failures += printMemory(compareMemory(memoryOf(row), expected));
-  return failures;
+  if (expected === null) {
+    console.log('      skip  no build file exists, so the memory rule has no size and no memory field was checked');
+    return { failures: missingBuilds, memory: 'unchecked' };
+  }
+  return { failures: missingBuilds + printMemory(compareMemory(memoryOf(row), expected)), memory: 'checked' };
 }
 
-async function checkTransformersJs(): Promise<number> {
+async function checkTransformersJs(): Promise<readonly RowResult[]> {
   console.log(`\n== transformers.js (${TRANSFORMERS_JS_CATALOG}) ==`);
   const rows = await readCatalog(TRANSFORMERS_JS_CATALOG);
-  let failures = 0;
-  for (const row of rows) {
-    const repoPath = engineNameOf(row.id, TRANSFORMERS_JS_ID_PREFIX);
-    if (repoPath === null) {
-      failures++;
-      console.error(`  FAIL  ${row.id} does not start with ${TRANSFORMERS_JS_ID_PREFIX}`);
-      continue;
-    }
-    failures += await checkTransformersJsRow(row, repoPath);
-  }
+  const results: RowResult[] = [];
+  for (const row of rows) results.push(await checkTransformersJsRow(row));
 
   const listing = await hfJson(
     `/api/models?author=onnx-community&library=transformers.js&limit=${ONNX_COMMUNITY_LIMIT}`,
@@ -256,25 +303,23 @@ async function checkTransformersJs(): Promise<number> {
     rowsWithoutFamily(rows, TRANSFORMERS_JS_ID_PREFIX),
     rowsOutsideTheirFamily(rows, TRANSFORMERS_JS_ID_PREFIX),
   );
-  return failures;
+  return results;
 }
 
 async function main(): Promise<void> {
-  let failures = 0;
+  const allowUnchecked = process.argv.includes(ALLOW_UNCHECKED_FLAG);
+  const results: RowResult[] = [];
   try {
-    failures += await checkWebllm();
-    failures += await checkTransformersJs();
+    results.push(...(await checkWebllm()));
+    results.push(...(await checkTransformersJs()));
   } catch (err) {
     console.error(`\nERROR: ${err instanceof Error ? err.message : String(err)}`);
     process.exit(2);
   }
-  if (failures > 0) {
-    console.error(
-      `\n${failures} check${failures === 1 ? '' : 's'} failed. Edit the catalog by hand: this script changes no file.`,
-    );
-    process.exit(1);
-  }
-  console.log('\nEvery check passed.');
+  const verdict = runVerdictOf(countRows(results), allowUnchecked);
+  if (verdict.exitCode === 0) console.log(`\n${verdict.message}`);
+  else console.error(`\n${verdict.message}`);
+  process.exit(verdict.exitCode);
 }
 
 if (import.meta.main) await main();

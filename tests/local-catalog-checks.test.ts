@@ -3,7 +3,11 @@ import { join } from 'node:path';
 import { prebuiltAppConfig } from '@mlc-ai/web-llm';
 import * as v from 'valibot';
 import {
+  ALLOW_UNCHECKED_FLAG,
+  archOutcomeOf,
   buildsTheCatalogLacks,
+  configFetchOutcomeOf,
+  countRows,
   DTYPE_FILE_SUFFIX,
   dtypeBuildIn,
   dtypeBuildsOf,
@@ -13,8 +17,10 @@ import {
   isGeneralTextBuild,
   isOfFamily,
   mlcQuantizationOf,
+  type RowResult,
   rowsOutsideTheirFamily,
   rowsWithoutFamily,
+  runVerdictOf,
   TRANSFORMERS_JS_ID_PREFIX,
   WEBLLM_ID_PREFIX,
   webllmIdsNotPrebuilt,
@@ -346,5 +352,150 @@ describe('the script writes no file', () => {
   it('the script runs its checks only when it is the entry point, so a test can import it', async () => {
     const source = await Bun.file(join(REPO_ROOT, 'scripts', 'verify-local-catalogs.ts')).text();
     expect(source).toContain('if (import.meta.main) await main();');
+  });
+});
+
+describe('what the status of a config.json request means', () => {
+  it('every 2xx status is read', () => {
+    for (const status of [200, 204, 299]) expect(configFetchOutcomeOf(status)).toBe('read');
+  });
+
+  it('only 401 and 403 are a gated repository', () => {
+    expect(configFetchOutcomeOf(401)).toBe('gated');
+    expect(configFetchOutcomeOf(403)).toBe('gated');
+    const gated: number[] = [];
+    for (let status = 100; status < 600; status++) {
+      if (configFetchOutcomeOf(status) === 'gated') gated.push(status);
+    }
+    expect(gated).toEqual([401, 403]);
+  });
+
+  it('a 404, a rate limit, a server error and a redirect are failures, not a skip', () => {
+    for (const status of [404, 429, 500, 502, 503, 301, 307, 400, 199, 300]) {
+      expect({ status, outcome: configFetchOutcomeOf(status) }).toEqual({ status, outcome: 'failed' });
+    }
+  });
+});
+
+describe('what a config.json answer gives the memory rule', () => {
+  const config = { num_hidden_layers: 30, num_attention_heads: 9, num_key_value_heads: 3, hidden_size: 576 };
+
+  it('a 200 with an architecture gives the architecture', () => {
+    expect(archOutcomeOf(200, config)).toEqual({
+      kind: 'arch',
+      arch: { numHiddenLayers: 30, numKeyValueHeads: 3, headDim: 64 },
+    });
+  });
+
+  it('a 200 whose body states no architecture is its own outcome, not a gated repository', () => {
+    expect(archOutcomeOf(200, { model_type: 'something-else' })).toEqual({ kind: 'no-architecture' });
+    expect(archOutcomeOf(200, undefined)).toEqual({ kind: 'no-architecture' });
+  });
+
+  it('401 and 403 are gated and keep the status, and the body is not read', () => {
+    expect(archOutcomeOf(401, config)).toEqual({ kind: 'gated', status: 401 });
+    expect(archOutcomeOf(403, undefined)).toEqual({ kind: 'gated', status: 403 });
+  });
+
+  it('any other status is a failure and keeps the status, even with a body that parses', () => {
+    expect(archOutcomeOf(404, config)).toEqual({ kind: 'failed', status: 404 });
+    expect(archOutcomeOf(429, undefined)).toEqual({ kind: 'failed', status: 429 });
+    expect(archOutcomeOf(503, undefined)).toEqual({ kind: 'failed', status: 503 });
+  });
+});
+
+describe('the counts of a run', () => {
+  const rows: readonly RowResult[] = [
+    { failures: 0, memory: 'checked' },
+    { failures: 2, memory: 'checked' },
+    { failures: 0, memory: 'unchecked' },
+    { failures: 1, memory: 'unchecked' },
+    { failures: 0, memory: 'unchecked' },
+  ];
+
+  it('adds the failures and puts every row in exactly one memory count', () => {
+    const counts = countRows(rows);
+    expect(counts).toEqual({ failures: 3, memoryChecked: 2, memoryUnchecked: 3 });
+    expect(counts.memoryChecked + counts.memoryUnchecked).toBe(rows.length);
+  });
+
+  it('no row gives three zeros', () => {
+    expect(countRows([])).toEqual({ failures: 0, memoryChecked: 0, memoryUnchecked: 0 });
+  });
+});
+
+describe('the verdict of a run', () => {
+  it('says every check passed only when no check failed and no row is unchecked', () => {
+    expect(runVerdictOf({ failures: 0, memoryChecked: 8, memoryUnchecked: 0 }, false)).toEqual({
+      exitCode: 0,
+      message: 'Every check passed. The memory check ran for all 8 rows.',
+    });
+  });
+
+  it('one unchecked row is not a pass: exit 3, both counts, and no "Every check passed"', () => {
+    const verdict = runVerdictOf({ failures: 0, memoryChecked: 7, memoryUnchecked: 1 }, false);
+    expect(verdict.exitCode).toBe(3);
+    expect(verdict.message).toBe(
+      'No check failed, but this is not a pass. The memory check ran for 7 of 8 rows and did not run for 1. ' +
+        `Read the skip lines above. Pass ${ALLOW_UNCHECKED_FLAG} to accept the unchecked rows.`,
+    );
+    expect(verdict.message).not.toContain('Every check passed');
+  });
+
+  it('the flag turns unchecked rows into exit 0, still with both counts and no "Every check passed"', () => {
+    const verdict = runVerdictOf({ failures: 0, memoryChecked: 5, memoryUnchecked: 3 }, true);
+    expect(verdict.exitCode).toBe(0);
+    expect(verdict.message).toBe(
+      `No check failed. The memory check ran for 5 of 8 rows and did not run for 3. ${ALLOW_UNCHECKED_FLAG} accepts the unchecked rows.`,
+    );
+    expect(verdict.message).not.toContain('Every check passed');
+  });
+
+  it('a failed check is exit 1 with or without the flag, and states the memory counts', () => {
+    for (const allow of [false, true]) {
+      const verdict = runVerdictOf({ failures: 1, memoryChecked: 6, memoryUnchecked: 2 }, allow);
+      expect(verdict.exitCode).toBe(1);
+      expect(verdict.message).toBe(
+        '1 check failed. The memory check ran for 6 of 8 rows and did not run for 2. ' +
+          'Edit the catalog by hand: this script changes no file.',
+      );
+    }
+    expect(runVerdictOf({ failures: 2, memoryChecked: 8, memoryUnchecked: 0 }, false).message).toContain(
+      '2 checks failed. The memory check ran for 8 of 8 rows and did not run for 0.',
+    );
+  });
+
+  it('a run over no row is not a pass, with or without the flag', () => {
+    for (const allow of [false, true]) {
+      expect(runVerdictOf({ failures: 0, memoryChecked: 0, memoryUnchecked: 0 }, allow)).toEqual({
+        exitCode: 1,
+        message: 'The catalogs hold no row, so nothing was checked.',
+      });
+    }
+  });
+
+  it('no combination of counts prints "Every check passed" with an unchecked row or a failure', () => {
+    for (const failures of [0, 1, 3]) {
+      for (const memoryChecked of [0, 1, 8]) {
+        for (const memoryUnchecked of [0, 1, 8]) {
+          for (const allow of [false, true]) {
+            const verdict = runVerdictOf({ failures, memoryChecked, memoryUnchecked }, allow);
+            const saysPassed = verdict.message.includes('Every check passed');
+            expect({ failures, memoryChecked, memoryUnchecked, allow, saysPassed }).toEqual({
+              failures,
+              memoryChecked,
+              memoryUnchecked,
+              allow,
+              saysPassed: failures === 0 && memoryUnchecked === 0 && memoryChecked > 0,
+            });
+            if (!allow && (failures > 0 || memoryUnchecked > 0)) expect(verdict.exitCode).not.toBe(0);
+          }
+        }
+      }
+    }
+  });
+
+  it('the flag is the one the script reads', () => {
+    expect(ALLOW_UNCHECKED_FLAG).toBe('--allow-unchecked');
   });
 });

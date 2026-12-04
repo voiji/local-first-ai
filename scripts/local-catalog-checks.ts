@@ -5,6 +5,7 @@
  * unit tests run it with no network.
  */
 import type { TransformersDtype } from '../src/adapters/catalog';
+import { archFromHfConfig, type ModelArch } from './local-memory-rule';
 
 /** The part of a local catalog row that the checks read. */
 export interface LocalRow {
@@ -200,4 +201,115 @@ export function dtypeBuildsOf(
 ): readonly DtypeBuild[] {
   const names = dtype.webgpu === dtype.wasm ? [dtype.webgpu] : [dtype.webgpu, dtype.wasm];
   return names.map((name) => dtypeBuildIn(name, tree));
+}
+
+// ── Did the memory check run? ───────────────────────────────────────────────
+
+/**
+ * What the HTTP status of a request for a repository's `config.json` means.
+ *
+ *   'read'    2xx. The body is the configuration.
+ *   'gated'   401 or 403. The repository wants a token (Meta Llama, for one).
+ *             The catalog is not at fault, and the memory check cannot run.
+ *   'failed'  Anything else. The run has failed.
+ *
+ * 404 is 'failed' on purpose. The script asks for a configuration only after
+ * the row named the repository: a WebLLM row states it in `baseModelId`, and a
+ * transformers.js repository has just answered 200. So a 404 means a wrong
+ * name in the catalog or a repository with no `config.json`, and a person has
+ * to look. A 429 or a 5xx says nothing about the catalog, and a run that
+ * skipped rows for it is not a pass.
+ */
+export type ConfigFetchOutcome = 'read' | 'gated' | 'failed';
+
+export function configFetchOutcomeOf(status: number): ConfigFetchOutcome {
+  if (status >= 200 && status < 300) return 'read';
+  if (status === 401 || status === 403) return 'gated';
+  return 'failed';
+}
+
+/** What one request for a model's configuration gave the memory rule. */
+export type ArchOutcome =
+  | { readonly kind: 'arch'; readonly arch: ModelArch }
+  | { readonly kind: 'gated'; readonly status: number }
+  | { readonly kind: 'no-architecture' }
+  | { readonly kind: 'failed'; readonly status: number };
+
+/**
+ * The outcome of a configuration request, from its HTTP status and its parsed
+ * body. The body is read only for a 2xx status. A body that holds no
+ * architecture (`archFromHfConfig` gives `null`) is its own outcome: the
+ * request worked, and the memory rule still has no input.
+ */
+export function archOutcomeOf(status: number, body: unknown): ArchOutcome {
+  const fetched = configFetchOutcomeOf(status);
+  if (fetched === 'gated') return { kind: 'gated', status };
+  if (fetched === 'failed') return { kind: 'failed', status };
+  const arch = archFromHfConfig(body);
+  return arch === null ? { kind: 'no-architecture' } : { kind: 'arch', arch };
+}
+
+/**
+ * What the script found for one catalog row. `memory` is 'checked' only when
+ * the memory rule had all its inputs and every memory field was compared.
+ */
+export interface RowResult {
+  readonly failures: number;
+  readonly memory: 'checked' | 'unchecked';
+}
+
+/** The counts of a whole run. `memoryChecked + memoryUnchecked` is the number of rows. */
+export interface RunCounts {
+  readonly failures: number;
+  readonly memoryChecked: number;
+  readonly memoryUnchecked: number;
+}
+
+/** Adds up the rows. Every row lands in exactly one of the two memory counts. */
+export function countRows(rows: readonly RowResult[]): RunCounts {
+  return {
+    failures: rows.reduce((sum, r) => sum + r.failures, 0),
+    memoryChecked: rows.filter((r) => r.memory === 'checked').length,
+    memoryUnchecked: rows.filter((r) => r.memory === 'unchecked').length,
+  };
+}
+
+/** The flag that lets a run with unchecked rows exit 0. */
+export const ALLOW_UNCHECKED_FLAG = '--allow-unchecked';
+
+/** Exit 1: a check failed. Exit 3: no check failed, and the memory check did not run for some row. */
+export interface RunVerdict {
+  readonly exitCode: 0 | 1 | 3;
+  readonly message: string;
+}
+
+const plural = (n: number, word: string): string => `${n} ${word}${n === 1 ? '' : 's'}`;
+
+/**
+ * The last line of a run and its exit code, from the counts. "Every check
+ * passed" is printed only when no check failed and the memory check ran for
+ * every row. A run with unchecked rows exits 3 unless `allowUnchecked` is set,
+ * and it states both counts either way.
+ */
+export function runVerdictOf(counts: RunCounts, allowUnchecked: boolean): RunVerdict {
+  const { failures, memoryChecked, memoryUnchecked } = counts;
+  const rows = memoryChecked + memoryUnchecked;
+  const memory = `The memory check ran for ${memoryChecked} of ${plural(rows, 'row')} and did not run for ${memoryUnchecked}.`;
+  if (failures > 0) {
+    return {
+      exitCode: 1,
+      message: `${plural(failures, 'check')} failed. ${memory} Edit the catalog by hand: this script changes no file.`,
+    };
+  }
+  if (rows === 0) return { exitCode: 1, message: 'The catalogs hold no row, so nothing was checked.' };
+  if (memoryUnchecked === 0) {
+    return { exitCode: 0, message: `Every check passed. The memory check ran for all ${plural(rows, 'row')}.` };
+  }
+  if (allowUnchecked) {
+    return { exitCode: 0, message: `No check failed. ${memory} ${ALLOW_UNCHECKED_FLAG} accepts the unchecked rows.` };
+  }
+  return {
+    exitCode: 3,
+    message: `No check failed, but this is not a pass. ${memory} Read the skip lines above. Pass ${ALLOW_UNCHECKED_FLAG} to accept the unchecked rows.`,
+  };
 }
