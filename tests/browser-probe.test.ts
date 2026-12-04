@@ -2,13 +2,27 @@ import { describe, expect, it } from 'bun:test';
 import { allWebllmSuffixes, probeBrowser } from '../src/probes/browser';
 
 describe('probeBrowser', () => {
-  it('returns NO_AVAILABILITY when navigator is absent (Bun env, no DI)', async () => {
-    // probeBrowser checks `typeof navigator` upfront; in Bun's default
-    // environment navigator is undefined, so the result is NO_AVAILABILITY.
+  it('with no option, reports no GPU, no cached model and no local engine outside a browser', async () => {
+    // Bun defines `navigator` (without `gpu`), so the probe runs in full:
+    // the default detectors load the engine packages and both answer "no".
     const av = await probeBrowser();
     expect(av.device.hasGPU).toBe(false);
     expect(av.cachedModels.size).toBe(0);
     expect(av.promptApi).toBe(false);
+    expect(av.transformersJs).toBe(false);
+  });
+
+  it('keeps the two detector answers apart, and awaits an async detector', async () => {
+    const onlyPrompt = await probeBrowser({
+      detectPromptApi: () => Promise.resolve(true),
+      detectTransformersJs: () => false,
+    });
+    expect([onlyPrompt.promptApi, onlyPrompt.transformersJs]).toEqual([true, false]);
+    const onlyTransformers = await probeBrowser({
+      detectPromptApi: () => false,
+      detectTransformersJs: () => Promise.resolve(true),
+    });
+    expect([onlyTransformers.promptApi, onlyTransformers.transformersJs]).toEqual([false, true]);
   });
 
   it('forwards injected detectors and produces a populated snapshot', async () => {
@@ -16,8 +30,7 @@ describe('probeBrowser', () => {
       detectPromptApi: () => true,
       detectTransformersJs: () => true,
     });
-    // navigator is still absent so device probe falls back to NO_DEVICE,
-    // but the injected detectors short-circuit the dynamic imports.
+    // The injected detectors replace the two that load the engine packages.
     expect(av.promptApi).toBe(true);
     expect(av.transformersJs).toBe(true);
   });
@@ -28,9 +41,9 @@ describe('probeBrowser', () => {
       detectPromptApi: () => false,
       detectTransformersJs: () => false,
     });
-    // No cache probe seam — defaults to false in Bun, so cachedModels
-    // stays empty regardless of the candidate list. Test asserts the
-    // call doesn't reject for a custom list.
+    // probeBrowser has no seam for the cache probe, and Bun has no
+    // IndexedDB, so no candidate is ever reported as cached here. The
+    // test asserts that a custom list does not make the call reject.
     expect(av.cachedModels.size).toBe(0);
   });
 });

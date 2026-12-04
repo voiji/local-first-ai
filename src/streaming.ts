@@ -3,7 +3,7 @@ import type {
   LanguageModelV4StreamPart,
   LanguageModelV4StreamResult,
 } from '@ai-sdk/provider';
-import { type AttemptRecord, classifyError, isAbort, RouterError } from './errors';
+import { type AttemptRecord, classifyError, failedFinishError, isAbort, isFailedFinish, RouterError } from './errors';
 import type { RegistryEntry } from './registry';
 import { pickCandidates, type RouterDeps } from './router';
 
@@ -34,17 +34,6 @@ export function isCommitPart(part: LanguageModelV4StreamPart): boolean {
     default:
       return false;
   }
-}
-
-type FinishReason = Extract<LanguageModelV4StreamPart, { type: 'finish' }>['finishReason'];
-
-/**
- * A finish reason that says the candidate did not complete its answer. `interrupted`
- * means the provider stream ended without a completion signal. Every other reason is
- * a normal finish.
- */
-function isFailedFinish(reason: FinishReason): boolean {
-  return reason.unified === 'error' || reason.unified === 'interrupted';
 }
 
 export async function streamWithFailover(
@@ -139,10 +128,7 @@ async function tryCandidate(
         return { kind: 'aborted', error: signal.reason };
       }
       if (isFailedFinish(part.finishReason)) {
-        const { unified, raw } = part.finishReason;
-        const failure = new Error(
-          `stream finished with reason '${unified}' (raw: ${raw === undefined ? 'none' : `'${raw}'`}) before any output`,
-        );
+        const failure = failedFinishError('stream', part.finishReason);
         stopUpstream(reader, failure);
         return makeAttempt(deps, entry, failure, start);
       }

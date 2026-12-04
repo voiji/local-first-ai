@@ -66,3 +66,6 @@ docs/patterns/
 # Stryker mutation testing: the sandbox copy and the reports
 .stryker-tmp*/
 reports/
+
+# Local cache of an editor plugin
+.impeccable/

@@ -44,6 +44,7 @@ export {
   classifyError,
   EmptyCandidatePoolError,
   type ErrorClass,
+  FailedFinishError,
   InvalidProviderConfigError,
   MissingPinnedModelError,
   NoProvidersError,

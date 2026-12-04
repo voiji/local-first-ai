@@ -23,7 +23,24 @@
     "src/signal.ts",
     "src/prepare.ts",
     "src/cross-tab.ts",
-    "src/streaming.ts"
+    "src/streaming.ts",
+    "src/index.ts",
+    "src/adapters/index.ts",
+    "src/adapters/catalog.ts",
+    "src/adapters/openai-compatible.ts",
+    "src/adapters/anthropic.ts",
+    "src/adapters/openai.ts",
+    "src/adapters/google.ts",
+    "src/adapters/mistral.ts",
+    "src/adapters/openrouter.ts",
+    "src/adapters/groq.ts",
+    "src/adapters/cerebras.ts",
+    "src/adapters/github.ts",
+    "src/adapters/nvidia.ts",
+    "src/adapters/sambanova.ts",
+    "src/adapters/hyperbolic.ts",
+    "src/adapters/prompt-api.ts",
+    "src/probes/device.ts"
   ],
   "ignorePatterns": [
     "dist",
@@ -49,5 +66,6 @@
     "reportMutants": false,
     "reportScoreTable": true
   },
+  "timeoutMS": 30000,
   "concurrency": 4
 }
