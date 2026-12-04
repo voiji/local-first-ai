@@ -35,10 +35,17 @@
  *                                worker-two two models on one Worker that the caller supplies
  *                                           (`localWorkers`): the second model is refused, and a
  *                                           call on the first model after that. Needs LOCAL_SHARED_WORKER
- *                                worker-release  webllm only. A model whose load fails on the Worker (the
- *                                           network guard refuses its files), then the pinned model on
- *                                           the same Worker: does it load and answer. Needs
- *                                           LOCAL_SHARED_WORKER
+ *                                worker-release  a model whose load fails on the Worker (the network guard
+ *                                           refuses its files), then the pinned model on the same Worker.
+ *                                           webllm: the Worker is free again, so the pinned model loads
+ *                                           and answers. transformers-js: the failed load turns the engine
+ *                                           off for the page, so the pinned model is refused with no
+ *                                           request. Needs LOCAL_SHARED_WORKER
+ *                                abort-load a call on a model that has not loaded, aborted after
+ *                                           LOCAL_SHARED_ABORT_MS. Then a second call, started when the
+ *                                           first one rejects, so while the load still runs. Then a third.
+ *                                           On an empty profile the load is a download. With
+ *                                           LOCAL_SHARED_WORKER the engine runs in that Worker
  *   LOCAL_SHARED_WORKER=<path>   worker-two and worker-release. A built Worker script that runs the engine's worker
  *                                handler. The page loads it as a module Worker. The repository has no
  *                                such script. To make one, write this entry file and build it:
@@ -55,6 +62,8 @@
  *                                `node_modules`.
  *   LOCAL_SHARED_TJS_DEVICE      wasm (default) or webgpu. The device of the transformers.js engine.
  *   LOCAL_SHARED_LONG_TOKENS     the output limit of the long stream of `cancel` (default 300).
+ *   LOCAL_SHARED_ABORT_MS        abort-load only. When `abort()` runs, counted from the start of the
+ *                                call (default 2000).
  *   LOCAL_SHARED_NETWORK         allow (default) or block. block refuses every request that
  *                                leaves localhost, so a run from a warm cache cannot download.
  *   LOCAL_SHARED_BUNDLE=<path>   serve this file as the browser bundle (the control arm, a
@@ -92,6 +101,7 @@ const SCENARIOS = [
   'facts',
   'worker-two',
   'worker-release',
+  'abort-load',
 ] as const;
 type Scenario = (typeof SCENARIOS)[number];
 const BROWSERS = ['chromium', 'chrome-headed', 'chrome-headless'] as const;
@@ -112,6 +122,7 @@ const OUT = process.env.LOCAL_SHARED_OUT;
 const TJS_WEBGPU = process.env.LOCAL_SHARED_TJS_DEVICE === 'webgpu';
 const LONG_TOKENS = Number(process.env.LOCAL_SHARED_LONG_TOKENS || 300);
 const WORKER_SCRIPT = process.env.LOCAL_SHARED_WORKER;
+const ABORT_MS = Number(process.env.LOCAL_SHARED_ABORT_MS || 2000);
 
 const WEBLLM_ID = 'SmolLM2-360M-Instruct-q4f16_1-MLC';
 const TJS_REPO = 'onnx-community/SmolLM2-360M-Instruct-ONNX';
@@ -121,8 +132,14 @@ const WEBLLM_SECOND_ID = 'Llama-3.2-1B-Instruct-q4f16_1-MLC';
 const TJS_SECOND_REPO = 'onnx-community/Llama-3.2-1B-Instruct-ONNX';
 const SECOND_PIN = ENGINE === 'webllm' ? `webllm/${WEBLLM_SECOND_ID}` : `transformers-js/${TJS_SECOND_REPO}`;
 /** The model of `worker-release` that cannot load: its files are not in `ALLOWED`, so the guard refuses them. */
-const FAILING_PIN = 'webllm/Qwen2.5-1.5B-Instruct-q4f16_1-MLC';
-const WITH_WORKER = SCENARIO === 'worker-two' || SCENARIO === 'worker-release';
+const FAILING_PIN =
+  ENGINE === 'webllm'
+    ? 'webllm/Qwen2.5-1.5B-Instruct-q4f16_1-MLC'
+    : 'transformers-js/onnx-community/Qwen2.5-1.5B-Instruct';
+const WITH_WORKER =
+  SCENARIO === 'worker-two' ||
+  SCENARIO === 'worker-release' ||
+  (SCENARIO === 'abort-load' && WORKER_SCRIPT !== undefined);
 /** The path the page loads the Worker script from. The spec answers it with LOCAL_SHARED_WORKER. */
 const WORKER_PATH = '/local-shared-worker.js';
 /** The only model paths a run may fetch. Everything else that leaves localhost is refused. */
@@ -242,7 +259,18 @@ async function runPage(page: Page): Promise<PageReport> {
     { timeout: 15_000 },
   );
   return page.evaluate(
-    async ({ pin, secondPin, failingPin, withWorker, workerPath, engine, scenario, tjsWebgpu, longTokens }) => {
+    async ({
+      pin,
+      secondPin,
+      failingPin,
+      withWorker,
+      workerPath,
+      engine,
+      scenario,
+      tjsWebgpu,
+      longTokens,
+      abortMs,
+    }) => {
       const mod = window.aiRouter;
       if (!mod) throw new Error('ai-router bundle is not loaded');
       const gpu = window.__gpuProbe ? await window.__gpuProbe() : '{"initScript":false}';
@@ -609,6 +637,47 @@ async function runPage(page: Page): Promise<PageReport> {
         calls.push(await generate('france', 'What is the capital of France? Answer in one word.', 12));
         calls.push(await generate('sky', 'What color is the sky on a clear day? Answer in one word.', 12));
         calls.push(await generate('hot', 'What is the opposite of hot? Answer in one word.', 12));
+      } else if (scenario === 'abort-load') {
+        // The first call starts the load and its caller aborts it. The second call starts
+        // when the first one rejects, so it waits for the load that still runs.
+        const ac = new AbortController();
+        const startedAt = Date.now();
+        let firedAt: number | null = null;
+        setTimeout(() => {
+          firedAt = Date.now() - startedAt;
+          ac.abort();
+        }, abortMs);
+        let outcome: { ok: boolean; text: string | null; error: string | null };
+        try {
+          const res = await model.doGenerate({
+            prompt: [{ role: 'user', content: [{ type: 'text', text: APPLE }] }],
+            maxOutputTokens: 12,
+            temperature: 0,
+            abortSignal: ac.signal,
+          });
+          let text = '';
+          for (const part of res.content) if (part.type === 'text') text += part.text;
+          outcome = { ok: true, text, error: null };
+        } catch (e) {
+          // `isReason` is true when the rejection is the very reason of the caller's signal.
+          outcome = { ok: false, text: null, error: `${describe(e)} | isReason: ${e === ac.signal.reason}` };
+        }
+        const endedAt = Date.now();
+        calls.push({
+          label: 'aborted',
+          mode: 'generate',
+          prompt: APPLE,
+          startedAt,
+          firstTextAt: null,
+          endedAt,
+          ms: endedAt - startedAt,
+          finish: null,
+          outputTokens: null,
+          abortedAtMs: firedAt,
+          ...outcome,
+        });
+        calls.push(await generate('second', APPLE, 12));
+        calls.push(await generate('third', APPLE, 12));
       } else if (scenario === 'worker-two' || scenario === 'worker-release') {
         // A call that does not end is the suspected defect, so every call races a clock.
         // The call itself is not stopped: it keeps its place in the engine's queue.
@@ -680,6 +749,7 @@ async function runPage(page: Page): Promise<PageReport> {
       scenario: SCENARIO,
       tjsWebgpu: TJS_WEBGPU,
       longTokens: LONG_TOKENS,
+      abortMs: ABORT_MS,
     },
   );
 }
@@ -865,6 +935,49 @@ test.describe(`calls that share one local model instance (${ENGINE}, SmolLM2-360
       const secondRepo = ENGINE === 'webllm' ? WEBLLM_SECOND_ID : TJS_SECOND_REPO;
       expect(net.filter((r) => r.url.includes(secondRepo)).map((r) => r.url)).toEqual([]);
       expect(summary.filter((c) => c.call === 'worker-error').map((c) => c.error)).toEqual([]);
+      return;
+    }
+    if (SCENARIO === 'abort-load') {
+      // The caller is answered when it aborts, with the reason of its own signal, not when the load ends.
+      const aborted = byLabel('aborted');
+      expect(aborted.abortedAtMs, 'abort() did not run before the call ended').not.toBeNull();
+      expect(aborted.ok, `the aborted call returned ${JSON.stringify(aborted.text)}`).toBe(false);
+      expect(aborted.error ?? '').toContain('AbortError');
+      expect(aborted.error ?? '').toContain('isReason: true');
+      expect(aborted.ms - (aborted.abortedAtMs ?? 0), 'the caller waited for the load').toBeLessThan(500);
+      // The load went on after the caller left: the next call waited for it and took longer than the third.
+      const second = byLabel('second');
+      const third = byLabel('third');
+      expect(second.ok, second.error ?? '').toBe(true);
+      expect(third.ok, third.error ?? '').toBe(true);
+      expect(second.text ?? '').not.toBe('');
+      expect(third.text).toBe(second.text);
+      expect(second.ms, 'the second call did not wait for a load').toBeGreaterThan(third.ms);
+      // One load for the page: no model file is fetched twice, and one GPU device is made.
+      // A Worker makes its device outside the page, so the page counts none there.
+      const fetched = net.filter((r) => !r.refused && (r.kind === 'shard' || r.kind === 'wasm-lib')).map((r) => r.url);
+      expect(fetched.length, 'a model file was fetched twice').toBe(new Set(fetched).size);
+      if (ENGINE === 'webllm' && !WITH_WORKER) {
+        expect(report.probe.filter((p) => p.kind === 'requestDevice').length).toBe(1);
+      }
+      return;
+    }
+    if (SCENARIO === 'worker-release' && ENGINE === 'transformers-js') {
+      // A failed transformers.js load does not free the Worker. It turns the engine off
+      // for the page: the load fails with the provider's own error, and every later call
+      // on any model is refused at once with the engine error and sends no request.
+      const failed = byLabel('failing-model-load');
+      expect(failed.ok).toBe(false);
+      expect(failed.error ?? '').not.toContain('NOT ENDED');
+      expect(failed.error ?? '').not.toContain('LocalWorkerHeldError');
+      expect(failed.error ?? '').not.toContain('LocalEngineUnusableError');
+      for (const label of ['next-model-load', 'next-model-again', 'failing-model-after', 'next-model-last']) {
+        const refused = byLabel(label);
+        expect(refused.ok, label).toBe(false);
+        expect(refused.error ?? '', label).toContain('LocalEngineUnusableError');
+        expect(refused.ms, label).toBeLessThan(1000);
+      }
+      expect(net.filter((r) => r.url.includes(TJS_REPO)).map((r) => r.url)).toEqual([]);
       return;
     }
     if (SCENARIO === 'worker-release') {
