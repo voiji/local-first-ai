@@ -73,8 +73,13 @@ async function tryCandidate(
       return makeAttempt(deps, entry, err, start);
     }
 
+    // A provider can report the caller's abort without throwing: it closes the
+    // stream, or it sends an error part. Both go through the same rule as a throw.
     if (chunk.done) {
       reader.releaseLock();
+      if (isAbort(undefined, options.abortSignal)) {
+        return { kind: 'aborted', error: options.abortSignal?.reason };
+      }
       return makeAttempt(deps, entry, new Error('stream ended before any content part'), start);
     }
 
@@ -82,6 +87,9 @@ async function tryCandidate(
 
     if (part.type === 'error') {
       reader.releaseLock();
+      if (isAbort(part.error, options.abortSignal)) {
+        return { kind: 'aborted', error: part.error };
+      }
       return makeAttempt(deps, entry, part.error, start);
     }
 

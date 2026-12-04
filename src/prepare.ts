@@ -115,10 +115,10 @@ export function createPrepare(deps: PrepareDeps): Prepare {
     let chain: Promise<void>;
     try {
       chain = deps.loadEngine(target, signal, (p) => {
-        const s = status.get();
-        if (s.state === 'preparing' && s.target === target) {
-          status.set({ state: 'preparing', target, progress: p });
-        }
+        // While `abortCtrl` is this run's controller, the status is `preparing`
+        // for this run's target. Progress from an earlier run is dropped.
+        if (abortCtrl !== ctrl) return;
+        status.set({ state: 'preparing', target, progress: p });
       });
     } catch (err) {
       fail(target, ctrl, err);
