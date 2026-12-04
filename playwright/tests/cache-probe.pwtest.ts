@@ -84,7 +84,7 @@ function probe(page: Page): Promise<ProbeView> {
     const snapshot = await mod.probeBrowser();
     // The cloud key is never used: no call is made on this router.
     const { control } = mod.aiRouter(
-      { providers: { anthropic: 'sk-test', local: { transformersJs: true } } },
+      { providers: { anthropic: 'sk-test', local: { transformersJs: true } }, minLocalQuality: 0 },
       { availability: snapshot, prep: 'off' },
     );
     const cache = await caches.open('transformers-cache');
@@ -208,7 +208,13 @@ test.describe('probeBrowser() and a downloaded transformers.js model (downloads 
 
       // 3. A router built after the reload ranks it first and serves it.
       expect(after.candidateIds[0]).toBe(PIN);
-      expect(after.current).toEqual({ id: PIN, provider: 'transformers-js', local: true, degraded: false });
+      expect(after.current).toEqual({
+        id: PIN,
+        provider: 'transformers-js',
+        local: true,
+        degraded: false,
+        belowFloor: false,
+      });
     } finally {
       await context.close();
     }
