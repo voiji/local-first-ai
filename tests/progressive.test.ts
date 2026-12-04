@@ -50,7 +50,7 @@ const prodPrepTargets = pickPrepTargets(
   (e) => e.quality,
 );
 const firstPrepTarget = prodPrepTargets[0];
-if (firstPrepTarget === undefined) throw new Error('no prep target for fullDevice — refresh-local-catalogs');
+if (firstPrepTarget === undefined) throw new Error('no prep target for fullDevice — edit the catalog by hand');
 const TARGET = firstPrepTarget.id;
 // The tests below are about how preparation runs, not about which model is
 // good enough to prepare. The models that fit `fullDevice` sit below the
@@ -302,7 +302,7 @@ describe('aiRouter progressive enhancement', () => {
     const expected = [...transformersJsCatalogJson]
       .filter((e) => e.peakMemoryMB === undefined || e.peakMemoryMB <= TAB_BUDGET_MB)
       .sort((a, b) => b.quality - a.quality)[0];
-    if (expected === undefined) throw new Error('no transformers-js entry fits 2GB budget — refresh-local-catalogs');
+    if (expected === undefined) throw new Error('no transformers-js entry fits 2GB budget — edit the catalog by hand');
     expect(preppedTargets).toEqual([modelIdOrThrow(expected.id)]);
   });
 

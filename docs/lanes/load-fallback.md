@@ -40,7 +40,7 @@ Confidence: high for the new instance per call. Medium for the probe as the sour
 - **A metadata probe, upstream.** `@browser-ai/transformers-js` always sends `dtype: 'auto'` (`dist/index.mjs:1639`, `1738`). `from_pretrained` calls `get_model_files` with it (`transformers.web.js:20420`), and `selectDtype` there gets no `configDtype` (`:20192`), so it names the device default: `model_quantized.onnx` on wasm, `model.onnx` plus `model.onnx_data` on webgpu. Each is a `Range: bytes=0-0` request, not a download. Observed on wasm: one `model_quantized.onnx` probe per model, while the real load of Phi-4-mini used `model_q4f16.onnx`. The reporter saw `model.onnx`, which is the webgpu name. The row says the device was wasm, and on wasm this lane saw no `model.onnx` request. The two do not agree: either that browser ran the webgpu device, or a path not found here made the request.
 - **A new instance per call, in `src/`, fixed.** In a browser `provider.languageModel()` returns a new instance each time (`dist/index.mjs:2816`). Only the server path keeps instances. `resolveModel` (`src/index.ts:508`) and `defaultEngineLoader` (`src/index.ts:467`) asked for one per use. Observed: the second call on one router fetched `model_quantized.onnx` again and took 33 s.
 
-No dtype is passed anywhere in `src/`, and no catalog field carries one. The catalog script assumes "transformers.js loads q4f16 by default" (`scripts/refresh-local-catalogs.ts:490`, `:592`). That is false for three of the four entries: on wasm they load q8 (`model_quantized.onnx`), and on webgpu the default is fp32. Only Phi-4-mini declares q4f16 in its own `config.json`. Not fixed: the right dtype depends on the device and on which files each repository has, so it belongs in the catalog.
+No dtype is passed anywhere in `src/`, and no catalog field carries one. The catalog script assumes "transformers.js loads q4f16 by default" (`scripts/refresh-local-catalogs.ts:490`, `:592`, a script that was deleted later). That is false for three of the four entries: on wasm they load q8 (`model_quantized.onnx`), and on webgpu the default is fp32. Only Phi-4-mini declares q4f16 in its own `config.json`. Not fixed: the right dtype depends on the device and on which files each repository has, so it belongs in the catalog.
 
 ### Sub-defect 1, the missing chunk: upstream, cause not proven
 
@@ -159,7 +159,7 @@ Tests: in `tests/transformers-engine.test.ts`. Red first: "the settings carry th
 
 ## T8: Phi-4-mini left the transformers.js catalog
 
-The entry `transformers-js/onnx-community/Phi-4-mini-instruct-ONNX-GQA` is removed. No test, example or document named it: every other "Phi-4-mini" in the repository is the WebLLM model, which stays. No existing test changed, and none depended on it being the largest transformers.js model. `bun run scripts/refresh-local-catalogs.ts` writes this catalog and knows neither the removal nor the dtype field, so a refresh would undo both. The script is outside this lane.
+The entry `transformers-js/onnx-community/Phi-4-mini-instruct-ONNX-GQA` is removed. No test, example or document named it: every other "Phi-4-mini" in the repository is the WebLLM model, which stays. No existing test changed, and none depended on it being the largest transformers.js model. `bun run scripts/refresh-local-catalogs.ts` (deleted later, in plan task T14) writes this catalog and knows neither the removal nor the dtype field, so a refresh would undo both. The script is outside this lane.
 
 ## Test results
 
@@ -350,7 +350,7 @@ So a call fails over only inside the list it took at its start. An entry that be
 
 `tests/transformers-engine.test.ts` now expects the pairs of the table in D. A second test pins the memory fields.
 
-The memory fields of each entry now describe the larger of its two builds. The rule is the one of `scripts/refresh-local-catalogs.ts`, applied by hand to the bytes in D. The script was not run.
+The memory fields of each entry now describe the larger of its two builds. The rule is the one of `scripts/refresh-local-catalogs.ts` (deleted later, the rule now lives in `scripts/local-memory-rule.ts`), applied by hand to the bytes in D. The script was not run.
 
 - `sizeMB` = round(bytes / 1,048,576)
 - `vramMB` = round(`sizeMB` * 1.1)

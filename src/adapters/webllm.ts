@@ -65,13 +65,11 @@ function buildAppConfigWithContextOverride(mlcId: string, contextWindow: number)
 }
 
 /**
- * Catalog auto-curated from MLC's `prebuiltAppConfig` via
- * scripts/refresh-local-catalogs.ts. Top-1 model per VRAM tier,
- * filtered to instruction-tuned q4f16_1 variants with HF / AA
- * benchmark coverage. No hand-typed quality numbers, no hand-typed
- * entry selection.
+ * The catalog is kept by hand: a person edits `webllm-catalog.json`.
+ * Every id is a record of MLC's `prebuiltAppConfig`, and each row
+ * states where its quality number comes from (`qualitySource`).
  *
- * Refresh: `bun run scripts/refresh-local-catalogs.ts`
+ * Check: `bun run scripts/verify-local-catalogs.ts`
  */
 const parsedCatalog = v.parse(CatalogJsonSchema, catalogJson);
 const catalog: readonly RegistryEntry[] = parsedCatalog.map((e) => toRegistryEntry(e, 'webllm'));
@@ -104,9 +102,8 @@ const BASE_MODEL_BY_CATALOG_ID: ReadonlyMap<string, string> = new Map(
 /**
  * Recover the HF base model id from an MLC slug (e.g.
  * `Llama-3.2-1B-Instruct-q4f16_1-MLC` → `meta-llama/Llama-3.2-1B-Instruct`).
- * Mirrors the NAMING_MAP in scripts/refresh-local-catalogs.ts —
- * kept in sync so that catalog discovery and adapter lookup share
- * one mapping convention.
+ * MLC strips the creator from its model ids. The creator is restored
+ * here by the prefix of the model family.
  */
 function mlcToBaseModelId(mlcSuffix: string): string | null {
   const stripped = mlcSuffix.replace(/-q\df\d+_\d+-MLC(-\w+)?$/, '');

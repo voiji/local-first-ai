@@ -1,6 +1,6 @@
 /**
- * Provider-listing probes shared between verify-catalogs.ts (drift
- * detector) and refresh-catalogs.ts (catalog generator).
+ * Provider-listing probes of verify-catalogs.ts, the drift detector
+ * of the cloud catalogs.
  *
  * Each probe owns one provider's:
  *   - listing URL
@@ -15,8 +15,7 @@
  *      where `suffix` matches what `provider.languageModel(suffix)`
  *      would receive at runtime (the part of ModelId AFTER the
  *      first '/').
- *   4. Both verify-catalogs and refresh-catalogs pick the new probe
- *      up automatically.
+ *   4. verify-catalogs picks the new probe up automatically.
  */
 import * as v from 'valibot';
 
@@ -25,7 +24,7 @@ import * as v from 'valibot';
  * RegistryEntry — the parts the provider knows definitively.
  *
  * Quality is NOT here — providers don't publish leaderboard rankings.
- * That stays editorial in include.json + benchmarks.json.
+ * A person writes it into the catalog, with its `qualitySource`.
  */
 export interface RemoteFacts {
   contextWindow?: number;
@@ -119,11 +118,9 @@ export function extractOpenRouter(raw: unknown): Map<string, RemoteFacts> {
 
 /**
  * Derive `RemoteFacts.costTier` from OpenRouter's per-token pricing.
- * OR exposes prompt + completion rates per token; we convert to
- * AA's `$/M tokens (3:1 in:out blend)` scale and apply the same band
- * thresholds as catalog-resolve's costTierFromPrice — so a model
- * routed through OR fallback shares the same costTier semantics as
- * one resolved directly from AA.
+ * OR exposes prompt + completion rates per token; we convert to a
+ * `$/M tokens (3:1 in:out blend)` scale and apply the band thresholds
+ * of `costTierFromBlendedPerMTok`.
  *
  * Returns undefined when pricing data is incomplete; caller falls
  * back to other sources or skips the entry.
@@ -200,10 +197,8 @@ export function extractGroq(raw: unknown): Map<string, RemoteFacts> {
 
 /**
  * Convert blended USD per 1M tokens to a costTier band. The single
- * source of truth used by both AA-derived costTier (catalog-resolve)
- * and OpenRouter-derived costTier (extractOpenRouter below). Same
- * thresholds applied uniformly — a model resolved through either path
- * lands in the same band.
+ * source of truth for the bands. `extractOpenRouter` below is its one
+ * caller today.
  */
 export function costTierFromBlendedPerMTok(usd: number): 'free' | 'low' | 'medium' | 'high' {
   if (usd < 0.5) return 'free';
@@ -386,8 +381,8 @@ export const PROVIDER_PROBES: readonly ProviderProbe[] = [
   },
   {
     // OpenAI's /v1/models returns OpenAI-wire shape with id +
-    // created + owned_by, no capabilities. include.json carries
-    // the rest.
+    // created + owned_by, no capabilities. The catalog row carries
+    // the rest, written by hand.
     id: 'openai',
     listingUrl: 'https://api.openai.com/v1/models',
     authEnv: 'OPENAI_API_KEY',
@@ -407,10 +402,10 @@ export interface FetchResult {
 /**
  * Fetch + extract a provider's listing. Returns a discriminated
  * result so callers can distinguish "skipped (no auth)" from
- * "network error" from "successful extraction." Both verify-catalogs
- * and refresh-catalogs use this; the upstream provider listing is
- * fetched at most once per script invocation regardless of how many
- * times the probe is referenced.
+ * "network error" from "successful extraction." verify-catalogs uses
+ * this; the upstream provider listing is fetched at most once per
+ * script invocation regardless of how many times the probe is
+ * referenced.
  */
 export async function fetchProbeFacts(probe: ProviderProbe): Promise<FetchResult> {
   const headers: Record<string, string> = { Accept: 'application/json', ...probe.extraHeaders };

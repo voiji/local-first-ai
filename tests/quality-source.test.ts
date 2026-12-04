@@ -5,10 +5,9 @@ import * as v from 'valibot';
 import { ADAPTERS } from '../src/adapters';
 import { type CatalogJsonEntry, CatalogJsonSchema } from '../src/adapters/catalog';
 import type { QualitySource } from '../src/registry';
-import { qualityInfoFor } from '../src/registry/quality';
 
 const VALID_SOURCES: ReadonlyArray<QualitySource> = ['published', 'estimated', 'tier'];
-/** The values the benchmark pipeline wrote. The catalog schema refuses them now. */
+/** The values of the old benchmark-fed catalogs. The catalog schema refuses them now. */
 const RETIRED_SOURCES: readonly string[] = ['aa', 'hf-blend', 'editorial', 'unknown'];
 
 const ADAPTERS_DIR = join(import.meta.dir, '..', 'src', 'adapters');
@@ -54,20 +53,6 @@ describe('qualitySource provenance', () => {
     }
     // Every local catalog row and the built-in entry are among them.
     expect(seen).toBeGreaterThan(0);
-  });
-
-  it('benchmarks.json entries surface qualitySource via qualityInfoFor', () => {
-    // Picks a known base model from the bundled benchmarks.json.
-    // Llama-3.2-1B is the most stable across HF leaderboard refreshes.
-    const info = qualityInfoFor('meta-llama/Llama-3.2-1B-Instruct');
-    if (info === null) throw new Error('expected info for known base model');
-    expect(info.quality).toBeGreaterThan(0);
-    expect(info.quality).toBeLessThanOrEqual(1);
-    expect(RETIRED_SOURCES).toContain(info.qualitySource);
-  });
-
-  it('qualityInfoFor returns null for unknown base model', () => {
-    expect(qualityInfoFor('not-a-real-org/not-a-real-model')).toBeNull();
   });
 });
 
@@ -178,6 +163,26 @@ describe('local adapter entries', () => {
     for (const entry of tjs.catalog) {
       expect(VALID_SOURCES).toContain(entry.qualitySource);
     }
+  });
+
+  it('every local catalog entry has a quality above 0', () => {
+    for (const id of ['webllm', 'transformers-js']) {
+      const adapter = ADAPTERS.find((a) => a.id === id);
+      if (!adapter) throw new Error(`${id} adapter not found`);
+      for (const entry of adapter.catalog) {
+        expect({ id: entry.id, positive: entry.quality > 0 }).toEqual({ id: entry.id, positive: true });
+      }
+    }
+  });
+
+  it('Qwen2.5-1.5B outranks Llama-3.2-1B in same-VRAM-class routing', () => {
+    const webllm = ADAPTERS.find((a) => a.id === 'webllm');
+    const qwen = webllm?.catalog.find((e) => e.id === 'webllm/Qwen2.5-1.5B-Instruct-q4f16_1-MLC');
+    const llama = webllm?.catalog.find((e) => e.id === 'webllm/Llama-3.2-1B-Instruct-q4f16_1-MLC');
+    if (!qwen || !llama) throw new Error('webllm catalog missing 1B-class entries');
+    expect(qwen.quality).toBeGreaterThan(llama.quality);
+    if (qwen.vramMB === null || llama.vramMB === null) throw new Error('expected vramMB set');
+    expect(qwen.vramMB).toBeLessThan(2 * 1024);
   });
 
   it('prompt-api entry is estimated and says why (no published score covers Gemini Nano)', () => {

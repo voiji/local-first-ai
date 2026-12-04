@@ -6,25 +6,23 @@ Routing library producing a Vercel AI SDK `LanguageModelV4` that picks the best 
 
 1. **`AGENTS.md`** — five-rule code policy (no casts outside dom-glue, parse-don't-validate, Result-typed pipeline, branded IDs, dom-glue for DOM globals). CI enforces.
 2. **`docs/DESIGN.md`** — locked architecture (Vercel AI SDK shape, structural-vs-editorial split, capability inference, eligibility/policy/ranking pipeline). Source of truth for design questions.
-3. **`docs/QUALITY_DATA.md`** — multi-source benchmark recipe + refresh workflow (3 scripts, in order: `refresh-benchmarks` → `refresh-catalogs` → `refresh-local-catalogs`). Env-var notes for AA / provider keys.
+3. **`docs/QUALITY_DATA.md`** — the catalogs are kept by hand: what `qualitySource` means and how to check the catalogs.
 4. **`docs/DEPLOYMENT.md`** — server-only / client-local / proxy patterns and how to keep API keys off the browser.
 5. **`.archive/`** — historical planning artifacts (slice/phase build logs, session lessons, extraction plans). Reference only; not maintained.
 
 ## Current state
 
-All CI green. Library defaults are benchmark-only — every catalog `quality` traces to AA or HF v2 (or `'unknown'` when no benchmark covers). Target is 1.0.0 first public release as `ai-router` (CHANGELOG.md describes the surface).
+All CI green. The catalogs (`src/adapters/*-catalog.json`) are kept by hand. Every catalog `quality` states its source in `qualitySource` (`'published'`, `'estimated'` or `'tier'`). Target is 1.0.0 first public release as `ai-router` (CHANGELOG.md describes the surface).
 
-## Refresh workflow (when registry data ages)
+## Catalog checks (when registry data ages)
 
 ```sh
-bun run scripts/refresh-benchmarks.ts        # full crawl: every AA + every HF v2 model → data/benchmarks.json + data/benchmarks.lock
-bun run scripts/refresh-catalogs.ts          # provider /models + benchmarks → cloud catalogs (needs provider API keys)
-bun run scripts/refresh-local-catalogs.ts    # iterate benchmarks.json; intersect with MLC + onnx-community → webllm + transformers-js catalogs
-bun run verify-local-catalogs                # drift detector: HEADs each local catalog repo, fails on 307/404
-bun run ci                                   # lint + tsc + tests + build + check-bundle (guards against accidentally bundling benchmarks)
+bun run verify-catalogs                      # cloud catalogs against each provider's /models listing (needs provider API keys)
+bun run verify-local-catalogs                # local catalogs: MLC prebuilt list, HF repos and dtype files, memory fields, builds the catalog lacks
+bun run ci                                   # lint + tsc + tests + build
 ```
 
-`data/` is outside the published package — `package.json`'s `files` field whitelists only `dist/`. `benchmarks.json` (~1.5 MB) stays in the repo for refresh reproducibility but never ships to consumers. `check-bundle` enforces this on every CI run.
+Both scripts print and write no file. A person edits the catalog.
 
 Full notes in `docs/QUALITY_DATA.md`.
 

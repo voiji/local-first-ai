@@ -73,7 +73,7 @@ describe('webllm adapter: can an entry load on this device', () => {
 
 describe('webllm adapter: engine settings', () => {
   const row = webllmCatalogJson[0];
-  if (row === undefined) throw new Error('webllm catalog empty — refresh-local-catalogs');
+  if (row === undefined) throw new Error('webllm catalog empty — edit the catalog by hand');
   const mlcId = row.id.slice('webllm/'.length);
 
   it('a catalog model gets an app config that sets the context window of that model only', () => {

@@ -99,7 +99,7 @@ Seven config fields, four signals, five events, two methods. See `docs/DESIGN.md
 
 **Quality data**
 
-Library defaults are benchmark-only. Every catalog `quality` traces to Artificial Analysis Intelligence Index (`qualitySource: 'aa'`), HF Open LLM Leaderboard v2 composite (`'hf-blend'`), or `qualitySource: 'unknown'` with `quality: 0` when no benchmark resolves. The single `'editorial'` entry is `prompt-api/text` (browser-built-in engines are closed-weight and absent from public leaderboards).
+Library defaults come from catalogs that are kept by hand. Every catalog `quality` states its source in `qualitySource`: `'published'` (a published score), `'estimated'` (size and family, where no published score exists) or `'tier'` (a cloud entry, by its price step). A `published` or `estimated` entry names its evidence in `qualityRef`.
 
 Consumers correct the defaults via `Config.quality` — strictly optional, fully overrideable.
 

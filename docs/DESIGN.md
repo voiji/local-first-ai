@@ -132,7 +132,7 @@ The three override surfaces sit at different layers and don't compete:
 |---|---|---|
 | `pin` | hard override | bypass eligibility + policy + ranking; one candidate only: a pinned call that fails does not fail over |
 | `quality` | soft override | replace within-tier score; library still handles eligibility, tier order, health |
-| (defaults) | editorial | bundled per-entry quality + composite derivation rule |
+| (defaults) | editorial | bundled per-entry quality, kept by hand |
 
 Precedence: if `pin` is present and valid, ranking doesn't run — `quality` is irrelevant. Otherwise the pipeline runs with `quality` consulted at the ranking step, falling back to bundled defaults where the override returns null or doesn't list an id.
 
@@ -179,18 +179,17 @@ Within each tier, higher quality score wins. Tier ordering itself is **structura
 
 **Quality score derivation:**
 
-Default within-tier score is the catalog entry's `quality` field, sourced from **public benchmarks**, never from maintainer judgment:
+Default within-tier score is the catalog entry's `quality` field. The catalogs are kept by hand, and every entry states where its number comes from:
 
-- **AA Intelligence Index** when the model is covered by Artificial Analysis (cross-provider, frontier + popular open weights) — `qualitySource: 'aa'`.
-- **HF Open LLM Leaderboard v2 composite** when AA doesn't cover but HF does (open-weight instruction-tuned models) — `qualitySource: 'hf-blend'`.
-- **`qualitySource: 'unknown'`** with `quality: 0` when no benchmark resolves. Entry stays in the catalog (reachable via `pin`, overrideable via `Config.quality`), but ranks dead-last by default. The library does not assign hand-typed numbers to models it can't measure.
-- `qualitySource: 'editorial'` is reserved for the rare case where no benchmark can score the entry. Currently the only editorial entry is `prompt-api/text` (Chrome Built-in / Gemini Nano + Edge's Phi Silica are closed-weight, runtime-locked, and absent from AA / HF leaderboards).
+- `qualitySource: 'published'`: the number follows a published score. `qualityRef` names the score and its source.
+- `qualitySource: 'estimated'`: no published score exists. The number follows the size and the family of the model, and `qualityRef` says so. `prompt-api/text` is one such entry (Chrome Built-in / Gemini Nano is closed-weight and has no published score).
+- `qualitySource: 'tier'`: a cloud entry. The number follows the entry's price step.
 
-**Other catalog fields derive from measured data where possible:**
+**Other catalog fields are written by hand too:**
 
-- `costTier`: include.json hosting fact → provider listing → AA price band (`< $0.50/M = free`, `< $2 = low`, `< $8 = medium`, `≥ $8 = high`). Include.json wins because hosting facts (e.g. GitHub Models is free to developers) override AA's generic pricing.
-- `frontier`: always derived from `costTier === 'high'`. Single uniform rule; no per-model hand-flagging. Tying frontier to cost rather than intelligence makes the "don't accidentally pay top-tier prices" guardrail concrete.
-- `typicalFirstTokenMs`: AA's `median_time_to_first_token_seconds × 1000` when present and `≤ 5_000` ms (caps reasoning-mode skew). Falls back to include literal, then default 1000.
+- `costTier`: from the provider's published pricing.
+- `frontier`: marks the entries that `costCeiling: 'standard'` excludes.
+- `typicalFirstTokenMs`: an approximate first-token latency.
 
 **Consumer override:**
 
@@ -445,7 +444,7 @@ function ModelStatus({ control }) {
 
 Each item below is real but not load-bearing for the core value proposition. Each is implementable additively without breaking the current contract.
 
-- **Per-capability quality scoring.** A single quality score covers each model. Per-capability scoring (separate columns for tools / json / vision / longContext that the router picks based on inferred capabilities) was investigated via `scripts/per-capability-shift.ts`. The diagnostic shows real signal — 50% top-1 shift rate when the call requires tools, driven by BBH-vs-base divergence in the Llama 3.x family. Deferred because (1) public per-benchmark data is unavailable for cloud frontier models (where most routing decisions happen); (2) shipping per-capability with only the local end populated means most entries have an empty vector, decorative rather than load-bearing. The override path (`quality` function form) covers per-capability needs for consumers with their own eval data today.
+- **Per-capability quality scoring.** A single quality score covers each model. Per-capability scoring (separate columns for tools / json / vision / longContext that the router picks based on inferred capabilities) was investigated with a diagnostic script. The diagnostic shows real signal — 50% top-1 shift rate when the call requires tools, driven by BBH-vs-base divergence in the Llama 3.x family. Deferred because (1) public per-benchmark data is unavailable for cloud frontier models (where most routing decisions happen); (2) shipping per-capability with only the local end populated means most entries have an empty vector, decorative rather than load-bearing. The override path (`quality` function form) covers per-capability needs for consumers with their own eval data today.
 - **Cache-aware cost gating.** Anthropic / OpenAI prompt caching changes effective per-call cost — list price overstates it for consumers with long stable system prompts. Within a router instance ai-router is already cache-friendly by construction (sticky selection per instance). First-class cache-aware effective-cost gating is likely a different product surface.
 - **Arena ELO live wiring.** The blend formula references Arena ELO but the dataset source has moved multiple times. The refresh script stubs Arena with explicit logging. Reactivates when LMSYS publishes a stable dataset URL or API contract.
 - **Predictive per-prompt routing.** Embedding-based or classifier-based per-prompt model selection. Architecturally orthogonal to ai-router's call-shape routing — a consumer can compose them by setting `quality` to a NotDiamond-derived function.
@@ -473,6 +472,6 @@ These are part of the stability contract; break only at major versions:
 - `RankContext` shape (`{ required, availability }`) when used as input to a consumer-supplied `quality` function.
 - `RequiredCapabilities` enum keys (`tools`, `vision`, `json`, `longContext`). Adding a new boolean key in a minor version requires the field to default to `false` for old consumer functions.
 - `AvailabilitySnapshot` shape (re-exported from `ai-router` for `quality` function typing). Adding optional fields in minor versions is allowed; renames or required-field additions are major.
-- The `RegistryEntry` shape exported via `ai-router/registry` and supplied to `quality` function calls, including the `qualitySource` enum (`'aa' | 'hf-blend' | 'editorial' | 'unknown'`). Adding a new source value is a minor-version change; renaming or removing an existing value is major. `'unknown'` is the sentinel for entries no benchmark covers — quality is 0, ranking is dead-last unless the consumer overrides.
+- The `RegistryEntry` shape exported via `ai-router/registry` and supplied to `quality` function calls, including the `qualitySource` enum (`'published' | 'estimated' | 'tier'`). Adding a new source value is a minor-version change; renaming or removing an existing value is major.
 
-The bundled registry (`ai-router/registry`) updates freely with new models and refined scores. Catalog JSON shape is internal except for the fields exposed via `RegistryEntry`. The `benchmarks.json` raw-source store is internal — its shape may evolve without notice as new sources are added.
+The bundled registry (`ai-router/registry`) updates freely with new models and refined scores. Catalog JSON shape is internal except for the fields exposed via `RegistryEntry`.

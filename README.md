@@ -58,7 +58,7 @@ Structural, not magical per-prompt prediction:
 - **Tier-aware** — built-in browser engines > cached local + GPU > cloud > slow local > uncached local. Structural; not benchmark-derived.
 - **Failover-aware** — one provider outage is rediscovered once, not per-call. Health state is shared across child routers.
 - **Streaming-coherent** — one assistant message comes from one model. No mid-stream provider swaps.
-- **Quality-overrideable** — within-tier ranking uses benchmark-derived defaults that consumers can replace.
+- **Quality-overrideable** — within-tier ranking uses the defaults of the bundled catalogs, which consumers can replace.
 
 The library is **deliberately not**:
 
@@ -208,7 +208,7 @@ const { model } = aiRouter({
 
 Quality still decides within the free band (highest-quality free candidate first). The paid backstop only gets tried after every free candidate exhausts. Tier ordering is structural — a cached local model still beats free cloud.
 
-**Caveat**: `costTier` is derived from each provider's published pricing (AA blended cost / OpenRouter pricing). A provider whose service has a free *daily quota* but publishes non-zero retail prices (e.g. Cerebras, SambaNova, Hyperbolic) won't register as `costTier: 'free'` here, and `costPreference: 'free'` won't bias toward them. Check `src/adapters/<provider>-catalog.json` to see which entries currently ship as free.
+**Caveat**: `costTier` is written by hand in each catalog, from the provider's published pricing. A provider whose service has a free *daily quota* but publishes non-zero retail prices (e.g. Cerebras, SambaNova, Hyperbolic) won't register as `costTier: 'free'` here, and `costPreference: 'free'` won't bias toward them. Check `src/adapters/<provider>-catalog.json` to see which entries currently ship as free.
 
 ### Pinned for tests
 
@@ -272,7 +272,7 @@ Three surfaces, layered:
 
 Precedence: `pin > quality > defaults`. If `pin` is present and valid, ranking doesn't run. `quality` adjusts within-tier scores; the library still owns eligibility, tier ordering, health, and failover.
 
-Quality defaults are **benchmark-derived** — Artificial Analysis Intelligence Index when available, HF Open LLM Leaderboard v2 otherwise. Models no benchmark covers land as `qualitySource: 'unknown'` with `quality: 0` (still reachable via `pin`, but ranked dead-last). The library never assigns hand-typed quality numbers — if you want different rankings for your workload, run your own evals and pass them via `quality`.
+Quality defaults come from catalogs that are kept by hand. Every entry states where its number comes from in `qualitySource`: `'published'` (the number follows a published score, named in `qualityRef`), `'estimated'` (no published score exists, and the number follows size and family) or `'tier'` (a cloud entry, whose number follows its price step). If you want different rankings for your workload, run your own evals and pass them via `quality`.
 
 The `quality` field accepts either form:
 
@@ -346,7 +346,7 @@ See `docs/DESIGN.md` for the full spec and `examples/` for runnable code per rec
 
 The library deliberately doesn't ship these. Each is real but lives elsewhere or waits for evidence:
 
-- **Per-capability quality scoring** (separate scores for tools / vision / json / longContext). Investigated via `scripts/per-capability-shift.ts`; real signal on local models but no uniform cloud data yet. Deferred until public per-benchmark data covers cloud providers. The `quality` function form covers per-capability needs for consumers with their own evals today.
+- **Per-capability quality scoring** (separate scores for tools / vision / json / longContext). Deferred until public per-benchmark data covers cloud providers. The `quality` function form covers per-capability needs for consumers with their own evals today.
 - **Cache-aware effective-cost gating.** Within a router instance, ai-router is already cache-friendly by construction (sticky selection per instance). Effective-cost-with-caching as a first-class filter is a different product; defer until consumer demand surfaces.
 - **Predictive per-prompt routing.** Embedding-based or classifier-based per-prompt model selection. Use [NotDiamond](https://www.notdiamond.ai), [RouteLLM](https://github.com/lm-sys/RouteLLM), or `openrouter/auto` — they compose with this library via the `quality` function form.
 - **Arena ELO live wiring.** The blend formula references Arena but the dataset source has moved repeatedly. Currently stubbed in the refresh script with explicit logging; reactivates when LMSYS publishes a stable contract.
@@ -363,12 +363,12 @@ The following are part of the v1 contract; break only at major versions:
 - `candidates` entry shape (`{ id, score, available }`); `score` in [0, 1], reflects the score the router actually used (post-`quality` override).
 - The canonical `provider/model-id` format (branded `ModelId`).
 - `RankContext` (`{ required, availability }`) and `RequiredCapabilities` (`{ tools, vision, json, longContext }`) when used as inputs to a consumer-supplied `quality` function.
-- `RegistryEntry` shape exported via `ai-router/registry`, including the `qualitySource` enum (`'aa' | 'hf-blend' | 'editorial'`).
+- `RegistryEntry` shape exported via `ai-router/registry`, including the `qualitySource` enum (`'published' | 'estimated' | 'tier'`).
 - `Signal<T>` contract (immutable snapshots; `subscribe` fires on change only).
 - `RouterError.attempts` and `ErrorClass` enum values.
 - Streaming commit semantics: a stream commits to one model at its first output chunk (text, reasoning, tool input, file or tool call), or at a normal finish.
 
-Quality data is an **editorial baseline** — the bundled registry updates freely with new models and refined scores. The raw multi-source `benchmarks.json` shape is internal; consumers override per-entry quality via the `quality` config field, not by editing registry files.
+Quality data is an **editorial baseline** — the bundled registry updates freely with new models and refined scores. Consumers override per-entry quality via the `quality` config field, not by editing registry files.
 
 ## License
 

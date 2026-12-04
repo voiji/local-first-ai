@@ -10,7 +10,7 @@ const sortedByVram = [...webllmCatalogJson].sort((a, b) => (a.vramMB ?? 0) - (b.
 const smallestEntry = sortedByVram[0];
 const biggestEntry = sortedByVram[sortedByVram.length - 1];
 if (smallestEntry === undefined || biggestEntry === undefined) {
-  throw new Error('webllm catalog empty — refresh-local-catalogs');
+  throw new Error('webllm catalog empty — edit the catalog by hand');
 }
 const SMALL_MODEL = modelIdOrThrow(smallestEntry.id);
 const BIG_MODEL = modelIdOrThrow(biggestEntry.id);

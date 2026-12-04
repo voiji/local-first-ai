@@ -273,7 +273,7 @@ describe('control.with() keeps the preferences of the parent', () => {
   it('a child inherits localPreference', () => {
     // prompt-api is built in (no download); the cached webllm entry needs a GPU.
     const bestWebllm = [...webllmCatalogJson].sort((a, b) => b.quality - a.quality)[0];
-    if (bestWebllm === undefined) throw new Error('webllm catalog empty — refresh-local-catalogs');
+    if (bestWebllm === undefined) throw new Error('webllm catalog empty — edit the catalog by hand');
     const availability: AvailabilitySnapshot = {
       device: { hasGPU: true, gpuMaxBuffer: 64_000_000_000, memoryGB: 64, tabBudgetMB: 64_000 },
       cachedModels: new Set<ModelId>([modelIdOrThrow(bestWebllm.id)]),
