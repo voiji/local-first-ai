@@ -29,6 +29,7 @@ github · nvidia · sambanova · hyperbolic · mistral
 - Finish-aware without streaming: a `doGenerate` result with the finish reason `error` or `interrupted` is a failed attempt, with or without content. The router marks the candidate unhealthy and tries the next one, by the same rule as a stream before any output chunk. If the caller's signal is aborted at that moment, the signal's reason propagates. The attempt error is a `FailedFinishError` that carries the finish reason and the dropped result.
 - Abort-aware: an error is an abort when the caller's `abortSignal` is aborted or the error is named `AbortError`; it propagates as is, marks no health and tries no further candidate. A provider's own `TimeoutError` fails over.
 - Quality-overrideable: per-entry record OR custom function with `ctx.required` + `ctx.availability`.
+- Floor-aware: `minLocalQuality` (0 to 1, default 0.5) is a floor between local models and the cloud. A local model whose score is below it does not serve and is not downloaded while a cloud model is eligible by policy. The floor reads policy and not health: with the cloud down, the call fails. With no eligible cloud model, or with a pin, the model serves and `control.current` reports `belowFloor: true`. `0` turns the floor off.
 
 **Progressive enhancement**
 
