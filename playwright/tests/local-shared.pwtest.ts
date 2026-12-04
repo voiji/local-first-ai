@@ -33,9 +33,13 @@
  *                                facts      three questions of fact, the pass rule of the `dtype`
  *                                           scenario of `local-load.pwtest.ts`
  *                                worker-two two models on one Worker that the caller supplies
- *                                           (`localWorkers`): a call on the first model after the
- *                                           second one has loaded. Needs LOCAL_SHARED_WORKER
- *   LOCAL_SHARED_WORKER=<path>   worker-two only. A built Worker script that runs the engine's worker
+ *                                           (`localWorkers`): the second model is refused, and a
+ *                                           call on the first model after that. Needs LOCAL_SHARED_WORKER
+ *                                worker-release  webllm only. A model whose load fails on the Worker (the
+ *                                           network guard refuses its files), then the pinned model on
+ *                                           the same Worker: does it load and answer. Needs
+ *                                           LOCAL_SHARED_WORKER
+ *   LOCAL_SHARED_WORKER=<path>   worker-two and worker-release. A built Worker script that runs the engine's worker
  *                                handler. The page loads it as a module Worker. The repository has no
  *                                such script. To make one, write this entry file and build it:
  *
@@ -87,6 +91,7 @@ const SCENARIOS = [
   'abort-generate',
   'facts',
   'worker-two',
+  'worker-release',
 ] as const;
 type Scenario = (typeof SCENARIOS)[number];
 const BROWSERS = ['chromium', 'chrome-headed', 'chrome-headless'] as const;
@@ -115,6 +120,9 @@ const PIN = ENGINE === 'webllm' ? `webllm/${WEBLLM_ID}` : `transformers-js/${TJS
 const WEBLLM_SECOND_ID = 'Llama-3.2-1B-Instruct-q4f16_1-MLC';
 const TJS_SECOND_REPO = 'onnx-community/Llama-3.2-1B-Instruct-ONNX';
 const SECOND_PIN = ENGINE === 'webllm' ? `webllm/${WEBLLM_SECOND_ID}` : `transformers-js/${TJS_SECOND_REPO}`;
+/** The model of `worker-release` that cannot load: its files are not in `ALLOWED`, so the guard refuses them. */
+const FAILING_PIN = 'webllm/Qwen2.5-1.5B-Instruct-q4f16_1-MLC';
+const WITH_WORKER = SCENARIO === 'worker-two' || SCENARIO === 'worker-release';
 /** The path the page loads the Worker script from. The spec answers it with LOCAL_SHARED_WORKER. */
 const WORKER_PATH = '/local-shared-worker.js';
 /** The only model paths a run may fetch. Everything else that leaves localhost is refused. */
@@ -234,7 +242,7 @@ async function runPage(page: Page): Promise<PageReport> {
     { timeout: 15_000 },
   );
   return page.evaluate(
-    async ({ pin, secondPin, workerPath, engine, scenario, tjsWebgpu, longTokens }) => {
+    async ({ pin, secondPin, failingPin, withWorker, workerPath, engine, scenario, tjsWebgpu, longTokens }) => {
       const mod = window.aiRouter;
       if (!mod) throw new Error('ai-router bundle is not loaded');
       const gpu = window.__gpuProbe ? await window.__gpuProbe() : '{"initScript":false}';
@@ -247,8 +255,8 @@ async function runPage(page: Page): Promise<PageReport> {
         engine === 'webllm' || tjsWebgpu
           ? { hasGPU: probed.hasGPU, gpuMaxBuffer: probed.gpuMaxBuffer, memoryGB: 32, tabBudgetMB: 16384 }
           : { hasGPU: false, gpuMaxBuffer: 0, memoryGB: 32, tabBudgetMB: 16384 };
-      // worker-two: one Worker for the engine, given to every router of the page.
-      const worker = scenario === 'worker-two' ? new Worker(workerPath, { type: 'module' }) : undefined;
+      // One Worker for the engine, given to every router of the page.
+      const worker = withWorker ? new Worker(workerPath, { type: 'module' }) : undefined;
       const workerErrors: string[] = [];
       worker?.addEventListener('error', (e) => workerErrors.push(String(e.message)));
       const routerFor = (pinned: string) =>
@@ -601,7 +609,7 @@ async function runPage(page: Page): Promise<PageReport> {
         calls.push(await generate('france', 'What is the capital of France? Answer in one word.', 12));
         calls.push(await generate('sky', 'What color is the sky on a clear day? Answer in one word.', 12));
         calls.push(await generate('hot', 'What is the opposite of hot? Answer in one word.', 12));
-      } else if (scenario === 'worker-two') {
+      } else if (scenario === 'worker-two' || scenario === 'worker-release') {
         // A call that does not end is the suspected defect, so every call races a clock.
         // The call itself is not stopped: it keeps its place in the engine's queue.
         const timed = async (label: string, on: typeof model, limitMs: number): Promise<Row> => {
@@ -630,16 +638,26 @@ async function runPage(page: Page): Promise<PageReport> {
         };
         const LOAD_MS = 40 * 60_000;
         const CALL_MS = 120_000;
-        const first = model;
-        const second = routerFor(secondPin);
-        calls.push(await timed('first-model-load', first, LOAD_MS));
-        calls.push(await timed('first-model-again', first, CALL_MS));
-        calls.push(await timed('second-model-load', second, LOAD_MS));
-        calls.push(await timed('second-model-again', second, CALL_MS));
-        calls.push(await timed('first-model-after-second', first, CALL_MS));
-        calls.push(await timed('second-model-after-that', second, CALL_MS));
-        calls.push(await timed('first-model-last', first, CALL_MS));
-        for (const e of workerErrors) calls.push({ ...(await timed('worker-error', first, 1)), error: e });
+        if (scenario === 'worker-two') {
+          const first = model;
+          const second = routerFor(secondPin);
+          calls.push(await timed('first-model-load', first, LOAD_MS));
+          calls.push(await timed('first-model-again', first, CALL_MS));
+          calls.push(await timed('second-model-load', second, LOAD_MS));
+          calls.push(await timed('second-model-again', second, CALL_MS));
+          calls.push(await timed('first-model-after-second', first, CALL_MS));
+          calls.push(await timed('second-model-after-that', second, CALL_MS));
+          calls.push(await timed('first-model-last', first, CALL_MS));
+        } else {
+          // The failed load gives the Worker back, so the pinned model can take it.
+          const failing = routerFor(failingPin);
+          calls.push(await timed('failing-model-load', failing, CALL_MS));
+          calls.push(await timed('next-model-load', model, LOAD_MS));
+          calls.push(await timed('next-model-again', model, CALL_MS));
+          calls.push(await timed('failing-model-after', failing, CALL_MS));
+          calls.push(await timed('next-model-last', model, CALL_MS));
+        }
+        for (const e of workerErrors) calls.push({ ...(await timed('worker-error', model, 1)), error: e });
       }
 
       let cachedModelFiles = 0;
@@ -655,6 +673,8 @@ async function runPage(page: Page): Promise<PageReport> {
     {
       pin: PIN,
       secondPin: SECOND_PIN,
+      failingPin: FAILING_PIN,
+      withWorker: WITH_WORKER,
       workerPath: WORKER_PATH,
       engine: ENGINE,
       scenario: SCENARIO,
@@ -721,8 +741,8 @@ test.describe(`calls that share one local model instance (${ENGINE}, SmolLM2-360
           route.fulfill({ path: CONTROL_BUNDLE, contentType: 'text/javascript' }),
         );
       }
-      if (SCENARIO === 'worker-two') {
-        if (WORKER_SCRIPT === undefined) throw new Error('worker-two needs LOCAL_SHARED_WORKER');
+      if (WITH_WORKER) {
+        if (WORKER_SCRIPT === undefined) throw new Error(`${SCENARIO} needs LOCAL_SHARED_WORKER`);
         await context.route(`**${WORKER_PATH}`, (route) =>
           route.fulfill({ path: WORKER_SCRIPT, contentType: 'text/javascript' }),
         );
@@ -824,14 +844,47 @@ test.describe(`calls that share one local model instance (${ENGINE}, SmolLM2-360
       return;
     }
     if (SCENARIO === 'worker-two') {
-      // Every call ends, and each model keeps answering with its own text after the other one loaded.
-      for (const c of summary) expect(c.ok, `${c.call}: ${c.error ?? ''}`).toBe(true);
+      // A Worker runs one model. The first model holds it: every call on it ends
+      // and answers with its own text, before and after the attempts on the second
+      // model. Every attempt on the second model is refused at once, with the
+      // error that names the holder, and no request is sent for it.
+      for (const label of ['first-model-load', 'first-model-again', 'first-model-after-second', 'first-model-last']) {
+        expect(byLabel(label).ok, `${label}: ${byLabel(label).error ?? ''}`).toBe(true);
+      }
       const firstOwn = byLabel('first-model-again').text;
-      const secondOwn = byLabel('second-model-again').text;
-      expect(firstOwn).not.toBe(secondOwn);
+      expect(firstOwn ?? '').not.toBe('');
       expect(byLabel('first-model-after-second').text, 'the first model answered with other text').toBe(firstOwn);
-      expect(byLabel('second-model-after-that').text).toBe(secondOwn);
       expect(byLabel('first-model-last').text, 'the first model answered with other text').toBe(firstOwn);
+      for (const label of ['second-model-load', 'second-model-again', 'second-model-after-that']) {
+        const refused = byLabel(label);
+        expect(refused.ok, label).toBe(false);
+        expect(refused.error ?? '', label).toContain('LocalWorkerHeldError');
+        expect(refused.error ?? '', label).toContain(`held by model '${PIN}' until the page reloads`);
+        expect(refused.ms, label).toBeLessThan(1000);
+      }
+      const secondRepo = ENGINE === 'webllm' ? WEBLLM_SECOND_ID : TJS_SECOND_REPO;
+      expect(net.filter((r) => r.url.includes(secondRepo)).map((r) => r.url)).toEqual([]);
+      expect(summary.filter((c) => c.call === 'worker-error').map((c) => c.error)).toEqual([]);
+      return;
+    }
+    if (SCENARIO === 'worker-release') {
+      // The load of the first model fails with the provider's own error, and the
+      // Worker is free again: the pinned model loads on it and answers. From then
+      // on the pinned model holds the Worker, and the first model is refused.
+      const failed = byLabel('failing-model-load');
+      expect(failed.ok).toBe(false);
+      expect(failed.error ?? '').not.toContain('NOT ENDED');
+      expect(failed.error ?? '').not.toContain('LocalWorkerHeldError');
+      for (const label of ['next-model-load', 'next-model-again', 'next-model-last']) {
+        expect(byLabel(label).ok, `${label}: ${byLabel(label).error ?? ''}`).toBe(true);
+      }
+      const own = byLabel('next-model-again').text;
+      expect(own ?? '').not.toBe('');
+      expect(byLabel('next-model-last').text).toBe(own);
+      const refused = byLabel('failing-model-after');
+      expect(refused.ok).toBe(false);
+      expect(refused.error ?? '').toContain(`held by model '${PIN}' until the page reloads`);
+      expect(refused.ms).toBeLessThan(1000);
       return;
     }
     if (SCENARIO !== 'load' || ENGINE !== 'webllm') return;

@@ -7,7 +7,14 @@ import { fitsMemoryBudget } from '../memory-budget';
 import type { RegistryEntry } from '../registry';
 import type { ModelId } from '../types/branded';
 import { type CatalogJsonEntry, CatalogJsonSchema, toRegistryEntry } from './catalog';
-import { createCallQueue, type LoadableModel, serialModel, withCalls } from './serial-model';
+import {
+  createCallQueue,
+  createWorkerOwners,
+  type LoadableModel,
+  serialModel,
+  type WorkerTenant,
+  withCalls,
+} from './serial-model';
 import catalogJson from './transformers-js-catalog.json';
 import type { BuildContext, LanguageModelBuilder, LocalAdapter } from './types';
 
@@ -103,6 +110,14 @@ export type { LoadableModel };
 
 const ENGINE = 'transformers-js';
 
+/** One model's side of its Worker: both do nothing when the caller gave no Worker. */
+interface Hold {
+  /** Throws `LocalWorkerHeldError` when another model holds the Worker. */
+  check(): void;
+  /** `check`, and then this model holds the Worker. */
+  claim(): void;
+}
+
 /**
  * The transformers.js adapter, with its own page state: the model instances and
  * the "engine is unusable" mark. The library uses ONE, `transformersJsAdapter`.
@@ -130,6 +145,14 @@ const ENGINE = 'transformers-js';
  * is a load failure. A failure in `doGenerate`/`doStream` after that is a
  * generation failure and marks nothing. Left to the provider, a load failure
  * inside `doStream` arrives as an `error` part of the stream, not as a rejection.
+ *
+ * ## A Worker runs one model
+ *
+ * With a Worker from the caller, the first model whose load starts on it holds it
+ * (see `createWorkerOwners`). Every other model reads as not available and its
+ * calls reject at once with `LocalWorkerHeldError`, and the provider is not
+ * asked. A failed load does not end the hold: it marks the engine unusable, which
+ * refuses every model anyway.
  */
 export function createTransformersJsAdapter(
   createModel: (suffix: string, settings: TransformersSettings) => LoadableModel = (suffix, settings) =>
@@ -152,6 +175,9 @@ export function createTransformersJsAdapter(
    */
   const queue = createCallQueue();
 
+  /** Which model holds each Worker the caller gave. Nothing is held with no Worker. */
+  const owners = createWorkerOwners(ENGINE);
+
   /**
    * Load the model if it has not loaded, inside the call's turn, so two calls
    * never start two loads.
@@ -167,18 +193,24 @@ export function createTransformersJsAdapter(
    * The mark follows the load's own failure, not the caller's signal: the load
    * takes no signal, so it cannot fail BECAUSE the caller aborted. An abort alone
    * never marks. A load that fails after its caller has left marks all the same.
+   *
+   * `hold.claim` runs right before the load step: the Worker is held from the
+   * moment a load starts on it, and by no call that left before that.
    */
   const loaded = async (
     inner: LoadableModel,
+    hold: Hold,
     signal: AbortSignal | undefined,
     leave: (reason: unknown) => void,
   ): Promise<void> => {
     assertUsable();
+    hold.check();
     if ((await inner.availability()) === 'available') return;
     assertUsable();
     // An abort while the model was asked: no load starts for a caller that has left.
     signal?.throwIfAborted();
     const onAbort = (): void => leave(signal?.reason);
+    hold.claim();
     signal?.addEventListener('abort', onAbort, { once: true });
     try {
       await inner.createSessionWithProgress();
@@ -204,12 +236,14 @@ export function createTransformersJsAdapter(
    */
   const run = <T>(
     inner: LoadableModel,
+    hold: Hold,
     options: LanguageModelV4CallOptions,
     start: (model: LanguageModelV4, options: LanguageModelV4CallOptions) => PromiseLike<T>,
   ): Promise<T> => {
     // Checked on arrival too, so a call does not wait its turn to learn that the
-    // engine is gone.
+    // engine is gone or that its Worker is held by another model.
     assertUsable();
+    hold.check();
     let leave: (reason: unknown) => void = () => {};
     const left = new Promise<never>((_resolve, reject) => {
       leave = reject;
@@ -217,11 +251,11 @@ export function createTransformersJsAdapter(
     const queued = serialModel(
       withCalls(inner, {
         doGenerate: async (o) => {
-          await loaded(inner, o.abortSignal, leave);
+          await loaded(inner, hold, o.abortSignal, leave);
           return inner.doGenerate(o);
         },
         doStream: async (o) => {
-          await loaded(inner, o.abortSignal, leave);
+          await loaded(inner, hold, o.abortSignal, leave);
           return inner.doStream(o);
         },
       }),
@@ -230,10 +264,10 @@ export function createTransformersJsAdapter(
     return Promise.race([start(queued, options), left]);
   };
 
-  const guarded = (inner: LoadableModel): LanguageModelV4 =>
+  const guarded = (inner: LoadableModel, hold: Hold): LanguageModelV4 =>
     withCalls(inner, {
-      doGenerate: async (options) => run(inner, options, (model, o) => model.doGenerate(o)),
-      doStream: async (options) => run(inner, options, (model, o) => model.doStream(o)),
+      doGenerate: async (options) => run(inner, hold, options, (model, o) => model.doGenerate(o)),
+      doStream: async (options) => run(inner, hold, options, (model, o) => model.doStream(o)),
     });
 
   /**
@@ -258,14 +292,19 @@ export function createTransformersJsAdapter(
     const key = `${settings.device}:${suffix}`;
     const hit = models.get(key);
     if (hit !== undefined && hit.worker === settings.worker) return hit.model;
-    const model = guarded(createModel(suffix, settings));
+    // Two builds of one model are two loads, so the device is part of the key.
+    const tenant: WorkerTenant = { key, id: `${ENGINE}/${suffix}` };
+    const model = guarded(createModel(suffix, settings), {
+      check: () => owners.assertFree(settings.worker, tenant),
+      claim: () => owners.claim(settings.worker, tenant),
+    });
     models.set(key, { worker: settings.worker, model });
     return model;
   };
 
   /** The one gate behind `canLoadEntry` and `isEntryAvailable`. */
   const canLoad = (entry: RegistryEntry, av: AvailabilitySnapshot): boolean =>
-    broken === null && av.transformersJs === true && fitsMemoryBudget(entry, av);
+    broken === null && !owners.blocks(entry.id) && av.transformersJs === true && fitsMemoryBudget(entry, av);
 
   return {
     id: ENGINE,

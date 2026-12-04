@@ -1,4 +1,5 @@
 import type { LanguageModelV4 } from '@ai-sdk/provider';
+import { LocalWorkerHeldError } from '../errors';
 
 /**
  * Calls on one shared local model run one at a time.
@@ -222,4 +223,85 @@ function untilEnd<T>(source: ReadableStream<T>, release: Release, stop: (reason:
       if (!ended) stop(reason);
     },
   });
+}
+
+/**
+ * A model as a tenant of a Worker. `id` is its catalog id, which availability and
+ * the error name. `key` tells two loads apart: two builds of one model are two
+ * loads, so an adapter that loads per device puts the device in the key.
+ */
+export interface WorkerTenant {
+  readonly key: string;
+  readonly id: string;
+}
+
+/** Which model holds each Worker of one engine. Made by `createWorkerOwners`. */
+export interface WorkerOwners {
+  /**
+   * Throws `LocalWorkerHeldError` when `worker` is held by another tenant. Does
+   * nothing when it is free, held by `tenant`, or `undefined`.
+   */
+  assertFree(worker: Worker | undefined, tenant: WorkerTenant): void;
+  /** `assertFree`, and then `tenant` holds `worker`. Call it when a load starts. */
+  claim(worker: Worker | undefined, tenant: WorkerTenant): void;
+  /** `worker` is free again, if `tenant` holds it. For a load that failed. */
+  release(worker: Worker | undefined, tenant: WorkerTenant): void;
+  /**
+   * True when at least one Worker of the engine is held and no Worker is held by
+   * the model `id`. Such a model reads as not available: it can load on no Worker
+   * that is in use.
+   */
+  blocks(id: string): boolean;
+}
+
+/**
+ * One Worker runs ONE model, for the life of the page.
+ *
+ * A caller can give one Worker per local engine, and the adapter gives it to
+ * every model of that engine. Both provider packages break when a second model
+ * loads on it. WebLLM: the second model's engine replaces the Worker's only
+ * message listener, a later call on the first model never ends, and every later
+ * call waits behind it in the engine's queue. transformers.js: the worker handler
+ * holds one model, and a call on the first model returns the second model's text
+ * with no error. Both were seen in Chrome (`docs/lanes/load-fallback.md`).
+ *
+ * So the first model whose load STARTS on a Worker holds it. Any other model that
+ * is asked to run on that Worker is refused with `LocalWorkerHeldError` before
+ * its provider is touched. Nothing ends a hold but `release`, which an adapter
+ * calls only when the holder's own load failed and the engine can still be used.
+ *
+ * With no Worker (`undefined`) nothing is held and nothing is refused.
+ *
+ * `blocks` cannot see which Worker a router has: availability is asked per entry,
+ * with no Worker. It answers for the page. Two routers that give two Workers to
+ * one engine each see the other's holder as available, and the attempt on it is
+ * then refused. A router with no Worker on a page where another router's Worker
+ * is held sees the other models as not available, though it could load them.
+ */
+export function createWorkerOwners(engine: string): WorkerOwners {
+  const holders = new Map<Worker, WorkerTenant>();
+
+  const assertFree = (worker: Worker | undefined, tenant: WorkerTenant): void => {
+    if (worker === undefined) return;
+    const holder = holders.get(worker);
+    if (holder !== undefined && holder.key !== tenant.key) {
+      throw new LocalWorkerHeldError(engine, holder.id, tenant.id);
+    }
+  };
+
+  return {
+    assertFree,
+    claim(worker, tenant) {
+      assertFree(worker, tenant);
+      if (worker !== undefined) holders.set(worker, tenant);
+    },
+    release(worker, tenant) {
+      if (worker !== undefined && holders.get(worker)?.key === tenant.key) holders.delete(worker);
+    },
+    blocks(id) {
+      if (holders.size === 0) return false;
+      for (const holder of holders.values()) if (holder.id === id) return false;
+      return true;
+    },
+  };
 }

@@ -47,6 +47,7 @@ export {
   FailedFinishError,
   InvalidProviderConfigError,
   LocalEngineUnusableError,
+  LocalWorkerHeldError,
   MissingPinnedModelError,
   NoProvidersError,
   RouterError,

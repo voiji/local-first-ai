@@ -1,6 +1,6 @@
 /**
  * The WebLLM adapter: the interrupt flag of the MLC engine is cleared after every
- * interrupted call.
+ * interrupted call, and a Worker from the caller runs one model.
  *
  * `@mlc-ai/web-llm` keeps one interrupt flag per engine. Its interrupt call sets
  * it. Only two places clear it: the start of a generation with no stream and the
@@ -22,8 +22,11 @@ import type {
   LanguageModelV4StreamPart,
 } from '@ai-sdk/provider';
 import { type LoadableModel, serialModel } from '../src/adapters/serial-model';
-import { clearedAfterInterrupt } from '../src/adapters/webllm';
-import { FailedFinishError } from '../src/errors';
+import { clearedAfterInterrupt, createWebllmAdapter, webllmAdapter } from '../src/adapters/webllm';
+import type { AvailabilitySnapshot } from '../src/availability';
+import { FailedFinishError, LocalWorkerHeldError } from '../src/errors';
+import type { RegistryEntry } from '../src/registry';
+import type { ModelId } from '../src/types/branded';
 
 /** One turn of the event loop: every promise reaction queued so far has run. */
 const turn = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
@@ -399,5 +402,166 @@ describe('a flag that could not be cleared is an error, never an empty answer', 
     if (!(outcome instanceof FailedFinishError)) return;
     expect(outcome.finishReason).toEqual({ unified: 'other', raw: 'abort' });
     expect(outcome.result?.content).toEqual([{ type: 'text', text: '' }]);
+  });
+});
+
+describe('webllm: a Worker from the caller runs one model', () => {
+  // Each model instance makes its own engine object on the one Worker, and that
+  // object takes the Worker's only message listener. After a second model loaded,
+  // a call on the first model never ended, and every later WebLLM call waited
+  // behind it (seen in Chrome, see the lane report).
+  const SMALL = 'SmolLM2-360M-Instruct-q4f16_1-MLC';
+  const NEXT = 'Llama-3.2-1B-Instruct-q4f16_1-MLC';
+  const fakeWorker = (): Worker => ({ postMessage: () => {}, terminate: () => {} }) as unknown as Worker;
+
+  const gpu: AvailabilitySnapshot = {
+    device: { hasGPU: true, gpuMaxBuffer: 2 ** 40, memoryGB: 64, tabBudgetMB: 65536 },
+    cachedModels: new Set<ModelId>(webllmAdapter.catalog.map((e) => e.id)),
+    promptApi: false,
+    transformersJs: false,
+  };
+
+  /** A fresh adapter whose provider hands out the given fakes by model id. */
+  function adapterWith(fakes: Readonly<Record<string, ReturnType<typeof fakeMlcModel>>>) {
+    const adapter = createWebllmAdapter((suffix) => {
+      const fake = fakes[suffix];
+      if (fake === undefined) throw new Error(`no fake for ${suffix}`);
+      return fake.model;
+    });
+    const builder = adapter.createProvider();
+    return {
+      adapter,
+      model: (suffix: string, worker?: Worker): LanguageModelV4 =>
+        builder.languageModel(suffix, { hasGPU: true, ...(worker !== undefined && { workers: { webllm: worker } }) }),
+    };
+  }
+  const entryOf = (adapter: { catalog: readonly RegistryEntry[] }, suffix: string): RegistryEntry => {
+    const found = adapter.catalog.find((e) => e.id === `webllm/${suffix}`);
+    if (found === undefined) throw new Error(`no catalog entry for ${suffix}`);
+    return found;
+  };
+  /** A fake that starts unloaded, as a real model does. */
+  const unloaded = (load: () => Promise<void> = () => Promise.resolve()) => fakeMlcModel({ load });
+
+  it('while the first model holds the Worker, every other model reads as not available', async () => {
+    const { adapter, model } = adapterWith({ [SMALL]: unloaded(), [NEXT]: unloaded() });
+    const worker = fakeWorker();
+    const loadable = () => adapter.catalog.map((e) => [e.id, adapter.canLoadEntry(e, gpu)]);
+    const available = () => adapter.catalog.map((e) => [e.id, adapter.isEntryAvailable(e, gpu)]);
+    expect(loadable()).toEqual(adapter.catalog.map((e) => [e.id, true]));
+    expect(available()).toEqual(adapter.catalog.map((e) => [e.id, true]));
+
+    expect(textOf(await model(SMALL, worker).doGenerate(callOptions('apple')))).toBe('apple');
+
+    const onlySmall = adapter.catalog.map((e) => [e.id, e.id === entryOf(adapter, SMALL).id]);
+    expect(loadable()).toEqual(onlySmall);
+    expect(available()).toEqual(onlySmall);
+  });
+
+  for (const path of ['doGenerate', 'doStream'] as const) {
+    it(`${path}: an attempt on a second model fails at once, and its provider is not asked`, async () => {
+      const first = unloaded();
+      const second = unloaded();
+      const { model } = adapterWith({ [SMALL]: first, [NEXT]: second });
+      const worker = fakeWorker();
+      await model(SMALL, worker).doGenerate(callOptions('apple'));
+
+      const refused = await failure(model(NEXT, worker)[path](callOptions('pear')));
+
+      expect(refused).toBeInstanceOf(LocalWorkerHeldError);
+      if (!(refused instanceof LocalWorkerHeldError)) return;
+      expect(refused.engine).toBe('webllm');
+      expect(refused.heldBy).toBe(`webllm/${SMALL}`);
+      expect(refused.model).toBe(`webllm/${NEXT}`);
+      expect(refused.message).toContain(`held by model 'webllm/${SMALL}' until the page reloads`);
+      expect(second.counts).toEqual({ generates: 0, streams: 0, loads: 0 });
+
+      // The first model still answers, with its own text, and did not load again.
+      expect(textOf(await model(SMALL, worker).doGenerate(callOptions('apple')))).toBe('apple');
+      expect(first.counts.loads).toBe(1);
+    });
+  }
+
+  it('the attempt is refused on arrival, while the call of the first model still runs', async () => {
+    const first = unloaded();
+    const second = unloaded();
+    const { model } = adapterWith({ [SMALL]: first, [NEXT]: second });
+    const worker = fakeWorker();
+
+    const running = model(SMALL, worker).doGenerate(callOptions('a long answer'));
+    await turn();
+    await turn();
+    expect(await failure(model(NEXT, worker).doGenerate(callOptions('pear')))).toBeInstanceOf(LocalWorkerHeldError);
+    expect(first.log).not.toContain('generate:end:a long answer');
+
+    expect(textOf(await running)).toBe('a long answer');
+    expect(second.counts.loads).toBe(0);
+  });
+
+  it('two first calls at once: the model whose load starts first holds the Worker, the other loads nothing', async () => {
+    const first = unloaded();
+    const second = unloaded();
+    const { model } = adapterWith({ [SMALL]: first, [NEXT]: second });
+    const worker = fakeWorker();
+
+    const a = model(SMALL, worker).doGenerate(callOptions('apple'));
+    const b = failure(model(NEXT, worker).doGenerate(callOptions('pear')));
+
+    expect(textOf(await a)).toBe('apple');
+    expect(await b).toBeInstanceOf(LocalWorkerHeldError);
+    expect(second.counts).toEqual({ generates: 0, streams: 0, loads: 0 });
+  });
+
+  it('a failed load gives the Worker back: another model can take it', async () => {
+    const loadFailure = new Error('Failed to initialize WebLLM engine: no such model');
+    const first = unloaded(() => Promise.reject(loadFailure));
+    const second = unloaded();
+    const { adapter, model } = adapterWith({ [SMALL]: first, [NEXT]: second });
+    const worker = fakeWorker();
+
+    expect(await failure(model(SMALL, worker).doGenerate(callOptions('apple')))).toBe(loadFailure);
+    expect(first.counts).toEqual({ generates: 0, streams: 0, loads: 1 });
+    expect(adapter.catalog.map((e) => adapter.canLoadEntry(e, gpu))).toEqual(adapter.catalog.map(() => true));
+
+    expect(textOf(await model(NEXT, worker).doGenerate(callOptions('pear')))).toBe('pear');
+    expect(adapter.canLoadEntry(entryOf(adapter, NEXT), gpu)).toBe(true);
+    expect(adapter.canLoadEntry(entryOf(adapter, SMALL), gpu)).toBe(false);
+    expect(await failure(model(SMALL, worker).doGenerate(callOptions('apple')))).toBeInstanceOf(LocalWorkerHeldError);
+    expect(first.counts.loads).toBe(1);
+  });
+
+  it('a failed generation does not give the Worker back', async () => {
+    const loaded = unloaded();
+    const first = {
+      ...loaded,
+      model: { ...loaded.model, doGenerate: () => Promise.reject(new Error('the generation failed')) },
+    };
+    const second = unloaded();
+    const { model } = adapterWith({ [SMALL]: first, [NEXT]: second });
+    const worker = fakeWorker();
+
+    expect(await failure(model(SMALL, worker).doGenerate(callOptions('apple')))).toEqual(
+      new Error('the generation failed'),
+    );
+    expect(loaded.counts.loads).toBe(1);
+
+    expect(await failure(model(NEXT, worker).doGenerate(callOptions('pear')))).toBeInstanceOf(LocalWorkerHeldError);
+    expect(second.counts.loads).toBe(0);
+  });
+
+  it('with no Worker nothing changes: two models both load and answer, and both stay available', async () => {
+    const first = unloaded();
+    const second = unloaded();
+    const { adapter, model } = adapterWith({ [SMALL]: first, [NEXT]: second });
+
+    expect(textOf(await model(SMALL).doGenerate(callOptions('apple')))).toBe('apple');
+    expect(textOf(await model(NEXT).doGenerate(callOptions('pear')))).toBe('pear');
+    expect(textOf(await model(SMALL).doGenerate(callOptions('apple')))).toBe('apple');
+
+    // Each model loaded once, inside its own first call, as the provider does it.
+    expect(first.counts).toEqual({ generates: 2, streams: 0, loads: 1 });
+    expect(second.counts).toEqual({ generates: 1, streams: 0, loads: 1 });
+    expect(adapter.catalog.map((e) => adapter.canLoadEntry(e, gpu))).toEqual(adapter.catalog.map(() => true));
+    expect(adapter.catalog.map((e) => adapter.isEntryAvailable(e, gpu))).toEqual(adapter.catalog.map(() => true));
   });
 });

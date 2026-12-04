@@ -103,6 +103,30 @@ export class LocalEngineUnusableError extends Error {
 }
 
 /**
+ * A model that cannot load because the Worker of its engine is held by another
+ * model. A caller can give one Worker per local engine (`localWorkers`), and one
+ * Worker runs ONE model: a second model on it broke the first (a call that never
+ * ended on WebLLM, the other model's text on transformers.js). So the first model
+ * whose load starts on a Worker holds it until the page reloads, and every other
+ * model of that engine rejects with this error at once, without a load or a
+ * download, so failover moves to the next candidate. `engine` is the adapter id,
+ * `heldBy` is the id of the model that holds the Worker, `model` is the id of the
+ * model that was refused.
+ */
+export class LocalWorkerHeldError extends Error {
+  constructor(
+    public readonly engine: string,
+    public readonly heldBy: string,
+    public readonly model: string,
+  ) {
+    super(
+      `ai-router: the '${engine}' Worker is held by model '${heldBy}' until the page reloads, so '${model}' cannot load on it`,
+    );
+    this.name = 'LocalWorkerHeldError';
+  }
+}
+
+/**
  * Reads response headers off a thrown error without type casts. Lookup
  * order matches `httpStatus`: `.responseHeaders` (ai-sdk APICallError)
  * → `.response.headers` (axios-shaped). Returns a case-insensitive

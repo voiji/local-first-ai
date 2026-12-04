@@ -25,7 +25,7 @@ import {
 } from '../src/adapters/transformers-js';
 import transformersJsCatalogJson from '../src/adapters/transformers-js-catalog.json';
 import type { AvailabilitySnapshot } from '../src/availability';
-import { LocalEngineUnusableError } from '../src/errors';
+import { LocalEngineUnusableError, LocalWorkerHeldError } from '../src/errors';
 import { type AttemptEvent, createEvents } from '../src/events';
 import { createHealth } from '../src/health';
 import type { Registry, RegistryEntry } from '../src/registry';
@@ -124,7 +124,11 @@ function adapterWith(fakes: Readonly<Record<string, ReturnType<typeof fakeProvid
   return {
     adapter,
     settingsSeen,
-    model: (suffix: string, hasGPU = false): LanguageModelV4 => builder.languageModel(suffix, { hasGPU }),
+    model: (suffix: string, hasGPU = false, worker?: Worker): LanguageModelV4 =>
+      builder.languageModel(suffix, {
+        hasGPU,
+        ...(worker !== undefined && { workers: { 'transformers-js': worker } }),
+      }),
   };
 }
 
@@ -469,6 +473,150 @@ describe('transformers-js: every model of the engine shares one queue', () => {
     expect(await second).toEqual(okResult('org/b'));
     expect(seenByB).toEqual([own.signal]);
     expect(own.signal.aborted).toBe(false);
+  });
+});
+
+describe('transformers-js: a Worker from the caller runs one model', () => {
+  // The worker handler of the provider package holds ONE model. After a second
+  // model loaded on the Worker, a call on the first model ran the second and
+  // returned its text with no error (seen in Chrome, see the lane report).
+  const SMALL = 'onnx-community/SmolLM2-360M-Instruct-ONNX';
+  const NEXT = 'onnx-community/Llama-3.2-1B-Instruct-ONNX';
+  const fakeWorker = (): Worker => ({ postMessage: () => {}, terminate: () => {} }) as unknown as Worker;
+  const entryOf = (suffix: string): RegistryEntry => {
+    const found = transformersJsAdapter.catalog.find((e) => e.id === `transformers-js/${suffix}`);
+    if (found === undefined) throw new Error(`no catalog entry for ${suffix}`);
+    return found;
+  };
+
+  it('while the first model holds the Worker, every other model reads as not available', async () => {
+    const { adapter, model } = adapterWith({ [SMALL]: fakeProviderModel(SMALL), [NEXT]: fakeProviderModel(NEXT) });
+    const worker = fakeWorker();
+    const available = () => adapter.catalog.map((e) => [e.id, adapter.canLoadEntry(e, usable)]);
+    expect(available()).toEqual(adapter.catalog.map((e) => [e.id, true]));
+
+    expect(await model(SMALL, false, worker).doGenerate(callOptions())).toEqual(okResult(SMALL));
+
+    expect(available()).toEqual(adapter.catalog.map((e) => [e.id, e.id === entryOf(SMALL).id]));
+    expect(adapter.isEntryAvailable(entryOf(SMALL), usable)).toBe(true);
+    expect(adapter.isEntryAvailable(entryOf(NEXT), usable)).toBe(false);
+  });
+
+  for (const path of ['doGenerate', 'doStream'] as const) {
+    it(`${path}: an attempt on a second model fails at once, and its provider is not asked`, async () => {
+      const first = fakeProviderModel(SMALL);
+      const second = fakeProviderModel(NEXT);
+      const { model } = adapterWith({ [SMALL]: first, [NEXT]: second });
+      const worker = fakeWorker();
+      await model(SMALL, false, worker).doGenerate(callOptions());
+
+      const refused = await outcome(model(NEXT, false, worker)[path](callOptions()));
+
+      expect(refused.ok).toBe(false);
+      if (refused.ok) return;
+      expect(refused.reason).toBeInstanceOf(LocalWorkerHeldError);
+      if (!(refused.reason instanceof LocalWorkerHeldError)) return;
+      expect(refused.reason.engine).toBe('transformers-js');
+      expect(refused.reason.heldBy).toBe(`transformers-js/${SMALL}`);
+      expect(refused.reason.model).toBe(`transformers-js/${NEXT}`);
+      expect(refused.reason.message).toContain(`held by model 'transformers-js/${SMALL}' until the page reloads`);
+      expect(second.counts).toEqual({ loads: 0, generates: 0, streams: 0 });
+
+      // The first model still answers, with its own text.
+      expect(await model(SMALL, false, worker).doGenerate(callOptions())).toEqual(okResult(SMALL));
+      expect(first.counts.loads).toBe(1);
+    });
+  }
+
+  it('the attempt is refused on arrival, while the call of the first model still runs', async () => {
+    const holding = deferred<LanguageModelV4GenerateResult>();
+    const first = fakeProviderModel(SMALL, { generate: () => holding.promise });
+    const second = fakeProviderModel(NEXT);
+    const { model } = adapterWith({ [SMALL]: first, [NEXT]: second });
+    const worker = fakeWorker();
+
+    const running = model(SMALL, false, worker).doGenerate(callOptions());
+    await turns(5);
+    const refused = await outcome(model(NEXT, false, worker).doGenerate(callOptions()));
+    expect(refused.ok === false && refused.reason instanceof LocalWorkerHeldError).toBe(true);
+
+    holding.resolve(okResult(SMALL));
+    expect(await running).toEqual(okResult(SMALL));
+    expect(second.counts.loads).toBe(0);
+  });
+
+  it('two first calls at once: the model whose load starts first holds the Worker, the other loads nothing', async () => {
+    const first = fakeProviderModel(SMALL);
+    const second = fakeProviderModel(NEXT);
+    const { model } = adapterWith({ [SMALL]: first, [NEXT]: second });
+    const worker = fakeWorker();
+
+    // Neither model holds the Worker when both calls arrive, so both wait their turn.
+    const [a, b] = await Promise.all([
+      outcome(model(SMALL, false, worker).doGenerate(callOptions())),
+      outcome(model(NEXT, false, worker).doGenerate(callOptions())),
+    ]);
+
+    expect(a).toEqual({ ok: true, value: okResult(SMALL) });
+    expect(b.ok === false && b.reason instanceof LocalWorkerHeldError).toBe(true);
+    expect(second.counts).toEqual({ loads: 0, generates: 0, streams: 0 });
+  });
+
+  it('the same model on the other device kind is a second load, so it is refused too', async () => {
+    const fake = fakeProviderModel(SMALL);
+    const { model } = adapterWith({ [SMALL]: fake });
+    const worker = fakeWorker();
+    await model(SMALL, true, worker).doGenerate(callOptions());
+
+    const refused = await outcome(model(SMALL, false, worker).doGenerate(callOptions()));
+    expect(refused.ok === false && refused.reason instanceof LocalWorkerHeldError).toBe(true);
+    expect(fake.counts.loads).toBe(1);
+  });
+
+  it('a call that aborts before its load starts does not take the Worker', async () => {
+    const first = fakeProviderModel(SMALL);
+    const second = fakeProviderModel(NEXT);
+    const { adapter, model } = adapterWith({ [SMALL]: first, [NEXT]: second });
+    const worker = fakeWorker();
+
+    const reason = new Error('left before the load');
+    expect(await outcome(model(SMALL, false, worker).doGenerate(callOptions(AbortSignal.abort(reason))))).toEqual({
+      ok: false,
+      reason,
+    });
+    expect(first.counts.loads).toBe(0);
+    expect(adapter.canLoadEntry(entryOf(NEXT), usable)).toBe(true);
+    expect(await model(NEXT, false, worker).doGenerate(callOptions())).toEqual(okResult(NEXT));
+  });
+
+  it('a failed load on the Worker turns the engine off, as it does with no Worker', async () => {
+    const failure = sessionFailure();
+    const first = fakeProviderModel(SMALL, { load: () => Promise.reject(failure) });
+    const second = fakeProviderModel(NEXT);
+    const { model } = adapterWith({ [SMALL]: first, [NEXT]: second });
+    const worker = fakeWorker();
+
+    expect(await outcome(model(SMALL, false, worker).doGenerate(callOptions()))).toEqual({
+      ok: false,
+      reason: failure,
+    });
+    const refused = await outcome(model(NEXT, false, worker).doGenerate(callOptions()));
+    expect(refused.ok === false && refused.reason instanceof LocalEngineUnusableError).toBe(true);
+    expect(second.counts.loads).toBe(0);
+  });
+
+  it('with no Worker nothing changes: two models both load and answer, and both stay available', async () => {
+    const first = fakeProviderModel(SMALL);
+    const second = fakeProviderModel(NEXT);
+    const { adapter, model } = adapterWith({ [SMALL]: first, [NEXT]: second });
+
+    expect(await model(SMALL).doGenerate(callOptions())).toEqual(okResult(SMALL));
+    expect(await model(NEXT).doGenerate(callOptions())).toEqual(okResult(NEXT));
+    expect(await model(SMALL).doGenerate(callOptions())).toEqual(okResult(SMALL));
+
+    expect(first.counts.loads).toBe(1);
+    expect(second.counts.loads).toBe(1);
+    expect(adapter.catalog.map((e) => adapter.canLoadEntry(e, usable))).toEqual(adapter.catalog.map(() => true));
   });
 });
 

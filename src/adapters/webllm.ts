@@ -2,13 +2,21 @@ import type { LanguageModelV4, LanguageModelV4CallOptions } from '@ai-sdk/provid
 import { createWebLLM, type WebLLMProvider, type WebLLMSettings } from '@browser-ai/web-llm';
 import { type AppConfig, prebuiltAppConfig } from '@mlc-ai/web-llm';
 import * as v from 'valibot';
+import type { AvailabilitySnapshot } from '../availability';
 import { getGPU } from '../dom-glue';
 import { failedFinishError } from '../errors';
 import { fitsMemoryBudget } from '../memory-budget';
 import type { RegistryEntry } from '../registry';
 import type { ModelId } from '../types/branded';
 import { CatalogJsonSchema, toRegistryEntry } from './catalog';
-import { createCallQueue, type LoadableModel, serialModel, withCalls } from './serial-model';
+import {
+  createCallQueue,
+  createWorkerOwners,
+  type LoadableModel,
+  serialModel,
+  type WorkerTenant,
+  withCalls,
+} from './serial-model';
 import type { BuildContext, LanguageModelBuilder, LocalAdapter } from './types';
 import catalogJson from './webllm-catalog.json';
 
@@ -238,84 +246,158 @@ function getProvider(): WebLLMProvider {
   return cached;
 }
 
+const ENGINE = 'webllm';
+
 /**
- * One model instance per MLC model id, for the life of the page.
- * `provider.languageModel()` returns a new instance on every call, and each
- * instance creates and loads its own MLC engine. The router asks for a model on
- * every attempt and the prep loader asks once more, so one shared instance is
- * what lets a request use the engine that prep loaded. A different Worker
- * replaces the entry, because the Worker is fixed at construction.
+ * The WebLLM adapter, with its own page state: the model instances, the call
+ * queue and the Worker holds. The library uses ONE, `webllmAdapter`. A test
+ * passes `createModel` to get a fresh adapter around a fake provider model; that
+ * is the only reason to call this more than once.
  *
- * Calls run one at a time across every instance (see `queue`).
+ * ## A Worker runs one model
+ *
+ * With a Worker from the caller (`ctx.workers.webllm`), the first model whose load
+ * starts on it holds it (see `createWorkerOwners`). Every other model reads as
+ * not available and its calls reject at once with `LocalWorkerHeldError`, and the
+ * provider is not asked. To know when a load starts and whether it failed, the
+ * adapter runs the load step itself (`createSessionWithProgress`) before the
+ * first call on a model, inside the call's turn. A failed load ends the hold: the
+ * engine can still be used, so another model may take the Worker. With no Worker
+ * none of this runs: the provider loads inside the call, as it always did.
  */
-const models = new Map<string, { readonly worker: Worker | undefined; readonly model: LanguageModelV4 }>();
+export function createWebllmAdapter(
+  createModel: (suffix: string, settings: WebLLMSettings | undefined) => LoadableModel = (suffix, settings) =>
+    settings === undefined ? getProvider().languageModel(suffix) : getProvider().languageModel(suffix, settings),
+): LocalAdapter {
+  /**
+   * One model instance per MLC model id, for the life of the page.
+   * `provider.languageModel()` returns a new instance on every call, and each
+   * instance creates and loads its own MLC engine. The router asks for a model on
+   * every attempt and the prep loader asks once more, so one shared instance is
+   * what lets a request use the engine that prep loaded. A different Worker
+   * replaces the entry, because the Worker is fixed at construction.
+   *
+   * Calls run one at a time across every instance (see `queue`).
+   */
+  const models = new Map<string, { readonly worker: Worker | undefined; readonly model: LanguageModelV4 }>();
 
-/**
- * One queue for the engine: the calls of ALL its models run one at a time (see
- * `serialModel`). MLC has one interrupt flag per engine, so with two calls at once
- * an abort of one call cut the other. A queue per model is not enough when there
- * is a Worker: `ctx.workers.webllm` is one Worker for every model, the worker
- * handler of `@mlc-ai/web-llm` owns ONE engine, and each model's interrupt message
- * sets the flag of that engine, whichever model it runs. With no Worker each
- * instance has an engine of its own and a queue per model would do. The rule is
- * the same there, so that there is one rule, as for transformers.js.
- */
-const queue = createCallQueue();
+  /**
+   * One queue for the engine: the calls of ALL its models run one at a time (see
+   * `serialModel`). MLC has one interrupt flag per engine, so with two calls at once
+   * an abort of one call cut the other. A queue per model is not enough when there
+   * is a Worker: `ctx.workers.webllm` is one Worker for every model, the worker
+   * handler of `@mlc-ai/web-llm` owns ONE engine, and each model's interrupt message
+   * sets the flag of that engine, whichever model it runs. With no Worker each
+   * instance has an engine of its own and a queue per model would do. The rule is
+   * the same there, so that there is one rule, as for transformers.js.
+   */
+  const queue = createCallQueue();
 
-export const webllmAdapter: LocalAdapter = {
-  id: 'webllm',
-  kind: 'local',
-  catalog,
-  builtIn: false,
-  isSupported: () => getGPU().isOk(),
-  async isCached(modelId): Promise<boolean> {
-    if (typeof indexedDB === 'undefined') return false;
-    try {
-      const mod = await import('@mlc-ai/web-llm');
-      const suffix = modelId.includes('/') ? modelId.slice(modelId.indexOf('/') + 1) : modelId;
-      return await mod.hasModelInCache(suffix);
-    } catch {
-      return false;
-    }
-  },
-  canLoadEntry(entry, av): boolean {
+  /** Which model holds each Worker the caller gave. Nothing is held with no Worker. */
+  const owners = createWorkerOwners(ENGINE);
+
+  /**
+   * `calls`, on a Worker: each call first takes the Worker for its model and
+   * loads the model if it has not loaded. Runs inside the call's turn, so two
+   * models never start two loads on one Worker.
+   */
+  const onWorker = (
+    inner: LoadableModel,
+    calls: LanguageModelV4,
+    worker: Worker,
+    tenant: WorkerTenant,
+  ): LanguageModelV4 => {
+    const held = async (): Promise<void> => {
+      owners.claim(worker, tenant);
+      if ((await inner.availability()) === 'available') return;
+      try {
+        await inner.createSessionWithProgress();
+      } catch (err) {
+        owners.release(worker, tenant);
+        throw err;
+      }
+    };
+    const queued = serialModel(
+      withCalls(calls, {
+        doGenerate: async (options) => {
+          await held();
+          return calls.doGenerate(options);
+        },
+        doStream: async (options) => {
+          await held();
+          return calls.doStream(options);
+        },
+      }),
+      queue,
+    );
+    // Checked on arrival too, so a call does not wait its turn to learn that its
+    // Worker is held by another model.
+    return withCalls(queued, {
+      doGenerate: async (options) => {
+        owners.assertFree(worker, tenant);
+        return queued.doGenerate(options);
+      },
+      doStream: async (options) => {
+        owners.assertFree(worker, tenant);
+        return queued.doStream(options);
+      },
+    });
+  };
+
+  const modelFor = (suffix: string, ctx: BuildContext): LanguageModelV4 => {
+    const worker = ctx.workers?.webllm;
+    const hit = models.get(suffix);
+    if (hit !== undefined && hit.worker === worker) return hit.model;
+    const inner = createModel(suffix, buildWebllmSettings(ctx, suffix));
+    const calls = clearedAfterInterrupt(inner);
+    const id = `${ENGINE}/${suffix}`;
+    const model = worker === undefined ? serialModel(calls, queue) : onWorker(inner, calls, worker, { key: id, id });
+    models.set(suffix, { worker, model });
+    return model;
+  };
+
+  const canLoad = (entry: RegistryEntry, av: AvailabilitySnapshot): boolean => {
+    if (owners.blocks(entry.id)) return false;
     if (!av.device.hasGPU) return false;
     if (entry.vramMB !== null && av.device.gpuMaxBuffer < entry.vramMB * 1024 * 1024) return false;
     return fitsMemoryBudget(entry, av);
-  },
-  isEntryAvailable(entry, av): boolean {
-    if (!this.canLoadEntry(entry, av)) return false;
-    return av.cachedModels.has(entry.id);
-  },
-  baseModelIdFor(catalogId: ModelId): string | null {
-    return BASE_MODEL_BY_CATALOG_ID.get(catalogId) ?? null;
-  },
-  /**
-   * Builder forwards `WebLLMSettings.worker` from `ctx.workers['webllm']`
-   * when supplied. MLC's WebLLM engine runs in the Worker, keeping the
-   * main thread free during heavy WebGPU shader compilation stalls.
-   * No device override needed — webllm is WebGPU-only and fails fast
-   * on unsupported hardware via `canLoad`'s `hasGPU` gate. Each adapter
-   * requires its own Worker built from its own handler; the
-   * transformers-js worker won't satisfy webllm.
-   */
-  createProvider(): LanguageModelBuilder {
-    const provider = getProvider();
-    return {
-      languageModel: (suffix, ctx) => {
-        const worker = ctx.workers?.webllm;
-        const hit = models.get(suffix);
-        if (hit !== undefined && hit.worker === worker) return hit.model;
-        const settings = buildWebllmSettings(ctx, suffix);
-        const model = serialModel(
-          clearedAfterInterrupt(
-            settings === undefined ? provider.languageModel(suffix) : provider.languageModel(suffix, settings),
-          ),
-          queue,
-        );
-        models.set(suffix, { worker, model });
-        return model;
-      },
-    };
-  },
-};
+  };
+
+  return {
+    id: ENGINE,
+    kind: 'local',
+    catalog,
+    builtIn: false,
+    isSupported: () => getGPU().isOk(),
+    async isCached(modelId): Promise<boolean> {
+      if (typeof indexedDB === 'undefined') return false;
+      try {
+        const mod = await import('@mlc-ai/web-llm');
+        const suffix = modelId.includes('/') ? modelId.slice(modelId.indexOf('/') + 1) : modelId;
+        return await mod.hasModelInCache(suffix);
+      } catch {
+        return false;
+      }
+    },
+    canLoadEntry: canLoad,
+    isEntryAvailable: (entry, av) => canLoad(entry, av) && av.cachedModels.has(entry.id),
+    baseModelIdFor(catalogId: ModelId): string | null {
+      return BASE_MODEL_BY_CATALOG_ID.get(catalogId) ?? null;
+    },
+    /**
+     * Builder forwards `WebLLMSettings.worker` from `ctx.workers['webllm']`
+     * when supplied. MLC's WebLLM engine runs in the Worker, keeping the
+     * main thread free during heavy WebGPU shader compilation stalls.
+     * No device override needed — webllm is WebGPU-only and fails fast
+     * on unsupported hardware via `canLoad`'s `hasGPU` gate. Each adapter
+     * requires its own Worker built from its own handler; the
+     * transformers-js worker won't satisfy webllm. The same suffix and
+     * Worker give the same instance (see `models`).
+     */
+    createProvider(): LanguageModelBuilder {
+      return { languageModel: modelFor };
+    },
+  };
+}
+
+export const webllmAdapter: LocalAdapter = createWebllmAdapter();
