@@ -34,10 +34,10 @@ These were read in the code before the first edit. The numbers continue the plan
 - `QualitySource` is `'published' | 'estimated' | 'tier'`. `RegistryEntry` gains the optional `qualityRef`.
 - The catalog schema requires `qualitySource`. It had a default before. A default satisfies "every row has a source" without a person having written one, so the default went.
 - The catalog schema gains the optional `qualityRef`, `step` and `family`. `step` takes `0.4B`, `1B`, `2B`, `4B`, `8B`, `best`, `standard` or `cheap`. These are the step tags of the proposal on `lane/ladder`. `step` and `family` stay off `RegistryEntry`.
-- The catalogs were mapped by a script, not by hand. Every local row (8) is `estimated` with the reference `estimated: carried over from the retired benchmark blend`. Every cloud row (25) is `tier`. `git diff -U0` of the catalog files shows only `qualitySource` and `qualityRef` lines. No quality number, `frontier` flag, `costTier` or model id changed.
+- The catalogs were mapped by a script, not by hand. Every local row (8) is `estimated` with the reference `estimated: carried over from the retired benchmark blend`. Every cloud row (25) was `tier` in this commit. The review pass below made them `estimated`. `git diff -U0` of the catalog files shows only `qualitySource` and `qualityRef` lines. No quality number, `frontier` flag, `costTier` or model id changed.
 - The built-in Prompt API entry is `estimated` with the reference `estimated: built-in Gemini Nano, no published score`.
 
-Tests: the schema accepts the three values and refuses the four old ones and a missing one. Every catalog row states its source in the file. A cloud row is `tier` and a local row is not. Every `published` or `estimated` row and entry has a `qualityRef`. `toRegistryEntry` carries `qualityRef` and drops `step` and `family`.
+Tests: the schema accepts the three values and refuses the four old ones and a missing one. Every catalog row states its source in the file. A cloud row is `tier` and a local row is not (the review pass replaced this test). Every `published` or `estimated` row and entry has a `qualityRef`. `toRegistryEntry` carries `qualityRef` and drops `step` and `family`.
 
 ### T13, provider order (`583324d`)
 
@@ -201,13 +201,13 @@ Comments and documents only. A filter over `git diff -U0` of `src/` and `example
 - `examples/env.ts`: two comments. The code still reads `AA_API_KEY`, and the comment now says that nothing uses the key.
 - `README.md`, `CHANGELOG.md` and `docs/DESIGN.md`: the bullet on Arena ELO named a blend formula and a refresh script. `docs/DESIGN.md` also named the diagnostic script as if it existed.
 
-A search of the repository outside `.archive/` and `docs/lanes/` for every deleted name, and for the word forms ("refresh script", "blend formula", "at refresh time"), found 33 false references in the files this pass may edit. All 33 are fixed. These are left, on purpose:
+A search of the repository outside `.archive/` and `docs/lanes/` for every deleted name, and for the word forms ("refresh script", "blend formula", "at refresh time"), found 33 false references in the files of this pass's allowlist. All 33 are fixed. These are left, on purpose:
 
 - `docs/specs/2026-12-04-curated-ladder-design.md` and `docs/specs/2026-12-04-curated-ladder-plan.md` name the deleted files as things to delete. That is true as history.
 - `src/adapters/transformers-js.ts`, `src/adapters/types.ts` and `src/memory-budget.ts` each hold one comment that names the refresh script in words. The three files are outside this pass's allowlist. Row 1 below carries them.
 - `examples/playground.ts` holds one comment on "AA / HF-blend" defaults. Outside the allowlist. Row 2 below carries it.
 - `scripts/mutation-baseline.json` names the deleted benchmark module. Row 3 below carries it.
-- `scripts/verify-catalogs.ts` says in its header that a cloud row is `tier`. `src/registry/index.ts` defines `estimated` as a number that follows size and family, and `tier` as a cloud entry. Both are false after fix 1 of this pass, and both files are outside the allowlist. Row 10 below carries them.
+- `scripts/verify-catalogs.ts` says in its header that a cloud row is `tier`. `src/registry/index.ts` defines `estimated` as a number that follows size and family, and `tier` as a cloud entry. Both are false after fix 1 of this pass, and both files are outside the allowlist. Row 11 below carries them.
 
 ### 3. The local check said "Every check passed" without the memory check
 
@@ -240,14 +240,14 @@ The script sends no token. A run that reads a gated repository needs one, and th
 
 No board write was made in this lane.
 
-1. **The header comments of the eleven cloud adapters describe a generator that is gone.**
-   What it is: the adapter file of each cloud provider in `src/adapters/` says its catalog is generated from an include file, and names a refresh command. `src/adapters/anthropic.ts` is one of the eleven. Five more comments describe the pipeline in words: the base model maps in `src/adapters/webllm.ts` and `src/adapters/transformers-js.ts`, `baseModelIdFor` in `src/adapters/types.ts`, one line in `src/adapters/openrouter.ts`, and one in `src/memory-budget.ts`. The hook does not see them (surprise 35).
+1. **Three comments in `src/` still describe the refresh script.**
+   What it is: one comment each in `src/adapters/transformers-js.ts` (the base model map), `src/adapters/types.ts` (`baseModelIdFor`) and `src/memory-budget.ts`. The review pass fixed the headers of the eleven cloud adapters and the comment in `src/adapters/webllm.ts`. These three files were outside its allowlist.
    Default on silence: the comments stay false.
-   Cost of a wrong default: a maintainer looks for a refresh command that does not exist, or thinks a hand edit of a catalog will be overwritten.
+   Cost of a wrong default: a maintainer looks for a refresh script that does not exist.
    Condition: `git grep -n -i -E "include\.json|refresh-|refresh script|at refresh time|public-benchmark" -- src` prints nothing.
 
 2. **Two examples name the retired sources.**
-   What it is: `examples/env.ts` reads `AA_API_KEY` for a script that is gone. A comment in `examples/playground.ts` says the defaults are "AA / HF-blend".
+   What it is: `examples/env.ts` reads `AA_API_KEY` for a script that is gone. The review pass made its comment say so, and left the code. A comment in `examples/playground.ts` says the defaults are "AA / HF-blend".
    Default on silence: T17 rewrites the examples.
    Cost of a wrong default: a reader sets a key that nothing reads.
    Condition: `git grep -n -E "AA_API_KEY|HF-blend" -- examples` prints nothing.
@@ -283,7 +283,7 @@ No board write was made in this lane.
    Condition: `git grep -c '"id"' -- src/adapters/cerebras-catalog.json` prints a count above 0, or the adapter is removed.
 
 8. **The network half of the catalog script has not run.**
-   What it is: the verification marker above.
+   What it is: the verification marker above. The condition is met: the script ran with the network twice on 2026-12-05, and fix 3 of the review pass holds the output of the second run.
    Default on silence: the owner's run in wave 5 of the plan is the first run.
    Cost of a wrong default: a wrong URL or a wrong response schema in the script shows up only then. The catalogs are not at risk, because the script writes nothing.
    Condition: the marker line above reads done, with the output of one run.
@@ -293,3 +293,15 @@ No board write was made in this lane.
    Default on silence: the range stays.
    Cost of a wrong default: a caller on 0.2.79 gets a catalog id that their WebLLM cannot load.
    Condition: the peer range in `package.json` starts at a version whose prebuilt list holds every WebLLM id of the catalog.
+
+10. **No test checks the capability flags of the cloud catalogs against provider data.**
+   What it is: the tests of the removed refresh script are gone. No test compares `tools`, `vision` or `contextWindow` of a cloud catalog row with what the provider states. Only the manual `bun run verify-catalogs` guards them, and it needs provider keys.
+   Default on silence: the behavior stays.
+   Cost of a wrong default: medium. A wrong capability flag routes a tool call to a model without tools.
+   Condition: human.
+
+11. **Two files outside the allowlist define the source values as they were before the review pass.**
+   What it is: the header of `scripts/verify-catalogs.ts` says that a cloud row is `tier`. The comment of `QualitySource` in `src/registry/index.ts` says that an `estimated` number follows size and family, and that `tier` is a cloud entry. `src/adapters/catalog.ts` is true as it stands. Fix 1 of the review pass made the two statements false and could not edit the files.
+   Default on silence: T16 makes the cloud rows `tier`, and the sentence in the script is true again. The definition of `estimated` stays too narrow.
+   Cost of a wrong default: low. A reader of the type takes a carried-over cloud number for an estimate from size and family.
+   Condition: `git grep -n "follows its" -- src/registry/index.ts` prints nothing.
