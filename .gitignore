@@ -62,3 +62,7 @@ docs/patterns/
 .beads-credential-key
 .beads/proxieddb/
 *.gate.lock*
+
+# Stryker mutation testing: the sandbox copy and the reports
+.stryker-tmp*/
+reports/

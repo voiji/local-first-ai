@@ -90,7 +90,7 @@ fi
 if [ -n "$bd_warning" ]; then echo "$bd_warning" >&2; fi
 
 # Cheapest first, so a failure costs seconds rather than minutes.
-NAMES=(dedupe-check biome-check slop-check no-cast ci-skips e2e-discovery e2e-freshness red-arms hook-receipts board-sync parked-items review-undone lane-pending breakpoints mirrors test-clones type-laundering baseline-commits temp-dirs benchmarks-lock type-check test build check-bundle)
+NAMES=(dedupe-check biome-check slop-check no-cast ci-skips e2e-discovery e2e-freshness red-arms hook-receipts board-sync parked-items review-undone lane-pending breakpoints mirrors test-clones type-laundering baseline-commits temp-dirs mutation-score benchmarks-lock type-check test build check-bundle)
 CMDS=(
 	"bun dedupe --check"
 	"bunx biome check"
@@ -111,6 +111,7 @@ CMDS=(
 	"node scripts/check-type-laundering.mjs"
 	"node scripts/check-baseline-commits.mjs"
 	"node scripts/check-temp-dirs.mjs"
+	"node scripts/check-mutation.mjs"
 	"bun run verify-benchmarks"
 	"bun run typecheck"
 	"bun run test"

@@ -17,7 +17,7 @@ pre-commit:
     # it just used resolves for a reader. A guard aimed at that moment should
     # fire near it.
     drift-referents:
-      run: bunx vitest run tests/drift-referents.test.ts --silent
+      run: bunx vitest run tests/drift-referents.test.ts --silent --exclude '.stryker-tmp*/**' --exclude '**/node_modules/**'
 
 pre-merge-commit:
   # git runs `pre-merge-commit` for a merge commit made by `git merge` itself,
