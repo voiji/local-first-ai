@@ -2,6 +2,7 @@
   {
     "id": "webllm/SmolLM2-360M-Instruct-q4f16_1-MLC",
     "baseModelId": "HuggingFaceTB/SmolLM2-360M-Instruct",
+    "family": "SmolLM2",
     "quality": 0.14,
     "qualitySource": "estimated",
     "qualityRef": "estimated: carried over from the retired benchmark blend",
@@ -20,6 +21,7 @@
   {
     "id": "webllm/Llama-3.2-1B-Instruct-q4f16_1-MLC",
     "baseModelId": "meta-llama/Llama-3.2-1B-Instruct",
+    "family": "Llama-3.2",
     "quality": 0.247,
     "qualitySource": "estimated",
     "qualityRef": "estimated: carried over from the retired benchmark blend",
@@ -35,6 +37,7 @@
   {
     "id": "webllm/Qwen2.5-1.5B-Instruct-q4f16_1-MLC",
     "baseModelId": "Qwen/Qwen2.5-1.5B-Instruct",
+    "family": "Qwen2.5",
     "quality": 0.315,
     "qualitySource": "estimated",
     "qualityRef": "estimated: carried over from the retired benchmark blend",
@@ -53,6 +56,7 @@
   {
     "id": "webllm/Phi-4-mini-instruct-q4f16_1-MLC",
     "baseModelId": "microsoft/Phi-4-mini-instruct",
+    "family": "Phi-4",
     "quality": 0.503,
     "qualitySource": "estimated",
     "qualityRef": "estimated: carried over from the retired benchmark blend",
@@ -71,6 +75,7 @@
   {
     "id": "webllm/Qwen2.5-7B-Instruct-q4f16_1-MLC",
     "baseModelId": "Qwen/Qwen2.5-7B-Instruct",
+    "family": "Qwen2.5",
     "quality": 0.602,
     "qualitySource": "estimated",
     "qualityRef": "estimated: carried over from the retired benchmark blend",
