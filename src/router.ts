@@ -75,8 +75,6 @@ async function runFailover(
   options: LanguageModelV4CallOptions,
 ): Promise<LanguageModelV4GenerateResult> {
   const candidates = pickCandidates(deps, options);
-  if (candidates.length === 0) throw routerFailure(deps, options, []);
-
   const attempts: AttemptRecord[] = [];
   for (const entry of candidates) {
     const start = deps.now();

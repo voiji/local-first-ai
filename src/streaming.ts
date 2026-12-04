@@ -41,8 +41,6 @@ export async function streamWithFailover(
   options: LanguageModelV4CallOptions,
 ): Promise<LanguageModelV4StreamResult> {
   const candidates = pickCandidates(deps, options);
-  if (candidates.length === 0) throw routerFailure(deps, options, []);
-
   const attempts: AttemptRecord[] = [];
   for (const entry of candidates) {
     const outcome = await tryCandidate(deps, entry, options);
