@@ -256,6 +256,79 @@ Scenario `abort-load` of `playwright/tests/local-load.pwtest.ts`, new profile, S
 
 WebLLM was not run. The fix e4d6349 is in the transformers.js adapter only.
 
+### D. The dtype search
+
+**VERIFY-DONE: (D) a build that gives sane text was found for all three entries on both device kinds (6 of 6 pairs). The catalog now names them. One catalog test pins the old values and fails: see the end of this section.
+
+The pass rule, fixed before the first try and the same for every try. Three questions at temperature 0 with 12 output tokens at most: "What is the capital of France? Answer in one word." (expects "paris"), "What color is the sky on a clear day? Answer in one word." ("blue") and "What is the opposite of hot? Answer in one word." ("cold"). A build passes when every answer holds its expected word, in any letter case. The rule is the `FACTS` list of `playwright/tests/local-load.pwtest.ts`, and the `dtype` scenario asserts it. It was checked once on a build known to be good: WebLLM SmolLM2-360M answered "Paris", "Blue" and "Cold." (scenario `facts` of `playwright/tests/local-shared.pwtest.ts`).
+
+How a try ran. The `dtype` field of the entry was set for the try, the bundle was built from it, and the `dtype` scenario ran in Chrome with one kept profile for each repository (switch `LOCAL_LOAD_WARM`). The file that loaded is known from the request or, when the profile had the file, from the `Cache.match` call of the page. In every try it was the file the dtype names. Sizes are from the Hub tree API (`/api/models/onnx-community/<repo>/tree/main/onnx`): the `.onnx` file plus its external data files. The tries went from the smallest download up and stopped at the first pass. "Second call" is the time of "Name one colour." with the model loaded, 12 tokens at most. In each repository `model_int8.onnx` and `model_quantized.onnx` (the `q8` file) have the same hash, so `int8` was not tried.
+
+| Entry | Device | dtype | Bytes | Result | Answers | Second call |
+| --- | --- | --- | --- | --- | --- | --- |
+| SmolLM2-360M | webgpu | `q4f16` | 272,353,302 | 0 of 3 | all empty, 0 output tokens | 0.4 s |
+| SmolLM2-360M | webgpu | `q8` | 363,115,149 | 2 of 3 | "Soln", "Blue", "colder" | 2.3 s |
+| SmolLM2-360M | webgpu | `uint8` | 363,115,262 | 3 of 3 | "Paris", "Blue", "Cold" | 2.2 s |
+| SmolLM2-360M | webgpu | `bnb4` | 366,836,866 | 3 of 3 | "Paris", "Blue.", "Cold." | 2.8 s |
+| SmolLM2-360M | webgpu | `q4` | 386,495,938 | 3 of 3 | "Paris", "The sky is a deep shade of blue.", "The opposite of hot is cold." | 0.2 s |
+| SmolLM2-360M | webgpu | `fp16` | 724,518,205 | 0 of 3 | all empty | 0.6 s |
+| SmolLM2-360M | wasm | `q4f16` | 272,353,302 | load failed | "Can't create a session", `GetIndexFromName` in `SimplifiedLayerNormFusion` | none |
+| SmolLM2-360M | wasm | `q8` | 363,115,149 | 2 of 3 | "Soli.", "Blue", "cold" | 5.0 s |
+| SmolLM2-360M | wasm | `uint8` | 363,115,262 | 3 of 3 | "Paris", "Blue", "Cold." | 4.7 s |
+| SmolLM2-360M | wasm | `q4` | 386,495,938 | 3 of 3 | as `q4` on webgpu | 5.5 s |
+| Llama-3.2-1B | webgpu | `q4f16` | 1,089,755,422 | 3 of 3 | "Paris", "Blue", "Cold" | 0.2 s |
+| Llama-3.2-1B | wasm | `q4f16` | 1,089,755,422 | 3 of 3 | "Paris", "Blue", "Cold" | 10.0 s |
+| Qwen2.5-1.5B | webgpu | `q4f16` | 1,221,878,940 | 0 of 3 | "!", 12 "!", "hot" with 11 "!" | 0.6 s |
+| Qwen2.5-1.5B | webgpu | `q8` | 1,578,954,293 | 1 of 3 | "Paris" and more text, "Clear.", "Hotter" | 7.5 s |
+| Qwen2.5-1.5B | webgpu | `uint8` | 1,578,954,395 | 3 of 3 | "Paris" and more text, "blue.", "Cold." | 7.5 s |
+| Qwen2.5-1.5B | webgpu | `q4` | 1,787,566,590 | load failed | "Can't create a session", `std::bad_alloc` | none |
+| Qwen2.5-1.5B | wasm | `q4f16` | 1,221,878,940 | load failed | "Can't create a session", `std::bad_alloc` | none |
+| Qwen2.5-1.5B | wasm | `q8` | 1,578,954,293 | 3 of 3 | "France has a capital city called Paris.", "The answer to this question is "blue".", "Cold" | 20.0 s |
+| Qwen2.5-1.5B | wasm | `q4` | 1,787,566,590 | load failed | "Can't create a session", `std::bad_alloc` | none |
+
+Every row is 1 run. Every webgpu row made 1 `requestDevice` call. The webgpu rows that loaded made 22 to 49 shader modules.
+
+Tries past the first pass. On SmolLM2-360M `uint8` was the first pass on both device kinds. `bnb4`, `q4` and `fp16` on webgpu and `q4` on wasm were tried after it, to find a faster build: on webgpu `uint8` takes 2.2 s for a short answer and `q4` takes 0.2 s. On Qwen2.5-1.5B `q4` was tried on both device kinds for the same reason and does not load.
+
+What the catalog holds now (`src/adapters/transformers-js-catalog.json`):
+
+| Entry | webgpu | wasm | `sizeMB` |
+| --- | --- | --- | --- |
+| SmolLM2-360M | `q4` (386,495,938 bytes), was `q4f16` | `uint8` (363,115,262 bytes), was `q8` | 369, was 260 |
+| Llama-3.2-1B | `q4f16` (1,089,755,422 bytes), unchanged | `q4f16` (same file), was `q8` | 1039, unchanged |
+| Qwen2.5-1.5B | `uint8` (1,578,954,395 bytes), was `q4f16` | `q8` (1,578,954,293 bytes), unchanged | 1506, was 1165 |
+
+`sizeMB` is the bytes of the webgpu build divided by 1,048,576, as before. `vramMB`, `peakMemoryMB` and `kvBytesPerCtxToken` were not changed. They still describe the `q4f16` build, so for SmolLM2-360M and Qwen2.5-1.5B they are too low.
+
+What the search shows and does not show.
+
+- The broken builds are broken, not weak. The same model gives right answers from another build of the same repository. Every build with 16-bit floats fails on SmolLM2-360M and Qwen2.5-1.5B on this GPU (`q4f16`, and `fp16` on SmolLM2-360M). On Llama-3.2-1B `q4f16` is right on both device kinds.
+- `q8` is a weaker build than `uint8` on SmolLM2-360M (2 of 3 on both device kinds, the capital of France is "Soli." or "Soln"). On Qwen2.5-1.5B `q8` passes on wasm and fails on webgpu (1 of 3) from the same file.
+- Qwen2.5-1.5B on webgpu has no fast build that works. `uint8` is right and slow: 7.5 s for a short answer, against 0.6 s for the broken `q4f16`. `bnb4` (1,705,680,982 bytes), `fp16` (3,105,275,452 bytes) and `fp32` (6,209,469,491 bytes) were not tried. `bnb4` was as slow as `uint8` on SmolLM2-360M.
+- Llama-3.2-1B on wasm: `q8` was not run again under the fixed rule, because `q4f16` came first by size and passed. Round one saw `q8` answer 0 of 3 other prompts.
+- A dtype that does not load is worse than a dtype that answers badly: the failed load turns the engine off for the page (T6). Four of the tries ended that way.
+- All of this is one machine (Apple M1 Pro, Chrome 158). A build that is right here was not run on another GPU.
+
+The failing test. `tests/transformers-engine.test.ts:622` ("every catalog entry names the 4-bit build for a GPU and the 8-bit build without one") pins `{ webgpu: q4f16, wasm: q8 }` for all three entries. With the new catalog it fails: `bun test tests/` gives 1079 pass and 1 fail of 1080. That test is outside this lane's allowlist and was not changed. The comment above it says that `model_q4f16.onnx` and `model_quantized.onnx` exist in all three repositories, which is true and is not the question: two of the three `q4f16` builds give wrong text.
+
+**VERIFY-OWED: `tests/transformers-engine.test.ts:622` pins the old dtype pairs and fails against the catalog of this section. Owed: that test is changed to the pairs of the table above (SmolLM2-360M `q4` and `uint8`, Llama-3.2-1B `q4f16` and `q4f16`, Qwen2.5-1.5B `uint8` and `q8`), and `bun test tests/` passes again.
+
+### E. Two models on one Worker that the caller supplies
+
+A caller reaches both cases with the public option `localWorkers` (`src/index.ts:229`): one Worker per engine, given to every model of that engine. The fixture page has no Worker script. The spec builds none either: the run gives it a built script (switch `LOCAL_SHARED_WORKER`) that runs the worker handler of the provider package, and the page loads it as a module Worker. Scenario `worker-two` of `playwright/tests/local-shared.pwtest.ts`. Two routers on one page, one pinned to SmolLM2-360M and one to Llama-3.2-1B, both with the same Worker. Every call is the seven-days prompt at temperature 0 with 40 output tokens, and races a clock of 120 s. The clock does not stop the call.
+
+**VERIFY-DONE: (E1) WebLLM, reproduced. After a second model loaded on the shared Worker, a call on the first model never ended, and neither did the two calls after it (3 of 3 calls, limit 120 s each).
+
+**VERIFY-DONE: (E2) transformers.js, reproduced. After a second model loaded on the shared Worker, a call on the first model returned the second model's text with no error (2 of 2).
+
+(E1) WebLLM, run 2 (the models came from the Cache API). SmolLM2-360M loaded and answered twice with its own 116 characters (1.3 s and 0.4 s). Llama-3.2-1B loaded in 52.3 s and answered twice with its own 122 characters (0.4 s the second time). The next call, on SmolLM2-360M, did not end in 120 s. The call after it, on Llama-3.2-1B, did not end in 120 s either, though the same call had taken 0.4 s before. A last call on SmolLM2-360M did not end. The page logged "WebWorkerMLCEngine expects model is loaded in WebWorkerMLCEngineHandler, but it is not" and "Reloading engine in WebWorkerMLCEngineHandler". The cause, read in the code: each model instance makes its own `WebWorkerMLCEngine` on the one Worker (`@browser-ai/web-llm` `dist/index.mjs:1528`), and its constructor assigns `worker.onmessage` (`@mlc-ai/web-llm/lib/index.js:13408`). So the second model's engine takes the Worker's only listener, and no answer reaches the first model's engine again. The later calls on the second model do not end because of the one queue per engine (69392ad): they wait behind the call that never ends. There is no timeout in the queue. So one call on the first model turns WebLLM off for the page.
+
+(E1), run 1, not a result. The download of the second model failed after 430 s ("Failed to initialize WebLLM engine: Unknown error", one shard was asked for twice). The next call started the load again and did not end in 120 s. Every call after it waited behind that one. That run shows the queue with no timeout, and nothing about the listener.
+
+(E2) transformers.js on webgpu, 1 run, with the builds of section D (SmolLM2-360M `uint8`, Llama-3.2-1B `q4f16`). SmolLM2-360M answered "Mon, Tue, Wed, Thu, Fri, Sat, Sun" twice (33 characters, 3.9 s the second time). Llama-3.2-1B loaded in 4.9 s from the Cache API and answered with its own 131 characters ("Here's the list of the seven days of the week, separated by ...", 0.8 s the second time). The next call, on SmolLM2-360M, returned those same 131 characters in 0.84 s. A call on Llama-3.2-1B returned them too. A last call on SmolLM2-360M returned them again, in 0.84 s. Finish `stop`, no error. The cause, read in the code: the worker handler holds one model. Its `load` clears the model it had and takes the new one (`@browser-ai/transformers-js` `dist/index.mjs:3121` to `:3123`). The first model's instance still has `workerReady` set, so it sends its `generate` message with no load, and the Worker runs the model it holds. So the router reports the first model and the caller gets the second model's answer.
+
+Both defects need a caller that passes a Worker and uses two models of one engine on one page. Read in the code, not run: a router with no pin does that by itself when it fails over from one model of an engine to the next.
+
 ### F. Why the call that met the failed load did not go on to WebLLM
 
 Read in the code, no browser. The cause is the candidate list, not ranking.
@@ -284,3 +357,19 @@ So a call fails over only inside the list it took at its start. An entry that be
 - New row, from every transformers.js load: the ONNX runtime comes from the jsDelivr CDN at the first load, so a page that cannot reach that CDN gets a failed load and then the engine mark. Default: nothing changes. Cost: medium. Condition: human (decide whether to ship the runtime files).
 - Settled by T7, no row needed: no dtype was passed to transformers.js.
 - ai-router-40f: add that `tests/progressive.test.ts:276` pins the present behavior.
+
+### From round two
+
+- New row, from B2: on WebLLM every `doGenerate` after an aborted or cancelled stream returns empty text with finish `other` and no error, until a stream runs (4 of 4 after a consumer cancel, 2 of 2 after a caller abort). The MLC engine reads its interrupt flag before it clears it on the path with no stream. A caller abort had this result before. Since b9da4b1 a consumer cancel has it too. Default: the empty answer goes to the caller as a success. Cost: high, a chat that stops one answer gets empty answers from `generateText` after it. Condition: the `abort-generate` scenario of `playwright/tests/local-shared.pwtest.ts` on webllm returns "apple" for both calls after the abort.
+- New row, from E1: with a Worker from `localWorkers`, a second WebLLM model takes the Worker's only message listener. A call on the first model then never ends, and every later WebLLM call on the page waits behind it in the engine's queue, which has no timeout (3 of 3 calls did not end in 120 s). Default: nothing changes. Cost: high for a caller that passes a WebLLM Worker and uses two models, none for a caller with no Worker. Condition: the `worker-two` scenario on webllm ends every call.
+- New row, from E2: with a Worker from `localWorkers`, the transformers.js worker handler holds one model. After a second model loads, a call on the first model runs the second and returns its text with no error (2 of 2). Default: nothing changes. Cost: high for a caller that passes a transformers.js Worker and uses two models: the answer comes from a model the router did not name. Condition: in the `worker-two` scenario on transformers-js the call on the first model after the second returns the first model's own text.
+- New row, from D: Qwen2.5-1.5B on webgpu has no fast build that works. The catalog names `uint8`, which is right and takes 7.5 s for a short answer. `q4f16` is fast and returns rows of "!". `q4` does not load. Default: the entry keeps `uint8` on webgpu. Cost: medium, the best transformers.js entry is slow on a GPU, and its ranking fields do not say so. Condition: human (try `bnb4` and `fp16`, or take the entry off webgpu).
+- New row, from D: `tests/transformers-engine.test.ts:622` pins the dtype pairs of T7 and fails against the catalog of round two (1 fail of 1080). Default: the test stays red. Cost: high, the gate set is red on this branch. Condition: `bun test tests/` passes.
+- New row, from D: a dtype that does not load turns transformers.js off for the page (T6), and nothing checks a catalog dtype against a browser. Four of 19 tries did not load. Default: a dtype is trusted as written. Cost: medium. Condition: human (decide whether the `dtype` scenario runs for every entry and device kind before a catalog change lands).
+- New row, from the runs: the e2e lease is not fair. A chain of runs that takes the lease again right after it gives it back kept another holder waiting for 8 minutes, because a waiter polls every 5 s. Default: nothing changes. Cost: low, a sweep waits longer than it needs to. Condition: human.
+- Changed by D, the row "on webgpu the `q4f16` build of two entries generates wrong text": the catalog no longer names those builds. Both entries pass the `dtype` scenario on webgpu with the new values, 1 run each. It is settled once the failing test above is changed.
+- Changed by D, the row "on wasm the `q8` build of Llama-3.2-1B loads and answers 0 of 3 prompts": the entry names `q4f16` on wasm now and passes (3 of 3, 1 run). Qwen2.5-1.5B `q8` on wasm passes the fixed rule (3 of 3). SmolLM2-360M names `uint8` on wasm now.
+- Changed by D, the row "the transformers.js memory fields describe q4f16": `sizeMB` now describes the webgpu build of each entry. `vramMB`, `peakMemoryMB` and `kvBytesPerCtxToken` still describe `q4f16`. For SmolLM2-360M and Qwen2.5-1.5B they are too low on both device kinds. The condition stays.
+- Settled by B1: a consumer cancel of a transformers.js stream stops the generation. The main thread was blocked for 0.3 s after the cancel, not 98 s (3 of 3).
+- Changed by C, the row "an abort during a model load does not stop the load": on transformers.js the caller is now answered 1 ms after the abort, and the next call shares the one load. The load itself still runs to its end. WebLLM is unchanged and was not run.
+- Changed by F, the row "the call that meets the failed load rejects, though a WebLLM model can load": the cause is known. A call takes its candidate list once (`src/router.ts:69`), and the list holds only the entries that are available at that moment when there is one (`src/router.ts:151`). The decision is still a human one.

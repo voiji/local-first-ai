@@ -699,6 +699,8 @@ test.describe(`calls that share one local model instance (${ENGINE}, SmolLM2-360
       await context.addInitScript({ content: INIT_SCRIPT });
       await watchNetwork(context, net);
       context.on('console', (msg) => {
+        // A kept profile can reopen a tab of some dev server. Its lines are not this page's.
+        if (msg.text().includes('[vite]')) return;
         if (consoleLines.length < 400) consoleLines.push(`${msg.type()}: ${msg.text().slice(0, 300)}`);
       });
       if (CONTROL_BUNDLE !== undefined) {
