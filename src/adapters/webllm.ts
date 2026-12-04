@@ -8,7 +8,7 @@ import { fitsMemoryBudget } from '../memory-budget';
 import type { RegistryEntry } from '../registry';
 import type { ModelId } from '../types/branded';
 import { CatalogJsonSchema, toRegistryEntry } from './catalog';
-import { createCallQueue, serialModel, withCalls } from './serial-model';
+import { createCallQueue, type LoadableModel, serialModel, withCalls } from './serial-model';
 import type { BuildContext, LanguageModelBuilder, LocalAdapter } from './types';
 import catalogJson from './webllm-catalog.json';
 
@@ -150,11 +150,16 @@ const CLEARING_CALL: LanguageModelV4CallOptions = {
  *      thrown as a `FailedFinishError` after one more try to clear the flag. The
  *      router then fails over. It is never returned, and never retried here.
  *
+ * A model that has not loaded has no engine and so no flag. Nothing is cleared
+ * then: the clearing stream would start a load that no caller asked for (a load
+ * that failed for a caller that has left, for example).
+ *
  * Exported for unit testing. It must sit INSIDE `serialModel`, never around it.
  */
-export function clearedAfterInterrupt(inner: LanguageModelV4): LanguageModelV4 {
+export function clearedAfterInterrupt(inner: LoadableModel): LanguageModelV4 {
   const clear = async (): Promise<void> => {
     try {
+      if ((await inner.availability()) !== 'available') return;
       const { stream } = await inner.doStream(CLEARING_CALL);
       const reader = stream.getReader();
       for (;;) {

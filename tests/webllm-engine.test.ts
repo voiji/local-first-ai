@@ -21,7 +21,7 @@ import type {
   LanguageModelV4GenerateResult,
   LanguageModelV4StreamPart,
 } from '@ai-sdk/provider';
-import { serialModel } from '../src/adapters/serial-model';
+import { type LoadableModel, serialModel } from '../src/adapters/serial-model';
 import { clearedAfterInterrupt } from '../src/adapters/webllm';
 import { FailedFinishError } from '../src/errors';
 
@@ -56,6 +56,8 @@ interface FakeOptions {
   readonly failStreams?: () => boolean;
   /** Awaited after the tokens of a call with no stream, before the provider removes its abort listener. */
   readonly beforeGenerateReturns?: () => Promise<void>;
+  /** The load step. With it the model starts unloaded, and each call loads first, as the provider does. */
+  readonly load?: () => Promise<void>;
 }
 
 /**
@@ -74,7 +76,16 @@ interface FakeOptions {
 function fakeMlcModel(options: FakeOptions = {}) {
   let interruptSignal = false;
   const log: string[] = [];
-  const counts = { generates: 0, streams: 0 };
+  const counts = { generates: 0, streams: 0, loads: 0 };
+  let loaded = options.load === undefined;
+
+  /** The provider's engine step: every call loads the model first if it has not loaded. */
+  const engine = async (): Promise<void> => {
+    if (loaded) return;
+    counts.loads += 1;
+    await options.load?.();
+    loaded = true;
+  };
 
   const interrupt = (): void => {
     interruptSignal = true;
@@ -98,13 +109,19 @@ function fakeMlcModel(options: FakeOptions = {}) {
     return { message, finish };
   };
 
-  const model: LanguageModelV4 = {
+  const model: LoadableModel = {
     specificationVersion: 'v4',
     provider: 'web-llm',
     modelId: 'fake-mlc',
     supportedUrls: {},
+    availability: () => Promise.resolve(loaded ? 'available' : 'downloadable'),
+    async createSessionWithProgress() {
+      await engine();
+      return model;
+    },
     async doGenerate(call) {
       counts.generates += 1;
+      await engine();
       const text = promptText(call);
       log.push(`generate:start:${text}`);
       call.abortSignal?.addEventListener('abort', interrupt);
@@ -127,6 +144,7 @@ function fakeMlcModel(options: FakeOptions = {}) {
     },
     async doStream(call) {
       counts.streams += 1;
+      await engine();
       const text = promptText(call);
       if (options.failStreams?.() === true) throw new Error('the stream did not start');
       log.push(`stream:start:${text}`);
@@ -183,7 +201,7 @@ const failure = (call: PromiseLike<unknown>): Promise<unknown> =>
   );
 
 /** The model as the adapter stores it: the interrupt rule inside the engine's queue. */
-const wrapped = (inner: LanguageModelV4): LanguageModelV4 => serialModel(clearedAfterInterrupt(inner));
+const wrapped = (inner: LoadableModel): LanguageModelV4 => serialModel(clearedAfterInterrupt(inner));
 
 /** A stream on `model` that its caller aborts on the first text. */
 async function abortedStream(model: LanguageModelV4): Promise<{ text: string; finish: string | undefined }> {
@@ -304,7 +322,7 @@ describe('the WebLLM interrupt flag is cleared after an interrupted call', () =>
     await drain(stream);
     await model.doGenerate(callOptions('apple'));
 
-    expect(counts).toEqual({ generates: 2, streams: 1 });
+    expect(counts).toEqual({ generates: 2, streams: 1, loads: 0 });
   });
 
   it('the clearing stream asks for one token', async () => {
@@ -325,6 +343,22 @@ describe('the WebLLM interrupt flag is cleared after an interrupted call', () =>
     expect(seen[1]?.maxOutputTokens).toBe(1);
     expect(seen[1]?.abortSignal).toBeUndefined();
     expect(log.filter((line) => line.startsWith('stream:start:'))).toHaveLength(2);
+  });
+
+  it('a load that fails for a caller that has aborted starts no second load', async () => {
+    // The model never loaded, so there is no engine and no flag. A clearing
+    // stream here would be a second load, for nobody.
+    const { model: inner, counts } = fakeMlcModel({ load: () => Promise.reject(new Error('the load failed')) });
+    const model = wrapped(inner);
+
+    const ac = new AbortController();
+    const running = failure(model.doGenerate(callOptions('apple', ac.signal)));
+    ac.abort();
+    expect(await running).toEqual(new Error('the load failed'));
+    const streaming = failure(model.doStream(callOptions('apple', ac.signal)));
+    expect(await streaming).toBe(ac.signal.reason);
+
+    expect(counts).toEqual({ generates: 1, streams: 0, loads: 1 });
   });
 });
 

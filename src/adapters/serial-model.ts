@@ -87,6 +87,17 @@ export function withCalls(
   };
 }
 
+/**
+ * What a local adapter needs from a provider model: the `LanguageModelV4` surface
+ * and the load step. The language model classes of both provider packages have both.
+ */
+export type LoadableModel = LanguageModelV4 & {
+  /** `'available'` once the model has loaded. */
+  availability(): Promise<'unavailable' | 'downloadable' | 'downloading' | 'available'>;
+  /** Downloads the model and creates its session or engine. Rejects when either fails. */
+  createSessionWithProgress(): Promise<object>;
+};
+
 type Release = () => void;
 
 /** One turn at a time, in arrival order. Made by `createCallQueue`. */

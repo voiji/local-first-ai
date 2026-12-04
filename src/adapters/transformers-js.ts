@@ -7,7 +7,7 @@ import { fitsMemoryBudget } from '../memory-budget';
 import type { RegistryEntry } from '../registry';
 import type { ModelId } from '../types/branded';
 import { type CatalogJsonEntry, CatalogJsonSchema, toRegistryEntry } from './catalog';
-import { createCallQueue, serialModel, withCalls } from './serial-model';
+import { createCallQueue, type LoadableModel, serialModel, withCalls } from './serial-model';
 import catalogJson from './transformers-js-catalog.json';
 import type { BuildContext, LanguageModelBuilder, LocalAdapter } from './types';
 
@@ -99,16 +99,7 @@ export function buildTransformersSettings(ctx: BuildContext, dtype?: DtypePair):
   };
 }
 
-/**
- * What the adapter needs from a provider model: the `LanguageModelV4` surface and
- * the load step. The language model class of the provider package has both.
- */
-export type LoadableModel = LanguageModelV4 & {
-  /** `'available'` once the model has loaded. */
-  availability(): Promise<'unavailable' | 'downloadable' | 'available'>;
-  /** Downloads the model and creates its session. Rejects when either fails. */
-  createSessionWithProgress(): Promise<object>;
-};
+export type { LoadableModel };
 
 const ENGINE = 'transformers-js';
 
