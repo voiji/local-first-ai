@@ -76,8 +76,11 @@ beforeEach(() => {
 
 afterEach(() => {
   for (const name of GLOBAL_NAMES) {
+    if (!saved.has(name)) continue;
     const descriptor = saved.get(name);
+    // No own descriptor before the patch means the name was inherited or absent: remove ours.
     if (descriptor) Object.defineProperty(globalThis, name, descriptor);
+    else Reflect.deleteProperty(globalThis, name);
   }
   saved.clear();
 });
@@ -431,6 +434,19 @@ describe('createPrepare: progress', () => {
     await flush();
     call.onProgress(0.5);
     expect(prep.status.get()).toEqual({ state: 'ready', target: A });
+  });
+
+  it('progress from an earlier run of the SAME target does not touch the new run', () => {
+    const env = installEnv();
+    const { deps, calls } = manualLoader();
+    const prep = createPrepare(deps);
+    prep.start(A);
+    onlyHandler(env)({ reason: new Error('first run failed') });
+    prep.start(A);
+    callAt(calls, 0).onProgress(0.9);
+    expect(prep.status.get()).toEqual({ state: 'preparing', target: A, progress: 0 });
+    callAt(calls, 1).onProgress(0.25);
+    expect(prep.status.get()).toEqual({ state: 'preparing', target: A, progress: 0.25 });
   });
 
   it('progress from run A does not touch the live run for B', () => {

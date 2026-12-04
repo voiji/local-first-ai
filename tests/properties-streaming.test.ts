@@ -394,3 +394,115 @@ describe('committed stream: cancel', () => {
     expect(upstream.locked).toBe(false);
   });
 });
+
+describe('abort before any content: the provider reports it without throwing', () => {
+  // A provider can report the caller's abort as an error part, or just close the stream.
+  // Both are the caller asking to stop: no health mark, no next candidate.
+  const setup = (first: () => ReadableStream<LanguageModelV4StreamPart>) => {
+    const a = entry('anthropic/a', { quality: 0.9 });
+    const b = entry('anthropic/b', { quality: 0.5 });
+    let bCalls = 0;
+    const models = new Map<ModelId, LanguageModelV4>([
+      [a.id, fakeModel(() => Promise.resolve(streamOf(first())))],
+      [
+        b.id,
+        fakeModel(() => {
+          bCalls += 1;
+          return Promise.resolve(streamOf(closedStream([{ type: 'text-delta', id: 't', delta: 'from b' }])));
+        }),
+      ],
+    ]);
+    const health = createHealth();
+    return { a, deps: depsFor([a, b], models, { health }), health, bCalls: () => bCalls };
+  };
+
+  it('an error part while the caller signal is aborted is an abort', async () => {
+    const boom = new Error('provider says: cancelled');
+    const { a, deps, health, bCalls } = setup(() => closedStream([{ type: 'error', error: boom }]));
+    const ctrl = new AbortController();
+    ctrl.abort();
+    const err = await rejected(streamWithFailover(deps, { ...callOptions(), abortSignal: ctrl.signal }));
+    expect(err).toBe(boom);
+    expect(health.isHealthy(a.id, 0)).toBe(true);
+    expect(bCalls()).toBe(0);
+  });
+
+  it('an error part that carries an AbortError is an abort, with no signal at all', async () => {
+    const abortErr = new DOMException('aborted', 'AbortError');
+    const { a, deps, health, bCalls } = setup(() => closedStream([{ type: 'error', error: abortErr }]));
+    const err = await rejected(streamWithFailover(deps, callOptions()));
+    expect(err).toBe(abortErr);
+    expect(health.isHealthy(a.id, 0)).toBe(true);
+    expect(bCalls()).toBe(0);
+  });
+
+  it('a stream that closes empty while the caller signal is aborted is an abort with the signal reason', async () => {
+    const { a, deps, health, bCalls } = setup(() => closedStream([]));
+    const ctrl = new AbortController();
+    const reason = new DOMException('caller timeout', 'TimeoutError');
+    ctrl.abort(reason);
+    const err = await rejected(streamWithFailover(deps, { ...callOptions(), abortSignal: ctrl.signal }));
+    expect(err).toBe(reason);
+    expect(health.isHealthy(a.id, 0)).toBe(true);
+    expect(bCalls()).toBe(0);
+  });
+
+  it('a stream that closes empty with a live caller signal still fails over', async () => {
+    const { a, deps, health, bCalls } = setup(() => closedStream([]));
+    const ctrl = new AbortController();
+    const result = await streamWithFailover(deps, { ...callOptions(), abortSignal: ctrl.signal });
+    expect((await drain(result.stream)).parts).toEqual([{ type: 'text-delta', id: 't', delta: 'from b' }]);
+    expect(health.isHealthy(a.id, 0)).toBe(false);
+    expect(bCalls()).toBe(1);
+  });
+});
+
+describe('committed stream: cancel, the two awkward moments', () => {
+  const committedOver = async (upstream: ReadableStream<LanguageModelV4StreamPart>) => {
+    const a = entry('anthropic/a');
+    const models = new Map<ModelId, LanguageModelV4>([[a.id, fakeModel(() => Promise.resolve(streamOf(upstream)))]]);
+    return streamWithFailover(depsFor([a], models), callOptions());
+  };
+
+  it('when the upstream cancel fails, the caller sees that failure and the upstream is still released', async () => {
+    const failure = new Error('upstream cancel failed');
+    const upstream = new ReadableStream<LanguageModelV4StreamPart>({
+      pull(controller) {
+        controller.enqueue({ type: 'text-delta', id: 't', delta: 'x' });
+      },
+      cancel() {
+        throw failure;
+      },
+    });
+    const result = await committedOver(upstream);
+    const reader = result.stream.getReader();
+    await reader.read();
+    expect(await rejected(reader.cancel('stop'))).toBe(failure);
+    expect(upstream.locked).toBe(false);
+  });
+
+  it('cancel while a read is waiting on the upstream ends that read as done and cancels the upstream', async () => {
+    const cancelled: unknown[] = [];
+    let sent = false;
+    const upstream = new ReadableStream<LanguageModelV4StreamPart>({
+      pull(controller) {
+        // One part, then silence: the second read stays pending until cancel.
+        if (!sent) {
+          sent = true;
+          controller.enqueue({ type: 'text-delta', id: 't', delta: 'only' });
+        }
+      },
+      cancel(reason) {
+        cancelled.push(reason);
+      },
+    });
+    const result = await committedOver(upstream);
+    const reader = result.stream.getReader();
+    expect((await reader.read()).done).toBe(false);
+    const pending = reader.read();
+    await reader.cancel('stop');
+    expect((await pending).done).toBe(true);
+    expect(cancelled).toEqual(['stop']);
+    expect(upstream.locked).toBe(false);
+  });
+});

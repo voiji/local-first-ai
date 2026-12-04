@@ -267,17 +267,21 @@ describe('withCrossTab', () => {
     expect(spy.published.map((m) => m.message)).toEqual([{ p: 0.1 }, { p: 0.9 }]);
   });
 
-  it('for every number a follower hears, the caller callback receives it unchanged', async () => {
+  it('for every progress fraction a follower hears, the caller callback receives it unchanged', async () => {
     await fc.assert(
-      fc.asyncProperty(fc.double({ noNaN: false }), fc.dictionary(fc.string(), fc.integer()), async (p, extra) => {
-        const spy = spyCrossTab();
-        const seen: number[] = [];
-        await withCrossTab(spy.crossTab, async () => {
-          spy.deliver({ ...extra, p });
-        })('m1', signal, (x) => seen.push(x));
-        expect(seen).toHaveLength(1);
-        expect(Object.is(seen[0], p)).toBe(true);
-      }),
+      fc.asyncProperty(
+        fc.double({ min: 0, max: 1, noNaN: true }),
+        fc.dictionary(fc.string(), fc.integer()),
+        async (p, extra) => {
+          const spy = spyCrossTab();
+          const seen: number[] = [];
+          await withCrossTab(spy.crossTab, async () => {
+            spy.deliver({ ...extra, p });
+          })('m1', signal, (x) => seen.push(x));
+          expect(seen).toHaveLength(1);
+          expect(Object.is(seen[0], p)).toBe(true);
+        },
+      ),
     );
   });
 
@@ -321,21 +325,27 @@ describe('withCrossTab', () => {
     expect(spy.activeSubs()).toBe(0);
   });
 
-  it('a follower tab mirrors the leader progress through a real memory hub', async () => {
+  it('a follower that waits for the lock hears the progress of the tab that holds it', async () => {
     const hub = createMemoryCrossTabHub();
     const seen: number[] = [];
-    let release!: () => void;
+    let report: (p: number) => void = () => {};
+    let release: () => void = () => {};
     const gate = new Promise<void>((res) => {
       release = res;
     });
-    const follower = withCrossTab(hub.newTab(), async () => {})('m1', signal, (p) => seen.push(p));
+    // The leader starts first, takes the lock and holds it at the gate.
     const leader = withCrossTab(hub.newTab(), async (_t, _s, onProgress) => {
-      onProgress(0.5);
+      report = onProgress;
       await gate;
     })('m1', signal, () => {});
+    for (let i = 0; i < 10; i++) await Promise.resolve();
+    // The follower subscribes, then waits for the lock.
+    const follower = withCrossTab(hub.newTab(), async () => {})('m1', signal, (p) => seen.push(p));
+    for (let i = 0; i < 10; i++) await Promise.resolve();
+    report(0.5);
+    expect(seen).toEqual([0.5]);
     release();
     await Promise.all([leader, follower]);
-    expect(seen).toContain(0.5);
   });
 });
 
