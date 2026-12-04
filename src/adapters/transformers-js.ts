@@ -1,10 +1,13 @@
 import type { LanguageModelV4 } from '@ai-sdk/provider';
 import { createTransformersJS, type TransformersJSProvider } from '@browser-ai/transformers-js';
 import * as v from 'valibot';
+import type { AvailabilitySnapshot } from '../availability';
+import { isAbort, LocalEngineUnusableError } from '../errors';
 import { fitsMemoryBudget } from '../memory-budget';
 import type { RegistryEntry } from '../registry';
 import type { ModelId } from '../types/branded';
-import { CatalogJsonSchema, toRegistryEntry } from './catalog';
+import { type CatalogJsonEntry, CatalogJsonSchema, toRegistryEntry } from './catalog';
+import { serialModel, withCalls } from './serial-model';
 import catalogJson from './transformers-js-catalog.json';
 import type { BuildContext, LanguageModelBuilder, LocalAdapter } from './types';
 
@@ -38,6 +41,16 @@ const BASE_MODEL_BY_CATALOG_ID: ReadonlyMap<string, string> = new Map(
     .filter((p): p is [string, string] => p !== null),
 );
 
+/** The build each catalog model loads, per device kind, by model suffix. */
+type DtypePair = NonNullable<CatalogJsonEntry['dtype']>;
+const DTYPE_BY_SUFFIX: ReadonlyMap<string, DtypePair> = new Map(
+  parsedCatalog
+    .map((e): [string, DtypePair] | null =>
+      e.dtype !== undefined ? [e.id.slice('transformers-js/'.length), e.dtype] : null,
+    )
+    .filter((p): p is [string, DtypePair] => p !== null),
+);
+
 let cached: TransformersJSProvider | null = null;
 
 function getProvider(): TransformersJSProvider {
@@ -61,105 +74,220 @@ export function pickTransformersDevice(hasGPU: boolean): 'webgpu' | 'wasm' {
   return hasGPU ? 'webgpu' : 'wasm';
 }
 
+/** The settings the adapter gives the provider for one model. */
+export interface TransformersSettings {
+  device: 'webgpu' | 'wasm';
+  dtype?: DtypePair['webgpu'];
+  worker?: Worker;
+}
+
 /**
  * Build the per-call settings object for transformers-js: device
- * derived from `hasGPU`, optional Worker forwarded from
- * `ctx.workers['transformers-js']`. Exported pure so the routing
- * decision is testable without instantiating the underlying provider.
+ * derived from `hasGPU`, the entry's build for that device kind when the
+ * catalog names one, optional Worker forwarded from
+ * `ctx.workers['transformers-js']`. With no `dtype` none is sent, and
+ * transformers.js picks its own default for the device. Exported pure so the
+ * routing decision is testable without instantiating the underlying provider.
  */
-export function buildTransformersSettings(ctx: BuildContext): { device: 'webgpu' | 'wasm'; worker?: Worker } {
+export function buildTransformersSettings(ctx: BuildContext, dtype?: DtypePair): TransformersSettings {
   const device = pickTransformersDevice(ctx.hasGPU);
   const worker = ctx.workers?.['transformers-js'];
-  return worker === undefined ? { device } : { device, worker };
+  return {
+    device,
+    ...(dtype !== undefined && { dtype: dtype[device] }),
+    ...(worker !== undefined && { worker }),
+  };
 }
 
 /**
- * One model instance per device and model id, for the life of the page.
- *
- * In a browser, `provider.languageModel()` returns a NEW instance on every call,
- * and each instance loads the model for itself. The router asks for a model on
- * every attempt, and the prep loader asks once more, so without this map every
- * call loaded the model again and two calls at once (or prep plus a request)
- * ran two loads of one model. With one instance, the provider's own
- * in-flight load is shared by every call that arrives while it runs.
- *
- * A failed load is not kept: the provider clears its state on failure, so the
- * next call on the same instance starts a fresh load.
- *
- * A different Worker replaces the entry, because the Worker is fixed at
- * construction.
+ * What the adapter needs from a provider model: the `LanguageModelV4` surface and
+ * the load step. The language model class of the provider package has both.
  */
-const models = new Map<string, { readonly worker: Worker | undefined; readonly model: LanguageModelV4 }>();
+export type LoadableModel = LanguageModelV4 & {
+  /** `'available'` once the model has loaded. */
+  availability(): Promise<'unavailable' | 'downloadable' | 'available'>;
+  /** Downloads the model and creates its session. Rejects when either fails. */
+  createSessionWithProgress(): Promise<object>;
+};
 
-function modelFor(provider: TransformersJSProvider, suffix: string, ctx: BuildContext): LanguageModelV4 {
-  const settings = buildTransformersSettings(ctx);
-  const key = `${settings.device}:${suffix}`;
-  const hit = models.get(key);
-  if (hit !== undefined && hit.worker === settings.worker) return hit.model;
-  const model = provider.languageModel(suffix, settings);
-  models.set(key, { worker: settings.worker, model });
-  return model;
+const ENGINE = 'transformers-js';
+
+/**
+ * The transformers.js adapter, with its own page state: the model instances and
+ * the "engine is unusable" mark. The library uses ONE, `transformersJsAdapter`.
+ * A test passes `createModel` to get a fresh adapter around a fake provider
+ * model; that is the only reason to call this more than once.
+ *
+ * ## The engine goes unusable after a failed load
+ *
+ * `@huggingface/transformers` 4.2.0 chains every session creation on one promise
+ * that has no catch. After one session fails to start, every
+ * later session in the page rejects with the first error, whatever the model, and
+ * only after it has downloaded its files. The chain is private, so nothing here
+ * can reset it. The provider package reports a failed download and a failed
+ * session as the same plain error, so the two cannot be told apart. So ANY load
+ * failure that is not an abort marks the engine unusable, and from then on:
+ *   - every call on every transformers.js model rejects at once with
+ *     `LocalEngineUnusableError` (cause: the first failure) and the provider is
+ *     not asked, so nothing is downloaded and failover moves on;
+ *   - `isSupported`, `canLoadEntry` and `isEntryAvailable` answer false.
+ * The mark is module state, not health: health lives in `sessionStorage`, which
+ * survives a reload, and a reload is exactly what clears the broken chain.
+ *
+ * To see a load failure AS a load failure, the adapter runs the load step itself
+ * (`createSessionWithProgress`) before the first call on a model. A failure there
+ * is a load failure. A failure in `doGenerate`/`doStream` after that is a
+ * generation failure and marks nothing. Left to the provider, a load failure
+ * inside `doStream` arrives as an `error` part of the stream, not as a rejection.
+ */
+export function createTransformersJsAdapter(
+  createModel: (suffix: string, settings: TransformersSettings) => LoadableModel = (suffix, settings) =>
+    getProvider().languageModel(suffix, settings),
+): LocalAdapter {
+  /** The first load failure, once there is one. `null` while the engine is usable. */
+  let broken: { readonly cause: unknown } | null = null;
+
+  const assertUsable = (): void => {
+    if (broken !== null) throw new LocalEngineUnusableError(ENGINE, broken.cause);
+  };
+
+  /**
+   * Load the model if it has not loaded, inside the call's turn (see
+   * `serialModel`), so two calls never start two loads of one model.
+   *
+   * The mark follows the load's own failure, not the caller's signal: the load
+   * takes no signal, so it cannot fail BECAUSE the caller aborted. A caller that
+   * aborts during the load is answered when the load ends: the provider does not
+   * stop a load, and it does not look at a signal that aborted before the
+   * generation began, so without this check the call would generate in full.
+   */
+  const loaded = async (inner: LoadableModel, signal: AbortSignal | undefined): Promise<void> => {
+    assertUsable();
+    if ((await inner.availability()) === 'available') return;
+    assertUsable();
+    try {
+      await inner.createSessionWithProgress();
+    } catch (err) {
+      if (!isAbort(err) && broken === null) broken = { cause: err };
+      throw err;
+    }
+    signal?.throwIfAborted();
+  };
+
+  const guarded = (inner: LoadableModel): LanguageModelV4 => {
+    const queued = serialModel(
+      withCalls(inner, {
+        doGenerate: async (options) => {
+          await loaded(inner, options.abortSignal);
+          return inner.doGenerate(options);
+        },
+        doStream: async (options) => {
+          await loaded(inner, options.abortSignal);
+          return inner.doStream(options);
+        },
+      }),
+    );
+    // Checked on arrival too, so a call does not wait its turn to learn that the
+    // engine is gone.
+    return withCalls(inner, {
+      doGenerate: async (options) => {
+        assertUsable();
+        return queued.doGenerate(options);
+      },
+      doStream: async (options) => {
+        assertUsable();
+        return queued.doStream(options);
+      },
+    });
+  };
+
+  /**
+   * One model instance per device and model id, for the life of the page.
+   *
+   * In a browser, `provider.languageModel()` returns a NEW instance on every call,
+   * and each instance loads the model for itself. The router asks for a model on
+   * every attempt, and the prep loader asks once more, so without this map every
+   * call loaded the model again and two calls at once (or prep plus a request)
+   * ran two loads of one model. With one instance there is one load.
+   *
+   * Calls on the instance run one at a time (`serialModel`): the provider has one
+   * stop state per instance, so two calls at once let an abort cut the wrong one.
+   *
+   * A different Worker replaces the entry, because the Worker is fixed at
+   * construction.
+   */
+  const models = new Map<string, { readonly worker: Worker | undefined; readonly model: LanguageModelV4 }>();
+
+  const modelFor = (suffix: string, ctx: BuildContext): LanguageModelV4 => {
+    const settings = buildTransformersSettings(ctx, DTYPE_BY_SUFFIX.get(suffix));
+    const key = `${settings.device}:${suffix}`;
+    const hit = models.get(key);
+    if (hit !== undefined && hit.worker === settings.worker) return hit.model;
+    const model = guarded(createModel(suffix, settings));
+    models.set(key, { worker: settings.worker, model });
+    return model;
+  };
+
+  /** The one gate behind `canLoadEntry` and `isEntryAvailable`. */
+  const canLoad = (entry: RegistryEntry, av: AvailabilitySnapshot): boolean =>
+    broken === null && av.transformersJs === true && fitsMemoryBudget(entry, av);
+
+  return {
+    id: ENGINE,
+    kind: 'local',
+    catalog,
+    builtIn: false,
+    async isSupported(): Promise<boolean> {
+      if (broken !== null) return false;
+      if (typeof navigator === 'undefined') return false;
+      try {
+        const mod = await import('@browser-ai/transformers-js');
+        return mod.doesBrowserSupportTransformersJS();
+      } catch {
+        return false;
+      }
+    },
+    async isCached(modelId): Promise<boolean> {
+      if (typeof caches === 'undefined') return false;
+      // Probe the canonical ONNX repo's URL — what transformers.js
+      // writes into the cache. The catalog id IS the repo path
+      // (e.g. `transformers-js/onnx-community/Llama-3.2-1B-Instruct-ONNX`
+      // → `huggingface.co/onnx-community/Llama-3.2-1B-Instruct-ONNX/…`).
+      // The base-model URL (meta-llama/…) is NOT what transformers.js
+      // touches; only the ONNX mirror matters for cache state.
+      const repoPath = modelId.startsWith('transformers-js/') ? modelId.slice('transformers-js/'.length) : null;
+      if (repoPath === null) return false;
+      try {
+        const cache = await caches.open('transformers-cache');
+        const probeUrl = `https://huggingface.co/${repoPath}/resolve/main/config.json`;
+        const hit = await cache.match(probeUrl);
+        return hit !== undefined;
+      } catch {
+        return false;
+      }
+    },
+    canLoadEntry: canLoad,
+    /**
+     * transformers-js has no per-model cache concept at the routing
+     * layer (the snapshot's `cachedModels` set is only populated for
+     * webllm). So `isEntryAvailable` is `canLoadEntry`.
+     */
+    isEntryAvailable: canLoad,
+    baseModelIdFor(catalogId: ModelId): string | null {
+      return BASE_MODEL_BY_CATALOG_ID.get(catalogId) ?? null;
+    },
+    /**
+     * Builder closes over the device choice (WebGPU when available,
+     * WASM otherwise) and forwards an optional Worker from
+     * `ctx.workers['transformers-js']` into `TransformersJSModelSettings`.
+     * The settings shape never crosses the adapter boundary — the router
+     * just calls `languageModel(suffix, ctx)`. The same suffix and device
+     * give the same instance (see `models`).
+     */
+    createProvider(): LanguageModelBuilder {
+      return { languageModel: modelFor };
+    },
+  };
 }
 
-export const transformersJsAdapter: LocalAdapter = {
-  id: 'transformers-js',
-  kind: 'local',
-  catalog,
-  builtIn: false,
-  async isSupported(): Promise<boolean> {
-    if (typeof navigator === 'undefined') return false;
-    try {
-      const mod = await import('@browser-ai/transformers-js');
-      return mod.doesBrowserSupportTransformersJS();
-    } catch {
-      return false;
-    }
-  },
-  async isCached(modelId): Promise<boolean> {
-    if (typeof caches === 'undefined') return false;
-    // Probe the canonical ONNX repo's URL — what transformers.js
-    // writes into the cache. The catalog id IS the repo path
-    // (e.g. `transformers-js/onnx-community/Llama-3.2-1B-Instruct-ONNX`
-    // → `huggingface.co/onnx-community/Llama-3.2-1B-Instruct-ONNX/…`).
-    // The base-model URL (meta-llama/…) is NOT what transformers.js
-    // touches; only the ONNX mirror matters for cache state.
-    const repoPath = modelId.startsWith('transformers-js/') ? modelId.slice('transformers-js/'.length) : null;
-    if (repoPath === null) return false;
-    try {
-      const cache = await caches.open('transformers-cache');
-      const probeUrl = `https://huggingface.co/${repoPath}/resolve/main/config.json`;
-      const hit = await cache.match(probeUrl);
-      return hit !== undefined;
-    } catch {
-      return false;
-    }
-  },
-  canLoadEntry(entry, av): boolean {
-    return av.transformersJs === true && fitsMemoryBudget(entry, av);
-  },
-  /**
-   * transformers-js has no per-model cache concept at the routing
-   * layer (the snapshot's `cachedModels` set is only populated for
-   * webllm). So `isEntryAvailable` collapses to `canLoadEntry`.
-   */
-  isEntryAvailable(entry, av): boolean {
-    return av.transformersJs === true && fitsMemoryBudget(entry, av);
-  },
-  baseModelIdFor(catalogId: ModelId): string | null {
-    return BASE_MODEL_BY_CATALOG_ID.get(catalogId) ?? null;
-  },
-  /**
-   * Builder closes over the device choice (WebGPU when available,
-   * WASM otherwise) and forwards an optional Worker from
-   * `ctx.workers['transformers-js']` into `TransformersJSModelSettings`.
-   * The settings shape never crosses the adapter boundary — the router
-   * just calls `languageModel(suffix, ctx)`. The same suffix and device
-   * give the same instance (see `models`).
-   */
-  createProvider(): LanguageModelBuilder {
-    const provider = getProvider();
-    return {
-      languageModel: (suffix, ctx) => modelFor(provider, suffix, ctx),
-    };
-  },
-};
+export const transformersJsAdapter: LocalAdapter = createTransformersJsAdapter();

@@ -7,6 +7,7 @@ import { fitsMemoryBudget } from '../memory-budget';
 import type { RegistryEntry } from '../registry';
 import type { ModelId } from '../types/branded';
 import { CatalogJsonSchema, toRegistryEntry } from './catalog';
+import { serialModel } from './serial-model';
 import type { BuildContext, LanguageModelBuilder, LocalAdapter } from './types';
 import catalogJson from './webllm-catalog.json';
 
@@ -127,6 +128,10 @@ function getProvider(): WebLLMProvider {
  * every attempt and the prep loader asks once more, so one shared instance is
  * what lets a request use the engine that prep loaded. A different Worker
  * replaces the entry, because the Worker is fixed at construction.
+ *
+ * Calls on the instance run one at a time (`serialModel`): MLC has one interrupt
+ * flag for the engine, so with two calls at once an abort of the waiting call cut
+ * the running one.
  */
 const models = new Map<string, { readonly worker: Worker | undefined; readonly model: LanguageModelV4 }>();
 
@@ -175,8 +180,9 @@ export const webllmAdapter: LocalAdapter = {
         const hit = models.get(suffix);
         if (hit !== undefined && hit.worker === worker) return hit.model;
         const settings = buildWebllmSettings(ctx, suffix);
-        const model =
-          settings === undefined ? provider.languageModel(suffix) : provider.languageModel(suffix, settings);
+        const model = serialModel(
+          settings === undefined ? provider.languageModel(suffix) : provider.languageModel(suffix, settings),
+        );
         models.set(suffix, { worker, model });
         return model;
       },

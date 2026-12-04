@@ -87,6 +87,22 @@ export class EmptyCandidatePoolError extends Error {
 }
 
 /**
+ * A local engine that cannot serve again until the page reloads. The adapter of
+ * that engine throws it for every call after the failure that broke the engine,
+ * without asking the provider, so nothing is downloaded and failover moves to the
+ * next candidate at once. `engine` is the adapter id. `cause` is the first failure.
+ */
+export class LocalEngineUnusableError extends Error {
+  constructor(
+    public readonly engine: string,
+    cause: unknown,
+  ) {
+    super(`ai-router: local engine '${engine}' is unusable until the page reloads`, { cause });
+    this.name = 'LocalEngineUnusableError';
+  }
+}
+
+/**
  * Reads response headers off a thrown error without type casts. Lookup
  * order matches `httpStatus`: `.responseHeaders` (ai-sdk APICallError)
  * → `.response.headers` (axios-shaped). Returns a case-insensitive

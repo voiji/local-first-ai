@@ -1,0 +1,454 @@
+/**
+ * The transformers.js adapter: the engine goes unusable after a failed load, and
+ * each entry names its build per device.
+ *
+ * `@huggingface/transformers` 4.2.0 chains session creation on one promise with no
+ * catch. After one failed session every later session in the page rejects with the
+ * first error, whatever the model. The provider package reports a failed download
+ * and a failed session as the same plain error. So ANY load failure that is not an
+ * abort marks the engine unusable until the page reloads.
+ *
+ * Every test builds a fresh adapter (`createTransformersJsAdapter`) around a fake
+ * provider model, so the mark of one test cannot reach another and the real
+ * adapter is never marked.
+ */
+
+import { describe, expect, it } from 'bun:test';
+import type { LanguageModelV4, LanguageModelV4CallOptions, LanguageModelV4GenerateResult } from '@ai-sdk/provider';
+import * as v from 'valibot';
+import { CatalogJsonSchema } from '../src/adapters/catalog';
+import {
+  buildTransformersSettings,
+  createTransformersJsAdapter,
+  type LoadableModel,
+  transformersJsAdapter,
+} from '../src/adapters/transformers-js';
+import transformersJsCatalogJson from '../src/adapters/transformers-js-catalog.json';
+import type { AvailabilitySnapshot } from '../src/availability';
+import { LocalEngineUnusableError } from '../src/errors';
+import { type AttemptEvent, createEvents } from '../src/events';
+import { createHealth } from '../src/health';
+import type { Registry, RegistryEntry } from '../src/registry';
+import { createRouter } from '../src/router';
+import type { ModelId } from '../src/types/branded';
+import { entry as cloudEntry } from './helpers/registry-entry';
+
+const okResult = (text: string): LanguageModelV4GenerateResult => ({
+  content: [{ type: 'text', text }],
+  finishReason: { unified: 'stop', raw: undefined },
+  usage: {
+    inputTokens: { total: 1, noCache: 1, cacheRead: undefined, cacheWrite: undefined },
+    outputTokens: { total: 1, text: 1, reasoning: undefined },
+  },
+  warnings: [],
+});
+
+const callOptions = (abortSignal?: AbortSignal): LanguageModelV4CallOptions => ({
+  prompt: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }],
+  ...(abortSignal !== undefined && { abortSignal }),
+});
+
+const outcome = (p: PromiseLike<unknown>): Promise<{ ok: true; value: unknown } | { ok: false; reason: unknown }> =>
+  Promise.resolve(p).then(
+    (value: unknown) => ({ ok: true as const, value }),
+    (reason: unknown) => ({ ok: false as const, reason }),
+  );
+
+interface FakeBehaviour {
+  /** What the load step does. Default: it succeeds. */
+  readonly load?: () => Promise<void>;
+  /** What a generation does once the model has loaded. Default: it answers with the model id. */
+  readonly generate?: () => Promise<LanguageModelV4GenerateResult>;
+}
+
+/** A provider model: the load step and the two calls, each counted. */
+function fakeProviderModel(id: string, behaviour: FakeBehaviour = {}) {
+  const counts = { loads: 0, generates: 0, streams: 0 };
+  let loaded = false;
+  const model: LoadableModel = {
+    specificationVersion: 'v4',
+    provider: 'transformers-js',
+    modelId: id,
+    supportedUrls: {},
+    availability: () => Promise.resolve(loaded ? 'available' : 'downloadable'),
+    async createSessionWithProgress() {
+      counts.loads += 1;
+      await (behaviour.load ?? (() => Promise.resolve()))();
+      loaded = true;
+      return model;
+    },
+    doGenerate() {
+      counts.generates += 1;
+      return (behaviour.generate ?? (() => Promise.resolve(okResult(id))))();
+    },
+    doStream() {
+      counts.streams += 1;
+      return Promise.resolve({ stream: new ReadableStream({ start: (c) => c.close() }) });
+    },
+  };
+  return { model, counts };
+}
+
+/** A fresh adapter whose provider hands out the given fakes by model id. */
+function adapterWith(fakes: Readonly<Record<string, ReturnType<typeof fakeProviderModel>>>) {
+  const settingsSeen: { suffix: string; settings: unknown }[] = [];
+  const adapter = createTransformersJsAdapter((suffix, settings) => {
+    settingsSeen.push({ suffix, settings });
+    const fake = fakes[suffix];
+    if (fake === undefined) throw new Error(`no fake for ${suffix}`);
+    return fake.model;
+  });
+  const builder = adapter.createProvider();
+  return {
+    adapter,
+    settingsSeen,
+    model: (suffix: string, hasGPU = false): LanguageModelV4 => builder.languageModel(suffix, { hasGPU }),
+  };
+}
+
+const sessionFailure = () => new Error('Failed to initialize TransformersJS model: protobuf parsing failed');
+
+describe('transformers-js: a failed load makes the engine unusable for the page', () => {
+  it('the failing call gets the load error itself', async () => {
+    const failure = sessionFailure();
+    const { model } = adapterWith({ 'org/a': fakeProviderModel('org/a', { load: () => Promise.reject(failure) }) });
+    expect(await outcome(model('org/a').doGenerate(callOptions()))).toEqual({ ok: false, reason: failure });
+  });
+
+  for (const path of ['doGenerate', 'doStream'] as const) {
+    it(`${path}: after one failed load, another model fails at once and the provider is not asked`, async () => {
+      const failure = sessionFailure();
+      const a = fakeProviderModel('org/a', { load: () => Promise.reject(failure) });
+      const b = fakeProviderModel('org/b');
+      const { model } = adapterWith({ 'org/a': a, 'org/b': b });
+
+      await outcome(model('org/a')[path](callOptions()));
+      const second = await outcome(model('org/b')[path](callOptions()));
+
+      expect(second.ok).toBe(false);
+      if (second.ok) return;
+      expect(second.reason).toBeInstanceOf(LocalEngineUnusableError);
+      if (!(second.reason instanceof LocalEngineUnusableError)) return;
+      expect(second.reason.engine).toBe('transformers-js');
+      expect(second.reason.cause).toBe(failure);
+      expect(second.reason.name).toBe('LocalEngineUnusableError');
+      expect(b.counts).toEqual({ loads: 0, generates: 0, streams: 0 });
+
+      // The model that failed is not loaded again either.
+      const again = await outcome(model('org/a')[path](callOptions()));
+      expect(again.ok).toBe(false);
+      if (again.ok) return;
+      expect(again.reason).toBeInstanceOf(LocalEngineUnusableError);
+      expect(a.counts).toEqual({ loads: 1, generates: 0, streams: 0 });
+    });
+  }
+
+  it('a model that loaded earlier is refused too, and the first failure stays the cause', async () => {
+    const first = sessionFailure();
+    const loadedBefore = fakeProviderModel('org/loaded');
+    const a = fakeProviderModel('org/a', { load: () => Promise.reject(first) });
+    const c = fakeProviderModel('org/c', { load: () => Promise.reject(new Error('a later failure')) });
+    const { model } = adapterWith({ 'org/loaded': loadedBefore, 'org/a': a, 'org/c': c });
+
+    expect(await model('org/loaded').doGenerate(callOptions())).toEqual(okResult('org/loaded'));
+    await outcome(model('org/a').doGenerate(callOptions()));
+    await outcome(model('org/c').doGenerate(callOptions()));
+
+    const refused = await outcome(model('org/loaded').doGenerate(callOptions()));
+    expect(refused.ok).toBe(false);
+    if (refused.ok) return;
+    expect(refused.reason).toBeInstanceOf(LocalEngineUnusableError);
+    if (!(refused.reason instanceof LocalEngineUnusableError)) return;
+    expect(refused.reason.cause).toBe(first);
+    expect(loadedBefore.counts).toEqual({ loads: 1, generates: 1, streams: 0 });
+    expect(c.counts.loads).toBe(0);
+  });
+
+  it('an abort during the load does not mark the engine', async () => {
+    const a = fakeProviderModel('org/a', {
+      load: () => Promise.reject(new DOMException('The operation was aborted.', 'AbortError')),
+    });
+    const b = fakeProviderModel('org/b');
+    const { model, adapter } = adapterWith({ 'org/a': a, 'org/b': b });
+
+    const first = await outcome(model('org/a').doGenerate(callOptions()));
+    expect(first.ok).toBe(false);
+    if (first.ok) return;
+    expect(first.reason).toBeInstanceOf(DOMException);
+
+    expect(await model('org/b').doGenerate(callOptions())).toEqual(okResult('org/b'));
+    expect(b.counts).toEqual({ loads: 1, generates: 1, streams: 0 });
+    expect(adapter.canLoadEntry(smallEntry, usable)).toBe(true);
+  });
+
+  it('a load that fails for real marks the engine even when the caller has aborted meanwhile', async () => {
+    // The load takes no signal, so it cannot fail BECAUSE of the abort. The session
+    // chain is broken whatever the caller did.
+    const failure = sessionFailure();
+    const caller = new AbortController();
+    const a = fakeProviderModel('org/a', {
+      load: () => {
+        caller.abort(new Error('caller left'));
+        return Promise.reject(failure);
+      },
+    });
+    const b = fakeProviderModel('org/b');
+    const { model } = adapterWith({ 'org/a': a, 'org/b': b });
+
+    expect(await outcome(model('org/a').doGenerate(callOptions(caller.signal)))).toEqual({
+      ok: false,
+      reason: failure,
+    });
+    const second = await outcome(model('org/b').doGenerate(callOptions()));
+    expect(second.ok).toBe(false);
+    if (second.ok) return;
+    expect(second.reason).toBeInstanceOf(LocalEngineUnusableError);
+  });
+
+  it('a call whose signal aborts during the load rejects with the reason when the load ends, and generates nothing', async () => {
+    const caller = new AbortController();
+    const reason = new Error('caller left during the load');
+    const a = fakeProviderModel('org/a', {
+      load: () => {
+        caller.abort(reason);
+        return Promise.resolve();
+      },
+    });
+    const { model } = adapterWith({ 'org/a': a });
+
+    expect(await outcome(model('org/a').doGenerate(callOptions(caller.signal)))).toEqual({ ok: false, reason });
+    expect(a.counts).toEqual({ loads: 1, generates: 0, streams: 0 });
+    // The load itself completed, so the next call generates with no second load.
+    expect(await model('org/a').doGenerate(callOptions())).toEqual(okResult('org/a'));
+    expect(a.counts).toEqual({ loads: 1, generates: 1, streams: 0 });
+  });
+
+  it('a generation failure after a successful load does not mark the engine', async () => {
+    const boom = new Error('generation failed');
+    let fail = true;
+    const a = fakeProviderModel('org/a', {
+      generate: () => {
+        if (!fail) return Promise.resolve(okResult('org/a'));
+        fail = false;
+        return Promise.reject(boom);
+      },
+    });
+    const b = fakeProviderModel('org/b');
+    const { model, adapter } = adapterWith({ 'org/a': a, 'org/b': b });
+
+    expect(await outcome(model('org/a').doGenerate(callOptions()))).toEqual({ ok: false, reason: boom });
+    expect(await model('org/b').doGenerate(callOptions())).toEqual(okResult('org/b'));
+    expect(await model('org/a').doGenerate(callOptions())).toEqual(okResult('org/a'));
+    // One load for two calls: a model that has loaded is not loaded again.
+    expect(a.counts).toEqual({ loads: 1, generates: 2, streams: 0 });
+    expect(adapter.canLoadEntry(smallEntry, usable)).toBe(true);
+  });
+
+  it('two calls at once on a model that has not loaded share one load', async () => {
+    const a = fakeProviderModel('org/a');
+    const { model } = adapterWith({ 'org/a': a });
+    const both = await Promise.all([
+      model('org/a').doGenerate(callOptions()),
+      model('org/a').doGenerate(callOptions()),
+    ]);
+    expect(both).toEqual([okResult('org/a'), okResult('org/a')]);
+    expect(a.counts).toEqual({ loads: 1, generates: 2, streams: 0 });
+  });
+
+  it('a fresh adapter starts usable: the mark is state of one adapter, as it is state of one page', async () => {
+    const failing = () => fakeProviderModel('org/a', { load: () => Promise.reject(sessionFailure()) });
+    const marked = adapterWith({ 'org/a': failing(), 'org/b': fakeProviderModel('org/b') });
+    await outcome(marked.model('org/a').doGenerate(callOptions()));
+    expect((await outcome(marked.model('org/b').doGenerate(callOptions()))).ok).toBe(false);
+
+    const fresh = adapterWith({ 'org/b': fakeProviderModel('org/b') });
+    expect(await fresh.model('org/b').doGenerate(callOptions())).toEqual(okResult('org/b'));
+    expect(fresh.adapter.canLoadEntry(smallEntry, usable)).toBe(true);
+  });
+});
+
+/** A device every transformers.js entry fits on. */
+const usable: AvailabilitySnapshot = {
+  device: { hasGPU: false, gpuMaxBuffer: 0, memoryGB: 32, tabBudgetMB: 16384 },
+  cachedModels: new Set<ModelId>(),
+  promptApi: false,
+  transformersJs: true,
+};
+
+function catalogEntry(index: number): RegistryEntry {
+  const e = transformersJsAdapter.catalog[index];
+  if (e === undefined) throw new Error(`the transformers-js catalog has no entry ${index}`);
+  return e;
+}
+const smallEntry = catalogEntry(0);
+
+describe('transformers-js: an unusable engine reads as not available', () => {
+  const asBrowser = async <T>(run: () => Promise<T>): Promise<T> => {
+    Object.defineProperty(globalThis, 'window', { value: globalThis, configurable: true });
+    try {
+      return await run();
+    } finally {
+      Reflect.deleteProperty(globalThis, 'window');
+    }
+  };
+
+  it('isSupported, canLoadEntry and isEntryAvailable all turn false, for every entry', async () => {
+    const a = fakeProviderModel('org/a', { load: () => Promise.reject(sessionFailure()) });
+    const { adapter, model } = adapterWith({ 'org/a': a });
+
+    expect(await asBrowser(() => Promise.resolve(adapter.isSupported()))).toBe(true);
+    expect(adapter.catalog.map((e) => adapter.canLoadEntry(e, usable))).toEqual(adapter.catalog.map(() => true));
+    expect(adapter.catalog.map((e) => adapter.isEntryAvailable(e, usable))).toEqual(adapter.catalog.map(() => true));
+
+    await outcome(model('org/a').doGenerate(callOptions()));
+
+    expect(await asBrowser(() => Promise.resolve(adapter.isSupported()))).toBe(false);
+    expect(adapter.catalog.map((e) => adapter.canLoadEntry(e, usable))).toEqual(adapter.catalog.map(() => false));
+    expect(adapter.catalog.map((e) => adapter.isEntryAvailable(e, usable))).toEqual(adapter.catalog.map(() => false));
+  });
+});
+
+describe('transformers-js: the router moves on from an unusable engine', () => {
+  it('after the first load fails, the second entry is refused with no load and the next provider serves', async () => {
+    const first = catalogEntry(1);
+    const second = catalogEntry(0);
+    expect(first.quality).toBeGreaterThan(second.quality);
+    const cloud = cloudEntry('anthropic/served-instead', { quality: 0.01 });
+    const suffix = (e: RegistryEntry): string => e.id.slice('transformers-js/'.length);
+
+    const failure = sessionFailure();
+    const failing = fakeProviderModel(suffix(first), { load: () => Promise.reject(failure) });
+    const neverLoaded = fakeProviderModel(suffix(second));
+    const { model } = adapterWith({ [suffix(first)]: failing, [suffix(second)]: neverLoaded });
+    const served = okResult('from the cloud');
+    const cloudModel: LanguageModelV4 = {
+      specificationVersion: 'v4',
+      provider: 'anthropic',
+      modelId: 'served-instead',
+      supportedUrls: {},
+      doGenerate: () => Promise.resolve(served),
+      doStream: () => Promise.reject(new Error('streaming not exercised here')),
+    };
+
+    const entries = [first, second, cloud];
+    const registry: Registry = {
+      byId: new Map(entries.map((e) => [e.id, e])),
+      byProvider: new Map([
+        ['transformers-js', [first, second]],
+        ['anthropic', [cloud]],
+      ]),
+    };
+    const events = createEvents();
+    const attempts: AttemptEvent[] = [];
+    events.on('attempt', (e) => attempts.push(e));
+    const router = createRouter({
+      registry,
+      health: createHealth(),
+      // Both local models are cached and the device has a GPU, so they rank before
+      // the cloud model (see `tierOf` in `src/pipeline/ranking.ts`).
+      availability: {
+        ...usable,
+        device: { ...usable.device, hasGPU: true, gpuMaxBuffer: 4294967292 },
+        cachedModels: new Set<ModelId>([first.id, second.id]),
+      },
+      events,
+      config: { privacy: 'any', costCeiling: 'high' },
+      resolveModel: (e) => (e.provider === 'transformers-js' ? model(suffix(e)) : cloudModel),
+      now: () => 0,
+    });
+
+    expect(await router.doGenerate(callOptions())).toEqual(served);
+    expect(attempts.map((e) => [e.id, e.ok])).toEqual([
+      [first.id, false],
+      [second.id, false],
+      [cloud.id, true],
+    ]);
+    expect(failing.counts).toEqual({ loads: 1, generates: 0, streams: 0 });
+    expect(neverLoaded.counts).toEqual({ loads: 0, generates: 0, streams: 0 });
+  });
+});
+
+describe('transformers-js: each entry names its build per device', () => {
+  const validRow = {
+    id: 'transformers-js/org/model',
+    quality: 0.2,
+    contextWindow: 8192,
+    tools: false,
+    vision: false,
+    costTier: 'free',
+    typicalFirstTokenMs: 250,
+    sizeMB: 260,
+  };
+
+  it('the settings carry the dtype of the device kind', () => {
+    const dtype = { webgpu: 'q4f16', wasm: 'q8' } as const;
+    expect(buildTransformersSettings({ hasGPU: true }, dtype)).toEqual({ device: 'webgpu', dtype: 'q4f16' });
+    expect(buildTransformersSettings({ hasGPU: false }, dtype)).toEqual({ device: 'wasm', dtype: 'q8' });
+  });
+
+  it('no dtype in the entry means none is sent', () => {
+    expect(buildTransformersSettings({ hasGPU: true })).toEqual({ device: 'webgpu' });
+    expect(buildTransformersSettings({ hasGPU: false })).toEqual({ device: 'wasm' });
+    expect(Object.keys(buildTransformersSettings({ hasGPU: false }))).toEqual(['device']);
+  });
+
+  it('the adapter sends each catalog entry its own dtype for the device, and none for a model outside the catalog', () => {
+    const rows = transformersJsCatalogJson.map((row) => ({
+      suffix: row.id.slice('transformers-js/'.length),
+      dtype: v.parse(CatalogJsonSchema, [row])[0]?.dtype,
+    }));
+    const fakes = Object.fromEntries(
+      [...rows.map((r) => r.suffix), 'org/not-in-catalog'].map((s) => [s, fakeProviderModel(s)]),
+    );
+    const { model, settingsSeen } = adapterWith(fakes);
+
+    for (const row of rows) {
+      model(row.suffix, true);
+      model(row.suffix, false);
+    }
+    model('org/not-in-catalog', true);
+    model('org/not-in-catalog', false);
+
+    expect(settingsSeen).toEqual([
+      ...rows.flatMap((r) => [
+        { suffix: r.suffix, settings: { device: 'webgpu', ...(r.dtype && { dtype: r.dtype.webgpu }) } },
+        { suffix: r.suffix, settings: { device: 'wasm', ...(r.dtype && { dtype: r.dtype.wasm }) } },
+      ]),
+      { suffix: 'org/not-in-catalog', settings: { device: 'webgpu' } },
+      { suffix: 'org/not-in-catalog', settings: { device: 'wasm' } },
+    ]);
+  });
+
+  it('Phi-4-mini is not in the catalog: it cannot create a session, and its failure turns the engine off', () => {
+    expect(
+      transformersJsCatalogJson.map((row) => row.id).filter((id) => id.includes('Phi-4-mini-instruct-ONNX-GQA')),
+    ).toEqual([]);
+    expect(transformersJsAdapter.catalog).toHaveLength(3);
+  });
+
+  it('every catalog entry names the 4-bit build for a GPU and the 8-bit build without one', () => {
+    // Verified against each repository's `onnx/` listing on the Hub (see the lane
+    // report): `model_q4f16.onnx` and `model_quantized.onnx` exist in all three.
+    expect(transformersJsCatalogJson.map((row) => [row.id, row.dtype])).toEqual([
+      ['transformers-js/onnx-community/SmolLM2-360M-Instruct-ONNX', { webgpu: 'q4f16', wasm: 'q8' }],
+      ['transformers-js/onnx-community/Llama-3.2-1B-Instruct-ONNX', { webgpu: 'q4f16', wasm: 'q8' }],
+      ['transformers-js/onnx-community/Qwen2.5-1.5B-Instruct', { webgpu: 'q4f16', wasm: 'q8' }],
+    ]);
+  });
+
+  it('the schema keeps a valid dtype pair and rejects any other shape', () => {
+    const parse = (dtype: unknown) => v.safeParse(CatalogJsonSchema, [{ ...validRow, dtype }]);
+    const good = parse({ webgpu: 'q4f16', wasm: 'q8' });
+    expect(good.success).toBe(true);
+    if (good.success) expect(good.output[0]?.dtype).toEqual({ webgpu: 'q4f16', wasm: 'q8' });
+    expect(v.safeParse(CatalogJsonSchema, [validRow]).success).toBe(true);
+
+    expect(parse('q8').success).toBe(false);
+    expect(parse({ webgpu: 'q4f16' }).success).toBe(false);
+    expect(parse({ wasm: 'q8' }).success).toBe(false);
+    expect(parse({ webgpu: 'q4f16', wasm: 8 }).success).toBe(false);
+    expect(parse({ webgpu: 'q4f16', wasm: 'not-a-dtype' }).success).toBe(false);
+    expect(parse({ webgpu: 'auto', wasm: 'q8' }).success).toBe(false);
+    expect(parse(null).success).toBe(false);
+  });
+});

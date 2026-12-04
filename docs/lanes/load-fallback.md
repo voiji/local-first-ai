@@ -1,6 +1,6 @@
 # Lane: load-fallback
 
-Board row ai-router-3e3: the transformers.js Phi-4-mini load fails and the caller gets `all-exhausted (1 attempts)`. Tier: tracer. Changes are uncommitted.
+Board row ai-router-3e3: the transformers.js Phi-4-mini load fails and the caller gets `all-exhausted (1 attempts)`. Tier: tracer. The sections "Task Q" and "T6" to "T8" are later work on this lane (the curated ladder plan of 2026-12-04 on `main`, lane `tjs`), and their changes are uncommitted.
 
 ## What changed
 
@@ -55,10 +55,10 @@ transformers.js passes both chunks to the session as `{ path, data }` (`transfor
 ## Suspected defects found, not fixed
 
 1. `pickPrepTargets` ignores `availability.transformersJs` (ai-router-40f). Replacing its memory filter with `canLoad` fixes it in one line. `tests/progressive.test.ts:276` pins the present behavior: its snapshot has no `transformersJs` flag and it expects a transformers.js prep target. That test needs `transformersJs: true` in its fixture first. Reverted here, not changed.
-2. After one transformers.js session failure, the router still tries the other transformers.js candidates, and each downloads a model that cannot load. Skipping them needs a rule for "this engine is broken for the page".
+2. After one transformers.js session failure, the router still tried the other transformers.js candidates, and each downloaded a model that cannot load. Fixed in this lane: see "T6".
 3. A 30 s health mark can leave one candidate, the one that failed longest ago, for the next call.
 4. ai-router-le8 was not touched.
-5. On a shared instance an abort stops the wrong call or more than one call, and the stopped call returns short text with no error. New with the instance map. Numbers and the proposed fix are in "Concurrent calls on one shared model".
+5. On a shared instance an abort stopped the wrong call or more than one call, and the stopped call returned short text with no error. New with the instance map. Fixed in this lane: see "Task Q". The numbers are in "Concurrent calls on one shared model".
 
 ## Assumptions
 
@@ -107,7 +107,7 @@ Control, the bundle built from the adapters of 3a6495d (one instance per call). 
 
 The fixture page passes no Worker, so both engines ran on the main thread. The Worker paths did not run. The transformers.js Worker handler keeps one `past_key_values_cache` and one `stopping_criteria` for the Worker (`@browser-ai/transformers-js` `dist/index.mjs:2970`, `:2973`), and a generation passes that cache to `model.generate` (`:3020`, `:3083`). Two generations at once in one Worker would share that key-value cache. That is not tested. It does not come from the instance map: the caller supplies the Worker, and every instance that got the same Worker already shared its handler.
 
-### Proposed fix, not made
+### Proposed fix (made later: see "Task Q")
 
 One promise queue per shared instance, in the adapters. Wrap the model at the two places that store it: `modelFor` in `src/adapters/transformers-js.ts` (the line `const model = provider.languageModel(suffix, settings)`) and `createProvider().languageModel` in `src/adapters/webllm.ts` (the line before `models.set(suffix, { worker, model })`). The wrapper is one new helper beside the adapters, used by both. Rules:
 
@@ -117,7 +117,59 @@ One promise queue per shared instance, in the adapters. Wrap the model at the tw
 
 This costs transformers.js nothing in total time: two generations at once took as long as two in sequence (2.9 s to 6.5 s per call at once, 1.7 s to 5.0 s in sequence).
 
+## Task Q: calls on one shared model run one at a time
+
+`src/adapters/serial-model.ts` holds the queue, written once. `serialModel(inner)` returns a `LanguageModelV4` with a queue of its own. Both adapters wrap the instance at the place that stores it, so the map holds the wrapped model.
+
+- `doGenerate` and `doStream` run one at a time, in arrival order. Two models do not block each other.
+- A stream holds its turn until the provider's stream ends, errors, or the consumer cancels it. On a cancel the turn goes back after the provider's `cancel` has settled.
+- A call whose signal is aborted on arrival, or aborts while the call waits, rejects with the signal's reason and never reaches the provider. An aborted waiter leaves the list and releases nothing, because it held no turn.
+- The turn is given and the provider is called in the same step, so no abort can arrive between the two.
+- An abort of the running call goes to the provider with the unchanged options.
+
+Choice, a consumer that never reads: it cannot hold the turn. The wrapper reads the provider's stream as fast as the provider produces and keeps the parts for the consumer (at most one generation). Both providers already generate inside the stream's `start` and never wait for a reader, so this changes nothing for them. A stream that the provider never ends still holds the turn for ever. There is no timeout, because any number would be a guess.
+
+Known limit, not fixed: the stream of `@browser-ai/transformers-js` has no `cancel` handler (`dist/index.mjs:2081`). After a consumer cancel the turn goes back, but the provider may still generate until the caller's signal aborts. The next call then shares the engine with that leftover generation. Whether the router also aborts the call on a consumer cancel was not checked.
+
+Tests: `tests/serial-model.test.ts`, 19 tests, one of them a fast-check property (200 runs: any interleaving of calls, aborts, cancels and endings gives at most one call in flight, arrival order, and no lost call). Red first against a wrapper with no queue: 12 of 17 failed, the property with `Expected: <= 1, Received: 2`. The two adapter tests were red before the adapters used the queue: a call aborted on arrival reached the provider (`Received: TransformersJS generation failed: Failed to initialize TransformersJS model ...`).
+
+## T6: a failed transformers.js load makes the engine unusable for the page
+
+Load and generation failures are separated by construction, not by message. The adapter runs the load step itself (`createSessionWithProgress`) before the first call on a model, inside the call's turn. A failure there is a load failure. After a load, `availability()` answers `available` and the provider does not load again, so a failure in `doGenerate` or `doStream` is a generation failure. Left to the provider, a load failure inside `doStream` arrives as an `error` part of the stream and not as a rejection (`dist/index.mjs:2151`).
+
+- `LocalEngineUnusableError` (`src/errors.ts`, exported from `src/index.ts`): `engine` is `transformers-js`, `cause` is the first load failure.
+- The first failing call rejects with the load error itself. Every later call on any transformers.js model rejects with `LocalEngineUnusableError`, on arrival and again when its turn comes, and the provider is not asked.
+- `isSupported`, `canLoadEntry` and `isEntryAvailable` answer false once the engine is marked. `pickCandidates` and the `candidates` signal both go through `isAvailable`, and `candidates` recomputes on a health change, which the failed attempt causes. So no change outside the adapter was needed. This was read in the code, not run: a test of it would have to mark the real adapter.
+- The mark is state of one adapter. `createTransformersJsAdapter(createModel?)` builds a fresh one, and the library uses one, `transformersJsAdapter`. Tests pass a fake provider model. No reset function exists.
+- A load error named `AbortError` does not mark. With the provider of today this branch cannot fire: the load takes no signal, and the provider rewraps every load failure as its own error class. It is kept so that a provider that learns to cancel a load does not turn the engine off. The caller's signal is not consulted for the mark, because the load takes no signal: a load that fails for real while the caller aborts still marks.
+- A model that loaded before the failure is refused too. Its session may still work, because the broken chain only gates new sessions. The decision was "any model", and this follows it.
+- New: a call whose signal aborts during the load now rejects with the reason when the load ends. Before, it generated in full, because the provider ignores a signal that aborted before the generation began. The load itself is still not stopped.
+
+Tests: `tests/transformers-engine.test.ts`. Red first with the mark line removed: 7 failed, for example "after one failed load, another model fails at once and the provider is not asked".
+
+## T7: each transformers.js entry names its build per device
+
+- `CatalogJsonEntry.dtype?: { webgpu, wasm }` in `src/adapters/catalog.ts`. The value type is the list of transformers.js build names, not `string`: the provider's setting takes only those names, so `string` would have needed a cast. `auto` is refused, because it names no build.
+- `buildTransformersSettings(ctx, dtype?)` sends the dtype for the device kind. No dtype in the entry sends none.
+- All three entries got `{ webgpu: q4f16, wasm: q8 }`. Checked on 2026-12-04 against the public Hub API (`/api/models/onnx-community/<repo>/tree/main/onnx`): each repository has `model_q4f16.onnx` and `model_quantized.onnx` (the q8 file name). Llama-3.2-1B keeps its q4f16 weights in `model_q4f16.onnx_data`, and its `config.json` declares that file (`use_external_data_format: { model_q4f16.onnx: 1 }`), so transformers.js fetches it.
+- On wasm this names what transformers.js already picked. On webgpu it changes the load from fp32 to q4f16. That is not yet seen in a browser, and a build that fails to start on webgpu now turns the engine off for the page (T6). Qwen2.5-1.5B is the first candidate and declares no `kv_cache_dtype` for q4f16 in its `config.json`, unlike the other two. In `@huggingface/transformers` 4.2.0 that does not matter: the cache tensors take their type from the session's own inputs (`dist/transformers.web.js:21028`). The peer range also allows version 3, which was not read.
+- The memory fields were not changed. They describe q4f16, so on wasm (q8) they are too low: the q8 files are 363 MB, 1237 MB and 1579 MB against `sizeMB` 260, 1039 and 1165.
+
+Tests: in `tests/transformers-engine.test.ts`. Red first: "the settings carry the dtype of the device kind" and the catalog test.
+
+## T8: Phi-4-mini left the transformers.js catalog
+
+The entry `transformers-js/onnx-community/Phi-4-mini-instruct-ONNX-GQA` is removed. No test, example or document named it: every other "Phi-4-mini" in the repository is the WebLLM model, which stays. No existing test changed, and none depended on it being the largest transformers.js model. `bun run scripts/refresh-local-catalogs.ts` writes this catalog and knows neither the removal nor the dtype field, so a refresh would undo both. The script is outside this lane.
+
 ## Test results
+
+- `bun test tests/`: 1065 tests. 1064 pass, 1 fail, three runs (the lane's baseline was 1028 tests). The one failure is the drift guard, for the cause below.
+- `bun run typecheck`, `bun run lint`: clean.
+- `bunx vitest run tests/drift-referents.test.ts`: 38 passed, 1 failed. It was 39 passed before this report named the new files. The only paths it lists are the three new files of this lane, which git does not track yet: `src/adapters/serial-model.ts`, `tests/serial-model.test.ts` and `tests/transformers-engine.test.ts`. It passes once they are tracked.
+
+**VERIFY-OWED: the work of "Task Q", "T6" and "T7" ran in the unit suite only, with fake provider models. Owed, one leased browser run: (1) the `abort` scenario of `playwright/tests/local-shared.pwtest.ts` on both engines shows the call that is not aborted complete in 6 of 6 pairs, and the aborted waiting call rejected; (2) two streams at once on one model run in sequence, and the second one's time to first text grows by the length of the first; (3) after a consumer cancel of a transformers.js stream, does the generation stop; (4) T6 with the real provider: after a garbage model fails to load, the next transformers.js call fails at once with no `onnx/` request and a cloud or WebLLM candidate serves, and `candidates` shows every transformers.js entry as not available; (5) T7: each of the three entries loads `model_q4f16.onnx` on webgpu and `model_quantized.onnx` on wasm, and generates. Run Qwen2.5-1.5B on webgpu first, because it is the first transformers.js candidate.**
+
+### Earlier results
 
 - `bun test tests/`: 1028 pass, 0 fail (baseline 1020).
 - `bun run typecheck`, `bun run lint`: clean.
@@ -129,9 +181,11 @@ This costs transformers.js nothing in total time: two generations at once took a
 
 ## Board changes owed
 
-- New row: on a shared local model instance an abort stops the wrong call (webllm) or both calls (transformers.js), and the cut call returns short text with no error. Default: the behavior stays. Cost: medium, a caller that cancels one request gets a silent short answer on another. Condition: a queue per instance in the adapters, checked by the `abort` scenario of `playwright/tests/local-shared.pwtest.ts` showing the other call complete in 6 of 6 pairs.
-- Narrow ai-router-3e3: the per-call instance and the hidden cause are fixed. What stays: the Phi-4-mini session failure (upstream), and the single attempt, which needs the reporter's log.
-- New row: transformers.js `webInitChain` stays rejected after one failed session, so no other transformers.js model loads until reload. Default: the behavior stays. Cost: high on a device with no other engine. Condition: human (report upstream, or a skip rule in the router).
-- New row: no dtype is passed to transformers.js, and the catalog sizes assume q4f16. Default: the behavior stays. Cost: medium, wrong memory gates and fp32 downloads on webgpu. Condition: human, with the catalog rewrite.
+- New row (upstream): `@huggingface/transformers` 4.2.0 keeps its session chain rejected after one failed session, so no other transformers.js model loads until reload. The adapter now contains it (T6). Default: the engine stays off for the page after any load failure. Cost: medium, one failed download turns transformers.js off until reload. Condition: human (report upstream), then remove the mark when a version without the defect is the minimum.
+- New row: an abort during a model load does not stop the load, on both engines. The provider's load step takes no signal. With T6 the transformers.js call now rejects when the load ends. WebLLM is unchanged. Default: the load runs to its end. Cost: low, a cancelled first call still pays the download. Condition: human (needs a load that can be cancelled upstream).
+- New row: the transformers.js memory fields describe q4f16, and on wasm the entries now name q8, which is larger. Default: the fields stay. Cost: medium, the memory gate admits a model that needs more. Condition: the catalog rewrite (plan task T16) gives each entry the figures of its larger build.
+- New row: `scripts/refresh-local-catalogs.ts` would write Phi-4-mini back and drop `dtype`. Default: nobody runs it. Cost: medium. Condition: the script is deleted (plan task T14).
+- ai-router-3e3, settled: the per-call instance, the hidden cause (`RouterError.detail`), the later transformers.js attempts that each downloaded a model (T6), and the failing entry itself (T8). Still open: the single attempt, which needs the reporter's log, and the cause of the missing chunk, which is upstream.
+- Settled, no row needed once the browser run confirms it: on a shared instance an abort stops the wrong call (Task Q). Check: the `abort` scenario of `playwright/tests/local-shared.pwtest.ts` shows the other call complete in 6 of 6 pairs.
+- Settled by T7, no row needed: no dtype was passed to transformers.js.
 - ai-router-40f: add that `tests/progressive.test.ts:276` pins the present behavior.
-- Catalog: remove `Phi-4-mini-instruct-ONNX-GQA` from `transformers-js-catalog.json` until it loads in a browser. Its failure also blocks the three smaller entries.

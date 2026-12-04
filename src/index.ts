@@ -46,6 +46,7 @@ export {
   type ErrorClass,
   FailedFinishError,
   InvalidProviderConfigError,
+  LocalEngineUnusableError,
   MissingPinnedModelError,
   NoProvidersError,
   RouterError,
