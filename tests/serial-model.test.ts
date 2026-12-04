@@ -4,9 +4,13 @@
  * Both local providers keep one stop state per instance, so two calls at once on a
  * shared instance let an abort of one call cut the other, with no error (seen in
  * Chrome, see `docs/lanes/load-fallback.md`). The wrapper gives each instance a
- * queue. These tests drive it with a fake inner model that records every call and
- * settles only when the test says so. Order is read from the fake's event log,
- * never from elapsed time.
+ * queue, or several instances one queue. These tests drive it with a fake inner
+ * model that records every call and settles only when the test says so. Order is
+ * read from the fake's event log, never from elapsed time.
+ *
+ * Two fakes. `fakeInner` ends a call when the test says so, or when the call's
+ * signal aborts. `providerLike` streams the way the real providers do: it
+ * generates inside the stream's `start` and a cancel of its stream stops nothing.
  */
 
 import { describe, expect, it } from 'bun:test';
@@ -17,7 +21,7 @@ import type {
   LanguageModelV4StreamPart,
 } from '@ai-sdk/provider';
 import fc from 'fast-check';
-import { serialModel } from '../src/adapters/serial-model';
+import { createCallQueue, serialModel } from '../src/adapters/serial-model';
 import { transformersJsAdapter } from '../src/adapters/transformers-js';
 import { webllmAdapter } from '../src/adapters/webllm';
 
@@ -65,7 +69,8 @@ function nameOf(options: LanguageModelV4CallOptions): string {
 /**
  * An inner model that does what a provider does: it starts work when called, it
  * ends when the test settles the call, and it rejects (or errors its stream) when
- * the call's own signal aborts. It counts the calls in flight.
+ * the call's own signal aborts. It counts the calls in flight. Its stream has no
+ * `cancel` handler, as the streams of the real providers have none.
  */
 function fakeInner() {
   const log: string[] = [];
@@ -136,9 +141,6 @@ function fakeInner() {
             controller.error(options.abortSignal?.reason);
           });
         },
-        cancel() {
-          if (streams.delete(name)) end(name, 'cancel');
-        },
       });
       return Promise.resolve({ stream });
     },
@@ -166,6 +168,77 @@ function fakeInner() {
     },
     /** The call that is running in the inner model, if any. */
     running: () => current,
+  };
+}
+
+/** One turn of the event loop: every promise reaction queued so far has run. */
+const turn = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
+
+/** More parts than any test lets a generation produce. A generation that reaches it was never stopped. */
+const NEVER_STOPPED = 5000;
+
+/**
+ * An inner model that streams the way both local providers do
+ * (`@browser-ai/transformers-js`, `@browser-ai/web-llm`): the generation runs
+ * inside the stream's `start`, at its own pace, and the stream has no `cancel`
+ * handler. So a cancel of the stream stops nothing, and a generation counts as
+ * running until its own loop ends.
+ *
+ * `stopsOnAbort: true` is a provider that sees the abort: the loop ends at the
+ * next part and the stream closes normally, as transformers.js does.
+ * `stopsOnAbort: false` is a provider that missed it (an abort that lands before
+ * the provider listens is lost): the loop runs until the test calls `finish`.
+ */
+function providerLike(behaviour: { readonly stopsOnAbort: boolean }) {
+  const log: string[] = [];
+  const signals = new Map<string, AbortSignal | undefined>();
+  const produced = new Map<string, number>();
+  const finished = new Set<string>();
+  let running = 0;
+  let maxRunning = 0;
+
+  const model: LanguageModelV4 = {
+    specificationVersion: 'v4',
+    provider: 'fake-provider',
+    modelId: 'provider-like',
+    supportedUrls: {},
+    doGenerate: () => Promise.reject(new Error('providerLike only streams')),
+    doStream(options) {
+      const name = nameOf(options);
+      signals.set(name, options.abortSignal);
+      const stream = new ReadableStream<LanguageModelV4StreamPart>({
+        async start(controller) {
+          running += 1;
+          maxRunning = Math.max(maxRunning, running);
+          log.push(`start ${name}`);
+          let count = 0;
+          while (count < NEVER_STOPPED && !finished.has(name)) {
+            if (behaviour.stopsOnAbort && options.abortSignal?.aborted === true) break;
+            controller.enqueue(delta(`${name}${count}`));
+            count += 1;
+            await turn();
+          }
+          produced.set(name, count);
+          running -= 1;
+          log.push(`end ${name}`);
+          controller.close();
+        },
+      });
+      return Promise.resolve({ stream });
+    },
+  };
+
+  return {
+    model,
+    log,
+    running: () => running,
+    maxRunning: () => maxRunning,
+    /** The signal the inner model was given for the call. */
+    signalOf: (name: string) => signals.get(name),
+    /** How many parts the generation produced. Set when it has ended. */
+    produced: (name: string) => produced.get(name),
+    /** The generation ends normally at its next part. */
+    finish: (name: string) => finished.add(name),
   };
 }
 
@@ -397,7 +470,7 @@ describe('serialModel: doStream', () => {
     expect(inner.log).toEqual(['start s', 'fail s', 'start b', 'end b']);
   });
 
-  it('a stream the consumer cancels releases the turn and cancels the inner stream', async () => {
+  it('a stream the consumer cancels aborts the inner call, and the turn goes back when the inner stream has ended', async () => {
     const inner = fakeInner();
     const model = serialModel(inner.model);
     const s = await model.doStream(call('s'));
@@ -409,7 +482,91 @@ describe('serialModel: doStream', () => {
     await inner.started('b');
     inner.finish('b');
     expect(await b).toEqual(result('b'));
-    expect(inner.log).toEqual(['start s', 'cancel s', 'start b', 'end b']);
+    // The inner stream ended because its signal aborted, not because it was cancelled.
+    expect(inner.log).toEqual(['start s', 'fail s', 'start b', 'end b']);
+  });
+
+  it('a cancelled stream keeps the turn until the provider has stopped generating', async () => {
+    const inner = providerLike({ stopsOnAbort: true });
+    const model = serialModel(inner.model);
+    const s = await model.doStream(call('s'));
+    const b = model.doStream(call('b'));
+    await turn();
+    expect(inner.running()).toBe(1);
+
+    await s.stream.cancel(new Error('enough'));
+    const second = await b;
+    inner.finish('b');
+    await readAll(second.stream);
+
+    expect(inner.log).toEqual(['start s', 'end s', 'start b', 'end b']);
+    expect(inner.maxRunning()).toBe(1);
+    // The abort is what ended the first generation: it did not run to its limit.
+    expect(inner.produced('s')).toBeLessThan(NEVER_STOPPED);
+  });
+
+  it('a cancelled stream whose provider ignores the abort keeps the turn until the generation is done, and cancel() does not wait', async () => {
+    const inner = providerLike({ stopsOnAbort: false });
+    const model = serialModel(inner.model);
+    const s = await model.doStream(call('s'));
+    const b = model.doStream(call('b'));
+    await turn();
+
+    // The consumer's cancel settles while the generation still runs.
+    await s.stream.cancel(new Error('enough'));
+    expect(inner.running()).toBe(1);
+    for (let i = 0; i < 20; i += 1) await turn();
+    // The provider still generates, so the next call has not started.
+    expect(inner.log).toEqual(['start s']);
+    expect(inner.running()).toBe(1);
+
+    inner.finish('s');
+    const second = await b;
+    inner.finish('b');
+    const parts = await readAll(second.stream);
+
+    expect(inner.log).toEqual(['start s', 'end s', 'start b', 'end b']);
+    expect(inner.maxRunning()).toBe(1);
+    // The second call lost nothing to the drain of the first.
+    expect(parts).toHaveLength(inner.produced('b') ?? -1);
+  });
+
+  it('the inner call gets a signal that aborts on a cancel with the cancel reason, and on the caller abort with the caller reason', async () => {
+    const cancelReason = new Error('enough');
+    const cancelledOne = providerLike({ stopsOnAbort: true });
+    const s = await serialModel(cancelledOne.model).doStream(call('s', new AbortController().signal));
+    expect(cancelledOne.signalOf('s')?.aborted).toBe(false);
+    await s.stream.cancel(cancelReason);
+    expect(cancelledOne.signalOf('s')?.aborted).toBe(true);
+    expect(cancelledOne.signalOf('s')?.reason).toBe(cancelReason);
+
+    // With no signal from the caller the inner call still gets one.
+    const noSignal = providerLike({ stopsOnAbort: true });
+    const t = await serialModel(noSignal.model).doStream(call('t'));
+    expect(noSignal.signalOf('t')?.aborted).toBe(false);
+    await t.stream.cancel(cancelReason);
+    expect(noSignal.signalOf('t')?.reason).toBe(cancelReason);
+
+    const callerReason = new Error('caller left');
+    const caller = new AbortController();
+    const abortedOne = providerLike({ stopsOnAbort: true });
+    const u = await serialModel(abortedOne.model).doStream(call('u', caller.signal));
+    caller.abort(callerReason);
+    expect(abortedOne.signalOf('u')?.reason).toBe(callerReason);
+    await readAll(u.stream);
+    expect(abortedOne.log).toEqual(['start u', 'end u']);
+  });
+
+  it('a cancel after the inner stream has ended aborts nothing', async () => {
+    const inner = providerLike({ stopsOnAbort: true });
+    const model = serialModel(inner.model);
+    const s = await model.doStream(call('s'));
+    inner.finish('s');
+    while (inner.running() > 0) await turn();
+    await turn();
+
+    await s.stream.cancel(new Error('too late to matter'));
+    expect(inner.signalOf('s')?.aborted).toBe(false);
   });
 
   it('a stream nobody reads releases the turn when the inner stream ends, and keeps every part', async () => {
@@ -477,6 +634,74 @@ describe('serialModel: doStream', () => {
   });
 });
 
+describe('serialModel: several models on one queue', () => {
+  it('a call on one model does not start until the call on the other has ended', async () => {
+    const queue = createCallQueue();
+    const one = fakeInner();
+    const two = fakeInner();
+    const a = serialModel(one.model, queue).doGenerate(call('a'));
+    const b = serialModel(two.model, queue).doGenerate(call('b'));
+
+    await one.started('a');
+    for (let i = 0; i < 5; i += 1) await turn();
+    expect(two.log).toEqual([]);
+
+    one.finish('a');
+    expect(await a).toEqual(result('a'));
+    await two.started('b');
+    two.finish('b');
+    expect(await b).toEqual(result('b'));
+  });
+
+  it('a stream on one model holds the turn of the other, and its abort does not reach the other', async () => {
+    const queue = createCallQueue();
+    const one = fakeInner();
+    const two = fakeInner();
+    const running = new AbortController();
+    const reason = new Error('stop a');
+    const a = await serialModel(one.model, queue).doStream(call('a', running.signal));
+    const b = serialModel(two.model, queue).doGenerate(call('b'));
+
+    one.emit('a', 'one');
+    for (let i = 0; i < 5; i += 1) await turn();
+    expect(two.log).toEqual([]);
+
+    running.abort(reason);
+    expect(await settled(a.stream.getReader().read())).toEqual({
+      ok: true,
+      value: { done: false, value: delta('one') },
+    });
+    await two.started('b');
+    // The abort came before the second model saw its call, and that call is whole.
+    expect(one.log).toEqual(['start a', 'fail a']);
+    two.finish('b');
+    expect(await b).toEqual(result('b'));
+    expect(two.log).toEqual(['start b', 'end b']);
+  });
+
+  it('the calls of both models run in arrival order', async () => {
+    const queue = createCallQueue();
+    const order: string[] = [];
+    const named = (name: string): LanguageModelV4 => ({
+      ...fakeInner().model,
+      doGenerate: async (options) => {
+        order.push(`${name}:${nameOf(options)}`);
+        await turn();
+        return result(name);
+      },
+    });
+    const one = serialModel(named('one'), queue);
+    const two = serialModel(named('two'), queue);
+    await Promise.all([
+      one.doGenerate(call('a')),
+      two.doGenerate(call('b')),
+      one.doGenerate(call('c')),
+      two.doGenerate(call('d')),
+    ]);
+    expect(order).toEqual(['one:a', 'two:b', 'one:c', 'two:d']);
+  });
+});
+
 describe('serialModel: property', () => {
   type Op =
     | { readonly op: 'call'; readonly kind: 'generate' | 'stream'; readonly aborted: boolean }
@@ -494,9 +719,6 @@ describe('serialModel: property', () => {
     fc.record({ op: fc.constant('settle' as const), ok: fc.boolean() }),
     fc.record({ op: fc.constant('cancel' as const), pick: fc.nat() }),
   );
-
-  /** One turn of the event loop: every promise reaction queued so far has run. */
-  const turn = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
 
   it('for any interleaving of calls, aborts, cancels and endings, the inner model never has two calls in flight, runs them in arrival order, and loses none', async () => {
     await fc.assert(
@@ -591,6 +813,26 @@ describe('the local adapters queue their shared instance', () => {
     const model = webllmAdapter.createProvider().languageModel('queue-check-model', { hasGPU: true });
     expect(await settled(model.doGenerate(call('a', AbortSignal.abort(reason))))).toEqual({ ok: false, reason });
     expect(await settled(model.doStream(call('a', AbortSignal.abort(reason))))).toEqual({ ok: false, reason });
+  });
+
+  it('webllm: two models share one queue', async () => {
+    // With a Worker, every WebLLM model runs on the one MLC engine of the Worker,
+    // which has one interrupt flag. So a call on a second model waits for the call
+    // on the first. A call that waits and aborts is refused with its own reason. A
+    // call with a queue of its own would have reached the provider at once, and
+    // failed in the provider's way: there is no engine here.
+    const builder = webllmAdapter.createProvider();
+    const first = settled(builder.languageModel('queue-check-one', { hasGPU: true }).doGenerate(call('a')));
+    const waiting = new AbortController();
+    const second = settled(
+      builder.languageModel('queue-check-two', { hasGPU: true }).doGenerate(call('b', waiting.signal)),
+    );
+    waiting.abort(reason);
+    expect(await second).toEqual({ ok: false, reason });
+    // The first call did reach the provider, which has no engine to run on.
+    const outcome = await first;
+    expect(outcome.ok).toBe(false);
+    if (!outcome.ok) expect(outcome.reason).not.toBe(reason);
   });
 
   it('transformers-js', async () => {

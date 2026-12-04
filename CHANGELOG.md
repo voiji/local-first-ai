@@ -29,6 +29,8 @@ github · nvidia · sambanova · hyperbolic · mistral
 - Finish-aware without streaming: a `doGenerate` result with the finish reason `error` or `interrupted` is a failed attempt, with or without content. The router marks the candidate unhealthy and tries the next one, by the same rule as a stream before any output chunk. If the caller's signal is aborted at that moment, the signal's reason propagates. The attempt error is a `FailedFinishError` that carries the finish reason and the dropped result.
 - Abort-aware: an error is an abort when the caller's `abortSignal` is aborted or the error is named `AbortError`; it propagates as is, marks no health and tries no further candidate. A provider's own `TimeoutError` fails over.
 - Quality-overrideable: per-entry record OR custom function with `ctx.required` + `ctx.availability`.
+- Engine-aware: a transformers.js model that fails to load makes the whole engine unusable until the page reloads, because the session chain of `@huggingface/transformers` 4.2.0 does not recover. From then on every call on a transformers.js model rejects at once with `LocalEngineUnusableError` (`engine`: the adapter id, `cause`: the first load failure), nothing more is downloaded, the engine's entries read as not available, and failover moves on. An abort during a load is not a load failure.
+- Failure-explaining: `RouterError.detail` is one line per attempt, `<candidate id>: <error message>`, in attempt order. `RouterError.message` keeps the reason and the attempt count.
 
 **Progressive enhancement**
 

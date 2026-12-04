@@ -1,4 +1,4 @@
-import type { LanguageModelV4 } from '@ai-sdk/provider';
+import type { LanguageModelV4, LanguageModelV4CallOptions } from '@ai-sdk/provider';
 import { createTransformersJS, type TransformersJSProvider } from '@browser-ai/transformers-js';
 import * as v from 'valibot';
 import type { AvailabilitySnapshot } from '../availability';
@@ -7,7 +7,7 @@ import { fitsMemoryBudget } from '../memory-budget';
 import type { RegistryEntry } from '../registry';
 import type { ModelId } from '../types/branded';
 import { type CatalogJsonEntry, CatalogJsonSchema, toRegistryEntry } from './catalog';
-import { serialModel, withCalls } from './serial-model';
+import { createCallQueue, serialModel, withCalls } from './serial-model';
 import catalogJson from './transformers-js-catalog.json';
 import type { BuildContext, LanguageModelBuilder, LocalAdapter } from './types';
 
@@ -152,54 +152,98 @@ export function createTransformersJsAdapter(
   };
 
   /**
-   * Load the model if it has not loaded, inside the call's turn (see
-   * `serialModel`), so two calls never start two loads of one model.
+   * One queue for the engine: the calls of ALL its models run one at a time (see
+   * `serialModel`). A queue per model is not enough. `ctx.workers['transformers-js']`
+   * is one Worker for every model, and the worker handler of the provider package
+   * has one stopping criteria and one current model for the Worker, so an abort of
+   * a call on one model cut the call that ran on another. The rule is the same
+   * with no Worker, so that there is one rule.
+   */
+  const queue = createCallQueue();
+
+  /**
+   * Load the model if it has not loaded, inside the call's turn, so two calls
+   * never start two loads.
+   *
+   * The returned promise settles when the LOAD has settled, never before: it is
+   * what holds the turn, and the provider cannot stop a load. A caller that aborts
+   * during the load is answered at once through `leave`, with the signal's reason.
+   * The load goes on and keeps the turn, so the next call does not start a second
+   * load. When the load ends this rejects with the reason too: the provider does
+   * not look at a signal that aborted before the generation began, so without
+   * that the call would generate in full for a caller that has left.
    *
    * The mark follows the load's own failure, not the caller's signal: the load
-   * takes no signal, so it cannot fail BECAUSE the caller aborted. A caller that
-   * aborts during the load is answered when the load ends: the provider does not
-   * stop a load, and it does not look at a signal that aborted before the
-   * generation began, so without this check the call would generate in full.
+   * takes no signal, so it cannot fail BECAUSE the caller aborted. An abort alone
+   * never marks. A load that fails after its caller has left marks all the same.
    */
-  const loaded = async (inner: LoadableModel, signal: AbortSignal | undefined): Promise<void> => {
+  const loaded = async (
+    inner: LoadableModel,
+    signal: AbortSignal | undefined,
+    leave: (reason: unknown) => void,
+  ): Promise<void> => {
     assertUsable();
     if ((await inner.availability()) === 'available') return;
     assertUsable();
+    // An abort while the model was asked: no load starts for a caller that has left.
+    signal?.throwIfAborted();
+    const onAbort = (): void => leave(signal?.reason);
+    signal?.addEventListener('abort', onAbort, { once: true });
     try {
       await inner.createSessionWithProgress();
     } catch (err) {
       if (!isAbort(err) && broken === null) broken = { cause: err };
       throw err;
+    } finally {
+      signal?.removeEventListener('abort', onAbort);
     }
     signal?.throwIfAborted();
   };
 
-  const guarded = (inner: LoadableModel): LanguageModelV4 => {
-    const queued = serialModel(
-      withCalls(inner, {
-        doGenerate: async (options) => {
-          await loaded(inner, options.abortSignal);
-          return inner.doGenerate(options);
-        },
-        doStream: async (options) => {
-          await loaded(inner, options.abortSignal);
-          return inner.doStream(options);
-        },
-      }),
-    );
+  /**
+   * One call: its load if the model needs one, then `start`, both in one turn of
+   * the engine's queue.
+   *
+   * Two promises, on purpose. The queued one holds the turn until the load and
+   * the provider call are over. The returned one is the caller's: it follows the
+   * queued one, except that an abort during the load rejects it at once (`leave`).
+   * After that the queued promise still rejects, when the load ends, with the
+   * abort reason or the load failure. The race has handled it, so it is not an
+   * unhandled rejection.
+   */
+  const run = <T>(
+    inner: LoadableModel,
+    options: LanguageModelV4CallOptions,
+    start: (model: LanguageModelV4, options: LanguageModelV4CallOptions) => PromiseLike<T>,
+  ): Promise<T> => {
     // Checked on arrival too, so a call does not wait its turn to learn that the
     // engine is gone.
-    return withCalls(inner, {
-      doGenerate: async (options) => {
-        assertUsable();
-        return queued.doGenerate(options);
-      },
-      doStream: async (options) => {
-        assertUsable();
-        return queued.doStream(options);
-      },
+    assertUsable();
+    let leave: (reason: unknown) => void = () => {};
+    const left = new Promise<never>((_resolve, reject) => {
+      leave = reject;
     });
+    const queued = serialModel(
+      withCalls(inner, {
+        doGenerate: async (o) => {
+          await loaded(inner, o.abortSignal, leave);
+          return inner.doGenerate(o);
+        },
+        doStream: async (o) => {
+          await loaded(inner, o.abortSignal, leave);
+          return inner.doStream(o);
+        },
+      }),
+      queue,
+    );
+    return Promise.race([start(queued, options), left]);
   };
+
+  const guarded = (inner: LoadableModel): LanguageModelV4 =>
+    withCalls(inner, {
+      doGenerate: async (options) => run(inner, options, (model, o) => model.doGenerate(o)),
+      doStream: async (options) => run(inner, options, (model, o) => model.doStream(o)),
+    });
 
   /**
    * One model instance per device and model id, for the life of the page.
@@ -210,8 +254,8 @@ export function createTransformersJsAdapter(
    * call loaded the model again and two calls at once (or prep plus a request)
    * ran two loads of one model. With one instance there is one load.
    *
-   * Calls on the instance run one at a time (`serialModel`): the provider has one
-   * stop state per instance, so two calls at once let an abort cut the wrong one.
+   * Calls run one at a time across every instance (see `queue`): two calls at
+   * once let an abort cut the wrong one.
    *
    * A different Worker replaces the entry, because the Worker is fixed at
    * construction.
