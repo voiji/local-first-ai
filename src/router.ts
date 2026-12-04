@@ -6,7 +6,15 @@ import {
   isAvailable,
   NO_AVAILABILITY,
 } from './availability';
-import { type AttemptRecord, classifyError, failedFinishError, isAbort, isFailedFinish, RouterError } from './errors';
+import {
+  type AttemptRecord,
+  classifyError,
+  failedFinishError,
+  isAbort,
+  isFailedFinish,
+  isLocalRefusal,
+  RouterError,
+} from './errors';
 import type { EventEmitter } from './events';
 import type { Health } from './health';
 import { countPromptTextChars, inferCapabilities, type RequiredCapabilities } from './pipeline/capability';
@@ -89,24 +97,30 @@ async function runFailover(
       return result;
     } catch (err) {
       if (isAbort(err, options.abortSignal)) throw err;
-      const classification = classifyError(err);
-      deps.health.mark(
-        entry.id,
-        classification.kind,
-        deps.now(),
-        classification.retryAfterMs !== undefined ? { retryAfterMs: classification.retryAfterMs } : undefined,
-      );
-      attempts.push({
-        candidate: entry.id,
-        error: err,
-        classification,
-        durationMs: deps.now() - start,
-      });
+      attempts.push(failedAttempt(deps, entry, err, start));
       deps.events?.emitAttempt({ id: entry.id, ok: false, error: err });
     }
   }
 
   throw routerFailure(deps, options, attempts);
+}
+
+/**
+ * The record of one failed attempt, for `doGenerate` and `doStream` alike, with
+ * the health mark that goes with it. A refusal (`isLocalRefusal`) is recorded
+ * and marks nothing: the model is not broken, it cannot run in this page.
+ */
+export function failedAttempt(deps: RouterDeps, entry: RegistryEntry, err: unknown, start: number): AttemptRecord {
+  const classification = classifyError(err);
+  if (!isLocalRefusal(err)) {
+    deps.health.mark(
+      entry.id,
+      classification.kind,
+      deps.now(),
+      classification.retryAfterMs !== undefined ? { retryAfterMs: classification.retryAfterMs } : undefined,
+    );
+  }
+  return { candidate: entry.id, error: err, classification, durationMs: deps.now() - start };
 }
 
 /**

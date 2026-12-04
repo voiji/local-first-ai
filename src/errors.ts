@@ -127,6 +127,19 @@ export class LocalWorkerHeldError extends Error {
 }
 
 /**
+ * The one rule for "this failure is a refusal". The two errors above say that a
+ * model cannot run in this page. They do not say that the model is broken. A
+ * page reload frees the Worker and the engine, and health is stored in
+ * `sessionStorage`, which survives a reload. So the router records the attempt
+ * and marks no health for a refusal, on `doGenerate` and on `doStream`. The
+ * adapter that threw the error answers `canLoadEntry` with `false` from then on,
+ * which is what keeps the model out of the next call.
+ */
+export function isLocalRefusal(err: unknown): boolean {
+  return err instanceof LocalWorkerHeldError || err instanceof LocalEngineUnusableError;
+}
+
+/**
  * Reads response headers off a thrown error without type casts. Lookup
  * order matches `httpStatus`: `.responseHeaders` (ai-sdk APICallError)
  * → `.response.headers` (axios-shaped). Returns a case-insensitive
