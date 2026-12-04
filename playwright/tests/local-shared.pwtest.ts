@@ -25,6 +25,11 @@
  *                                interfere  ten pairs at once with two different prompts, and
  *                                           the same prompts in sequence as the control
  *                                abort      two streams at once, one aborted on its first text
+ *                                streams    two streams at once, neither aborted, three pairs
+ *                                cancel     a consumer cancels a long stream after a few text parts.
+ *                                           Then a short call at once, or a watch of the main thread
+ *   LOCAL_SHARED_TJS_DEVICE      wasm (default) or webgpu. The device of the transformers.js engine.
+ *   LOCAL_SHARED_LONG_TOKENS     the output limit of the long stream of `cancel` (default 300).
  *   LOCAL_SHARED_NETWORK         allow (default) or block. block refuses every request that
  *                                leaves localhost, so a run from a warm cache cannot download.
  *   LOCAL_SHARED_BUNDLE=<path>   serve this file as the browser bundle (the control arm, a
@@ -51,7 +56,7 @@ declare global {
 
 const ENGINES = ['webllm', 'transformers-js'] as const;
 type Engine = (typeof ENGINES)[number];
-const SCENARIOS = ['gpu', 'load', 'interfere', 'abort'] as const;
+const SCENARIOS = ['gpu', 'load', 'interfere', 'abort', 'streams', 'cancel'] as const;
 type Scenario = (typeof SCENARIOS)[number];
 const BROWSERS = ['chromium', 'chrome-headed', 'chrome-headless'] as const;
 type BrowserChoice = (typeof BROWSERS)[number];
@@ -68,6 +73,8 @@ const PROFILE = process.env.LOCAL_SHARED_PROFILE;
 const BLOCK = process.env.LOCAL_SHARED_NETWORK === 'block';
 const CONTROL_BUNDLE = process.env.LOCAL_SHARED_BUNDLE;
 const OUT = process.env.LOCAL_SHARED_OUT;
+const TJS_WEBGPU = process.env.LOCAL_SHARED_TJS_DEVICE === 'webgpu';
+const LONG_TOKENS = Number(process.env.LOCAL_SHARED_LONG_TOKENS || 300);
 
 const WEBLLM_ID = 'SmolLM2-360M-Instruct-q4f16_1-MLC';
 const TJS_REPO = 'onnx-community/SmolLM2-360M-Instruct-ONNX';
@@ -77,6 +84,8 @@ const ALLOWED = [
   `https://huggingface.co/mlc-ai/${WEBLLM_ID}/`,
   'https://raw.githubusercontent.com/mlc-ai/binary-mlc-llm-libs/main/web-llm-models/',
   `https://huggingface.co/${TJS_REPO}/`,
+  // transformers.js fetches the ONNX runtime (a module and a wasm file) from this CDN at the first load.
+  'https://cdn.jsdelivr.net/npm/onnxruntime-web@',
 ];
 
 /** Counts, in the page, the browser calls an engine load cannot avoid. */
@@ -145,14 +154,30 @@ interface CallRow {
   readonly text: string | null;
   readonly finish: string | null;
   readonly outputTokens: number | null;
+  /** When `abort()` ran, or when the consumer cancelled, counted from the start of the call or pair. */
   readonly abortedAtMs: number | null;
   readonly error: string | null;
+}
+
+/** How busy the main thread was over a stretch of time: a timer set for 10 ms, and how late it ran. */
+interface LagRow {
+  readonly label: string;
+  readonly watchedMs: number;
+  readonly ticks: number;
+  /** Ticks that ran more than 50 ms late. */
+  readonly lateTicks: number;
+  readonly maxGapMs: number;
+  /** The sum of the lateness of the late ticks. */
+  readonly busyMs: number;
+  /** The end of the last late tick, counted from the start of the watch. */
+  readonly lastLateAtMs: number | null;
 }
 
 interface PageReport {
   readonly gpu: string;
   readonly probed: { hasGPU: boolean; gpuMaxBuffer: number };
   readonly calls: CallRow[];
+  readonly lags: LagRow[];
   readonly probe: { t: number; kind: string }[];
   readonly cacheNames: string[];
   readonly cachedModelFiles: number;
@@ -168,17 +193,17 @@ async function runPage(page: Page): Promise<PageReport> {
     { timeout: 15_000 },
   );
   return page.evaluate(
-    async ({ pin, engine, scenario }) => {
+    async ({ pin, engine, scenario, tjsWebgpu, longTokens }) => {
       const mod = window.aiRouter;
       if (!mod) throw new Error('ai-router bundle is not loaded');
       const gpu = window.__gpuProbe ? await window.__gpuProbe() : '{"initScript":false}';
       const probedDevice = await mod.probeDevice();
       const probed = { hasGPU: probedDevice.hasGPU, gpuMaxBuffer: probedDevice.gpuMaxBuffer };
 
-      // transformers.js stays on wasm whatever the browser says about WebGPU, or the
-      // model file changes (fp32 `model.onnx`, a different and larger download).
+      // transformers.js stays on wasm unless the run asks for webgpu: the device kind
+      // decides the model file, so a change of device is a different download.
       const device =
-        engine === 'webllm'
+        engine === 'webllm' || tjsWebgpu
           ? { hasGPU: probed.hasGPU, gpuMaxBuffer: probed.gpuMaxBuffer, memoryGB: 32, tabBudgetMB: 16384 }
           : { hasGPU: false, gpuMaxBuffer: 0, memoryGB: 32, tabBudgetMB: 16384 };
       const { model } = mod.aiRouter(
@@ -308,7 +333,100 @@ async function runPage(page: Page): Promise<PageReport> {
         };
       };
 
+      /** A stream that the consumer cancels after `afterParts` text parts. */
+      const streamThenCancel = async (label: string, prompt: string, afterParts: number): Promise<Row> => {
+        const startedAt = Date.now();
+        let text = '';
+        let parts = 0;
+        let firstTextAt: number | null = null;
+        let cancelledAtMs: number | null = null;
+        let finish: string | null = null;
+        let error: string | null = null;
+        try {
+          const res = await model.doStream({
+            prompt: [{ role: 'user', content: [{ type: 'text', text: prompt }] }],
+            maxOutputTokens: longTokens,
+            temperature: 0,
+          });
+          const reader = res.stream.getReader();
+          for (;;) {
+            const next = await reader.read();
+            if (next.done) break;
+            const part = next.value;
+            if (part.type === 'finish') finish = `${part.finishReason.unified}/${String(part.finishReason.raw)}`;
+            if (part.type === 'error') error = describe(part.error);
+            if (part.type !== 'text-delta' || part.delta === '') continue;
+            text += part.delta;
+            parts++;
+            if (firstTextAt === null) firstTextAt = Date.now();
+            if (parts >= afterParts) {
+              cancelledAtMs = Date.now() - startedAt;
+              await reader.cancel('the consumer stopped reading');
+              break;
+            }
+          }
+        } catch (e) {
+          error = describe(e);
+        }
+        const endedAt = Date.now();
+        return {
+          label,
+          mode: 'stream',
+          prompt,
+          ok: error === null,
+          startedAt,
+          firstTextAt,
+          endedAt,
+          ms: endedAt - startedAt,
+          text,
+          finish,
+          outputTokens: null,
+          abortedAtMs: cancelledAtMs,
+          error,
+        };
+      };
+
+      /**
+       * Watch the main thread. A generation on the main thread (wasm, or WebGPU work
+       * between its waits) makes a 10 ms timer run late. Stops after 3 s with no late
+       * tick, or after `maxMs`.
+       */
+      const watchLag = async (label: string, maxMs: number) => {
+        const began = performance.now();
+        let last = began;
+        let ticks = 0;
+        let lateTicks = 0;
+        let maxGapMs = 0;
+        let busyMs = 0;
+        let lastLateAtMs: number | null = null;
+        for (;;) {
+          await new Promise((resolve) => setTimeout(resolve, 10));
+          const now = performance.now();
+          const gap = now - last;
+          last = now;
+          ticks++;
+          if (gap > maxGapMs) maxGapMs = gap;
+          if (gap > 60) {
+            lateTicks++;
+            busyMs += gap - 10;
+            lastLateAtMs = now - began;
+          }
+          const quietSince = lastLateAtMs ?? 0;
+          if (now - began - quietSince > 3000 || now - began > maxMs) break;
+        }
+        return {
+          label,
+          watchedMs: Math.round(performance.now() - began),
+          ticks,
+          lateTicks,
+          maxGapMs: Math.round(maxGapMs),
+          busyMs: Math.round(busyMs),
+          lastLateAtMs: lastLateAtMs === null ? null : Math.round(lastLateAtMs),
+        };
+      };
+
       const calls: Row[] = [];
+      const lags: Awaited<ReturnType<typeof watchLag>>[] = [];
       const APPLE = 'Reply with only the word APPLE.';
       const ZEBRA = 'Reply with only the word ZEBRA.';
       const COUNT = 'Count from 1 to 20. Write the numbers separated by commas.';
@@ -371,6 +489,42 @@ async function runPage(page: Page): Promise<PageReport> {
           calls.push(s, { ...v, abortedAtMs: firedAt });
         }
         calls.push(await stream('after-count', COUNT, 70, undefined, undefined));
+      } else if (scenario === 'streams') {
+        calls.push(await generate('warm-up', 'Name one colour.', 8));
+        calls.push(await stream('baseline-count', COUNT, 70, undefined, undefined));
+        calls.push(await stream('baseline-days', DAYS, 70, undefined, undefined));
+        for (let i = 1; i <= 3; i++) {
+          calls.push(
+            ...(await Promise.all([
+              stream(`streams-${i}-first-count`, COUNT, 70, undefined, undefined),
+              stream(`streams-${i}-second-days`, DAYS, 70, undefined, undefined),
+            ])),
+          );
+        }
+      } else if (scenario === 'cancel') {
+        const LONG = 'Write a very long story about a river and the people who live beside it.';
+        calls.push(await generate('warm-up', 'Name one colour.', 8));
+        for (let i = 1; i <= 3; i++) calls.push(await generate(`idle-short-${i}`, APPLE, 12));
+        lags.push(await watchLag('idle', 5000));
+        let fullMs = 0;
+        for (let i = 1; i <= 2; i++) {
+          const full = await stream(`long-full-${i}`, LONG, longTokens, undefined, undefined);
+          calls.push(full);
+          fullMs = Math.max(fullMs, full.ms);
+        }
+        // A cancel, then only a watch of the main thread: no later call shares the engine.
+        for (let i = 1; i <= 3; i++) {
+          calls.push(await streamThenCancel(`cancel-watch-${i}-long`, LONG, 5));
+          lags.push(await watchLag(`after-cancel-${i}`, fullMs * 3 + 10_000));
+        }
+        // A cancel, then a short call at once. Then a wait, so a generation that did
+        // not stop cannot reach the next repeat.
+        for (let i = 1; i <= 3; i++) {
+          calls.push(await streamThenCancel(`cancel-call-${i}-long`, LONG, 5));
+          calls.push(await generate(`cancel-call-${i}-short-after`, APPLE, 12));
+          lags.push(await watchLag(`after-cancel-call-${i}`, fullMs * 3 + 10_000));
+        }
+        calls.push(await generate('idle-short-end', APPLE, 12));
       }
 
       let cachedModelFiles = 0;
@@ -381,9 +535,9 @@ async function runPage(page: Page): Promise<PageReport> {
           if (/params_shard|\.wasm$|\/onnx\//.test(req.url)) cachedModelFiles++;
         }
       }
-      return { gpu, probed, calls, probe: window.__sharedProbe ?? [], cacheNames, cachedModelFiles };
+      return { gpu, probed, calls, lags, probe: window.__sharedProbe ?? [], cacheNames, cachedModelFiles };
     },
-    { pin: PIN, engine: ENGINE, scenario: SCENARIO },
+    { pin: PIN, engine: ENGINE, scenario: SCENARIO, tjsWebgpu: TJS_WEBGPU, longTokens: LONG_TOKENS },
   );
 }
 
@@ -455,6 +609,11 @@ test.describe(`calls that share one local model instance (${ENGINE}, SmolLM2-360
         ok: c.ok,
         ms: c.ms,
         firstTextMs: c.firstTextAt === null ? null : c.firstTextAt - c.startedAt,
+        // Wall clock from the start of the first call of the page, so two calls can be put in order.
+        startedAtS: (c.startedAt - (report.calls[0]?.startedAt ?? c.startedAt)) / 1000,
+        firstTextAtS:
+          c.firstTextAt === null ? null : (c.firstTextAt - (report.calls[0]?.startedAt ?? c.startedAt)) / 1000,
+        endedAtS: (c.endedAt - (report.calls[0]?.startedAt ?? c.startedAt)) / 1000,
         abortedAtMs: c.abortedAtMs,
         finish: c.finish,
         outputTokens: c.outputTokens,
@@ -473,6 +632,7 @@ test.describe(`calls that share one local model instance (${ENGINE}, SmolLM2-360
     });
     const head = {
       engine: ENGINE,
+      tjsDevice: ENGINE === 'transformers-js' ? (TJS_WEBGPU ? 'webgpu' : 'wasm') : null,
       scenario: SCENARIO,
       browser: BROWSER,
       args: EXTRA_ARGS,
@@ -488,10 +648,14 @@ test.describe(`calls that share one local model instance (${ENGINE}, SmolLM2-360
     if (OUT !== undefined) {
       writeFileSync(
         OUT,
-        JSON.stringify({ head, summary, calls: report.calls, net, probe: report.probe, consoleLines }, null, 2),
+        JSON.stringify(
+          { head, summary, lags: report.lags, calls: report.calls, net, probe: report.probe, consoleLines },
+          null,
+          2,
+        ),
       );
     }
-    process.stdout.write(`${JSON.stringify({ head, summary }, null, 2)}\n`);
+    process.stdout.write(`${JSON.stringify({ head, summary, lags: report.lags }, null, 2)}\n`);
 
     if (SCENARIO === 'gpu') return;
     expect(report.calls.length).toBeGreaterThan(0);
