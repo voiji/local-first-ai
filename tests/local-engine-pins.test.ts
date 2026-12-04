@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'bun:test';
 import * as v from 'valibot';
 import { CatalogJsonSchema } from '../src/adapters/catalog';
-import { resolveConfig } from '../src/config';
-import { LocalEngineUnusableError, LocalWorkerHeldError } from '../src/errors';
+import { parseConfig, resolveConfig } from '../src/config';
+import { InvalidProviderConfigError, LocalEngineUnusableError, LocalWorkerHeldError } from '../src/errors';
 import { NO_CAPS } from '../src/pipeline/constants';
 
 const BASE = {
@@ -67,5 +67,19 @@ describe('small facts', () => {
       minLocalQuality: 0.3,
     });
     expect(withFloor.minLocalQuality).toBe(0.3);
+  });
+});
+
+describe('parseConfig keeps only what the caller gave', () => {
+  it('fails, and does not throw, on input with no providers object', () => {
+    for (const input of [{}, null, 5, { providers: 5 }, { providers: null }]) {
+      expect(parseConfig(input).success).toBe(false);
+    }
+  });
+
+  it('rejects a provider written as undefined, so later code never meets one', () => {
+    const input = { providers: { anthropic: undefined, openai: 'sk-openai-test-key-for-unit-tests' } };
+    expect(parseConfig(input).success).toBe(false);
+    expect(() => resolveConfig(input)).toThrow(InvalidProviderConfigError);
   });
 });
