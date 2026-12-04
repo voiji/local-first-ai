@@ -311,7 +311,7 @@ What the search shows and does not show.
 
 The failing test. `tests/transformers-engine.test.ts:622` ("every catalog entry names the 4-bit build for a GPU and the 8-bit build without one") pins `{ webgpu: q4f16, wasm: q8 }` for all three entries. With the new catalog it fails: `bun test tests/` gives 1079 pass and 1 fail of 1080. That test is outside this lane's allowlist and was not changed. The comment above it says that `model_q4f16.onnx` and `model_quantized.onnx` exist in all three repositories, which is true and is not the question: two of the three `q4f16` builds give wrong text.
 
-**VERIFY-OWED: `tests/transformers-engine.test.ts:622` pins the old dtype pairs and fails against the catalog of this section. Owed: that test is changed to the pairs of the table above (SmolLM2-360M `q4` and `uint8`, Llama-3.2-1B `q4f16` and `q4f16`, Qwen2.5-1.5B `uint8` and `q8`), and `bun test tests/` passes again.
+**VERIFY-DONE: `tests/transformers-engine.test.ts` expects the pairs of the table above, and `bun test tests/` passes: 1081 pass, 0 fail. See R1.
 
 ### E. Two models on one Worker that the caller supplies
 
@@ -343,6 +343,26 @@ Read in the code, no browser. The cause is the candidate list, not ranking.
 - Ranking has no part in it. An uncached local entry is tier 4 on both engines (`src/pipeline/ranking.ts:125`). The WebLLM entries were not ranked below the transformers.js ones. They were not in the list.
 
 So a call fails over only inside the list it took at its start. An entry that becomes the best choice during the call, because the engine before it went off, is reached by the next call only.
+
+## Round three: the fixes for what round two found
+
+### R1. The catalog test and the memory fields
+
+`tests/transformers-engine.test.ts` now expects the pairs of the table in D. A second test pins the memory fields.
+
+The memory fields of each entry now describe the larger of its two builds. The rule is the one of `scripts/refresh-local-catalogs.ts`, applied by hand to the bytes in D. The script was not run.
+
+- `sizeMB` = round(bytes / 1,048,576)
+- `vramMB` = round(`sizeMB` * 1.1)
+- `peakMemoryMB` = `sizeMB` + round(`sizeMB` * 1.8) + round(`kvBytesPerCtxToken` * 4096 / 1,048,576) + 200
+
+| Entry | Larger build | Bytes | `sizeMB` | `vramMB` | Activations | Key-value cache | `peakMemoryMB` |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| SmolLM2-360M | `q4` (webgpu), not `uint8` (363,115,262) | 386,495,938 | 368.59, so 369 | 405.9, so 406 (was 286) | 664.2, so 664 | 40960 * 4096 / 1,048,576 = 160 | 369 + 664 + 160 + 200 = 1393 (was 1088) |
+| Llama-3.2-1B | `q4f16` (both) | 1,089,755,422 | 1039.27, so 1039 | 1142.9, so 1143 (unchanged) | 1870.2, so 1870 | 32768 * 4096 / 1,048,576 = 128 | 1039 + 1870 + 128 + 200 = 3237 (unchanged) |
+| Qwen2.5-1.5B | `uint8` (webgpu), not `q8` (1,578,954,293) | 1,578,954,395 | 1505.81, so 1506 | 1656.6, so 1657 (was 1282) | 2710.8, so 2711 | 28672 * 4096 / 1,048,576 = 112 | 1506 + 2711 + 112 + 200 = 4529 (was 3574) |
+
+`kvBytesPerCtxToken` does not depend on the build and was not changed. `typicalFirstTokenMs` follows `vramMB` by steps at 1000 and 2000, and no entry crossed a step. The figures are still extrapolated from file size. No browser measured them.
 
 ## Board changes owed
 

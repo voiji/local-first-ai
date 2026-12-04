@@ -616,13 +616,33 @@ describe('transformers-js: each entry names its build per device', () => {
     expect(transformersJsAdapter.catalog).toHaveLength(3);
   });
 
-  it('every catalog entry names the 4-bit build for a GPU and the 8-bit build without one', () => {
-    // Verified against each repository's `onnx/` listing on the Hub (see the lane
-    // report): `model_q4f16.onnx` and `model_quantized.onnx` exist in all three.
+  it('every catalog entry names, per device kind, the build that gave right answers in Chrome', () => {
+    // Each pair is the first build that passed the three questions of fact in
+    // Chrome on that device kind (see "The dtype search" in the lane report).
+    // `q4f16` gives wrong text on a GPU for two of the three models.
     expect(transformersJsCatalogJson.map((row) => [row.id, row.dtype])).toEqual([
-      ['transformers-js/onnx-community/SmolLM2-360M-Instruct-ONNX', { webgpu: 'q4f16', wasm: 'q8' }],
-      ['transformers-js/onnx-community/Llama-3.2-1B-Instruct-ONNX', { webgpu: 'q4f16', wasm: 'q8' }],
-      ['transformers-js/onnx-community/Qwen2.5-1.5B-Instruct', { webgpu: 'q4f16', wasm: 'q8' }],
+      ['transformers-js/onnx-community/SmolLM2-360M-Instruct-ONNX', { webgpu: 'q4', wasm: 'uint8' }],
+      ['transformers-js/onnx-community/Llama-3.2-1B-Instruct-ONNX', { webgpu: 'q4f16', wasm: 'q4f16' }],
+      ['transformers-js/onnx-community/Qwen2.5-1.5B-Instruct', { webgpu: 'uint8', wasm: 'q8' }],
+    ]);
+  });
+
+  it('the memory fields of every entry describe the larger of its two builds', () => {
+    // The rule of `scripts/refresh-local-catalogs.ts`, applied to the bytes of the
+    // larger build: sizeMB = round(bytes / 2^20), vramMB = round(sizeMB * 1.1),
+    // peakMemoryMB = sizeMB + round(sizeMB * 1.8) + round(kvBytesPerCtxToken * 4096 / 2^20) + 200.
+    const largerBuildBytes = [386_495_938, 1_089_755_422, 1_578_954_395];
+    expect(transformersJsCatalogJson.map((row) => [row.sizeMB, row.vramMB, row.peakMemoryMB])).toEqual(
+      transformersJsCatalogJson.map((row, i) => {
+        const sizeMB = Math.round((largerBuildBytes[i] ?? 0) / 1024 / 1024);
+        const kvCacheMB = Math.round((row.kvBytesPerCtxToken * 4096) / 1024 / 1024);
+        return [sizeMB, Math.round(sizeMB * 1.1), sizeMB + Math.round(sizeMB * 1.8) + kvCacheMB + 200];
+      }),
+    );
+    expect(transformersJsCatalogJson.map((row) => [row.vramMB, row.peakMemoryMB])).toEqual([
+      [406, 1393],
+      [1143, 3237],
+      [1657, 4529],
     ]);
   });
 
