@@ -1,9 +1,8 @@
 import type { LanguageModelV4 } from '@ai-sdk/provider';
-import * as v from 'valibot';
 import { ADAPTERS } from './adapters';
 import type { BuildContext, LanguageModelBuilder, LocalAdapterId } from './adapters/types';
 import { type AvailabilitySnapshot, canLoad, isAvailable, NO_AVAILABILITY } from './availability';
-import { LOCAL_ADAPTER_TO_KEY, type ResolvedConfig, resolveConfig } from './config';
+import { LOCAL_ADAPTER_TO_KEY, parseConfig, type ResolvedConfig, resolveConfig } from './config';
 import { type CrossTab, withCrossTab } from './cross-tab';
 import { addConnectionChangeListener, getNavigatorConnection } from './dom-glue';
 import {
@@ -25,7 +24,7 @@ import { createPrepare, type Prepare, type PrepareDeps, type PrepareStatus } fro
 import { type RankContext, resolveScore } from './quality';
 import type { RegistryEntry } from './registry';
 import { createRouter, type RouterConfig } from './router';
-import { type Config, ConfigSchema } from './schemas';
+import type { Config } from './schemas';
 import { createSignal, type Signal } from './signal';
 import { type ModelId, modelId } from './types/branded';
 
@@ -305,7 +304,7 @@ function childConfig(parent: Config, overrides: Partial<Config>): Config {
  * refuses it with the public error class.
  */
 function snapshotConfig(input: Config): Config {
-  const parsed = v.safeParse(ConfigSchema, input);
+  const parsed = parseConfig(input);
   return parsed.success ? parsed.output : input;
 }
 

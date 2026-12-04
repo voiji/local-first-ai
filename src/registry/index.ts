@@ -117,12 +117,22 @@ export interface Registry {
   byProvider: ReadonlyMap<ProviderName, readonly RegistryEntry[]>;
 }
 
+/**
+ * The registry of the named providers, in the order they are named. That
+ * order is the caller's: `resolveConfig` passes the cloud providers as the
+ * configuration wrote them. Ranking is a stable sort, so when two providers
+ * hold entries of equal rank the provider named first comes first.
+ *
+ * A name that is no adapter is skipped. A name given twice counts once, at
+ * its first place.
+ */
 export function buildRegistry(enabledProviders: readonly string[]): Registry {
   const byId = new Map<ModelId, RegistryEntry>();
   const byProvider = new Map<ProviderName, RegistryEntry[]>();
 
-  for (const adapter of ADAPTERS) {
-    if (!enabledProviders.includes(adapter.id)) continue;
+  for (const name of new Set(enabledProviders)) {
+    const adapter = ADAPTERS.find((a) => a.id === name);
+    if (adapter === undefined) continue;
     for (const entry of adapter.catalog) {
       byId.set(entry.id, entry);
       const existing = byProvider.get(entry.provider) ?? [];
