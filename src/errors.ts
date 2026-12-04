@@ -34,6 +34,14 @@ export interface AttemptRecord {
 }
 
 export class RouterError extends Error {
+  /**
+   * Why each candidate failed: one line per attempt, `<candidate>: <cause>`, in
+   * the order tried. Empty when no candidate was attempted. `message` carries
+   * only the reason and the count, so a caller that logs `message` alone should
+   * log this too. The full errors are in `attempts`; the last one is `cause`.
+   */
+  public readonly detail: string;
+
   constructor(
     public attempts: AttemptRecord[],
     public reason: 'all-exhausted' | 'no-eligible-candidates',
@@ -44,6 +52,9 @@ export class RouterError extends Error {
       lastError !== undefined ? { cause: lastError } : undefined,
     );
     this.name = 'RouterError';
+    this.detail = attempts
+      .map((a) => `${a.candidate}: ${a.error instanceof Error ? a.error.message : String(a.error)}`)
+      .join('\n');
   }
 }
 

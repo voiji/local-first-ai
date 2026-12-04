@@ -1,3 +1,4 @@
+import type { LanguageModelV4 } from '@ai-sdk/provider';
 import { createTransformersJS, type TransformersJSProvider } from '@browser-ai/transformers-js';
 import * as v from 'valibot';
 import { fitsMemoryBudget } from '../memory-budget';
@@ -72,6 +73,34 @@ export function buildTransformersSettings(ctx: BuildContext): { device: 'webgpu'
   return worker === undefined ? { device } : { device, worker };
 }
 
+/**
+ * One model instance per device and model id, for the life of the page.
+ *
+ * In a browser, `provider.languageModel()` returns a NEW instance on every call,
+ * and each instance loads the model for itself. The router asks for a model on
+ * every attempt, and the prep loader asks once more, so without this map every
+ * call loaded the model again and two calls at once (or prep plus a request)
+ * ran two loads of one model. With one instance, the provider's own
+ * in-flight load is shared by every call that arrives while it runs.
+ *
+ * A failed load is not kept: the provider clears its state on failure, so the
+ * next call on the same instance starts a fresh load.
+ *
+ * A different Worker replaces the entry, because the Worker is fixed at
+ * construction.
+ */
+const models = new Map<string, { readonly worker: Worker | undefined; readonly model: LanguageModelV4 }>();
+
+function modelFor(provider: TransformersJSProvider, suffix: string, ctx: BuildContext): LanguageModelV4 {
+  const settings = buildTransformersSettings(ctx);
+  const key = `${settings.device}:${suffix}`;
+  const hit = models.get(key);
+  if (hit !== undefined && hit.worker === settings.worker) return hit.model;
+  const model = provider.languageModel(suffix, settings);
+  models.set(key, { worker: settings.worker, model });
+  return model;
+}
+
 export const transformersJsAdapter: LocalAdapter = {
   id: 'transformers-js',
   kind: 'local',
@@ -124,12 +153,13 @@ export const transformersJsAdapter: LocalAdapter = {
    * WASM otherwise) and forwards an optional Worker from
    * `ctx.workers['transformers-js']` into `TransformersJSModelSettings`.
    * The settings shape never crosses the adapter boundary — the router
-   * just calls `languageModel(suffix, ctx)`.
+   * just calls `languageModel(suffix, ctx)`. The same suffix and device
+   * give the same instance (see `models`).
    */
   createProvider(): LanguageModelBuilder {
     const provider = getProvider();
     return {
-      languageModel: (suffix, ctx) => provider.languageModel(suffix, buildTransformersSettings(ctx)),
+      languageModel: (suffix, ctx) => modelFor(provider, suffix, ctx),
     };
   },
 };

@@ -1,3 +1,4 @@
+import type { LanguageModelV4 } from '@ai-sdk/provider';
 import { createWebLLM, type WebLLMProvider, type WebLLMSettings } from '@browser-ai/web-llm';
 import { type AppConfig, prebuiltAppConfig } from '@mlc-ai/web-llm';
 import * as v from 'valibot';
@@ -119,6 +120,16 @@ function getProvider(): WebLLMProvider {
   return cached;
 }
 
+/**
+ * One model instance per MLC model id, for the life of the page.
+ * `provider.languageModel()` returns a new instance on every call, and each
+ * instance creates and loads its own MLC engine. The router asks for a model on
+ * every attempt and the prep loader asks once more, so one shared instance is
+ * what lets a request use the engine that prep loaded. A different Worker
+ * replaces the entry, because the Worker is fixed at construction.
+ */
+const models = new Map<string, { readonly worker: Worker | undefined; readonly model: LanguageModelV4 }>();
+
 export const webllmAdapter: LocalAdapter = {
   id: 'webllm',
   kind: 'local',
@@ -160,8 +171,14 @@ export const webllmAdapter: LocalAdapter = {
     const provider = getProvider();
     return {
       languageModel: (suffix, ctx) => {
+        const worker = ctx.workers?.webllm;
+        const hit = models.get(suffix);
+        if (hit !== undefined && hit.worker === worker) return hit.model;
         const settings = buildWebllmSettings(ctx, suffix);
-        return settings === undefined ? provider.languageModel(suffix) : provider.languageModel(suffix, settings);
+        const model =
+          settings === undefined ? provider.languageModel(suffix) : provider.languageModel(suffix, settings);
+        models.set(suffix, { worker, model });
+        return model;
       },
     };
   },
