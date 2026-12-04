@@ -24,10 +24,10 @@ const catalogQuality: ScoreFn = (entry) => entry.quality;
 
 /**
  * Reasons an entry was dropped by eligibility filtering. Emitted via
- * the `'capability-mismatch'` event when the router runs out of
- * candidates — gives the consumer a structured diagnostic ("your
- * prompt triggered longContext; none of your entries declared a big
- * enough contextWindow") instead of an opaque RouterError.
+ * the `'capability-mismatch'` event when a call fails (see
+ * `routerFailure` in `src/router.ts`) — gives the consumer a structured
+ * diagnostic ("your prompt triggered longContext; none of your entries
+ * declared a big enough contextWindow") instead of an opaque RouterError.
  *
  * `localFloor` is the one reason that depends on the whole set: see
  * `dropReasons`.
@@ -47,8 +47,8 @@ export function filterEligible(
 /**
  * Sibling diagnostic of filterEligible: same rule, but returns
  * the per-entry drop reason instead of filtering. Used by the router
- * to populate `'capability-mismatch'` when pickCandidates yields an
- * empty pool. Pure function; no events emitted here.
+ * to populate `'capability-mismatch'` when a call fails (`routerFailure`
+ * in `src/router.ts`). Pure function; no events emitted here.
  */
 export function diagnoseEligibility(
   caps: RequiredCapabilities,
@@ -66,10 +66,12 @@ export function diagnoseEligibility(
  * says nothing about the cloud: whether the floor drops the entry is
  * decided by `dropReasons`. `control.current` reads this for `belowFloor`.
  * The boundary is inclusive: a score equal to the floor is not below it.
+ * The test fails closed. A score that is not a number (`NaN`) is not at or
+ * above any floor, so the entry is below it.
  */
 export function isBelowLocalFloor(entry: RegistryEntry, config: PolicyConfig, score: ScoreFn): boolean {
   const floor = localFloorOf(config);
-  return entry.local && floor > 0 && score(entry) < floor;
+  return entry.local && floor > 0 && !(score(entry) >= floor);
 }
 
 function localFloorOf(config: PolicyConfig): number {

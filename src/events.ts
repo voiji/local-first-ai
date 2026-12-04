@@ -1,4 +1,5 @@
 import type { ClassifiedError } from './errors';
+import type { DropReason } from './pipeline/policy';
 
 export interface UpgradeEvent {
   readonly from: string;
@@ -23,12 +24,14 @@ export interface PrepErrorEvent {
 }
 
 /**
- * Fires when the eligibility filter rejects the LAST entry in the
- * registry — runFailover would otherwise throw RouterError
- * no-eligible-candidates with no diagnostic. Carries a per-entry
+ * Fires just before a call fails, for `doGenerate` and `doStream` alike,
+ * in two cases. One: the call found no candidate and policy dropped at
+ * least one entry. Two: every candidate was tried and failed, and the
+ * `minLocalQuality` floor held back a local model. Carries a per-entry
  * drop reason so consumers can show actionable feedback ("your
  * 33k-char prompt requires a long-context model; none of your
- * configured providers expose one").
+ * configured providers expose one", or "the cloud is down and your
+ * local model is below the floor"). A pinned call never fires it.
  */
 export interface CapabilityMismatchEvent {
   /** The required capabilities inferred from the call. */
@@ -40,10 +43,12 @@ export interface CapabilityMismatchEvent {
   };
   /**
    * Catalog entry id → reason. Reasons: `'privacy'`, `'frontier'`, `'tools'`,
-   * `'json'`, `'vision'`, `'longContext'`. See
-   * `src/pipeline/policy.ts` for the exact semantics.
+   * `'json'`, `'vision'`, `'longContext'`, `'localFloor'`. `'localFloor'`
+   * marks a local model whose score is below `minLocalQuality` while a
+   * cloud model is eligible by policy. See `src/pipeline/policy.ts` for
+   * the exact semantics.
    */
-  readonly droppedReasons: ReadonlyMap<string, string>;
+  readonly droppedReasons: ReadonlyMap<string, DropReason>;
 }
 
 /**

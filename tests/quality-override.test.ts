@@ -62,6 +62,17 @@ describe('resolveScore', () => {
   it('uses entry default when ctx is null even if fn provided', () => {
     expect(resolveScore(e, null, () => 0.95)).toBe(0.5);
   });
+
+  it('uses entry default when fn returns a number that is not a score from 0 to 1', () => {
+    for (const bad of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY, -0.01, 1.01]) {
+      expect(resolveScore(e, ctx, () => bad)).toBe(0.5);
+    }
+  });
+
+  it('keeps both ends of the range from fn', () => {
+    expect(resolveScore(e, ctx, () => 0)).toBe(0);
+    expect(resolveScore(e, ctx, () => 1)).toBe(1);
+  });
 });
 
 describe('rankByTier with quality override', () => {

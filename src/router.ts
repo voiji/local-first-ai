@@ -67,23 +67,7 @@ async function runFailover(
   options: LanguageModelV4CallOptions,
 ): Promise<LanguageModelV4GenerateResult> {
   const candidates = pickCandidates(deps, options);
-  if (candidates.length === 0) {
-    // Diagnostic: emit per-entry drop reasons so consumers can show
-    // actionable feedback ("33k-char prompt requires long context;
-    // none of your configured providers expose one") instead of an
-    // opaque no-eligible-candidates throw. Emitted before the throw
-    // so subscribers receive it synchronously.
-    if (deps.events !== undefined && deps.config.pin === undefined) {
-      const caps = inferCapabilities(options);
-      const allEntries = [...deps.registry.byId.values()];
-      const availability = deps.availability ?? NO_AVAILABILITY;
-      const dropped = diagnoseEligibility(caps, deps.config, allEntries, callScore(deps.config, caps, availability));
-      if (dropped.size > 0) {
-        deps.events.emitCapabilityMismatch({ caps, droppedReasons: dropped });
-      }
-    }
-    throw new RouterError([], 'no-eligible-candidates');
-  }
+  if (candidates.length === 0) throw routerFailure(deps, options, []);
 
   const attempts: AttemptRecord[] = [];
   for (const entry of candidates) {
@@ -122,7 +106,44 @@ async function runFailover(
     }
   }
 
-  throw new RouterError(attempts, 'all-exhausted');
+  throw routerFailure(deps, options, attempts);
+}
+
+/**
+ * The error a call fails with, for `doGenerate` and `doStream` alike. It
+ * emits the `'capability-mismatch'` diagnosis first, so a subscriber has it
+ * before the caller sees the error.
+ *
+ * Two cases:
+ *
+ * - No attempt: the pool was empty. The diagnosis carries every drop
+ *   reason, so the consumer can show feedback ("33k-char prompt requires
+ *   long context; none of your configured providers expose one") in place
+ *   of an opaque `no-eligible-candidates`.
+ * - Every candidate was tried and failed. Policy is not why the call
+ *   failed, with one exception: the `minLocalQuality` floor held back a
+ *   local model that could have answered. The diagnosis is emitted only if
+ *   it holds a `localFloor` reason.
+ *
+ * A pinned call has one candidate and no policy filter, so it has no
+ * diagnosis. Nothing is emitted when policy dropped no entry: an empty pool
+ * is then a matter of health or of the device.
+ */
+export function routerFailure(
+  deps: RouterDeps,
+  options: LanguageModelV4CallOptions,
+  attempts: AttemptRecord[],
+): RouterError {
+  const tried = attempts.length > 0;
+  if (deps.events !== undefined && deps.config.pin === undefined) {
+    const caps = inferCapabilities(options);
+    const allEntries = [...deps.registry.byId.values()];
+    const availability = deps.availability ?? NO_AVAILABILITY;
+    const dropped = diagnoseEligibility(caps, deps.config, allEntries, callScore(deps.config, caps, availability));
+    const worthSaying = tried ? [...dropped.values()].includes('localFloor') : dropped.size > 0;
+    if (worthSaying) deps.events.emitCapabilityMismatch({ caps, droppedReasons: dropped });
+  }
+  return new RouterError(attempts, tried ? 'all-exhausted' : 'no-eligible-candidates');
 }
 
 export function pickCandidates(deps: RouterDeps, options: LanguageModelV4CallOptions): readonly RegistryEntry[] {

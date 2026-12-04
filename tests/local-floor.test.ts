@@ -200,6 +200,18 @@ describe('the floor in the policy filter', () => {
     expect(isBelowLocalFloor(local('webllm/z', 0), policy({ minLocalQuality: 0 }), score)).toBe(false);
     expect(isBelowLocalFloor(local('webllm/d', DEFAULT_MIN_LOCAL_QUALITY - 0.01), policy(), score)).toBe(true);
   });
+
+  it('a score that is not a number fails closed: the entry is below the floor', () => {
+    const config = policy({ minLocalQuality: 0.5 });
+    const odd = local('webllm/odd', 0.9);
+    const notANumber = (): number => Number.NaN;
+
+    expect(isBelowLocalFloor(odd, config, notANumber)).toBe(true);
+    expect(idsOf(filterEligible(NO_CAPS, config, [odd, c], notANumber))).toEqual([c.id]);
+    expect([...diagnoseEligibility(NO_CAPS, config, [odd, c], notANumber)]).toEqual([[odd.id, 'localFloor']]);
+    // The floor is off at zero, whatever the score.
+    expect(isBelowLocalFloor(odd, policy({ minLocalQuality: 0 }), notANumber)).toBe(false);
+  });
 });
 
 const okResult = (text: string): LanguageModelV4GenerateResult => ({
@@ -321,21 +333,135 @@ describe('the floor in the router', () => {
     expect(second.attempts).toEqual([]);
 
     expect(resolved).toEqual([c.id]);
-    expect(mismatches.map((m) => [...m.droppedReasons])).toEqual([[[weak.id, 'localFloor']]]);
+    // Each failed call names the model the floor held back: the first after
+    // its one attempt, the second with no attempt at all.
+    expect(mismatches.map((m) => [...m.droppedReasons])).toEqual([
+      [[weak.id, 'localFloor']],
+      [[weak.id, 'localFloor']],
+    ]);
+    expect(first.reason).toBe('all-exhausted');
+    expect(second.reason).toBe('no-eligible-candidates');
   });
 
   it('with the cloud down, a stream does not come from the weak cached local model', async () => {
+    const events = createEvents();
+    const mismatches: CapabilityMismatchEvent[] = [];
+    events.on('capability-mismatch', (e) => mismatches.push(e));
     const router = createRouter(
       deps({
         registry: buildRegistry([weak, c]),
         availability: cached(weak),
         health: healthWithDown(new Set([c.id])),
+        events,
       }),
     );
 
     const failure = await routerErrorOf(router.doStream(callOptions()));
 
     expect(failure.attempts).toEqual([]);
+    expect(failure.reason).toBe('no-eligible-candidates');
+    expect(mismatches.map((m) => ({ caps: m.caps, dropped: [...m.droppedReasons] }))).toEqual([
+      { caps: NO_CAPS, dropped: [[weak.id, 'localFloor']] },
+    ]);
+  });
+
+  it('a stream whose only candidate fails names the model the floor held back', async () => {
+    const events = createEvents();
+    const mismatches: CapabilityMismatchEvent[] = [];
+    events.on('capability-mismatch', (e) => mismatches.push(e));
+    const router = createRouter(
+      deps({
+        registry: buildRegistry([weak, c]),
+        availability: cached(weak),
+        events,
+        // `fakeModel` rejects every stream.
+        resolveModel: () => fakeModel(() => Promise.reject(new Error('down'))),
+      }),
+    );
+
+    const failure = await routerErrorOf(router.doStream(callOptions()));
+
+    expect(failure.reason).toBe('all-exhausted');
+    expect(failure.attempts.map((a) => a.candidate)).toEqual([c.id]);
+    expect(mismatches.map((m) => [...m.droppedReasons])).toEqual([[[weak.id, 'localFloor']]]);
+  });
+
+  it('a call that tried every candidate emits no diagnosis when the floor dropped nothing', async () => {
+    const frontier = cloud('anthropic/frontier', { frontier: true });
+    const events = createEvents();
+    const mismatches: CapabilityMismatchEvent[] = [];
+    events.on('capability-mismatch', (e) => mismatches.push(e));
+    const router = createRouter(
+      deps({
+        registry: buildRegistry([c, frontier]),
+        events,
+        resolveModel: () => fakeModel(() => Promise.reject(new Error('down'))),
+      }),
+    );
+
+    const generated = await routerErrorOf(router.doGenerate(callOptions()));
+    const streamed = await routerErrorOf(router.doStream(callOptions()));
+
+    expect(generated.reason).toBe('all-exhausted');
+    expect(streamed.reason).toBe('no-eligible-candidates');
+    // The second call has an empty pool (every candidate is in a cooldown),
+    // so it carries the whole diagnosis. The first carries none.
+    expect(mismatches.map((m) => [...m.droppedReasons])).toEqual([[[frontier.id, 'frontier']]]);
+  });
+
+  it('a pinned call that fails emits no diagnosis', async () => {
+    const events = createEvents();
+    const mismatches: CapabilityMismatchEvent[] = [];
+    events.on('capability-mismatch', (e) => mismatches.push(e));
+    const router = createRouter(
+      deps({
+        config: { privacy: 'any', costCeiling: 'standard', minLocalQuality: 0.5, pin: c.id },
+        events,
+        resolveModel: () => fakeModel(() => Promise.reject(new Error('down'))),
+      }),
+    );
+
+    await routerErrorOf(router.doGenerate(callOptions()));
+    await routerErrorOf(router.doStream(callOptions()));
+
+    expect(mismatches).toEqual([]);
+  });
+
+  it('the diagnosis compares the score of the call, under a quality function that reads its capabilities', async () => {
+    // By catalog quality, and by the score outside any call, the local model
+    // passes the floor. Only the score for a call with tools is below it.
+    const good = local('webllm/good', 0.9);
+    const events = createEvents();
+    const mismatches: CapabilityMismatchEvent[] = [];
+    events.on('capability-mismatch', (e) => mismatches.push(e));
+    const router = createRouter(
+      deps({
+        registry: buildRegistry([good, c]),
+        availability: cached(good),
+        health: healthWithDown(new Set([c.id])),
+        config: {
+          privacy: 'any',
+          costCeiling: 'standard',
+          minLocalQuality: 0.5,
+          quality: (e, ctx) => (e.id === good.id && ctx.required.tools ? 0.1 : null),
+        },
+        events,
+      }),
+    );
+    const withTools: LanguageModelV4CallOptions = {
+      ...callOptions(),
+      tools: [{ type: 'function', name: 't', inputSchema: { type: 'object', properties: {} } }],
+    };
+
+    const generated = await routerErrorOf(router.doGenerate(withTools));
+    const streamed = await routerErrorOf(router.doStream(withTools));
+
+    expect(generated.attempts).toEqual([]);
+    expect(streamed.attempts).toEqual([]);
+    expect(mismatches.map((m) => ({ caps: m.caps, dropped: [...m.droppedReasons] }))).toEqual([
+      { caps: TOOLS, dropped: [[good.id, 'localFloor']] },
+      { caps: TOOLS, dropped: [[good.id, 'localFloor']] },
+    ]);
   });
 
   it('property: no local entry below the floor is a candidate while a cloud entry is eligible by policy', () => {
@@ -461,6 +587,39 @@ describe('the floor through aiRouter()', () => {
 
     expect(r.control.current.get().id).toBe(cloudBest.id);
     expect(r.control.candidates.get().map((x) => x.id)).not.toContain(weakest.id);
+  });
+
+  it('a quality function that returns NaN does not lift a weak model over the floor', () => {
+    const weakest = webllmByQuality[webllmByQuality.length - 1];
+    if (weakest === undefined || weakest.quality >= DEFAULT_MIN_LOCAL_QUALITY) {
+      throw new Error('no webllm model sits below the default floor: adjust the fixture');
+    }
+    const notANumber = (): number => Number.NaN;
+    const availability = cachedOnMid(weakest.id);
+
+    const withCloud = aiRouter({ providers: withCloudAndWebllm, quality: notANumber }, { availability, prep: 'off' });
+    const localOnly = aiRouter(
+      { providers: { local: { webllm: true } }, quality: notANumber },
+      { availability, prep: 'off' },
+    );
+
+    expect(withCloud.control.current.get()).toEqual({
+      id: cloudBest.id,
+      provider: 'anthropic',
+      local: false,
+      degraded: false,
+      belowFloor: false,
+    });
+    expect(withCloud.control.candidates.get().map((x) => x.id)).not.toContain(weakest.id);
+    // The catalog score stands in for the unusable one.
+    expect(localOnly.control.current.get()).toEqual({
+      id: weakest.id,
+      provider: 'webllm',
+      local: true,
+      degraded: false,
+      belowFloor: true,
+    });
+    expect(localOnly.control.candidates.get().find((x) => x.id === weakest.id)?.score).toBe(weakest.quality);
   });
 
   it("the floor compares the caller's quality override", () => {

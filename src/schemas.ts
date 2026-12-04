@@ -98,14 +98,19 @@ const _checkLocalProviderConfig: IsEqual<
 const LocalSchema = v.union([v.boolean(), LocalProviderConfigSchema]);
 
 /**
+ * One `quality` score: a number from 0 to 1, both included. `NaN` and the
+ * infinities are not scores. The object form of `quality` is parsed with it
+ * at construction. The function form returns its value later, so
+ * `resolveScore` in `src/quality.ts` parses each result with it.
+ */
+export const QualityScoreSchema = v.pipe(v.number(), v.minValue(0), v.maxValue(1));
+
+/**
  * Object form of `quality`: a per-model score override map. Keys must
  * be non-empty strings (canonical `provider/model-id`); values must be
  * numbers in [0, 1]. Out-of-range values fail validation at construction.
  */
-const QualityScoresSchema = v.record(
-  v.pipe(v.string(), v.minLength(1)),
-  v.pipe(v.number(), v.minValue(0), v.maxValue(1)),
-);
+const QualityScoresSchema = v.record(v.pipe(v.string(), v.minLength(1)), QualityScoreSchema);
 
 /**
  * Function form of `quality`. Valibot can't structurally validate

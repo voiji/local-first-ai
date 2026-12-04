@@ -2,7 +2,7 @@ import * as v from 'valibot';
 import type { AvailabilitySnapshot } from './availability';
 import type { RequiredCapabilities } from './pipeline/capability';
 import type { RegistryEntry } from './registry';
-import { QualityFnSchema } from './schemas';
+import { QualityFnSchema, QualityScoreSchema } from './schemas';
 
 /**
  * Context passed to a consumer-supplied `quality` function. Carries the
@@ -18,7 +18,9 @@ export interface RankContext {
 /**
  * A consumer-supplied per-entry score function. Returns a number in
  * `[0, 1]` to override the library default, or `null` to fall back to
- * the bundled registry score for that entry. Errors propagate — they
+ * the bundled registry score for that entry. A result that is not a
+ * number from 0 to 1 (`NaN`, an infinity, a value outside the range)
+ * falls back the same way: see `resolveScore`. Errors propagate — they
  * fail the call rather than being silently swallowed.
  */
 export type QualityFn = (entry: RegistryEntry, ctx: RankContext) => number | null;
@@ -59,11 +61,18 @@ export function normalizeQuality(input: QualityConfig | undefined): QualityFn | 
  * when the function returns `null` or isn't supplied. Used by ranking
  * and by the `control.candidates` signal so the score consumers see
  * matches what the router uses.
+ *
+ * The object form of `quality` is parsed at construction. The result of
+ * the function form is parsed here, on every call, with the same
+ * `QualityScoreSchema`. A result that is not a number from 0 to 1 is no
+ * opinion, the same as `null`: the bundled default is used. `NaN` compares
+ * false with every number, so it has no place in a sort or under the
+ * `minLocalQuality` floor.
  */
 export function resolveScore(entry: RegistryEntry, ctx: RankContext | null, fn: QualityFn | undefined): number {
   if (fn && ctx) {
     const override = fn(entry, ctx);
-    if (override !== null) return override;
+    if (v.is(QualityScoreSchema, override)) return override;
   }
   return entry.quality;
 }

@@ -3,9 +3,9 @@ import type {
   LanguageModelV4StreamPart,
   LanguageModelV4StreamResult,
 } from '@ai-sdk/provider';
-import { type AttemptRecord, classifyError, failedFinishError, isAbort, isFailedFinish, RouterError } from './errors';
+import { type AttemptRecord, classifyError, failedFinishError, isAbort, isFailedFinish } from './errors';
 import type { RegistryEntry } from './registry';
-import { pickCandidates, type RouterDeps } from './router';
+import { pickCandidates, type RouterDeps, routerFailure } from './router';
 
 /**
  * True for a part that carries generated model output. The first such part commits
@@ -41,9 +41,7 @@ export async function streamWithFailover(
   options: LanguageModelV4CallOptions,
 ): Promise<LanguageModelV4StreamResult> {
   const candidates = pickCandidates(deps, options);
-  if (candidates.length === 0) {
-    throw new RouterError([], 'no-eligible-candidates');
-  }
+  if (candidates.length === 0) throw routerFailure(deps, options, []);
 
   const attempts: AttemptRecord[] = [];
   for (const entry of candidates) {
@@ -56,7 +54,7 @@ export async function streamWithFailover(
     deps.events?.emitAttempt({ id: entry.id, ok: false, error: outcome.attempt.error });
     attempts.push(outcome.attempt);
   }
-  throw new RouterError(attempts, 'all-exhausted');
+  throw routerFailure(deps, options, attempts);
 }
 
 type Outcome =
