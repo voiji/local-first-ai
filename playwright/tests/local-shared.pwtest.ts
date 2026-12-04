@@ -28,6 +28,15 @@
  *                                streams    two streams at once, neither aborted, three pairs
  *                                cancel     a consumer cancels a long stream after a few text parts.
  *                                           Then a short call at once, or a watch of the main thread
+ *                                abort-generate  a stream that the caller aborts on its first text, then
+ *                                           calls with no stream: do they still answer
+ *                                facts      three questions of fact, the pass rule of the `dtype`
+ *                                           scenario of `local-load.pwtest.ts`
+ *                                worker-two two models on one Worker that the caller supplies
+ *                                           (`localWorkers`): a call on the first model after the
+ *                                           second one has loaded. Needs LOCAL_SHARED_WORKER
+ *   LOCAL_SHARED_WORKER=<path>   worker-two only. A built Worker script that runs the engine's worker
+ *                                handler. The page loads it as a module Worker.
  *   LOCAL_SHARED_TJS_DEVICE      wasm (default) or webgpu. The device of the transformers.js engine.
  *   LOCAL_SHARED_LONG_TOKENS     the output limit of the long stream of `cancel` (default 300).
  *   LOCAL_SHARED_NETWORK         allow (default) or block. block refuses every request that
@@ -56,7 +65,17 @@ declare global {
 
 const ENGINES = ['webllm', 'transformers-js'] as const;
 type Engine = (typeof ENGINES)[number];
-const SCENARIOS = ['gpu', 'load', 'interfere', 'abort', 'streams', 'cancel'] as const;
+const SCENARIOS = [
+  'gpu',
+  'load',
+  'interfere',
+  'abort',
+  'streams',
+  'cancel',
+  'abort-generate',
+  'facts',
+  'worker-two',
+] as const;
 type Scenario = (typeof SCENARIOS)[number];
 const BROWSERS = ['chromium', 'chrome-headed', 'chrome-headless'] as const;
 type BrowserChoice = (typeof BROWSERS)[number];
@@ -75,15 +94,25 @@ const CONTROL_BUNDLE = process.env.LOCAL_SHARED_BUNDLE;
 const OUT = process.env.LOCAL_SHARED_OUT;
 const TJS_WEBGPU = process.env.LOCAL_SHARED_TJS_DEVICE === 'webgpu';
 const LONG_TOKENS = Number(process.env.LOCAL_SHARED_LONG_TOKENS || 300);
+const WORKER_SCRIPT = process.env.LOCAL_SHARED_WORKER;
 
 const WEBLLM_ID = 'SmolLM2-360M-Instruct-q4f16_1-MLC';
 const TJS_REPO = 'onnx-community/SmolLM2-360M-Instruct-ONNX';
 const PIN = ENGINE === 'webllm' ? `webllm/${WEBLLM_ID}` : `transformers-js/${TJS_REPO}`;
+/** The second model of `worker-two`: the next smallest of each catalog. */
+const WEBLLM_SECOND_ID = 'Llama-3.2-1B-Instruct-q4f16_1-MLC';
+const TJS_SECOND_REPO = 'onnx-community/Llama-3.2-1B-Instruct-ONNX';
+const SECOND_PIN = ENGINE === 'webllm' ? `webllm/${WEBLLM_SECOND_ID}` : `transformers-js/${TJS_SECOND_REPO}`;
+/** The path the page loads the Worker script from. The spec answers it with LOCAL_SHARED_WORKER. */
+const WORKER_PATH = '/local-shared-worker.js';
 /** The only model paths a run may fetch. Everything else that leaves localhost is refused. */
 const ALLOWED = [
   `https://huggingface.co/mlc-ai/${WEBLLM_ID}/`,
   'https://raw.githubusercontent.com/mlc-ai/binary-mlc-llm-libs/main/web-llm-models/',
   `https://huggingface.co/${TJS_REPO}/`,
+  ...(SCENARIO === 'worker-two'
+    ? [`https://huggingface.co/mlc-ai/${WEBLLM_SECOND_ID}/`, `https://huggingface.co/${TJS_SECOND_REPO}/`]
+    : []),
   // transformers.js fetches the ONNX runtime (a module and a wasm file) from this CDN at the first load.
   'https://cdn.jsdelivr.net/npm/onnxruntime-web@',
 ];
@@ -193,7 +222,7 @@ async function runPage(page: Page): Promise<PageReport> {
     { timeout: 15_000 },
   );
   return page.evaluate(
-    async ({ pin, engine, scenario, tjsWebgpu, longTokens }) => {
+    async ({ pin, secondPin, workerPath, engine, scenario, tjsWebgpu, longTokens }) => {
       const mod = window.aiRouter;
       if (!mod) throw new Error('ai-router bundle is not loaded');
       const gpu = window.__gpuProbe ? await window.__gpuProbe() : '{"initScript":false}';
@@ -206,11 +235,21 @@ async function runPage(page: Page): Promise<PageReport> {
         engine === 'webllm' || tjsWebgpu
           ? { hasGPU: probed.hasGPU, gpuMaxBuffer: probed.gpuMaxBuffer, memoryGB: 32, tabBudgetMB: 16384 }
           : { hasGPU: false, gpuMaxBuffer: 0, memoryGB: 32, tabBudgetMB: 16384 };
-      const { model } = mod.aiRouter(
-        { providers: { local: true }, pin },
-        // prep off: with a GPU the prep loader would fetch its own target, a different and larger model.
-        { prep: 'off', availability: { device, cachedModels: new Set(), promptApi: false, transformersJs: true } },
-      );
+      // worker-two: one Worker for the engine, given to every router of the page.
+      const worker = scenario === 'worker-two' ? new Worker(workerPath, { type: 'module' }) : undefined;
+      const workerErrors: string[] = [];
+      worker?.addEventListener('error', (e) => workerErrors.push(String(e.message)));
+      const routerFor = (pinned: string) =>
+        mod.aiRouter(
+          { providers: { local: true }, pin: pinned },
+          // prep off: with a GPU the prep loader would fetch its own target, a different and larger model.
+          {
+            prep: 'off',
+            availability: { device, cachedModels: new Set(), promptApi: false, transformersJs: true },
+            ...(worker !== undefined && { localWorkers: { [engine]: worker } }),
+          },
+        ).model;
+      const model = routerFor(pin);
 
       const describe = (e: unknown): string => {
         if (!(e instanceof Error)) return String(e).slice(0, 600);
@@ -235,11 +274,16 @@ async function runPage(page: Page): Promise<PageReport> {
         error: string | null;
       }
 
-      const generate = async (label: string, prompt: string, maxOutputTokens: number): Promise<Row> => {
+      const generate = async (
+        label: string,
+        prompt: string,
+        maxOutputTokens: number,
+        on: typeof model = model,
+      ): Promise<Row> => {
         const startedAt = Date.now();
         const base = { label, mode: 'generate' as const, prompt, startedAt, firstTextAt: null, abortedAtMs: null };
         try {
-          const res = await model.doGenerate({
+          const res = await on.doGenerate({
             prompt: [{ role: 'user', content: [{ type: 'text', text: prompt }] }],
             maxOutputTokens,
             temperature: 0,
@@ -525,6 +569,65 @@ async function runPage(page: Page): Promise<PageReport> {
           lags.push(await watchLag(`after-cancel-call-${i}`, fullMs * 3 + 10_000));
         }
         calls.push(await generate('idle-short-end', APPLE, 12));
+      } else if (scenario === 'abort-generate') {
+        calls.push(await generate('warm-up', 'Name one colour.', 8));
+        calls.push(await generate('baseline-apple', APPLE, 12));
+        const ac = new AbortController();
+        const began = Date.now();
+        let firedAt: number | null = null;
+        const aborted = await stream('aborted-days', DAYS, 70, ac.signal, () => {
+          firedAt = Date.now() - began;
+          ac.abort();
+        });
+        calls.push({ ...aborted, abortedAtMs: firedAt });
+        calls.push(await generate('generate-after-abort-1', APPLE, 12));
+        calls.push(await generate('generate-after-abort-2', APPLE, 12));
+        calls.push(await stream('stream-after-abort', COUNT, 70, undefined, undefined));
+        calls.push(await generate('generate-after-stream', APPLE, 12));
+      } else if (scenario === 'facts') {
+        calls.push(await generate('warm-up', 'Name one colour.', 8));
+        calls.push(await generate('france', 'What is the capital of France? Answer in one word.', 12));
+        calls.push(await generate('sky', 'What color is the sky on a clear day? Answer in one word.', 12));
+        calls.push(await generate('hot', 'What is the opposite of hot? Answer in one word.', 12));
+      } else if (scenario === 'worker-two') {
+        // A call that does not end is the suspected defect, so every call races a clock.
+        // The call itself is not stopped: it keeps its place in the engine's queue.
+        const timed = async (label: string, on: typeof model, limitMs: number): Promise<Row> => {
+          const startedAt = Date.now();
+          const late = new Promise<Row>((resolve) =>
+            setTimeout(() => {
+              const endedAt = Date.now();
+              resolve({
+                label,
+                mode: 'generate',
+                prompt: DAYS,
+                ok: false,
+                startedAt,
+                firstTextAt: null,
+                endedAt,
+                ms: endedAt - startedAt,
+                text: null,
+                finish: null,
+                outputTokens: null,
+                abortedAtMs: null,
+                error: `NOT ENDED after ${limitMs} ms`,
+              });
+            }, limitMs),
+          );
+          return Promise.race([generate(label, DAYS, 40, on), late]);
+        };
+        const LOAD_MS = 40 * 60_000;
+        const CALL_MS = 120_000;
+        const first = model;
+        const second = routerFor(secondPin);
+        calls.push(await timed('first-model-load', first, LOAD_MS));
+        calls.push(await timed('first-model-again', first, CALL_MS));
+        calls.push(await timed('second-model-load', second, LOAD_MS));
+        calls.push(await timed('second-model-again', second, CALL_MS));
+        calls.push(await timed('first-model-after-second', first, CALL_MS));
+        calls.push(await timed('second-model-after-that', second, CALL_MS));
+        calls.push(await timed('first-model-last', first, CALL_MS));
+        for (const e of workerErrors) calls.push({ ...(await timed('worker-error', first, 1)), error: e });
       }
 
       let cachedModelFiles = 0;
@@ -537,7 +640,15 @@ async function runPage(page: Page): Promise<PageReport> {
       }
       return { gpu, probed, calls, lags, probe: window.__sharedProbe ?? [], cacheNames, cachedModelFiles };
     },
-    { pin: PIN, engine: ENGINE, scenario: SCENARIO, tjsWebgpu: TJS_WEBGPU, longTokens: LONG_TOKENS },
+    {
+      pin: PIN,
+      secondPin: SECOND_PIN,
+      workerPath: WORKER_PATH,
+      engine: ENGINE,
+      scenario: SCENARIO,
+      tjsWebgpu: TJS_WEBGPU,
+      longTokens: LONG_TOKENS,
+    },
   );
 }
 
@@ -593,6 +704,12 @@ test.describe(`calls that share one local model instance (${ENGINE}, SmolLM2-360
       if (CONTROL_BUNDLE !== undefined) {
         await context.route('**/playwright-dist/ai-router.js', (route) =>
           route.fulfill({ path: CONTROL_BUNDLE, contentType: 'text/javascript' }),
+        );
+      }
+      if (SCENARIO === 'worker-two') {
+        if (WORKER_SCRIPT === undefined) throw new Error('worker-two needs LOCAL_SHARED_WORKER');
+        await context.route(`**${WORKER_PATH}`, (route) =>
+          route.fulfill({ path: WORKER_SCRIPT, contentType: 'text/javascript' }),
         );
       }
       report = await runPage(await context.newPage());

@@ -14,7 +14,12 @@
  *   LOCAL_LOAD_PROFILE=<dir>   required. The browser profile.
  *   LOCAL_LOAD_SCENARIO        dtype       one catalog entry on one device kind: which files it
  *                                          fetches, how long the load takes, whether text comes out.
- *                                          Wants an empty profile, or the Cache API hides the fetches.
+ *                                          Wants an empty profile, or the Cache API hides the fetches
+ *                                          (see LOCAL_LOAD_WARM). Passes when the three answers hold
+ *                                          the expected words: see FACTS.
+ *                              abort-load  one entry that the profile has not cached: a call, an abort
+ *                                          after 2 s, a second call while the load still runs. Counts
+ *                                          the model file requests.
  *                              engine-off  a model file that cannot load, then what the page does.
  *                                          Wants a profile whose Cache API holds the WebLLM model
  *                                          SmolLM2-360M, which is the next provider. Three pages:
@@ -26,8 +31,11 @@
  *                                                              call never tries transformers.js.
  *                                            pinned-missing    a pinned call on a repository that
  *                                                              does not exist
- *   LOCAL_LOAD_MODEL=<repo>    dtype only. A repository of `src/adapters/transformers-js-catalog.json`.
- *   LOCAL_LOAD_DEVICE          dtype only. webgpu (default) or wasm.
+ *   LOCAL_LOAD_MODEL=<repo>    dtype and abort-load. A repository of `src/adapters/transformers-js-catalog.json`.
+ *   LOCAL_LOAD_DEVICE          dtype and abort-load. webgpu (default) or wasm.
+ *   LOCAL_LOAD_WARM=1          dtype only. The profile may hold the model file already: the run does
+ *                              not ask for a fetch. Which file loaded is then read from the
+ *                              `Cache.match` calls the page made for `onnx/` files.
  *   LOCAL_LOAD_PAGES=<a,b>     engine-off only. Which pages to run (default: all three).
  *   LOCAL_LOAD_OUT=<path>      write the full observation as JSON.
  *
@@ -49,7 +57,7 @@ declare global {
   }
 }
 
-const SCENARIOS = ['dtype', 'engine-off'] as const;
+const SCENARIOS = ['dtype', 'engine-off', 'abort-load'] as const;
 type Scenario = (typeof SCENARIOS)[number];
 const DEVICES = ['webgpu', 'wasm'] as const;
 type DeviceKind = (typeof DEVICES)[number];
@@ -64,6 +72,7 @@ const SCENARIO: Scenario = pick(SCENARIOS, process.env.LOCAL_LOAD_SCENARIO, 'dty
 const DEVICE: DeviceKind = pick(DEVICES, process.env.LOCAL_LOAD_DEVICE, 'webgpu');
 const PROFILE = process.env.LOCAL_LOAD_PROFILE;
 const OUT = process.env.LOCAL_LOAD_OUT;
+const WARM = process.env.LOCAL_LOAD_WARM === '1';
 const isOffPage = (name: string): name is OffPage => OFF_PAGES.some((p) => p === name);
 const PAGES: readonly OffPage[] = (process.env.LOCAL_LOAD_PAGES ?? OFF_PAGES.join(',')).split(',').filter(isOffPage);
 
@@ -90,6 +99,17 @@ const ALLOWED_OTHER = [
   'https://cdn.jsdelivr.net/npm/onnxruntime-web@',
 ];
 
+/**
+ * The one pass rule of the `dtype` scenario: three short questions of fact at temperature 0,
+ * 12 output tokens at most. A build passes when every answer holds its expected word, in any
+ * letter case. No expected word is a digit, so no answer matches by accident.
+ */
+const FACTS = [
+  { label: 'france', prompt: 'What is the capital of France? Answer in one word.', expect: 'paris' },
+  { label: 'sky', prompt: 'What color is the sky on a clear day? Answer in one word.', expect: 'blue' },
+  { label: 'hot', prompt: 'What is the opposite of hot? Answer in one word.', expect: 'cold' },
+] as const;
+
 /** Counts, in the page, the browser calls that tell a WebGPU session from a wasm one. */
 const INIT_SCRIPT = `
 (() => {
@@ -103,6 +123,23 @@ const INIT_SCRIPT = `
       return original.apply(this, args);
     };
   };
+  // Which model file the page asked the Cache API for, and whether the cache had it.
+  if (typeof Cache !== 'undefined') {
+    const match = Cache.prototype.match;
+    Cache.prototype.match = function (...args) {
+      const first = args[0];
+      const url = typeof first === 'string' ? first : first && first.url ? first.url : String(first);
+      const found = match.apply(this, args);
+      if (url.includes('/onnx/')) {
+        const t = Date.now();
+        found.then(
+          (hit) => rows.push({ t, kind: (hit ? 'cacheHit ' : 'cacheMiss ') + url.split('/').slice(-2).join('/') }),
+          () => undefined,
+        );
+      }
+      return found;
+    };
+  }
   if (typeof GPUAdapter !== 'undefined') wrap(GPUAdapter.prototype, 'requestDevice', 'requestDevice');
   if (typeof GPUDevice !== 'undefined') wrap(GPUDevice.prototype, 'createShaderModule', 'createShaderModule');
 })();
@@ -229,7 +266,7 @@ async function openPage(context: BrowserContext): Promise<Page> {
 /** One catalog entry, pinned, on one device kind: two calls in sequence. */
 function runDtype(page: Page, pin: string, deviceKind: DeviceKind) {
   return page.evaluate(
-    async ({ pin, deviceKind }) => {
+    async ({ pin, deviceKind, facts }) => {
       const mod = window.aiRouter;
       if (!mod) throw new Error('ai-router bundle is not loaded');
       const probed = await mod.probeDevice();
@@ -283,9 +320,7 @@ function runDtype(page: Page, pin: string, deviceKind: DeviceKind) {
       const calls = [await call('first')];
       if (calls[0]?.ok === true) {
         calls.push(await call('second'));
-        // Two more prompts, so a reader can judge the text and not only its presence.
-        calls.push(await call('apple', 'Reply with only the word APPLE.'));
-        calls.push(await call('days', 'List the seven days of the week, separated by commas.', 40));
+        for (const fact of facts) calls.push(await call(fact.label, fact.prompt));
       }
       const cached: { url: string; bytes: number | null }[] = [];
       if (typeof caches !== 'undefined' && (await caches.has('transformers-cache'))) {
@@ -297,6 +332,77 @@ function runDtype(page: Page, pin: string, deviceKind: DeviceKind) {
         }
       }
       return { probed, deviceKind, calls, cached, probe: window.__loadProbe ?? [] };
+    },
+    { pin, deviceKind, facts: FACTS },
+  );
+}
+
+/**
+ * A call on a model that has not loaded, aborted after 2 s. Then a second call on the same
+ * model, started when the first one rejects, so while the load still runs. Then a third.
+ */
+function runAbortLoad(page: Page, pin: string, deviceKind: DeviceKind) {
+  return page.evaluate(
+    async ({ pin, deviceKind }) => {
+      const mod = window.aiRouter;
+      if (!mod) throw new Error('ai-router bundle is not loaded');
+      const probed = await mod.probeDevice();
+      const device =
+        deviceKind === 'webgpu'
+          ? { hasGPU: probed.hasGPU, gpuMaxBuffer: probed.gpuMaxBuffer, memoryGB: 32, tabBudgetMB: 16384 }
+          : { hasGPU: false, gpuMaxBuffer: 0, memoryGB: 32, tabBudgetMB: 16384 };
+      const { model } = mod.aiRouter(
+        { providers: { local: { transformersJs: true } }, pin },
+        { prep: 'off', availability: { device, cachedModels: new Set(), promptApi: false, transformersJs: true } },
+      );
+      const call = async (label: string, signal: AbortSignal | undefined) => {
+        const startedAt = Date.now();
+        try {
+          const res = await model.doGenerate({
+            prompt: [
+              { role: 'user', content: [{ type: 'text', text: 'What is the capital of France? Answer in one word.' }] },
+            ],
+            maxOutputTokens: 12,
+            temperature: 0,
+            ...(signal !== undefined && { abortSignal: signal }),
+          });
+          let text = '';
+          for (const part of res.content) if (part.type === 'text') text += part.text;
+          return {
+            label,
+            ok: true,
+            startedAt,
+            endedAt: Date.now(),
+            text,
+            errorName: null,
+            errorMessage: null,
+            isReason: false,
+          };
+        } catch (e) {
+          return {
+            label,
+            ok: false,
+            startedAt,
+            endedAt: Date.now(),
+            text: null,
+            errorName: e instanceof Error ? e.name : typeof e,
+            errorMessage: (e instanceof Error ? e.message : String(e)).slice(0, 400),
+            // True when the rejection is the very reason of the caller's signal.
+            isReason: signal !== undefined && e === signal.reason,
+          };
+        }
+      };
+      const ac = new AbortController();
+      const began = Date.now();
+      let abortFiredAt: number | null = null;
+      setTimeout(() => {
+        abortFiredAt = Date.now();
+        ac.abort();
+      }, 2000);
+      const first = await call('aborted', ac.signal);
+      const second = await call('second', undefined);
+      const third = await call('third', undefined);
+      return { probed, deviceKind, began, abortFiredAt, calls: [first, second, third] };
     },
     { pin, deviceKind },
   );
@@ -439,7 +545,9 @@ const fileName = (url: string): string => new URL(url).pathname.split('/').slice
 test.describe('how a transformers.js model loads (the installed Google Chrome)', () => {
   test.skip(() => process.env.LOCAL_MODEL !== '1');
 
-  test(`${SCENARIO}${SCENARIO === 'dtype' ? ` ${MODEL} on ${DEVICE}` : ` ${PAGES.join(',')}`}`, async ({ baseURL }) => {
+  test(`${SCENARIO}${SCENARIO === 'engine-off' ? ` ${PAGES.join(',')}` : ` ${MODEL} on ${DEVICE}`}`, async ({
+    baseURL,
+  }) => {
     test.setTimeout(110 * 60_000);
     if (PROFILE === undefined) throw new Error('LOCAL_LOAD_PROFILE is required');
     const context = await chromium.launchPersistentContext(PROFILE, {
@@ -501,6 +609,20 @@ test.describe('how a transformers.js model loads (the installed Google Chrome)',
             error: c.error,
           })),
           modelFileNames: [...new Set(modelFiles.map((r) => fileName(r.redirectedFrom ?? r.url)))],
+          // The `onnx/` files the page asked the Cache API for during the first call. On a warm profile
+          // this names the build that loaded.
+          cacheAsked: [
+            ...new Set(result.probe.filter((p) => p.kind.startsWith('cache') && during(p.t)).map((p) => p.kind)),
+          ],
+          facts: FACTS.map((fact) => {
+            const answer = result.calls.find((c) => c.label === fact.label)?.text ?? null;
+            return {
+              fact: fact.label,
+              expect: fact.expect,
+              answer,
+              pass: (answer ?? '').toLowerCase().includes(fact.expect),
+            };
+          }),
           files,
           failedRequests: net.filter((r) => r.failure !== null).map((r) => ({ url: r.url, failure: r.failure })),
           refused: net.filter((r) => r.action === 'refused').map((r) => r.url),
@@ -511,16 +633,89 @@ test.describe('how a transformers.js model loads (the installed Google Chrome)',
 
         if (DEVICE === 'webgpu') expect(result.probed.hasGPU, 'this browser has no WebGPU adapter').toBe(true);
         expect(first.ok, first.error ?? '').toBe(true);
-        expect((first.text ?? '').trim().length).toBeGreaterThan(0);
         // Text that is present can still be wrong: empty, a row of one character, or about
-        // something else. One answer is checked against its prompt. The other answers are
-        // recorded and not checked.
-        const days = result.calls.find((c) => c.label === 'days');
-        expect((days?.text ?? '').toLowerCase(), 'the answer does not name a day of the week').toContain('monday');
-        // An empty profile: the model file came over the network in this run.
-        expect(summary.modelFileNames.length, 'no model file was fetched: the profile was not empty').toBeGreaterThan(
-          0,
-        );
+        // something else. So every answer is checked against its question (see FACTS).
+        for (const fact of summary.facts) {
+          expect(
+            fact.pass,
+            `${fact.fact}: the answer ${JSON.stringify(fact.answer)} does not hold "${fact.expect}"`,
+          ).toBe(true);
+        }
+        if (WARM) {
+          expect(summary.cacheAsked.length, 'the page asked the Cache API for no model file').toBeGreaterThan(0);
+        } else {
+          // An empty profile: the model file came over the network in this run.
+          expect(summary.modelFileNames.length, 'no model file was fetched: the profile was not empty').toBeGreaterThan(
+            0,
+          );
+        }
+        return;
+      }
+
+      if (SCENARIO === 'abort-load') {
+        const entry = CATALOG.find((e) => e.id === `${TJS}${MODEL}`);
+        if (entry === undefined) throw new Error(`not a catalog entry: ${MODEL}`);
+        const result = await runAbortLoad(await openPage(context), entry.id, DEVICE);
+        await new Promise((resolve) => setTimeout(resolve, 1000));
+        const [aborted, second, third] = result.calls;
+        if (aborted === undefined || second === undefined || third === undefined) {
+          throw new Error('the page returned fewer than three calls');
+        }
+        // One row per file request: the second leg of a redirect is not a new request.
+        const modelRows = net.filter((r) => r.redirectedFrom === null && isModelFile(r.url));
+        const row = (r: NetRow) => ({
+          file: fileName(r.url),
+          atMs: r.at - result.began,
+          range: r.range,
+          status: r.status,
+          duringCall: result.calls.find((c) => r.at >= c.startedAt && r.at <= c.endedAt)?.label ?? null,
+        });
+        const lastModelBody = net
+          .filter((r) => isModelFile(r.redirectedFrom ?? r.url) && r.range === null && r.finishedAt !== null)
+          .map((r) => (r.finishedAt ?? 0) - result.began);
+        const summary = {
+          entry: entry.id,
+          device: DEVICE,
+          dtypeOfEntry: entry.dtype?.[DEVICE] ?? null,
+          abortFiredAtMs: result.abortFiredAt === null ? null : result.abortFiredAt - result.began,
+          calls: result.calls.map((c) => ({
+            call: c.label,
+            ok: c.ok,
+            startedAtMs: c.startedAt - result.began,
+            endedAtMs: c.endedAt - result.began,
+            text: c.text,
+            errorName: c.errorName,
+            errorMessage: c.errorMessage,
+            isReason: c.isReason,
+          })),
+          modelFileProbes: modelRows.filter((r) => r.range !== null).map(row),
+          modelFileDownloads: modelRows.filter((r) => r.range === null).map(row),
+          // When the last full model file body had arrived.
+          modelFileBodyDoneAtMs: lastModelBody.length === 0 ? null : Math.max(...lastModelBody),
+          refused: net.filter((r) => r.action === 'refused').map((r) => r.url),
+        };
+        save({ summary, result });
+        process.stdout.write(`${JSON.stringify(summary, null, 2)}\n`);
+
+        // The abort ran while the model downloaded, and the caller was answered then, not at the end of the load.
+        expect(summary.abortFiredAtMs, 'abort() did not run').not.toBeNull();
+        expect(
+          summary.modelFileDownloads.length,
+          'no model file was fetched: the profile was not empty',
+        ).toBeGreaterThan(0);
+        expect(aborted.ok).toBe(false);
+        expect(aborted.errorName).toBe('AbortError');
+        expect(aborted.endedAt - (result.abortFiredAt ?? 0), 'the caller waited for the load').toBeLessThan(500);
+        if (summary.modelFileBodyDoneAtMs !== null) {
+          expect(aborted.endedAt - result.began, 'the abort came after the download').toBeLessThan(
+            summary.modelFileBodyDoneAtMs,
+          );
+        }
+        // The second call is served by the one load: no model file is fetched a second time.
+        expect(second.ok, second.errorMessage ?? '').toBe(true);
+        expect(third.ok, third.errorMessage ?? '').toBe(true);
+        const names = summary.modelFileDownloads.map((r) => r.file);
+        expect(names.length, `a model file was fetched twice: ${names.join(', ')}`).toBe(new Set(names).size);
         return;
       }
 

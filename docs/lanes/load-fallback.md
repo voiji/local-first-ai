@@ -220,6 +220,55 @@ Seen beside the checks, not examined: an answer cut at the output limit reports 
 
 **VERIFY-DONE: the webllm instance map was seen in Google Chrome 158 with WebGPU, with `playwright/tests/local-shared.pwtest.ts` (run with `LOCAL_MODEL=1`, pinned to `webllm/SmolLM2-360M-Instruct-q4f16_1-MLC`, engine on the main thread, `prep: 'off'`). How WebGPU was obtained: Playwright `launchPersistentContext` with `channel: 'chrome'`. Headed (`headless: false`) worked at the first try: `requestAdapter()` gave vendor `apple`, architecture `metal-3`, `shader-f16` present, and `probeDevice()` gave `hasGPU: true`, `gpuMaxBuffer: 4294967292`. The same channel in headless mode gave the same adapter with no extra flag, so the model runs used headless Chrome. Only the bundled headless Chromium has no adapter. Cold run, new profile, one router: call 1 took 64.1 s and sent 7 `params_shard_*.bin` requests, 1 request for the wasm library and 3 for JSON files. Call 2 took 0.10 s. Two calls at once after that took 0.09 s and 0.18 s. Calls 2 to 4 sent 0 requests. All four returned "One colour is Red.". Requests cannot separate a shared instance from a reload, because WebLLM keeps its files in the Cache API. So the page also counted what every engine load must do: `GPUAdapter.requestDevice`, `WebAssembly.instantiate`, `GPUDevice.createShaderModule` and `Cache.match` for a model file. Cold run with the fix: call 1 had 1, 2, 32 and 29. Calls 2 to 4 had 0 of each. Warm run with the fix (network blocked): call 1 had 1, 2, 32 and 22 and took 0.93 s. Calls 2 to 4 had 0 of each and took 0.09 s, 0.09 s and 0.18 s. Warm control, a bundle built from the adapters of 3a6495d: call 1 had 1, 2, 32 and 22 (0.97 s), call 2 had 1, 1, 32 and 24 (0.98 s), and the two calls at once had 2, 2, 64 and 44 between them (1.38 s and 1.40 s). So without the fix every call created a new GPU device and loaded the engine again, and with the fix only the first call did. The model was downloaded once.
 
+## Round two of the browser run
+
+Ran on 2026-12-04 in Google Chrome 158 headless (`channel: 'chrome'`, WebGPU adapter present), each run alone under the e2e lease, with the bundle built from 74699c0. That build has the three fixes that came after round one: b9da4b1 (a consumer cancel aborts the generation and the turn is kept until the source stream ends), e4d6349 (an abort during a load rejects the caller at once) and 69392ad (one call queue per engine). Sections A to F follow the order of the brief.
+
+### A. Abort and two streams, again
+
+**VERIFY-DONE: (A1) abort on a shared instance, same spec and same pass rule as round one. On both engines the call that was not aborted completed in 6 of 6 pairs, and the aborted waiting call rejected in 3 of 3.
+
+**VERIFY-DONE: (A2) two streams at once on one model. All 12 streams finished with the baseline text, and the second gave its first text only after the first had ended (6 of 6 pairs).
+
+(A1) Scenario `abort` of `playwright/tests/local-shared.pwtest.ts`, SmolLM2-360M, from a warm Cache API, 0 requests. WebLLM: the call that was not aborted returned the 188 characters of the baseline in 6 of 6 pairs, in 0.70 s to 0.76 s. The aborted waiting call rejected with `AbortError` 44 ms to 45 ms after its start. The aborted running call ended with 5 characters and finish `other`. transformers.js on wasm: 6 of 6 returned the 113 characters of the baseline, in 18.7 s to 21.0 s. The aborted waiting call rejected with `AbortError`. The aborted running call ended with 5 characters and finish `stop`, with no error, as in round one.
+
+(A2) Scenario `streams`, 3 pairs per engine. WebLLM: the second stream gave its first text 0.75 s to 0.86 s after its start, which is 45 ms to 46 ms after the first stream ended. Alone, a stream gave its first text after 0.05 s. transformers.js on wasm: 20.1 s to 20.3 s after its start, 1.2 s after the first stream ended. Alone: 1.2 s to 1.6 s.
+
+### B. A consumer cancels a stream midway
+
+**VERIFY-DONE: (B1) consumer cancel of a transformers.js stream. The generation now stops. The main thread was blocked for 0.29 s to 0.31 s after the cancel (3 of 3). Round one: 97.7 s to 98.9 s.
+
+**VERIFY-DONE: (B2) consumer cancel of a WebLLM stream. The generation stops and the next call starts within 11 ms (3 of 3). The check then failed on the next call: every `doGenerate` after the cancel returned empty text with finish `other` and no error (4 of 4).
+
+(B1) Scenario `cancel`, transformers.js on wasm, SmolLM2-360M, output limit 300 tokens. A full stream took 100.2 s and 94.4 s. A stream was cancelled after 5 text parts, 2.7 s to 3.3 s after its start. After the cancel one 10 ms timer ran late, by 291 ms, 311 ms and 303 ms. Then no timer ran late for 3 s. That is one token step. A short call started right after the cancel returned "Apple." in 1.76 s to 1.86 s, against 1.41 s to 1.56 s idle (3 of 3). After it no timer ran late. So the cancelled generation ends about 0.3 s after the cancel, and the next call waits for that.
+
+(B2) Same scenario on WebLLM, output limit 600 tokens. A full stream took 7.2 s twice (2635 characters). A stream was cancelled after 5 text parts, 85 ms to 153 ms after its start. No 10 ms timer ran more than 3 ms late in any watch. A short call started right after the cancel ended in 7 ms to 11 ms (3 of 3). Since the turn is held until the source stream ends, the generation ended within that time.
+
+(B2), the defect. That short call returned no text, 0 characters, finish `other` with raw reason `abort`, and no error (3 of 3). A fourth call, 3 s later, did the same in 3 ms. Before any cancel the same call returned "apple" in 52 ms (3 of 3). Scenario `abort-generate` shows it without a consumer cancel: the caller aborts a stream on its first text, and the next two `doGenerate` calls return empty text with finish `other` in 0 ms (2 of 2). A stream after that returns its full 188 characters, and a `doGenerate` after that stream returns "apple". On transformers.js the same scenario returned "Apple." for every call (3 of 3).
+
+(B2), the cause, read in the code. `interruptGenerate` sets one flag on the MLC engine (`@mlc-ai/web-llm/lib/index.js:12524`). The stream path clears the flag when it starts (`:12304`). The path with no stream reads the flag first (`:12574`), finds it set, stops, and returns an empty message with `finish_reason: "abort"`. It never reaches `_generate`, which is the only place that clears the flag for that path (`:12261`). The provider maps that to finish `other` (`@browser-ai/web-llm` `dist/index.mjs:1742`). The router treats only `error` and `interrupted` as a failed finish, so the empty answer goes to the caller as a success. So after any aborted or cancelled WebLLM stream, every call with no stream on that engine returns empty until a stream runs. A caller abort of a running stream had this result before the fixes. Since b9da4b1 a plain consumer cancel has it too. Not fixed here.
+
+### C. An abort during a model load
+
+**VERIFY-DONE: (C) abort during a transformers.js load. The caller's promise rejected 1 ms after `abort()` with the signal's reason. A second call on the same model was served by the one load, with 1 download of the model file.
+
+Scenario `abort-load` of `playwright/tests/local-load.pwtest.ts`, new profile, SmolLM2-360M on wasm (`model_quantized.onnx`, 363,115,149 bytes), 1 run. The page recorded when `abort()` ran: 2002 ms after the start of the call. The call rejected at 2003 ms with `AbortError` ("signal is aborted without reason"), and the rejection was the signal's own reason. The second call started at 2003 ms, while the file downloaded. The file's body ended at 316.0 s. The second call returned at 320.2 s. A third call took 1.8 s. Over the whole page the model file had 1 `Range: bytes=0-0` request and 1 full request, both during the aborted call, with redirect legs not counted. So the load went on after the abort and the next call did not start a second one. Both later calls answered "Soli." to "What is the capital of France? Answer in one word.". That is the `q8` build: see D.
+
+WebLLM was not run. The fix e4d6349 is in the transformers.js adapter only.
+
+### F. Why the call that met the failed load did not go on to WebLLM
+
+Read in the code, no browser. The cause is the candidate list, not ranking.
+
+- A call takes its candidate list once, at its start (`src/router.ts:69`, and `src/streaming.ts:43` for a stream). The loop then walks that list (`src/router.ts:88`) and never asks again.
+- `pickCandidates` returns the entries that are available now, if there is at least one (`src/router.ts:151` and `:152`). The entries that are only loadable are a fallback. They are used only when the first list is empty (`src/router.ts:162`).
+- A transformers.js entry is available with no cache (`src/adapters/transformers-js.ts:319`, `isEntryAvailable` is `canLoad`). A WebLLM entry is available only when it is in `cachedModels` (`src/adapters/webllm.ts:169` to `:172`). The router of that check was told that no WebLLM model is cached.
+- So the first call's list held the three transformers.js entries and no WebLLM entry. The first one met the load failure, the other two met the engine mark, the list was at its end, and the call rejected with `RouterError`.
+- At the start of the second call the engine mark made `canLoad` false for every transformers.js entry (`src/adapters/transformers-js.ts:277`). The available list was empty, so the fallback at `:162` gave the loadable WebLLM entries, and WebLLM served.
+- Ranking has no part in it. An uncached local entry is tier 4 on both engines (`src/pipeline/ranking.ts:125`). The WebLLM entries were not ranked below the transformers.js ones. They were not in the list.
+
+So a call fails over only inside the list it took at its start. An entry that becomes the best choice during the call, because the engine before it went off, is reached by the next call only.
+
 ## Board changes owed
 
 - New row (upstream): `@huggingface/transformers` 4.2.0 keeps its session chain rejected after one failed session, so no other transformers.js model loads until reload. The adapter now contains it (T6). Default: the engine stays off for the page after any load failure. Cost: medium, one failed download turns transformers.js off until reload. Condition: human (report upstream), then remove the mark when a version without the defect is the minimum.
