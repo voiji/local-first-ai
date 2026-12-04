@@ -84,10 +84,9 @@ const CTX_BY_MLC_ID: ReadonlyMap<string, number> = new Map(
 );
 
 /**
- * Catalog id → HF base model id for benchmark lookup. Derived from
- * the catalog json (same MLC slug → HF base id convention used by the
- * generator). Used by refresh-benchmarks.ts to know which base models
- * to fetch.
+ * Catalog id → HF base model id, derived from the MLC slug of each
+ * catalog row. `baseModelIdFor` reads it. The benchmark pipeline that
+ * called `baseModelIdFor` is gone, and only tests call it now.
  */
 const BASE_MODEL_BY_CATALOG_ID: ReadonlyMap<string, string> = new Map(
   catalog

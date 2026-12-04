@@ -8,7 +8,7 @@
  * unset key fails loud at construction rather than at the first 401.
  *
  * Mirrors the env vars consumed by `scripts/provider-probes.ts` so the
- * same shell exports drive both the examples and the refresh scripts.
+ * same shell exports drive both the examples and `bun run verify-catalogs`.
  *
  * Note: in browser contexts, do NOT load this file from a client bundle
  * with real keys — see docs/DEPLOYMENT.md Pattern C for the session-
@@ -38,7 +38,7 @@ export const env = {
   // requires a token. Optional here; omit the provider entirely if not used.
   OPENROUTER_API_KEY: read('OPENROUTER_API_KEY'),
   GITHUB_TOKEN: read('GITHUB_TOKEN'),
-  // Artificial Analysis — only used by `bun run refresh-benchmarks`,
-  // not by the routing path. Free tier at artificialanalysis.ai.
+  // Artificial Analysis. Nothing reads this key: the benchmark script
+  // that used it is gone, and the routing path never did.
   AA_API_KEY: read('AA_API_KEY'),
 };

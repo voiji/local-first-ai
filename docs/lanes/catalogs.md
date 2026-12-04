@@ -191,6 +191,24 @@ This pass corrected it:
 
 T16 has to change the fourth test together with the catalogs: it fails as soon as a cloud row is marked `tier`.
 
+### 2. Comments that named the removed pipeline
+
+Comments and documents only. A filter over `git diff -U0` of `src/` and `examples/` shows no changed line that is not a comment.
+
+- The header of each of the eleven cloud adapters said that its catalog is generated from an include file, and named a refresh command. Each now says that the catalog is kept by hand and that `bun run verify-catalogs` checks that the model names still exist. All eleven providers have a probe in `scripts/provider-probes.ts`.
+- `src/adapters/groq.ts`, `src/adapters/cerebras.ts` and `src/adapters/github.ts` each named the include file or the refresh in one more sentence of the header. `src/adapters/openrouter.ts` said that the numbers reflect public benchmarks.
+- `src/adapters/webllm.ts`: the comment of the base model map named the deleted benchmark script as its user.
+- `examples/env.ts`: two comments. The code still reads `AA_API_KEY`, and the comment now says that nothing uses the key.
+- `README.md`, `CHANGELOG.md` and `docs/DESIGN.md`: the bullet on Arena ELO named a blend formula and a refresh script. `docs/DESIGN.md` also named the diagnostic script as if it existed.
+
+A search of the repository outside `.archive/` and `docs/lanes/` for every deleted name, and for the word forms ("refresh script", "blend formula", "at refresh time"), found 33 false references in the files this pass may edit. All 33 are fixed. These are left, on purpose:
+
+- `docs/specs/2026-12-04-curated-ladder-design.md` and `docs/specs/2026-12-04-curated-ladder-plan.md` name the deleted files as things to delete. That is true as history.
+- `src/adapters/transformers-js.ts`, `src/adapters/types.ts` and `src/memory-budget.ts` each hold one comment that names the refresh script in words. The three files are outside this pass's allowlist. Row 1 below carries them.
+- `examples/playground.ts` holds one comment on "AA / HF-blend" defaults. Outside the allowlist. Row 2 below carries it.
+- `scripts/mutation-baseline.json` names the deleted benchmark module. Row 3 below carries it.
+- `scripts/verify-catalogs.ts` says in its header that a cloud row is `tier`. `src/registry/index.ts` defines `estimated` as a number that follows size and family, and `tier` as a cloud entry. Both are false after fix 1 of this pass, and both files are outside the allowlist. Row 10 below carries them.
+
 ## Board changes owed
 
 No board write was made in this lane.

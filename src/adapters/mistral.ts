@@ -10,12 +10,9 @@ import type { CloudAdapter, LanguageModelBuilder } from './types';
  * (system safety enforcement), native FIM completion, Pixtral
  * multimodal handling — features OpenAI-wire strips.
  *
- * Catalog GENERATED via:
- *   mistral-include.json (editorial) + Mistral /v1/models
- *   (capabilities.function_calling, capabilities.vision,
- *    max_context_length, deprecation filter) → mistral-catalog.json
- *
- * Refresh: `MISTRAL_API_KEY=... bun run refresh-catalogs --provider mistral`
+ * The catalog (mistral-catalog.json) is kept by hand. No script writes it.
+ * `MISTRAL_API_KEY=... bun run verify-catalogs -- --provider mistral`
+ * checks that the model names still exist at the provider.
  *
  * Free tier limited to mistral-small daily quota; other entries paid
  * (costTier marks them medium/high so costCeiling: 'standard' filters

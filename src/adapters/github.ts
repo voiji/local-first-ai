@@ -9,15 +9,12 @@ import { createOpenAICompatibleAdapter } from './openai-compatible';
  * a curated catalog (OpenAI / Meta / Mistral / Phi / xAI / Cohere)
  * via OpenAI-wire at https://models.github.ai/inference.
  *
- * Catalog GENERATED via:
- *   github-include.json (editorial: ids + quality) + GitHub
- *   /catalog/models (capabilities[], supported_input_modalities[],
- *   limits.max_input_tokens) → github-catalog.json
+ * The catalog (github-catalog.json) is kept by hand. No script writes it.
+ * `bun run verify-catalogs -- --provider github`
+ * checks that the model names still exist at the provider.
  *
- * GitHub catalog listing is public; no token needed for refresh.
+ * GitHub catalog listing is public; no token needed for the check.
  * Inference endpoint requires GitHub PAT with `models` scope.
- *
- * Refresh: `bun run refresh-catalogs --provider github`
  *
  * Two-segment id namespace — upstream-org prefix preserved
  * (`openai/`, `meta/`, `microsoft/`). ModelId regex permits '/' in

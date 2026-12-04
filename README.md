@@ -349,7 +349,7 @@ The library deliberately doesn't ship these. Each is real but lives elsewhere or
 - **Per-capability quality scoring** (separate scores for tools / vision / json / longContext). Deferred until public per-benchmark data covers cloud providers. The `quality` function form covers per-capability needs for consumers with their own evals today.
 - **Cache-aware effective-cost gating.** Within a router instance, ai-router is already cache-friendly by construction (sticky selection per instance). Effective-cost-with-caching as a first-class filter is a different product; defer until consumer demand surfaces.
 - **Predictive per-prompt routing.** Embedding-based or classifier-based per-prompt model selection. Use [NotDiamond](https://www.notdiamond.ai), [RouteLLM](https://github.com/lm-sys/RouteLLM), or `openrouter/auto` — they compose with this library via the `quality` function form.
-- **Arena ELO live wiring.** The blend formula references Arena but the dataset source has moved repeatedly. Currently stubbed in the refresh script with explicit logging; reactivates when LMSYS publishes a stable contract.
+- **Arena ELO live wiring.** The retired benchmark pipeline held a stub for Arena scores. The pipeline was removed, and nothing reads Arena data.
 - **`extra/` self-hosted candidates.** Bring-your-own inference endpoints (vLLM, TGI, OpenAI-compatible servers) added to the routing pool. Needs a canonical-id convention; defers until enterprise consumer demand surfaces.
 
 See `docs/DESIGN.md#out-of-scope` for further deferrals (operational dollar caps, quota tracking, `allow`/`deny` glob filters, lifecycle granularity).

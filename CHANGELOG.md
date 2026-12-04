@@ -108,7 +108,7 @@ Consumers correct the defaults via `Config.quality` — strictly optional, fully
 - Per-prompt predictive routing (use NotDiamond / RouteLLM / openrouter/auto — they compose with this library's `quality` function form).
 - Per-capability quality scoring (deferred until public per-benchmark data covers cloud frontier).
 - Cache-aware effective-cost gating (deferred until concrete demand surfaces).
-- Arena ELO live wiring (refresh script stubs Arena with explicit logging; reactivates when LMSYS publishes a stable dataset contract).
+- Arena ELO live wiring (the benchmark pipeline that held the stub was removed, and nothing reads Arena data).
 - `extra/` self-hosted candidates (needs a canonical-id convention; defers until enterprise demand surfaces).
 
 See `docs/DESIGN.md#out-of-scope` for the complete deferral list.

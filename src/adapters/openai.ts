@@ -11,11 +11,9 @@ import type { CloudAdapter, LanguageModelBuilder } from './types';
  * OpenAI-compatible adapters strip to avoid 400s on downstream
  * providers.
  *
- * Catalog GENERATED via:
- *   openai-include.json (editorial) + OpenAI /v1/models (id-only)
- *   → openai-catalog.json
- *
- * Refresh: `OPENAI_API_KEY=... bun run refresh-catalogs --provider openai`
+ * The catalog (openai-catalog.json) is kept by hand. No script writes it.
+ * `OPENAI_API_KEY=... bun run verify-catalogs -- --provider openai`
+ * checks that the model names still exist at the provider.
  *
  * gpt-5 marked `frontier: true` (excluded from costCeiling: 'standard').
  */
