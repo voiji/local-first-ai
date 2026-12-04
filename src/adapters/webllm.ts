@@ -1,13 +1,14 @@
-import type { LanguageModelV4 } from '@ai-sdk/provider';
+import type { LanguageModelV4, LanguageModelV4CallOptions } from '@ai-sdk/provider';
 import { createWebLLM, type WebLLMProvider, type WebLLMSettings } from '@browser-ai/web-llm';
 import { type AppConfig, prebuiltAppConfig } from '@mlc-ai/web-llm';
 import * as v from 'valibot';
 import { getGPU } from '../dom-glue';
+import { failedFinishError } from '../errors';
 import { fitsMemoryBudget } from '../memory-budget';
 import type { RegistryEntry } from '../registry';
 import type { ModelId } from '../types/branded';
 import { CatalogJsonSchema, toRegistryEntry } from './catalog';
-import { createCallQueue, serialModel } from './serial-model';
+import { createCallQueue, serialModel, withCalls } from './serial-model';
 import type { BuildContext, LanguageModelBuilder, LocalAdapter } from './types';
 import catalogJson from './webllm-catalog.json';
 
@@ -113,6 +114,117 @@ function mlcToBaseModelId(mlcSuffix: string): string | null {
   return null;
 }
 
+/** The smallest stream there is: one user turn, one token, no signal. */
+const CLEARING_CALL: LanguageModelV4CallOptions = {
+  prompt: [{ role: 'user', content: [{ type: 'text', text: '.' }] }],
+  maxOutputTokens: 1,
+};
+
+/**
+ * `inner`, with the interrupt flag of its MLC engine cleared after every call
+ * that was interrupted.
+ *
+ * The MLC engine has one interrupt flag. The provider package sets it when the
+ * caller's signal aborts. MLC clears it in two places only:
+ * at the start of a generation with no stream, and at the start of a stream. But
+ * the path with no stream READS the flag before it gets to the place that clears
+ * it. It finds the flag set, generates nothing, and returns an empty message with
+ * finish reason `abort`, which the provider package reports as finish `other`. So
+ * after one aborted or cancelled call, every `doGenerate` returned empty text as
+ * a success, until a stream ran (seen in Chrome, see `docs/lanes/load-fallback.md`).
+ *
+ * MLC has no public call that clears the flag, and every interrupt goes through
+ * the one that sets it. The start of a stream is the only thing a caller can
+ * reach that clears it. So:
+ *
+ *   1. After a call whose signal is aborted when the call is over, this runs one
+ *      stream of one token with no signal and reads it to its end. That is "the
+ *      signal is aborted", not "the answer was cut": with a Worker the interrupt
+ *      is a message, and it can land after a generation that ended in full.
+ *   2. The clearing stream runs BEFORE the call settles (`doGenerate`) or before
+ *      its stream closes (`doStream`). Inside `serialModel` that is before the
+ *      turn goes to the next call, so no call can meet the set flag.
+ *   3. If a `doGenerate` still comes back interrupted while its own signal is not
+ *      aborted, the flag was set (the clearing stream failed, or something else
+ *      set it). That result is the engine's refusal and not an answer, so it is
+ *      thrown as a `FailedFinishError` after one more try to clear the flag. The
+ *      router then fails over. It is never returned, and never retried here.
+ *
+ * Exported for unit testing. It must sit INSIDE `serialModel`, never around it.
+ */
+export function clearedAfterInterrupt(inner: LanguageModelV4): LanguageModelV4 {
+  const clear = async (): Promise<void> => {
+    try {
+      const { stream } = await inner.doStream(CLEARING_CALL);
+      const reader = stream.getReader();
+      for (;;) {
+        if ((await reader.read()).done) break;
+      }
+    } catch {
+      // Nobody waits for this stream, so its failure has no caller. If the flag
+      // is still set, the next `doGenerate` meets rule 3 and throws.
+    }
+  };
+  const clearIfInterrupted = async (signal: AbortSignal | undefined): Promise<void> => {
+    if (signal?.aborted === true) await clear();
+  };
+
+  return withCalls(inner, {
+    doGenerate: async (options) => {
+      const signal = options.abortSignal;
+      let result: Awaited<ReturnType<LanguageModelV4['doGenerate']>>;
+      try {
+        result = await inner.doGenerate(options);
+      } finally {
+        await clearIfInterrupted(signal);
+      }
+      if (result.finishReason.raw === 'abort' && signal?.aborted !== true) {
+        await clear();
+        throw failedFinishError('generation', result.finishReason, result);
+      }
+      return result;
+    },
+    doStream: async (options) => {
+      const signal = options.abortSignal;
+      let result: Awaited<ReturnType<LanguageModelV4['doStream']>>;
+      try {
+        result = await inner.doStream(options);
+      } catch (reason) {
+        await clearIfInterrupted(signal);
+        throw reason;
+      }
+      return { ...result, stream: thenBeforeEnd(result.stream, () => clearIfInterrupted(signal)) };
+    },
+  });
+}
+
+/**
+ * `source`, with `beforeEnd` run after the source has ended or failed and before
+ * this stream closes or errors. A reader sees every part at once and the end
+ * only when `beforeEnd` has settled. `beforeEnd` must not reject.
+ */
+function thenBeforeEnd<T>(source: ReadableStream<T>, beforeEnd: () => Promise<void>): ReadableStream<T> {
+  const reader = source.getReader();
+  return new ReadableStream<T>({
+    async pull(controller) {
+      try {
+        const next = await reader.read();
+        if (!next.done) {
+          controller.enqueue(next.value);
+          return;
+        }
+      } catch (reason) {
+        await beforeEnd();
+        controller.error(reason);
+        return;
+      }
+      await beforeEnd();
+      controller.close();
+    },
+    cancel: (reason) => reader.cancel(reason),
+  });
+}
+
 let cached: WebLLMProvider | null = null;
 
 function getProvider(): WebLLMProvider {
@@ -191,7 +303,9 @@ export const webllmAdapter: LocalAdapter = {
         if (hit !== undefined && hit.worker === worker) return hit.model;
         const settings = buildWebllmSettings(ctx, suffix);
         const model = serialModel(
-          settings === undefined ? provider.languageModel(suffix) : provider.languageModel(suffix, settings),
+          clearedAfterInterrupt(
+            settings === undefined ? provider.languageModel(suffix) : provider.languageModel(suffix, settings),
+          ),
           queue,
         );
         models.set(suffix, { worker, model });

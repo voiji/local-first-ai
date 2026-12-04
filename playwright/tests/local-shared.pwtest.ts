@@ -807,6 +807,16 @@ test.describe(`calls that share one local model instance (${ENGINE}, SmolLM2-360
       }
       return;
     }
+    if (SCENARIO === 'cancel') {
+      // A call with no stream still answers after a stream that its consumer cancelled.
+      const idle = byLabel('idle-short-1');
+      expect(idle.text ?? '').not.toBe('');
+      for (const label of ['cancel-call-1-short-after', 'cancel-call-2-short-after', 'cancel-call-3-short-after']) {
+        expect(byLabel(label).text, label).toBe(idle.text);
+      }
+      expect(byLabel('idle-short-end').text).toBe(idle.text);
+      return;
+    }
     if (SCENARIO === 'facts') {
       expect((byLabel('france').text ?? '').toLowerCase()).toContain('paris');
       expect((byLabel('sky').text ?? '').toLowerCase()).toContain('blue');
