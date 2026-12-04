@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, setSystemTime } from 'bun:test';
 import type { LanguageModelV4CallOptions } from '@ai-sdk/provider';
-import { aiRouter, type UpgradeEvent } from '../src';
+import { type AttemptEvent, aiRouter, type RegistryEntry, type UpgradeEvent } from '../src';
 import transformersJsCatalogJson from '../src/adapters/transformers-js-catalog.json';
 import webllmCatalogJson from '../src/adapters/webllm-catalog.json';
 import type { AvailabilitySnapshot } from '../src/availability';
@@ -37,6 +37,14 @@ const callOptions = (): LanguageModelV4CallOptions => ({
 });
 
 const suffixOf = (id: string): string => id.slice(id.indexOf('/') + 1);
+
+/**
+ * A `quality` function that scores every local model 0.8, above the default
+ * floor. A test that needs a preparation target under the default floor uses
+ * it, so the test does not depend on which catalog number passes the floor.
+ * Such a test reads the target from an event or from the loader, never by name.
+ */
+const everyLocalPassesTheFloor = (e: RegistryEntry): number | null => (e.local ? 0.8 : null);
 
 /**
  * An Anthropic Messages endpoint in memory. A request for a model listed in
@@ -151,6 +159,7 @@ describe('after a health cooldown ran out', () => {
       {
         providers: { anthropic: { apiKey: 'sk-test', fetch: endpoint.fetch }, local: { webllm: true } },
         costCeiling: 'high',
+        quality: everyLocalPassesTheFloor,
       },
       {
         availability: roomy,
@@ -321,7 +330,7 @@ describe('control after a preparation', () => {
 
   it('a finished preparation makes the target current, not degraded, and servable in candidates', async () => {
     const r = aiRouter(
-      { providers: { anthropic: offlineAnthropic, local: { webllm: true } } },
+      { providers: { anthropic: offlineAnthropic, local: { webllm: true } }, quality: everyLocalPassesTheFloor },
       { availability, loadEngine: async () => {} },
     );
     expect(r.control.candidates.get().filter((c) => c.id.startsWith('webllm/') && c.available)).toEqual([]);
@@ -341,6 +350,61 @@ describe('control after a preparation', () => {
     ]);
     expect(r.control.status.get()).toBe('ready');
     expect(r.control.progress.get()).toBeNull();
+  });
+
+  it('the progressive path at the default floor: the cloud answers first, then calls go to the prepared local model', async () => {
+    const endpoint = anthropicEndpoint();
+    const loaded: ModelId[] = [];
+    const r = aiRouter(
+      {
+        providers: { anthropic: { apiKey: 'sk-test', fetch: endpoint.fetch }, local: { webllm: true } },
+        quality: everyLocalPassesTheFloor,
+      },
+      {
+        availability,
+        loadEngine: async (id) => {
+          loaded.push(id);
+        },
+      },
+    );
+    const cloudFirst = r.control.current.get();
+    expect(cloudFirst).toEqual({
+      id: cloudFirst.id,
+      provider: 'anthropic',
+      local: false,
+      degraded: false,
+      belowFloor: false,
+    });
+    const attempts: AttemptEvent[] = [];
+    r.control.on('attempt', (e) => attempts.push(e));
+    const upgraded = untilEvent(r.control, 'upgrade');
+
+    // First call: nothing is cached, so the cloud model serves it.
+    const first = await r.model.doGenerate(callOptions());
+    expect(textOf(first.content)).toBe(`answer from ${suffixOf(cloudFirst.id)}`);
+    expect(attempts).toEqual([{ id: cloudFirst.id, ok: true }]);
+
+    // The call settled, so the preparation runs and the router moves up.
+    const upgrade = await upgraded;
+    expect(upgrade.from).toBe(cloudFirst.id);
+    expect(loaded.map(String)).toEqual([upgrade.to]);
+    expect(r.control.current.get()).toEqual({
+      id: upgrade.to,
+      provider: 'webllm',
+      local: true,
+      degraded: false,
+      belowFloor: false,
+    });
+
+    // A later call goes to the local model first. This runtime has no WebGPU,
+    // so the local attempt fails and the cloud answers: the test shows where
+    // the router sent the call, not an answer from a local engine.
+    attempts.length = 0;
+    const later = await r.model.doGenerate(callOptions());
+    expect(attempts[0]).toEqual({ id: upgrade.to, ok: false, error: expect.anything() });
+    expect(attempts.slice(1)).toEqual([{ id: cloudFirst.id, ok: true }]);
+    expect(textOf(later.content)).toBe(`answer from ${suffixOf(cloudFirst.id)}`);
+    expect(endpoint.requestedModels).toEqual([suffixOf(cloudFirst.id), suffixOf(cloudFirst.id)]);
   });
 
   it('a failed target is never promoted: the only upgrade is to the target that did load', async () => {

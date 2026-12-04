@@ -5,7 +5,9 @@ import {
   aiRouter,
   type CapabilityMismatchEvent,
   type Config,
+  type ControlCurrent,
   InvalidProviderConfigError,
+  DEFAULT_MIN_LOCAL_QUALITY as PUBLIC_DEFAULT_MIN_LOCAL_QUALITY,
   RouterError,
   type UpgradeEvent,
 } from '../src';
@@ -90,6 +92,11 @@ describe('the floor in the policy filter', () => {
     expect(DEFAULT_MIN_LOCAL_QUALITY).toBeGreaterThan(0);
     expect(DEFAULT_MIN_LOCAL_QUALITY).toBeLessThanOrEqual(1);
     expect(idsOf(filterEligible(NO_CAPS, policy(), [below, equal, c]))).toEqual([equal.id, c.id]);
+  });
+
+  it('the package exports the default floor, and it is the number the Config comment states', () => {
+    expect(PUBLIC_DEFAULT_MIN_LOCAL_QUALITY).toBe(DEFAULT_MIN_LOCAL_QUALITY);
+    expect(PUBLIC_DEFAULT_MIN_LOCAL_QUALITY).toBe(0.5);
   });
 
   it('compares the score the caller resolved, not the catalog quality', () => {
@@ -464,28 +471,92 @@ describe('the floor in the router', () => {
     ]);
   });
 
-  it('property: no local entry below the floor is a candidate while a cloud entry is eligible by policy', () => {
-    const scenario = fc
-      .uniqueArray(arbitraryEntry(), { minLength: 1, maxLength: 12, selector: (e) => e.id })
-      .chain((entries) =>
-        fc.record({
-          entries: fc.constant(entries),
-          availability: arbitraryAvailabilityWithCache(entries),
-          down: fc.subarray(entries.map((e) => e.id)),
-          floor: fc.option(fc.double({ min: 0, max: 1, noNaN: true }), { nil: undefined }),
-          privacy: fc.constantFrom<'any' | 'local'>('any', 'local'),
-          costCeiling: fc.constantFrom<'standard' | 'high'>('standard', 'high'),
-          tools: fc.boolean(),
-          overrides: fc.dictionary(
-            fc.constantFrom(...entries.map((e) => e.id)),
-            fc.double({ min: 0, max: 1, noNaN: true }),
-          ),
-        }),
+  it('property: the floor holds back every local entry below it while a cloud entry is eligible, and no other entry', () => {
+    const clamp = (n: number): number => Math.min(1, Math.max(0, n));
+    // A score on the floor, just beside it, or anywhere from 0 to 1.
+    const scoreNear = (floor: number): fc.Arbitrary<number> =>
+      fc.oneof(
+        fc.constantFrom(floor, clamp(floor - 0.01), clamp(floor + 0.01), clamp(floor - 0.2), clamp(floor + 0.2)),
+        fc.double({ min: 0, max: 1, noNaN: true }),
       );
+    // Every local entry serves now: cached, on a device with room, with both engine flags.
+    const allServable = (entries: readonly RegistryEntry[]): AvailabilitySnapshot => ({
+      device: roomyDevice,
+      cachedModels: new Set(entries.map((e) => e.id)),
+      promptApi: true,
+      transformersJs: true,
+    });
+
+    const cloudEntry = arbitraryEntry().filter((e) => !e.local);
+
+    const scenario = fc
+      .record({
+        // Mostly a floor that can hold something back. Off (0) is the rare case.
+        floor: fc.oneof(
+          { weight: 2, arbitrary: fc.constant(undefined) },
+          { weight: 4, arbitrary: fc.constantFrom(0.3, 0.5, 0.8, 1) },
+          { weight: 2, arbitrary: fc.double({ min: 0, max: 1, noNaN: true }) },
+          { weight: 1, arbitrary: fc.constant(0) },
+        ),
+        // At least one local entry, always. Cloud entries are likely, not certain.
+        raw: fc
+          .tuple(
+            fc.array(
+              arbitraryEntry().filter((e) => e.local),
+              { minLength: 1, maxLength: 4 },
+            ),
+            fc.oneof(
+              { weight: 3, arbitrary: fc.array(cloudEntry, { minLength: 1, maxLength: 3 }) },
+              { weight: 1, arbitrary: fc.constant([]) },
+            ),
+            fc.array(arbitraryEntry(), { maxLength: 6 }),
+          )
+          .map(([locals, clouds, others]) => {
+            const byId = new Map([...locals, ...clouds, ...others].map((e) => [e.id, e]));
+            return [...byId.values()];
+          }),
+      })
+      .chain(({ floor, raw }) => {
+        const score = scoreNear(floor ?? DEFAULT_MIN_LOCAL_QUALITY);
+        return fc
+          .array(score, { minLength: raw.length, maxLength: raw.length })
+          .map((scores) => raw.map((e, i) => ({ ...e, quality: scores[i] ?? e.quality })))
+          .chain((entries) => {
+            const ids = entries.map((e) => e.id);
+            return fc.record({
+              floor: fc.constant(floor),
+              entries: fc.constant(entries),
+              availability: fc.oneof(
+                { weight: 2, arbitrary: fc.constant({ everyLocalServes: true, snapshot: allServable(entries) }) },
+                {
+                  weight: 1,
+                  arbitrary: arbitraryAvailabilityWithCache(entries).map((snapshot) => ({
+                    everyLocalServes: false,
+                    snapshot,
+                  })),
+                },
+              ),
+              // Cooldowns: any subset, none, or the whole cloud.
+              down: fc.oneof(
+                fc.subarray(ids),
+                fc.constant([]),
+                fc.constant(entries.filter((e) => !e.local).map((e) => e.id)),
+              ),
+              privacy: fc.constantFrom<'any' | 'local'>('any', 'any', 'any', 'any', 'any', 'local'),
+              costCeiling: fc.constantFrom<'standard' | 'high'>('standard', 'high'),
+              tools: fc.constantFrom(false, false, true),
+              overrides: fc.dictionary(fc.constantFrom(...ids), score),
+            });
+          });
+      });
+
+    let cases = 0;
+    let floorChangedTheList = 0;
+    let exactCases = 0;
 
     fc.assert(
       fc.property(scenario, ({ entries, availability, down, floor, privacy, costCeiling, tools, overrides }) => {
-        const scoreOf = (e: RegistryEntry): number => overrides[e.id] ?? e.quality;
+        const downIds = new Set<string>(down);
         const config: RouterDeps['config'] = {
           privacy,
           costCeiling,
@@ -498,36 +569,55 @@ describe('the floor in the router', () => {
             tools: [{ type: 'function', name: 't', inputSchema: { type: 'object', properties: {} } }],
           }),
         };
-        const candidates = pickCandidates(
-          deps({ registry: buildRegistry(entries), availability, health: healthWithDown(new Set(down)), config }),
-          options,
-        );
-
-        // The oracle: policy without the floor, and never health.
-        const caps = { ...NO_CAPS, tools };
-        const noFloor = filterEligible(caps, { privacy, costCeiling, minLocalQuality: 0 }, entries);
-        const cloudEligible = noFloor.some((e) => !e.local);
-        const effectiveFloor = floor ?? DEFAULT_MIN_LOCAL_QUALITY;
-        const weakLocal = (e: RegistryEntry): boolean => e.local && scoreOf(e) < effectiveFloor;
-
-        if (cloudEligible) {
-          expect(candidates.filter(weakLocal)).toEqual([]);
-        } else {
-          // The caller chose local only: the floor drops nothing.
-          const withoutFloor = pickCandidates(
+        const candidatesWith = (c: RouterDeps['config']): readonly RegistryEntry[] =>
+          pickCandidates(
             deps({
               registry: buildRegistry(entries),
-              availability,
-              health: healthWithDown(new Set(down)),
-              config: { ...config, minLocalQuality: 0 },
+              availability: availability.snapshot,
+              health: healthWithDown(downIds),
+              config: c,
             }),
             options,
           );
-          expect(idsOf(candidates)).toEqual(idsOf(withoutFloor));
+        const candidates = candidatesWith(config);
+
+        // The oracle, from the generated data alone. It calls no policy code.
+        const scoreOf = (e: RegistryEntry): number => overrides[e.id] ?? e.quality;
+        const keptAlone = (e: RegistryEntry): boolean =>
+          !(privacy === 'local' && !e.local) &&
+          !(costCeiling === 'standard' && e.frontier) &&
+          !(tools && !e.capabilities.tools);
+        // Policy only: a cloud entry in a cooldown still counts.
+        const cloudEligible = entries.some((e) => !e.local && keptAlone(e));
+        const effectiveFloor = floor ?? DEFAULT_MIN_LOCAL_QUALITY;
+        const heldBack = (e: RegistryEntry): boolean => cloudEligible && e.local && scoreOf(e) < effectiveFloor;
+
+        // One direction, under any availability: no entry the floor holds back is a candidate.
+        expect(idsOf(candidates.filter(heldBack))).toEqual([]);
+
+        // The other direction needs a snapshot where every local entry serves
+        // now. The candidates are then exactly the entries that policy keeps
+        // alone, that are healthy, and that the floor does not hold back. A
+        // local entry at or above the floor is among them.
+        if (availability.everyLocalServes) {
+          exactCases += 1;
+          const expected = entries.filter((e) => keptAlone(e) && !downIds.has(e.id) && !heldBack(e));
+          expect([...idsOf(candidates)].sort()).toEqual([...idsOf(expected)].sort());
         }
+
+        // Not part of the oracle: how often the floor changes the list.
+        cases += 1;
+        const withoutFloor = candidatesWith({ ...config, minLocalQuality: 0 });
+        if (idsOf(candidates).join() !== idsOf(withoutFloor).join()) floorChangedTheList += 1;
       }),
-      { numRuns: 300 },
+      { numRuns: 1000, seed: 20261204 },
     );
+
+    // The seed is fixed, so these shares are the same on every run. A change
+    // to the generators that makes the floor idle fails here.
+    expect(cases).toBeGreaterThanOrEqual(1000);
+    expect(floorChangedTheList / cases).toBeGreaterThan(0.25);
+    expect(exactCases / cases).toBeGreaterThan(0.25);
   });
 });
 
@@ -926,6 +1016,38 @@ describe('control.current.belowFloor', () => {
       degraded: false,
       belowFloor: true,
     });
+  });
+
+  it('a change of belowFloor alone reaches a subscriber of current', async () => {
+    // The pinned child serves a cached local model. Its score comes from a
+    // function the test can change. A failed cloud call on the root changes
+    // the shared health record, and every control refreshes.
+    let localScore = 0.9;
+    const root = aiRouter(
+      {
+        providers: withCloudAndWebllm,
+        minLocalQuality: 0.5,
+        quality: (e) => (e.id === bestFitting.id ? localScore : null),
+      },
+      { availability: cachedOnMid(bestFitting.id), prep: 'off' },
+    );
+    const child = root.control.with({ pin: bestFitting.id });
+    const before = child.control.current.get();
+    expect(before).toEqual({ ...bestLocal, degraded: false, belowFloor: false });
+    const seen: ControlCurrent[] = [];
+    child.control.current.subscribe((value) => seen.push(value));
+
+    localScore = 0.1;
+    const failure = await routerErrorOf(root.model.doGenerate(callOptions()));
+
+    // Only cloud models were tried, so the health of the pinned model is unchanged.
+    expect(failure.attempts.length).toBeGreaterThan(0);
+    expect(failure.attempts.filter((a) => !a.candidate.startsWith('anthropic/'))).toEqual([]);
+    expect(seen.length).toBeGreaterThan(0);
+    expect(new Set(seen.map((value) => JSON.stringify(value)))).toEqual(
+      new Set([JSON.stringify({ ...before, belowFloor: true })]),
+    );
+    expect(child.control.current.get()).toEqual({ ...before, belowFloor: true });
   });
 
   it('stays true when a local-only router moves to the model it prepared', async () => {

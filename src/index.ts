@@ -59,6 +59,8 @@ export type {
   UpgradeEvent,
 } from './events';
 export type { RequiredCapabilities } from './pipeline/capability';
+export { DEFAULT_MIN_LOCAL_QUALITY } from './pipeline/constants';
+export type { DropReason } from './pipeline/policy';
 export { allWebllmSuffixes, type ProbeBrowserOpts, probeBrowser } from './probes/browser';
 export { type CacheProbe, type CacheProbeOpts, createCacheProbe } from './probes/cache';
 export { type DeviceCapabilities, NO_DEVICE, type ProbeOpts, probeDevice } from './probes/device';
@@ -96,6 +98,14 @@ export interface ControlCurrent {
    * no cloud model is eligible (no cloud provider, or `privacy: 'local'`),
    * or the model is pinned. An interface can warn that answers come from a
    * weak model. Always `false` for a cloud model, and with the floor at 0.
+   *
+   * Known limit: `current` is computed outside any call, with no capability
+   * required. One call can disagree with it in two cases. A `quality`
+   * function that reads `ctx.required` gives the model another score for
+   * that call. A call that needs a capability no cloud model has leaves no
+   * eligible cloud model, so the floor drops nothing for that call and a
+   * local model below the floor serves it while `current` names a cloud
+   * model.
    */
   readonly belowFloor: boolean;
 }

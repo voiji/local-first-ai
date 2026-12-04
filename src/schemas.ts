@@ -193,8 +193,8 @@ export interface Config {
    * `control.current` reports `belowFloor: true` when its score is below
    * the floor. A pinned model bypasses the floor and reports the same flag.
    *
-   * Default: `DEFAULT_MIN_LOCAL_QUALITY` in `src/pipeline/constants.ts`.
-   * `0` turns the floor off.
+   * Default: `0.5`, exported from the package as
+   * `DEFAULT_MIN_LOCAL_QUALITY`. `0` turns the floor off.
    */
   minLocalQuality?: number;
 }
