@@ -15,7 +15,12 @@
     "src/health.ts",
     "src/memory-budget.ts",
     "src/errors.ts",
-    "src/types/branded.ts"
+    "src/types/branded.ts",
+    "src/router.ts",
+    "src/events.ts",
+    "src/prep-trigger.ts",
+    "src/prep-targets.ts",
+    "src/signal.ts"
   ],
   "ignorePatterns": [
     "dist",
