@@ -618,6 +618,87 @@ describe('router: what a failed attempt records', () => {
   });
 });
 
+describe('router: doGenerate returns the first candidate that neither throws nor has a failed finish', () => {
+  // The failing reasons are written out here, not read from the source.
+  const FAILED = new Set(['error', 'interrupted']);
+  const unified = fc.constantFrom(
+    'stop' as const,
+    'length' as const,
+    'content-filter' as const,
+    'tool-calls' as const,
+    'error' as const,
+    'interrupted' as const,
+    'other' as const,
+  );
+  const outcome = fc.oneof(
+    fc.record({ kind: fc.constant('throw' as const), status: fc.constantFrom(429, 500, 503) }),
+    fc.record({
+      kind: fc.constant('result' as const),
+      unified,
+      raw: fc.option(fc.constantFrom('server_error', 'eof', ''), { nil: undefined }),
+      hasContent: fc.boolean(),
+    }),
+  );
+
+  it('holds for any list of candidate outcomes', async () => {
+    await fc.assert(
+      fc.asyncProperty(fc.array(outcome, { minLength: 1, maxLength: 5 }), async (outcomes) => {
+        const entries = outcomes.map((_, i) => entry(`anthropic/m${i}`, { quality: 0.9 - i * 0.1 }));
+        const calls: number[] = [];
+        const results = outcomes.map((o, i) =>
+          o.kind === 'result'
+            ? {
+                ...okResult(`from-${i}`),
+                content: o.hasContent ? okResult(`from-${i}`).content : [],
+                finishReason: { unified: o.unified, raw: o.raw },
+              }
+            : null,
+        );
+        const models = new Map<ModelId, LanguageModelV4>(
+          entries.map((e, i) => [
+            e.id,
+            fakeModel(() => {
+              calls.push(i);
+              const o = outcomes[i];
+              const result = results[i];
+              if (o === undefined || o.kind === 'throw' || result === null || result === undefined) {
+                return Promise.reject(apiCallError(o?.kind === 'throw' ? o.status : 500));
+              }
+              return Promise.resolve(result);
+            }),
+          ]),
+        );
+        const health = createHealth();
+        const events = createEvents();
+        const log: AttemptEvent[] = [];
+        events.on('attempt', (e) => log.push(e));
+        const router = createRouter(mkDeps({ entries, models, health, events }));
+
+        const winner = outcomes.findIndex((o) => o.kind === 'result' && !FAILED.has(o.unified));
+        const tried = winner === -1 ? outcomes.length : winner + 1;
+        const failedCount = winner === -1 ? outcomes.length : winner;
+
+        if (winner === -1) {
+          const e = await rejection(router.doGenerate(callOptions()));
+          expect(e).toBeInstanceOf(RouterError);
+          if (e instanceof RouterError) {
+            expect(e.reason).toBe('all-exhausted');
+            expect(e.attempts.map((a) => a.candidate)).toEqual(idsOf(entries));
+          }
+        } else {
+          const got = await router.doGenerate(callOptions());
+          expect(got).toBe(results[winner] ?? okResult('never'));
+        }
+        expect(calls).toEqual(Array.from({ length: tried }, (_, i) => i));
+        expect(entries.map((e) => health.isHealthy(e.id, 0))).toEqual(entries.map((_, i) => i >= failedCount));
+        expect(log.map((e) => [e.id, e.ok])).toEqual(
+          entries.slice(0, tried).map((e, i): [string, boolean] => [e.id, i >= failedCount]),
+        );
+      }),
+    );
+  });
+});
+
 describe('pickCandidates: available beats loadable', () => {
   const device = { hasGPU: true, gpuMaxBuffer: 4_000_000_000, memoryGB: 16 } as const;
   const webllm = (id: string, overrides: Partial<RegistryEntry> = {}): RegistryEntry =>
@@ -713,7 +794,39 @@ describe('pickCandidates: the request-size estimate counts system text too', () 
     expect(keepsLocal([{ role: 'system', content: 's'.repeat(BOUNDARY_CHARS + 1) }])).toBe(false);
   });
 
-  it('a file part carries no text and does not count', () => {
+  it('the estimate depends on the total only, however the chars split between system, text and inline text file', () => {
+    fc.assert(
+      fc.property(fc.integer({ min: -3, max: 3 }), fc.nat(), fc.nat(), (delta, a, b) => {
+        const total = BOUNDARY_CHARS + delta;
+        const inSystem = a % (total + 1);
+        const inFile = b % (total - inSystem + 1);
+        const prompt: LanguageModelV4Prompt = [
+          { role: 'system', content: 's'.repeat(inSystem) },
+          {
+            role: 'user',
+            content: [
+              { type: 'text', text: 'u'.repeat(total - inSystem - inFile) },
+              { type: 'file', mediaType: 'text/plain', data: { type: 'text', text: 'f'.repeat(inFile) } },
+            ],
+          },
+        ];
+        expect(keepsLocal(prompt)).toBe(delta <= 0);
+      }),
+    );
+  });
+
+  it('an inline text file part alone decides the gate, as a text part does', () => {
+    const inline = (chars: number): LanguageModelV4Prompt => [
+      {
+        role: 'user',
+        content: [{ type: 'file', mediaType: 'text/plain', data: { type: 'text', text: 'f'.repeat(chars) } }],
+      },
+    ];
+    expect(keepsLocal(inline(BOUNDARY_CHARS))).toBe(true);
+    expect(keepsLocal(inline(BOUNDARY_CHARS + 1))).toBe(false);
+  });
+
+  it('a file part with binary data carries no text and does not count', () => {
     const file = {
       type: 'file' as const,
       mediaType: 'application/pdf',

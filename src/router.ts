@@ -6,10 +6,10 @@ import {
   isAvailable,
   NO_AVAILABILITY,
 } from './availability';
-import { type AttemptRecord, classifyError, isAbort, RouterError } from './errors';
+import { type AttemptRecord, classifyError, failedFinishError, isAbort, isFailedFinish, RouterError } from './errors';
 import type { EventEmitter } from './events';
 import type { Health } from './health';
-import { inferCapabilities } from './pipeline/capability';
+import { countPromptTextChars, inferCapabilities } from './pipeline/capability';
 import { diagnoseEligibility, filterEligible, type PolicyConfig } from './pipeline/policy';
 import { rankByTier } from './pipeline/ranking';
 import type { QualityFn } from './quality';
@@ -90,6 +90,16 @@ async function runFailover(
     try {
       const model = deps.resolveModel(entry);
       const result = await model.doGenerate(options);
+      if (isFailedFinish(result.finishReason)) {
+        // A failed finish is a failed attempt, by the same rule as a stream that
+        // finishes before any output (`isFailedFinish`). Nothing reached the caller,
+        // so the result is not returned, even when it carries content. The attempt
+        // error keeps it (`FailedFinishError.result`). The throw sends it
+        // through the catch below, the one path for every failure. The caller's abort
+        // wins there: with the signal aborted, the signal's reason is what propagates.
+        const signal = options.abortSignal;
+        throw signal?.aborted === true ? signal.reason : failedFinishError('generation', result.finishReason, result);
+      }
       deps.events?.emitAttempt({ id: entry.id, ok: true });
       return result;
     } catch (err) {
@@ -154,6 +164,8 @@ export function pickCandidates(deps: RouterDeps, options: LanguageModelV4CallOpt
 
 /**
  * Rough token-count estimate for the call's prompt + expected output.
+ * The prompt's characters come from `countPromptTextChars`, the same
+ * count that decides `longContext`.
  * Used by the context-aware memory gate to scale per-entry
  * peakMemoryMB for requests larger than the 4096-token baseline.
  * Heuristic — 4 chars/token is the GPT-tokenizer rule of thumb;
@@ -173,17 +185,7 @@ export function pickCandidates(deps: RouterDeps, options: LanguageModelV4CallOpt
  * a gate.
  */
 function estimateRequestedTokens(options: LanguageModelV4CallOptions): number {
-  let inputChars = 0;
-  for (const msg of options.prompt) {
-    if (msg.role === 'system') {
-      inputChars += msg.content.length;
-      continue;
-    }
-    for (const part of msg.content) {
-      if (part.type === 'text') inputChars += part.text.length;
-    }
-  }
-  const inputTokens = Math.ceil(inputChars / 4);
+  const inputTokens = Math.ceil(countPromptTextChars(options.prompt) / 4);
   const outputTokens = options.maxOutputTokens ?? 1024;
   return inputTokens + outputTokens;
 }

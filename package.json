@@ -143,6 +143,7 @@
     "vitest": "^5.1.2"
   },
   "dependencies": {
+    "@ai-sdk/provider": "^4.0.0",
     "better-result": "^2.9.2",
     "valibot": "^1.4.0"
   }

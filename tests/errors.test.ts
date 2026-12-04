@@ -4,8 +4,10 @@ import * as fc from 'fast-check';
 import {
   classifyError,
   EmptyCandidatePoolError,
+  failedFinishError,
   InvalidProviderConfigError,
   isAbort,
+  isFailedFinish,
   MissingPinnedModelError,
   NoProvidersError,
   RouterError,
@@ -327,6 +329,52 @@ describe('isAbort', () => {
           expect(isAbort(err, signal)).toBe(signalState === 'aborted' || name === 'AbortError');
         },
       ),
+    );
+  });
+});
+
+describe('a failed finish', () => {
+  // The one rule that streaming.ts and router.ts share (docs/DESIGN.md, "Streaming").
+  // The failing set is written out here, not read from the source.
+  const unifiedReasons = ['stop', 'length', 'content-filter', 'tool-calls', 'error', 'interrupted', 'other'] as const;
+
+  it('isFailedFinish is true for error and interrupted only, whatever the raw reason', () => {
+    for (const unified of unifiedReasons) {
+      for (const raw of [undefined, '', 'error', 'stop']) {
+        expect(isFailedFinish({ unified, raw })).toBe(unified === 'error' || unified === 'interrupted');
+      }
+    }
+  });
+
+  it('the stream message names the unified and the raw reason', () => {
+    const e = failedFinishError('stream', { unified: 'error', raw: 'server_error' });
+    expect(e.result).toBeUndefined();
+    expect(e.finishReason).toEqual({ unified: 'error', raw: 'server_error' });
+    expect(e).toBeInstanceOf(Error);
+    expect(e.message).toBe("stream finished with reason 'error' (raw: 'server_error') before any output");
+    expect(failedFinishError('stream', { unified: 'interrupted', raw: undefined }).message).toBe(
+      "stream finished with reason 'interrupted' (raw: none) before any output",
+    );
+  });
+
+  it('the generation message uses the same reason clause', () => {
+    expect(failedFinishError('generation', { unified: 'interrupted', raw: 'eof' }).message).toBe(
+      "generation finished with reason 'interrupted' (raw: 'eof')",
+    );
+    expect(failedFinishError('generation', { unified: 'error', raw: undefined }).message).toBe(
+      "generation finished with reason 'error' (raw: none)",
+    );
+  });
+
+  it("an empty raw reason is shown as '', not as none", () => {
+    expect(failedFinishError('generation', { unified: 'error', raw: '' }).message).toBe(
+      "generation finished with reason 'error' (raw: '')",
+    );
+  });
+
+  it('a failed finish error classifies as other when the raw reason has no known keyword', () => {
+    expect(classifyError(failedFinishError('generation', { unified: 'error', raw: 'server_error' })).kind).toBe(
+      'other',
     );
   });
 });

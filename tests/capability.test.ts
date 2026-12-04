@@ -188,6 +188,68 @@ describe('inferCapabilities', () => {
     });
   });
 
+  describe('longContext: inline text file parts', () => {
+    // A V4 file part can carry inline text: `data: { type: 'text', text }`. That text
+    // counts exactly as a text part does. LONG_CONTEXT_CHARS is 32,000 and the test is `>`.
+    const inlineText = (text: string, mediaType = 'text/plain') =>
+      ({ type: 'file', mediaType, data: { type: 'text', text } }) as const;
+    const user = (
+      ...content: Extract<LanguageModelV4CallOptions['prompt'][number], { role: 'user' }>['content']
+    ): LanguageModelV4CallOptions => ({ prompt: [{ role: 'user', content }] });
+
+    it('a file part alone: false one below and at the threshold, true one above', () => {
+      expect(inferCapabilities(user(inlineText('d'.repeat(LONG_CONTEXT_CHARS - 1)))).longContext).toBe(false);
+      expect(inferCapabilities(user(inlineText('d'.repeat(LONG_CONTEXT_CHARS)))).longContext).toBe(false);
+      expect(inferCapabilities(user(inlineText('d'.repeat(LONG_CONTEXT_CHARS + 1)))).longContext).toBe(true);
+    });
+
+    it('a mix of a text part and a file part: the two lengths add up', () => {
+      const mixed = (textChars: number, fileChars: number) =>
+        inferCapabilities(user({ type: 'text', text: 't'.repeat(textChars) }, inlineText('d'.repeat(fileChars))));
+      expect(mixed(10, LONG_CONTEXT_CHARS - 11).longContext).toBe(false);
+      expect(mixed(10, LONG_CONTEXT_CHARS - 10).longContext).toBe(false);
+      expect(mixed(10, LONG_CONTEXT_CHARS - 9).longContext).toBe(true);
+      expect(mixed(LONG_CONTEXT_CHARS, 1).longContext).toBe(true);
+    });
+
+    it('adds up with system text and across messages and roles', () => {
+      const opts = (fileChars: number): LanguageModelV4CallOptions => ({
+        prompt: [
+          { role: 'system', content: 's'.repeat(1000) },
+          { role: 'user', content: [inlineText('d'.repeat(fileChars))] },
+          { role: 'assistant', content: [inlineText('e'.repeat(1000))] },
+        ],
+      });
+      expect(inferCapabilities(opts(LONG_CONTEXT_CHARS - 2000)).longContext).toBe(false);
+      expect(inferCapabilities(opts(LONG_CONTEXT_CHARS - 1999)).longContext).toBe(true);
+    });
+
+    it('the media type does not decide whether inline text counts', () => {
+      const long = 'd'.repeat(LONG_CONTEXT_CHARS + 1);
+      expect(inferCapabilities(user(inlineText(long, 'application/json'))).longContext).toBe(true);
+      expect(inferCapabilities(user(inlineText(long, 'image/svg+xml')))).toEqual({
+        tools: false,
+        json: false,
+        vision: true,
+        longContext: true,
+      });
+    });
+
+    it('the other file data kinds still count as zero characters', () => {
+      const big = LONG_CONTEXT_CHARS + 1000;
+      const kinds = [
+        { type: 'data', data: new Uint8Array(big) },
+        { type: 'data', data: 'A'.repeat(big) },
+        { type: 'url', url: new URL(`https://example.test/${'p'.repeat(big)}`) },
+        { type: 'reference', reference: { anthropic: 'f'.repeat(big) } },
+      ] as const;
+      for (const data of kinds) {
+        const opts = user({ type: 'text', text: 'short' }, { type: 'file', mediaType: 'text/plain', data });
+        expect(inferCapabilities(opts).longContext).toBe(false);
+      }
+    });
+  });
+
   describe('combined', () => {
     it('returns all-true when call needs every capability', () => {
       const opts: LanguageModelV4CallOptions = {
