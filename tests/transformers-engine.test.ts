@@ -205,12 +205,14 @@ describe('transformers-js: a failed load makes the engine unusable for the page'
 
   it('a load that fails for real marks the engine even when the caller has aborted meanwhile', async () => {
     // The load takes no signal, so it cannot fail BECAUSE of the abort. The session
-    // chain is broken whatever the caller did.
+    // chain is broken whatever the caller did. The caller left first, so it gets its
+    // own reason. The next call gets the load failure as the cause.
     const failure = sessionFailure();
     const caller = new AbortController();
+    const left = new Error('caller left');
     const a = fakeProviderModel('org/a', {
       load: () => {
-        caller.abort(new Error('caller left'));
+        caller.abort(left);
         return Promise.reject(failure);
       },
     });
@@ -219,30 +221,120 @@ describe('transformers-js: a failed load makes the engine unusable for the page'
 
     expect(await outcome(model('org/a').doGenerate(callOptions(caller.signal)))).toEqual({
       ok: false,
-      reason: failure,
+      reason: left,
     });
     const second = await outcome(model('org/b').doGenerate(callOptions()));
     expect(second.ok).toBe(false);
     if (second.ok) return;
     expect(second.reason).toBeInstanceOf(LocalEngineUnusableError);
+    if (!(second.reason instanceof LocalEngineUnusableError)) return;
+    expect(second.reason.cause).toBe(failure);
   });
 
-  it('a call whose signal aborts during the load rejects with the reason when the load ends, and generates nothing', async () => {
+  for (const path of ['doGenerate', 'doStream'] as const) {
+    it(`${path}: a call whose signal aborts during the load rejects at once, and the load keeps the turn until it ends`, async () => {
+      const caller = new AbortController();
+      const reason = new Error('caller left during the load');
+      const load = deferred<void>();
+      const a = fakeProviderModel('org/a', { load: () => load.promise });
+      const b = fakeProviderModel('org/b');
+      const { model, adapter } = adapterWith({ 'org/a': a, 'org/b': b });
+
+      const first = outcome(model('org/a')[path](callOptions(caller.signal)));
+      await turns(3);
+      expect(a.counts).toEqual({ loads: 1, generates: 0, streams: 0 });
+
+      caller.abort(reason);
+      // The load has not ended, and the caller has its answer.
+      expect(await first).toEqual({ ok: false, reason });
+
+      // The load still holds the turn: no second load of this model, and no load of
+      // another model, starts while it runs.
+      const again = outcome(model('org/a').doGenerate(callOptions()));
+      const other = outcome(model('org/b').doGenerate(callOptions()));
+      await turns(5);
+      expect(a.counts).toEqual({ loads: 1, generates: 0, streams: 0 });
+      expect(b.counts).toEqual({ loads: 0, generates: 0, streams: 0 });
+
+      load.resolve();
+      // The load itself completed, so the next call generates with no second load.
+      expect(await again).toEqual({ ok: true, value: okResult('org/a') });
+      expect(await other).toEqual({ ok: true, value: okResult('org/b') });
+      // The aborted call generated nothing.
+      expect(a.counts).toEqual({ loads: 1, generates: 1, streams: 0 });
+      // An abort is not a load failure.
+      expect(adapter.canLoadEntry(smallEntry, usable)).toBe(true);
+    });
+  }
+
+  it('an abort during the load never marks the engine, whatever the reason is', async () => {
+    for (const reason of [
+      new Error('a plain error'),
+      new DOMException('aborted', 'AbortError'),
+      'a string',
+      undefined,
+    ]) {
+      const caller = new AbortController();
+      const load = deferred<void>();
+      const a = fakeProviderModel('org/a', { load: () => load.promise });
+      const { model, adapter } = adapterWith({ 'org/a': a });
+
+      const first = outcome(model('org/a').doGenerate(callOptions(caller.signal)));
+      await turns(3);
+      caller.abort(reason);
+      expect(await first).toEqual({ ok: false, reason: caller.signal.reason });
+      load.resolve();
+      await turns(3);
+
+      expect(adapter.canLoadEntry(smallEntry, usable)).toBe(true);
+      expect(await model('org/a').doGenerate(callOptions())).toEqual(okResult('org/a'));
+    }
+  });
+
+  it('a load that fails after its caller has left marks the engine, and its failure is not left unhandled', async () => {
     const caller = new AbortController();
     const reason = new Error('caller left during the load');
-    const a = fakeProviderModel('org/a', {
-      load: () => {
-        caller.abort(reason);
-        return Promise.resolve();
-      },
-    });
+    const failure = sessionFailure();
+    const load = deferred<void>();
+    const a = fakeProviderModel('org/a', { load: () => load.promise });
+    const b = fakeProviderModel('org/b');
+    const { model, adapter } = adapterWith({ 'org/a': a, 'org/b': b });
+
+    const first = outcome(model('org/a').doGenerate(callOptions(caller.signal)));
+    await turns(3);
+    caller.abort(reason);
+    expect(await first).toEqual({ ok: false, reason });
+    expect(adapter.canLoadEntry(smallEntry, usable)).toBe(true);
+
+    // The caller has its answer, so nobody waits for the load any more. bun fails
+    // a test in which a rejection is left unhandled, so the turns after the
+    // failure are the check.
+    load.reject(failure);
+    await turns(5);
+
+    expect(adapter.canLoadEntry(smallEntry, usable)).toBe(false);
+    const second = await outcome(model('org/b').doGenerate(callOptions()));
+    expect(second.ok).toBe(false);
+    if (second.ok) return;
+    expect(second.reason).toBeInstanceOf(LocalEngineUnusableError);
+    if (!(second.reason instanceof LocalEngineUnusableError)) return;
+    expect(second.reason.cause).toBe(failure);
+    expect(b.counts).toEqual({ loads: 0, generates: 0, streams: 0 });
+  });
+
+  it('a call whose signal aborts before the load begins starts no load', async () => {
+    const caller = new AbortController();
+    const reason = new Error('caller left before the load');
+    const a = fakeProviderModel('org/a');
     const { model } = adapterWith({ 'org/a': a });
 
-    expect(await outcome(model('org/a').doGenerate(callOptions(caller.signal)))).toEqual({ ok: false, reason });
-    expect(a.counts).toEqual({ loads: 1, generates: 0, streams: 0 });
-    // The load itself completed, so the next call generates with no second load.
-    expect(await model('org/a').doGenerate(callOptions())).toEqual(okResult('org/a'));
-    expect(a.counts).toEqual({ loads: 1, generates: 1, streams: 0 });
+    // The call has the turn and asks the model whether it has loaded. The abort
+    // comes before that answer.
+    const first = outcome(model('org/a').doGenerate(callOptions(caller.signal)));
+    caller.abort(reason);
+    expect(await first).toEqual({ ok: false, reason });
+    await turns(3);
+    expect(a.counts).toEqual({ loads: 0, generates: 0, streams: 0 });
   });
 
   it('a generation failure after a successful load does not mark the engine', async () => {
