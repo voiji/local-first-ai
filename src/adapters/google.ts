@@ -11,11 +11,9 @@ import type { CloudAdapter, LanguageModelBuilder } from './types';
  * Gemini 2.5, native multimodal (image/audio/video) — features
  * stripped by the OpenAI-compatible endpoint Google also exposes.
  *
- * Catalog GENERATED via:
- *   google-include.json (editorial) + Google /v1beta/models
- *   (inputTokenLimit + chat-method filter) → google-catalog.json
- *
- * Refresh: `GOOGLE_API_KEY=... bun run refresh-catalogs --provider google`
+ * The catalog (google-catalog.json) is kept by hand. No script writes it.
+ * `GOOGLE_API_KEY=... bun run verify-catalogs -- --provider google`
+ * checks that the model names still exist at the provider.
  *
  * gemini-2.5-pro marked `frontier: true` (paid, rate-limited tier).
  */

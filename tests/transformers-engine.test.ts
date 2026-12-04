@@ -827,6 +827,7 @@ describe('transformers-js: each entry names its build per device', () => {
   const validRow = {
     id: 'transformers-js/org/model',
     quality: 0.2,
+    qualitySource: 'estimated',
     contextWindow: 8192,
     tools: false,
     vision: false,
@@ -893,7 +894,7 @@ describe('transformers-js: each entry names its build per device', () => {
   });
 
   it('the memory fields of every entry describe the larger of its two builds', () => {
-    // The rule of `scripts/refresh-local-catalogs.ts`, applied to the bytes of the
+    // The rule of `scripts/local-memory-rule.ts`, applied to the bytes of the
     // larger build: sizeMB = round(bytes / 2^20), vramMB = round(sizeMB * 1.1),
     // peakMemoryMB = sizeMB + round(sizeMB * 1.8) + round(kvBytesPerCtxToken * 4096 / 2^20) + 200.
     const largerBuildBytes = [386_495_938, 1_089_755_422, 1_578_954_395];

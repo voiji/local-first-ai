@@ -8,6 +8,7 @@ import { NO_CAPS } from '../src/pipeline/constants';
 const BASE = {
   id: 'some/model',
   quality: 0.5,
+  qualitySource: 'estimated',
   contextWindow: 4096,
   tools: false,
   vision: false,

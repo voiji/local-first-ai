@@ -348,7 +348,7 @@ describe('what a failed preparation leaves behind', () => {
     // A GPU buffer that fits the smallest webllm model and no other, and a
     // quality override that makes that model the first choice.
     const smallest = [...webllmCatalogJson].sort((a, b) => (a.vramMB ?? 0) - (b.vramMB ?? 0))[0];
-    if (smallest === undefined) throw new Error('webllm catalog empty — refresh-local-catalogs');
+    if (smallest === undefined) throw new Error('webllm catalog empty — edit the catalog by hand');
     const upgrades: UpgradeEvent[] = [];
     const r = aiRouter(
       { providers: { local: { webllm: true } }, quality: { [smallest.id]: 1 } },

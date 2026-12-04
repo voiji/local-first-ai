@@ -39,7 +39,7 @@ const ALL_PROVIDERS: readonly ProviderName[] = [...CLOUD_PROVIDERS, ...LOCAL_PRO
 export const arbitraryProviderName = (): fc.Arbitrary<ProviderName> => fc.constantFrom(...ALL_PROVIDERS);
 
 export const arbitraryQualitySource = (): fc.Arbitrary<QualitySource> =>
-  fc.constantFrom('aa', 'hf-blend', 'editorial', 'unknown');
+  fc.constantFrom('published', 'estimated', 'tier');
 
 export const arbitraryCostTier = (): fc.Arbitrary<'free' | 'low' | 'medium' | 'high'> =>
   fc.constantFrom('free', 'low', 'medium', 'high');

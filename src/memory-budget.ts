@@ -21,8 +21,8 @@ const MEMORY_HEADROOM = 0.5;
 
 /**
  * Routing-time baseline context window for peakMemoryMB derivation.
- * Mirrors `ROUTING_EFFECTIVE_CTX` in scripts/refresh-local-catalogs.ts —
- * a refresh-time constant baked into every catalog entry's peakMemoryMB.
+ * `scripts/local-memory-rule.ts` imports it: the peakMemoryMB of every
+ * catalog entry assumes this many tokens of context.
  * Per-call gating extends from this baseline using kvBytesPerCtxToken.
  */
 export const BASELINE_CTX_TOKENS = 4096;

@@ -2,32 +2,22 @@ import { ADAPTERS } from '../adapters';
 import type { ModelId, ProviderName } from '../types/branded';
 
 /**
- * Provenance of the `quality` field on a catalog entry. Public API:
- * consumers may read `entry.qualitySource` inside a custom `quality`
- * function to react to the provenance (e.g. distrust editorial entries
- * and supply their own number).
+ * Where the `quality` number of a catalog entry comes from. Public API: a
+ * custom `quality` function can read `entry.qualitySource` and react to it
+ * (for example, replace every estimated number with its own).
  *
- *   'aa'         — Artificial Analysis Intelligence Index (cross-provider,
- *                  refreshed via scripts/refresh-benchmarks.ts). Most cloud
- *                  and ≥1B open-weight entries land here.
- *   'hf-blend'   — Composite derived from HuggingFace Open LLM Leaderboard v2
- *                  per-benchmark scores. Used for OSS models when AA
- *                  doesn't cover them.
- *   'editorial'  — Hand-curated literal in include.json. Reserved for
- *                  provider-hosting facts (the rare case where a maintainer
- *                  knows something the benchmarks don't); should be a
- *                  vanishingly small share of the registry.
- *   'unknown'    — Reserved for future use. Auto-curation no longer
- *                  emits this — refresh-local-catalogs gates strictly
- *                  on benchmark coverage, so every catalog entry has
- *                  a real quality + source. Kept in the type for
- *                  forward compatibility (hand-curated forks may need
- *                  to model "callable via `pin`, not ranked").
+ *   'published'  The number follows a published score. `qualityRef` names it.
+ *   'estimated'  No published score covers the model. The number follows its
+ *                size and family. `qualityRef` says so.
+ *   'tier'       A cloud entry. The number comes from the entry's step
+ *                (best, standard, cheap), not from a benchmark.
+ *
+ * The catalogs are kept by hand. No script writes them.
  *
  * Stability: adding a new value is a minor-version change; renaming or
  * removing an existing value is major. See DESIGN.md§Public-API stability.
  */
-export type QualitySource = 'aa' | 'hf-blend' | 'editorial' | 'unknown';
+export type QualitySource = 'published' | 'estimated' | 'tier';
 
 export interface RegistryEntry {
   /** Canonical id, format `provider/model-id`. Branded — mint via modelIdOrThrow(). */
@@ -40,6 +30,12 @@ export interface RegistryEntry {
   quality: number;
   /** Provenance of the `quality` field — see {@link QualitySource}. */
   qualitySource: QualitySource;
+  /**
+   * The evidence behind `quality`, in a few words: the score and its source
+   * for a `published` entry, the reasoning for an `estimated` one. A `tier`
+   * entry needs none.
+   */
+  qualityRef?: string;
   /** Capability bits. */
   capabilities: {
     tools: boolean;
@@ -81,8 +77,8 @@ export interface RegistryEntry {
    */
   peakMemoryMB?: number;
   /**
-   * Provenance of `peakMemoryMB`. `'extrapolated'` — derived from an
-   * architecture formula at refresh time (the auto-curation default).
+   * Provenance of `peakMemoryMB`. `'extrapolated'` — derived from the
+   * size of the build and the model's architecture by a formula.
    * `'measured'` — taken from a real device run. Consumers writing
    * custom `quality` functions can read this to discount entries
    * whose memory budget is a heuristic rather than a measurement.
@@ -121,12 +117,22 @@ export interface Registry {
   byProvider: ReadonlyMap<ProviderName, readonly RegistryEntry[]>;
 }
 
+/**
+ * The registry of the named providers, in the order they are named. That
+ * order is the caller's: `resolveConfig` passes the cloud providers as the
+ * configuration wrote them. Ranking is a stable sort, so when two providers
+ * hold entries of equal rank the provider named first comes first.
+ *
+ * A name that is no adapter is skipped. A name given twice counts once, at
+ * its first place.
+ */
 export function buildRegistry(enabledProviders: readonly string[]): Registry {
   const byId = new Map<ModelId, RegistryEntry>();
   const byProvider = new Map<ProviderName, RegistryEntry[]>();
 
-  for (const adapter of ADAPTERS) {
-    if (!enabledProviders.includes(adapter.id)) continue;
+  for (const name of new Set(enabledProviders)) {
+    const adapter = ADAPTERS.find((a) => a.id === name);
+    if (adapter === undefined) continue;
     for (const entry of adapter.catalog) {
       byId.set(entry.id, entry);
       const existing = byProvider.get(entry.provider) ?? [];

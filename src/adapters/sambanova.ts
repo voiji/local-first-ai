@@ -9,11 +9,9 @@ import catalogJson from './sambanova-catalog.json';
  * variants. OpenAI-wire at https://api.sambanova.ai/v1. Free
  * per-account daily quota.
  *
- * Catalog GENERATED via:
- *   sambanova-include.json (editorial: full facts) + SambaNova
- *   /v1/models (id existence only) → sambanova-catalog.json
- *
- * Refresh: `SAMBANOVA_API_KEY=... bun run refresh-catalogs --provider sambanova`
+ * The catalog (sambanova-catalog.json) is kept by hand. No script writes it.
+ * `SAMBANOVA_API_KEY=... bun run verify-catalogs -- --provider sambanova`
+ * checks that the model names still exist at the provider.
  *
  * Model id namespace: PascalCase names without upstream-org prefix
  * (`DeepSeek-R1`, not `deepseek-ai/...`). ModelId regex permits

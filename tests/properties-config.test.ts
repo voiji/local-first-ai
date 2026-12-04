@@ -3,13 +3,12 @@ import * as fc from 'fast-check';
 import * as v from 'valibot';
 import { LOCAL_ADAPTER_TO_KEY, resolveConfig } from '../src/config';
 import { InvalidProviderConfigError } from '../src/errors';
-import { aaFactsFor, benchmarkedBaseModelIds, benchmarkModels, qualityInfoFor } from '../src/registry/quality';
 import { type Config, ConfigSchema, type LocalProviderConfig } from '../src/schemas';
 
 /**
- * Mutation-killing properties for src/config.ts, src/schemas.ts and
- * src/registry/quality.ts. Each property states an invariant of the
- * resolver / schema / benchmark lookup, not the implementation text.
+ * Mutation-killing properties for src/config.ts and src/schemas.ts. Each
+ * property states an invariant of the resolver or the schema, not the
+ * implementation text.
  */
 
 const CLOUD = ['anthropic', 'openai'] as const;
@@ -178,58 +177,6 @@ describe('properties: ConfigSchema picklists', () => {
         expect(accepted({ [key]: other })).toBe(members.includes(other));
       }),
       { numRuns: 200 },
-    );
-  });
-});
-
-describe('properties: benchmark lookups agree with data/benchmarks.json', () => {
-  const entries = Object.entries(benchmarkModels);
-
-  it('benchmarkedBaseModelIds is every key of the file, in file order', () => {
-    expect(benchmarkedBaseModelIds).toEqual(entries.map(([id]) => id));
-    expect(benchmarkedBaseModelIds.length).toBeGreaterThan(0);
-  });
-
-  it('qualityInfoFor returns the row quality and its source', () => {
-    fc.assert(
-      fc.property(fc.constantFrom(...entries), ([id, entry]) => {
-        const info = qualityInfoFor(id);
-        expect(info?.quality).toBe(entry.quality);
-        expect(info?.qualitySource).toBe(entry.qualitySource);
-      }),
-      { numRuns: 300 },
-    );
-  });
-
-  it('aaFactsFor is null iff the entry has neither AA price nor AA ttft, else carries exactly those facts', () => {
-    fc.assert(
-      fc.property(fc.constantFrom(...entries), ([id, entry]) => {
-        const facts = aaFactsFor(id);
-        const price = entry.aaPricePerMTok;
-        const ttft = entry.aaTimeToFirstTokenSeconds;
-        if (price === undefined && ttft === undefined) {
-          expect(facts).toBeNull();
-        } else {
-          expect(facts).toStrictEqual({
-            ...(price !== undefined && { pricePerMTok: price }),
-            ...(ttft !== undefined && { timeToFirstTokenSeconds: ttft }),
-          });
-        }
-      }),
-      { numRuns: 300 },
-    );
-  });
-
-  it('ids outside the table yield null from every lookup', () => {
-    fc.assert(
-      fc.property(
-        fc.string().filter((s) => !Object.hasOwn(benchmarkModels, s)),
-        (id) => {
-          expect(aaFactsFor(id)).toBeNull();
-          expect(qualityInfoFor(id)).toBeNull();
-        },
-      ),
-      { numRuns: 100 },
     );
   });
 });

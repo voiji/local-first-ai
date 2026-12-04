@@ -99,7 +99,7 @@ Seven config fields, four signals, five events, two methods. See `docs/DESIGN.md
 
 **Quality data**
 
-Library defaults are benchmark-only. Every catalog `quality` traces to Artificial Analysis Intelligence Index (`qualitySource: 'aa'`), HF Open LLM Leaderboard v2 composite (`'hf-blend'`), or `qualitySource: 'unknown'` with `quality: 0` when no benchmark resolves. The single `'editorial'` entry is `prompt-api/text` (browser-built-in engines are closed-weight and absent from public leaderboards).
+Library defaults come from catalogs that are kept by hand. Every catalog `quality` states its source in `qualitySource`: `'published'` (a published score), `'estimated'` (no published score backs the number) or `'tier'` (the value of the entry's price step). A `published` or `estimated` entry says where its number comes from in `qualityRef`. In this release every cloud entry is `'estimated'`, with the number of the retired benchmark data, and no entry is `'tier'`.
 
 Consumers correct the defaults via `Config.quality` — strictly optional, fully overrideable.
 
@@ -108,7 +108,7 @@ Consumers correct the defaults via `Config.quality` — strictly optional, fully
 - Per-prompt predictive routing (use NotDiamond / RouteLLM / openrouter/auto — they compose with this library's `quality` function form).
 - Per-capability quality scoring (deferred until public per-benchmark data covers cloud frontier).
 - Cache-aware effective-cost gating (deferred until concrete demand surfaces).
-- Arena ELO live wiring (refresh script stubs Arena with explicit logging; reactivates when LMSYS publishes a stable dataset contract).
+- Arena ELO live wiring (the benchmark pipeline that held the stub was removed, and nothing reads Arena data).
 - `extra/` self-hosted candidates (needs a canonical-id convention; defers until enterprise demand surfaces).
 
 See `docs/DESIGN.md#out-of-scope` for the complete deferral list.

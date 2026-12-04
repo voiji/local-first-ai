@@ -16,6 +16,7 @@ import { arbitraryCostTier } from './arbitraries';
 const minimal: CatalogJsonEntry = {
   id: 'anthropic/some-model',
   quality: 0.5,
+  qualitySource: 'tier',
   contextWindow: 200_000,
   tools: true,
   vision: false,
@@ -63,8 +64,11 @@ describe('CatalogJsonSchema', () => {
 
   it('accepts every documented enum member and refuses any other string', () => {
     for (const costTier of ['free', 'low', 'medium', 'high']) expect(accepts({ ...minimal, costTier })).toBe(true);
-    for (const qualitySource of ['aa', 'hf-blend', 'editorial', 'unknown']) {
+    for (const qualitySource of ['published', 'estimated', 'tier']) {
       expect(accepts({ ...minimal, qualitySource })).toBe(true);
+    }
+    for (const qualitySource of ['aa', 'hf-blend', 'editorial', 'unknown']) {
+      expect(accepts({ ...minimal, qualitySource })).toBe(false);
     }
     for (const peakMemoryConfidence of ['measured', 'extrapolated']) {
       expect(accepts({ ...minimal, peakMemoryConfidence })).toBe(true);
@@ -83,7 +87,16 @@ describe('CatalogJsonSchema', () => {
   });
 
   it('refuses a row with a required field missing or of the wrong type', () => {
-    for (const key of ['id', 'quality', 'contextWindow', 'tools', 'vision', 'costTier', 'typicalFirstTokenMs']) {
+    for (const key of [
+      'id',
+      'quality',
+      'qualitySource',
+      'contextWindow',
+      'tools',
+      'vision',
+      'costTier',
+      'typicalFirstTokenMs',
+    ]) {
       const row: Record<string, unknown> = { ...minimal };
       delete row[key];
       expect(accepts(row)).toBe(false);
@@ -99,7 +112,6 @@ describe('CatalogJsonSchema', () => {
     const [row] = v.parse(CatalogJsonSchema, [minimal]);
     expect(row).toEqual({
       ...minimal,
-      qualitySource: 'editorial',
       frontier: false,
       builtIn: false,
       capabilitySource: 'provider',
@@ -109,7 +121,10 @@ describe('CatalogJsonSchema', () => {
   it('keeps every optional field a row states', () => {
     const full: CatalogJsonEntry = {
       ...minimal,
-      qualitySource: 'aa',
+      qualitySource: 'published',
+      qualityRef: 'MMLU-Pro 0.41, Epoch AI 2026-12',
+      step: '2B',
+      family: 'Qwen3',
       frontier: true,
       sizeMB: 900,
       vramMB: 1200,
@@ -133,7 +148,7 @@ describe('toRegistryEntry', () => {
       provider: 'anthropic',
       local: false,
       quality: 0.5,
-      qualitySource: 'editorial',
+      qualitySource: 'tier',
       capabilitySource: 'provider',
       capabilities: { tools: true, vision: false, audio: false, json: true, contextWindow: 200_000 },
       costTier: 'medium',
@@ -150,7 +165,10 @@ describe('toRegistryEntry', () => {
       {
         id: 'webllm/some-model',
         quality: 0.25,
-        qualitySource: 'hf-blend',
+        qualitySource: 'estimated',
+        qualityRef: 'estimated: 1.7B, Qwen3 family',
+        step: '2B',
+        family: 'Qwen3',
         capabilitySource: 'openrouter',
         contextWindow: 4096,
         tools: false,
@@ -173,7 +191,8 @@ describe('toRegistryEntry', () => {
       provider: 'webllm',
       local: true,
       quality: 0.25,
-      qualitySource: 'hf-blend',
+      qualitySource: 'estimated',
+      qualityRef: 'estimated: 1.7B, Qwen3 family',
       capabilitySource: 'openrouter',
       capabilities: { tools: false, vision: true, audio: false, json: true, contextWindow: 4096 },
       costTier: 'free',

@@ -12,7 +12,7 @@ Tracking issue: `ai-router-6kk`.
 - Three new fast-check test files: `tests/properties-pipeline.test.ts`,
   `tests/properties-config.test.ts`, `tests/properties-contracts.test.ts`.
 - `resolveConfig` takes `unknown`. It is the trust boundary and it parses its input.
-- `src/registry/quality.ts` exports `benchmarkModels`, the parsed benchmark table.
+- `src/registry/quality.ts` exports `benchmarkModels`, the parsed benchmark table. The file was deleted later with the benchmark pipeline.
 - The pre-commit `drift-referents` run leaves out the Stryker sandbox directory.
   The sandbox holds a copy of each test file during a run, and a failed run leaves it on disk.
 

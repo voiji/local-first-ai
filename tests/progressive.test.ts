@@ -25,7 +25,7 @@ const fullDevice: AvailabilitySnapshot = {
   // memoryGB explicit so the fitsMemoryBudget heuristic doesn't fall
   // back to FALLBACK_DEVICE_MEMORY_GB (4 GB × 0.5 = 2 GB budget) —
   // tests that depend on multiple prep targets passing the memory
-  // gate need headroom regardless of what the refreshed catalog
+  // gate need headroom regardless of what the edited catalog
   // contains. 16 GB matches a typical dev desktop.
   device: { hasGPU: true, gpuMaxBuffer: 8_000_000_000, memoryGB: 16 },
   cachedModels: new Set<ModelId>(),
@@ -36,7 +36,7 @@ const fullDevice: AvailabilitySnapshot = {
 // pick on first call; identical to the rule used by aiRouter.
 // Previously TARGET picked the highest-quality WEBLLM entry, which
 // worked accidentally (transformers-js entries exceeded the memory
-// gate today). A future refresh shrinking a transformers-js peak would
+// gate today). A future catalog edit shrinking a transformers-js peak would
 // have flipped production but left the fixture stale — fragile.
 const allEntries = [
   ...v.parse(CatalogJsonSchema, webllmCatalogJson).map((e) => toRegistryEntry(e, 'webllm')),
@@ -50,7 +50,7 @@ const prodPrepTargets = pickPrepTargets(
   (e) => e.quality,
 );
 const firstPrepTarget = prodPrepTargets[0];
-if (firstPrepTarget === undefined) throw new Error('no prep target for fullDevice — refresh-local-catalogs');
+if (firstPrepTarget === undefined) throw new Error('no prep target for fullDevice — edit the catalog by hand');
 const TARGET = firstPrepTarget.id;
 // The tests below are about how preparation runs, not about which model is
 // good enough to prepare. The models that fit `fullDevice` sit below the
@@ -297,12 +297,12 @@ describe('aiRouter progressive enhancement', () => {
     // Production rule applied here too: highest-quality transformers-js
     // entry whose peakMemoryMB fits the fixture's memory budget
     // (memoryGB × MEMORY_HEADROOM = 16 × 0.5 = 8 GB). Whatever the
-    // current refresh produces, the highest-quality fitting entry wins.
+    // catalog holds, the highest-quality fitting entry wins.
     const TAB_BUDGET_MB = (fullDevice.device.memoryGB ?? 4) * 1024 * 0.5;
     const expected = [...transformersJsCatalogJson]
       .filter((e) => e.peakMemoryMB === undefined || e.peakMemoryMB <= TAB_BUDGET_MB)
       .sort((a, b) => b.quality - a.quality)[0];
-    if (expected === undefined) throw new Error('no transformers-js entry fits 2GB budget — refresh-local-catalogs');
+    if (expected === undefined) throw new Error('no transformers-js entry fits 2GB budget — edit the catalog by hand');
     expect(preppedTargets).toEqual([modelIdOrThrow(expected.id)]);
   });
 
