@@ -6,13 +6,14 @@ Spec: `docs/specs/2026-12-04-curated-ladder-design.md`. Status: approved by the 
 
 | Task | State |
 |---|---|
-| T0 | spec and plan tracked (881633a). The merge of `load-fallback` waits for round two of the Chrome checks. |
-| T1 to T5, T2b | merged (c3763e4). Board rows closed (d8bb6c3). Sweep: 5 passed, 0 failed, 3 skipped. Mutation run owed. |
-| T6 to T8 | on `lane/load-fallback` (74699c0) with review fixes. Round one in Chrome: cancel did not stop generation, and some dtype builds return garbage. Round two runs. |
+| T0 | done. Spec and plan tracked (881633a). `load-fallback` merged (3128a1e) after four rounds in real Chrome. |
+| T1 to T5, T2b | done. Merged (c3763e4). |
+| T6 to T8 | done. Merged (3128a1e), with the call queue per engine, the WebLLM stop flag fix and the one-model-per-Worker rule. |
 | T9 | proposal written (`lane/ladder`, 6e91010). Waits for the owner. |
-| T10, T11 | in progress on `lane/floor`. |
-| T12 to T15 | not started. They wait for the merge of `load-fallback`. |
-| T16, T17 | not started |
+| T10, T11 | done. Merged (93a67ed). The error text names the floor (df81b92). |
+| Gates | passed at 4c9e49a. Mutation baseline 205 of 2478. Sweep 5 passed, 0 failed, 6 skipped. |
+| T12 to T15 | in progress on `lane/catalogs`. |
+| T16, T17 | not started. T16 waits for the owner. |
 
 ## Plan header: surprises from the seam-scan
 
