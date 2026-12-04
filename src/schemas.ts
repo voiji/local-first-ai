@@ -114,9 +114,10 @@ const QualityScoresSchema = v.record(v.pipe(v.string(), v.minLength(1)), Quality
 
 /**
  * Function form of `quality`. Valibot can't structurally validate
- * function arity or return shape, so we accept any function and trust
- * the TypeScript types at the call site. Runtime errors from the
- * function propagate as call failures (see DESIGN.md§Behavior§Ranking).
+ * function arity or return shape, so we accept any function here. Each
+ * result is parsed when the function runs: `resolveScore` in
+ * `src/quality.ts` applies `QualityScoreSchema` to it. Runtime errors from
+ * the function propagate as call failures (see DESIGN.md§Behavior§Ranking).
  */
 export const QualityFnSchema = v.custom<QualityFn>(
   (input) => v.is(v.function(), input),

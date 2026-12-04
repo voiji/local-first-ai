@@ -29,7 +29,7 @@ export interface PrepErrorEvent {
  * least one entry. Two: every candidate was tried and failed, and the
  * `minLocalQuality` floor held back a local model. Carries a per-entry
  * drop reason so consumers can show actionable feedback ("your
- * 33k-char prompt requires a long-context model; none of your
+ * 33k-char prompt requires a long-context model, and none of your
  * configured providers expose one", or "the cloud is down and your
  * local model is below the floor"). A pinned call never fires it.
  */

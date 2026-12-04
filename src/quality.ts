@@ -20,7 +20,7 @@ export interface RankContext {
  * `[0, 1]` to override the library default, or `null` to fall back to
  * the bundled registry score for that entry. A result that is not a
  * number from 0 to 1 (`NaN`, an infinity, a value outside the range)
- * falls back the same way: see `resolveScore`. Errors propagate — they
+ * falls back the same way: see `resolveScore`. Errors propagate. They
  * fail the call rather than being silently swallowed.
  */
 export type QualityFn = (entry: RegistryEntry, ctx: RankContext) => number | null;

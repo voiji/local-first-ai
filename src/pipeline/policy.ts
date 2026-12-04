@@ -25,8 +25,8 @@ const catalogQuality: ScoreFn = (entry) => entry.quality;
 /**
  * Reasons an entry was dropped by eligibility filtering. Emitted via
  * the `'capability-mismatch'` event when a call fails (see
- * `routerFailure` in `src/router.ts`) — gives the consumer a structured
- * diagnostic ("your prompt triggered longContext; none of your entries
+ * `routerFailure` in `src/router.ts`). It gives the consumer a structured
+ * diagnostic ("your prompt triggered longContext, and none of your entries
  * declared a big enough contextWindow") instead of an opaque RouterError.
  *
  * `localFloor` is the one reason that depends on the whole set: see

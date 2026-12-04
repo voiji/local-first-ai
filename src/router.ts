@@ -118,8 +118,8 @@ async function runFailover(
  *
  * - No attempt: the pool was empty. The diagnosis carries every drop
  *   reason, so the consumer can show feedback ("33k-char prompt requires
- *   long context; none of your configured providers expose one") in place
- *   of an opaque `no-eligible-candidates`.
+ *   long context, and none of your configured providers expose one") in
+ *   place of an opaque `no-eligible-candidates`.
  * - Every candidate was tried and failed. Policy is not why the call
  *   failed, with one exception: the `minLocalQuality` floor held back a
  *   local model that could have answered. The diagnosis is emitted only if
