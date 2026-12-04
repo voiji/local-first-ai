@@ -117,6 +117,40 @@ describe('the connection decides whether a model is prepared in the background',
     expect(loaderRuns({ mode: 'off', respectsConnection: false })).toBe(false);
   });
 
+  it('a connection that is slow at construction says why to a listener attached in the same tick, once', async () => {
+    installConnection({ saveData: true });
+    const best = [...webllmCatalogJson].sort((a, b) => b.quality - a.quality)[0];
+    if (best === undefined) throw new Error('webllm catalog empty');
+    const r = aiRouter(mixed, { availability: roomyDevice, loadEngine: async () => {} });
+    const deferred: PrepDeferredEvent[] = [];
+    r.control.on('prep-deferred', (e) => deferred.push(e));
+
+    // The event waits one microtask, so the caller holds `control` first.
+    expect(deferred).toEqual([]);
+    await Promise.resolve();
+    expect(deferred).toEqual([{ target: best.id, reason: 'network' }]);
+
+    // Nothing announces it a second time: not warm(), not a call.
+    r.control.warm();
+    try {
+      await r.model.doGenerate(callOptions());
+    } catch {
+      /* the offline provider rejects the call */
+    }
+    expect(deferred).toEqual([{ target: best.id, reason: 'network' }]);
+  });
+
+  it('a slow connection at construction says nothing when preparation was switched off by the caller', async () => {
+    installConnection({ saveData: true });
+    const r = aiRouter(mixed, { availability: roomyDevice, prep: 'off' });
+    const deferred: PrepDeferredEvent[] = [];
+    r.control.on('prep-deferred', (e) => deferred.push(e));
+
+    await Promise.resolve();
+
+    expect(deferred).toEqual([]);
+  });
+
   it('a connection that turns slow aborts the download in flight and says why', async () => {
     const connection = installConnection({ effectiveType: '4g' });
     const loader = hangingLoader();

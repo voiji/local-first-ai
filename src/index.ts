@@ -1,11 +1,11 @@
 import type { LanguageModelV4 } from '@ai-sdk/provider';
+import * as v from 'valibot';
 import { ADAPTERS } from './adapters';
 import type { BuildContext, LanguageModelBuilder, LocalAdapterId } from './adapters/types';
 import { type AvailabilitySnapshot, canLoad, isAvailable, NO_AVAILABILITY } from './availability';
 import { LOCAL_ADAPTER_TO_KEY, type ResolvedConfig, resolveConfig } from './config';
 import { type CrossTab, withCrossTab } from './cross-tab';
 import { addConnectionChangeListener, getNavigatorConnection } from './dom-glue';
-import { MissingPinnedModelError } from './errors';
 import {
   type AttemptEvent,
   type CapabilityMismatchEvent,
@@ -22,10 +22,10 @@ import { rankByTier } from './pipeline/ranking';
 import { pickPrepTargets } from './prep-targets';
 import { wrapWithPrepTrigger } from './prep-trigger';
 import { createPrepare, type Prepare, type PrepareDeps, type PrepareStatus } from './prepare';
-import { normalizeQuality, type QualityFn, type RankContext, resolveScore } from './quality';
+import { type RankContext, resolveScore } from './quality';
 import type { RegistryEntry } from './registry';
 import { createRouter, type RouterConfig } from './router';
-import type { Config } from './schemas';
+import { type Config, ConfigSchema } from './schemas';
 import { createSignal, type Signal } from './signal';
 import { type ModelId, modelId } from './types/branded';
 
@@ -83,9 +83,11 @@ export interface ControlCurrent {
   readonly provider: string;
   readonly local: boolean;
   /**
-   * `true` when the live model wasn't found via the immediately-servable
-   * path (isAvailable). Either it needs a download (`canLoad` fallback)
-   * or every gate failed and we're at the last-resort highest-rank pick.
+   * `true` when the live model itself cannot serve right now: it is not
+   * healthy, or not immediately servable (isAvailable). Either it needs a
+   * download (`canLoad` fallback), or it is in a health cooldown, or the
+   * device can load nothing and we're at the last-resort highest-rank pick.
+   * A pinned model is judged the same way, on its own state.
    * Consumers can use this to surface a "downloading…" state, prompt
    * the user to add a cloud key, or explicitly call `control.warm()`.
    */
@@ -132,6 +134,11 @@ export interface Control {
    *   `'prep-deferred'` fires once when sequential prep mode defers prep until
    *                     the first call settles. Lets a UI show "prep will start
    *                     after this call" instead of an inaccurate "downloading".
+   *                     Also fires once, with `reason: 'network'`, when a slow
+   *                     connection switched prep off at construction. That one
+   *                     is delivered a microtask after `aiRouter()` returns:
+   *                     subscribe in the same tick to receive it. Events are
+   *                     not replayed to a later subscriber.
    */
   on<E extends keyof ControlEventMap>(event: E, handler: (e: ControlEventMap[E]) => void): () => void;
 }
@@ -228,6 +235,55 @@ export interface AiRouterOptions {
   readonly localWorkers?: Readonly<Partial<Record<LocalAdapterId, Worker>>>;
 }
 
+/**
+ * Every `Config` field a child may override, each one present. The mapped
+ * type makes `childConfig` name every field: a field added to `Config` is a
+ * compile error there until it is carried into children.
+ */
+type OverridableFields = { [K in Exclude<keyof Config, 'providers'>]-?: Config[K] | undefined };
+
+/**
+ * The configuration of a child, as a caller would write it: the parent's
+ * with the overrides on top. An override that is `undefined` keeps the
+ * parent's value; `Partial<Config>` has no "delete" semantic. `providers`
+ * always stays the parent's.
+ */
+function childConfig(parent: Config, overrides: Partial<Config>): Config {
+  const fields: OverridableFields = {
+    privacy: overrides.privacy ?? parent.privacy,
+    costCeiling: overrides.costCeiling ?? parent.costCeiling,
+    localPreference: overrides.localPreference ?? parent.localPreference,
+    costPreference: overrides.costPreference ?? parent.costPreference,
+    pin: overrides.pin ?? parent.pin,
+    quality: overrides.quality ?? parent.quality,
+  };
+  return {
+    providers: parent.providers,
+    ...(fields.privacy !== undefined && { privacy: fields.privacy }),
+    ...(fields.costCeiling !== undefined && { costCeiling: fields.costCeiling }),
+    ...(fields.localPreference !== undefined && { localPreference: fields.localPreference }),
+    ...(fields.costPreference !== undefined && { costPreference: fields.costPreference }),
+    ...(fields.pin !== undefined && { pin: fields.pin }),
+    ...(fields.quality !== undefined && { quality: fields.quality }),
+  };
+}
+
+/**
+ * The caller's configuration as it is right now, in objects of our own.
+ * The schema's parse builds a new object at every level (the configuration,
+ * `providers`, a per-provider object and its `headers`, the object form of
+ * `local`, the record form of `quality`) and keeps functions (`fetch`,
+ * `quality`) by reference. A router and its `with()` children read this
+ * copy only, so a later change to the caller's object reaches neither.
+ *
+ * An input the schema rejects is returned as it is: `resolveConfig` then
+ * refuses it with the public error class.
+ */
+function snapshotConfig(input: Config): Config {
+  const parsed = v.safeParse(ConfigSchema, input);
+  return parsed.success ? parsed.output : input;
+}
+
 interface RouterCtx {
   readonly resolved: ResolvedConfig;
   readonly health: Health;
@@ -283,7 +339,8 @@ function normalizePrep(input: AiRouterOptions['prep']): ResolvedPrep {
 }
 
 export function aiRouter(input: Config, opts: AiRouterOptions = {}): { model: LanguageModelV4; control: Control } {
-  const resolved = resolveConfig(input);
+  const written = snapshotConfig(input);
+  const resolved = resolveConfig(written);
   const initial = opts.availability ?? NO_AVAILABILITY;
   // Live snapshot — cachedModels is mutated when prep completes so the
   // router's next call routes to the freshly-cached entry. Shared by
@@ -316,7 +373,11 @@ export function aiRouter(input: Config, opts: AiRouterOptions = {}): { model: La
   const networkConstrained = respectsConnection && isNetworkConstrained();
   const prepMode: 'sequential' | 'concurrent' | 'off' = networkConstrained ? 'off' : declaredPrepMode;
   if (networkConstrained && prepTarget !== undefined && declaredPrepMode !== 'off') {
-    events.emitPrepDeferred({ target: prepTarget.id, reason: 'network' });
+    // One microtask later, not now: the caller does not hold `control`
+    // until aiRouter() returns, and events are not replayed. A listener
+    // attached in the same tick as the aiRouter() call receives this.
+    const deferred: PrepDeferredEvent = { target: prepTarget.id, reason: 'network' };
+    queueMicrotask(() => events.emitPrepDeferred(deferred));
   }
   const prepare =
     prepMode !== 'off' && prepTarget !== undefined
@@ -377,10 +438,14 @@ export function aiRouter(input: Config, opts: AiRouterOptions = {}): { model: La
     ...(prepTarget && { prepTarget }),
     ...(opts.localWorkers && { workers: opts.localWorkers }),
   };
-  return buildModelAndControl(ctx, buildRouterConfig(resolved));
+  return buildModelAndControl(ctx, buildRouterConfig(resolved), written);
 }
 
-function buildModelAndControl(ctx: RouterCtx, config: RouterConfig): { model: LanguageModelV4; control: Control } {
+function buildModelAndControl(
+  ctx: RouterCtx,
+  config: RouterConfig,
+  raw: Config,
+): { model: LanguageModelV4; control: Control } {
   const buildCtx: BuildContext = {
     hasGPU: ctx.availability.device.hasGPU,
     ...(ctx.workers && { workers: ctx.workers }),
@@ -401,41 +466,32 @@ function buildModelAndControl(ctx: RouterCtx, config: RouterConfig): { model: La
   const control = buildControl({
     ctx,
     config,
+    raw,
   });
   return { model, control };
 }
 
+/**
+ * A child router. Its configuration (`childConfig`) is checked by
+ * `resolveConfig` exactly as `aiRouter()` checks a fresh configuration,
+ * so a child throws what a fresh router with the same configuration
+ * throws: `EmptyCandidatePoolError` for `privacy: 'local'` with no local
+ * engine, `MissingPinnedModelError` for an unknown pin,
+ * `InvalidProviderConfigError` for a value the schema rejects.
+ *
+ * Only the routing fields of the resolved child are used. The registry,
+ * the provider clients and the health records are built once per
+ * `aiRouter()` call and shared by every child through `ctx`.
+ */
 function withOverrides(
   ctx: RouterCtx,
-  parent: RouterConfig,
+  parent: Config,
   overrides: Partial<Config>,
 ): { model: LanguageModelV4; control: Control } {
-  // When `quality` appears in overrides we normalize it fresh; when it
-  // doesn't, the child inherits the parent's (already-normalized) form.
-  // Explicitly clearing via `quality: undefined` falls through to the
-  // parent — Partial<Config> has no "delete" semantic. Consumers needing
-  // a no-override child today should not pass quality on the parent.
-  const childQuality: QualityFn | undefined =
-    overrides.quality !== undefined ? normalizeQuality(overrides.quality) : parent.quality;
-  const merged: RouterConfig = {
-    privacy: overrides.privacy ?? parent.privacy,
-    costCeiling: overrides.costCeiling ?? parent.costCeiling,
-    ...(parent.localPreference !== undefined && {
-      localPreference: overrides.localPreference ?? parent.localPreference,
-    }),
-    ...(parent.costPreference !== undefined && { costPreference: overrides.costPreference ?? parent.costPreference }),
-    ...(childQuality !== undefined && { quality: childQuality }),
-  };
-  const pin = overrides.pin ?? parent.pin;
-  if (pin !== undefined) {
-    const minted = modelId(pin);
-    const pinId = minted.isOk() ? minted.value : null;
-    if (pinId === null || !ctx.resolved.registry.byId.has(pinId)) {
-      throw new MissingPinnedModelError(pin);
-    }
-    return buildModelAndControl(ctx, { ...merged, pin: pinId });
-  }
-  return buildModelAndControl(ctx, merged);
+  // Copied like the root's configuration: the caller's override object (a
+  // `quality` record, say) is read now and never again.
+  const raw = snapshotConfig(childConfig(parent, overrides));
+  return buildModelAndControl(ctx, buildRouterConfig(resolveConfig(raw)), raw);
 }
 
 function buildPrepare(
@@ -524,15 +580,51 @@ function buildRouterConfig(resolved: ResolvedConfig): RouterConfig {
   return minted.isOk() ? { ...base, pin: minted.value } : base;
 }
 
+/** Field-by-field equality of two `current` values. It names every field of `ControlCurrent`. */
+function sameCurrent(a: ControlCurrent, b: ControlCurrent): boolean {
+  const same: { readonly [K in keyof ControlCurrent]-?: boolean } = {
+    id: a.id === b.id,
+    provider: a.provider === b.provider,
+    local: a.local === b.local,
+    degraded: a.degraded === b.degraded,
+  };
+  return Object.values(same).every((equal) => equal);
+}
+
 interface BuildControlDeps {
   readonly ctx: RouterCtx;
   readonly config: RouterConfig;
+  /**
+   * The configuration as a caller would write it; the parent of any `with()`
+   * child. Always a copy the router owns (`snapshotConfig`), never the
+   * caller's object.
+   */
+  readonly raw: Config;
 }
 
 function buildControl(deps: BuildControlDeps): Control {
-  const { ctx, config } = deps;
+  const { ctx, config, raw } = deps;
   const { resolved, health, availability, events, prepare } = ctx;
   const allEntries = [...resolved.registry.byId.values()];
+
+  // "Serves now": healthy, and usable without a download. One rule for
+  // `candidates[].available`, for the first step of the pick in `recompute`,
+  // and for `current.degraded`.
+  const servesAt = (e: RegistryEntry, now: number): boolean =>
+    health.isHealthy(e.id, now) && isAvailable(e, availability);
+
+  // What `current` says about one entry at one moment. Degraded says whether
+  // the entry itself serves now. A pinned model is judged on its own state,
+  // not on its rank: a healthy pinned model that is not the top-ranked one,
+  // or that policy keeps out of the ranking, is the model that serves and is
+  // not degraded. A pin stays subject to health, so a pinned model in a
+  // cooldown is degraded.
+  const describe = (e: RegistryEntry, now: number): ControlCurrent => ({
+    id: e.id,
+    provider: e.provider,
+    local: e.local,
+    degraded: !servesAt(e, now),
+  });
 
   const recompute = (): { candidates: readonly ControlCandidate[]; current: ControlCurrent } => {
     const eligible = filterEligible(NO_CAPS, config, allEntries);
@@ -550,39 +642,43 @@ function buildControl(deps: BuildControlDeps): Control {
     // ctx.required — that's expected and documented.
     const ctx: RankContext = { required: NO_CAPS, availability };
     const now = Date.now();
+    const servesNow = (e: RegistryEntry): boolean => servesAt(e, now);
     const cs: readonly ControlCandidate[] = ranked.map((e) => ({
       id: e.id,
       score: resolveScore(e, ctx, config.quality),
-      available: health.isHealthy(e.id, now) && isAvailable(e, availability),
+      available: servesNow(e),
     }));
     // Pin overrides selection — the router proceeds against a pinned
     // candidate even when policy/health would skip it. Mirror that here so
     // control.current honours the consumer's explicit choice.
     const pinned = config.pin !== undefined ? resolved.registry.byId.get(config.pin) : undefined;
-    // Three-step pick: (1) immediately servable, (2) loadable but needs
-    // download, (3) last-resort highest-rank even if it'd fail. Step (2)
-    // prevents silently picking a webllm entry that won't fit the GPU
-    // buffer or a transformers-js entry that would OOM the browser.
-    const available = ranked.find((e) => health.isHealthy(e.id, now) && isAvailable(e, availability));
-    const loadable = available ?? ranked.find((e) => health.isHealthy(e.id, now) && canLoad(e, availability));
+    // Four-step pick: (1) immediately servable, (2) healthy and loadable
+    // but needs a download, (3) loadable but in a health cooldown,
+    // (4) last-resort highest-rank when the device can load nothing.
+    // Steps (2) and (3) prevent silently picking a webllm entry that
+    // won't fit the GPU buffer or a transformers-js entry that would OOM
+    // the browser. Step (3) exists because a cooldown ends and a device
+    // limit does not: when every loadable entry has just failed, `current`
+    // still names one of them, never an entry the device cannot load.
+    const available = ranked.find(servesNow);
+    const loadable =
+      available ??
+      ranked.find((e) => health.isHealthy(e.id, now) && canLoad(e, availability)) ??
+      ranked.find((e) => canLoad(e, availability));
     const choice = pinned ?? loadable ?? ranked[0];
     if (!choice) {
       throw new Error(
         'ai-router: no eligible entries for the configured registry (resolveConfig should have caught this)',
       );
     }
-    // Pinned models override availability, so don't mark them degraded
-    // unless the pin happens to also be currently unavailable.
-    const degraded = pinned !== undefined ? pinned.id !== available?.id : choice.id !== available?.id;
-    return {
-      candidates: cs,
-      current: { id: choice.id, provider: choice.provider, local: choice.local, degraded },
-    };
+    return { candidates: cs, current: describe(choice, now) };
   };
 
   const initial = recompute();
   const status = createSignal<'ready' | 'preparing'>('ready');
-  const current = createSignal<ControlCurrent>(initial.current);
+  // `recompute` and `describe` build a new object each time. Compared field
+  // by field, a `set` with nothing new in it reaches no subscriber.
+  const current = createSignal<ControlCurrent>(initial.current, { equals: sameCurrent });
   const progress = createSignal<number | null>(null);
   const candidates = createSignal<readonly ControlCandidate[]>(initial.candidates);
 
@@ -590,7 +686,13 @@ function buildControl(deps: BuildControlDeps): Control {
   // via the same tier function as ranking. Two-entry compare keeps the
   // comparison local — independent of which third-party entries happen
   // to be `available`/`loadable` right now.
+  //
+  // A pinned control has one model, the pin: nothing outranks it. The router
+  // serves the pin whatever else becomes ready, so `current` stays on it and
+  // no `upgrade` is announced. Each `with()` child has its own `config`, so a
+  // pinned child stays while its unpinned parent moves.
   const outranksCurrent = (target: RegistryEntry): boolean => {
+    if (config.pin !== undefined) return false;
     const fromId = current.get().id;
     const fromEntry = allEntries.find((e) => e.id === fromId);
     if (fromEntry === undefined) return true;
@@ -613,17 +715,29 @@ function buildControl(deps: BuildControlDeps): Control {
   // tier-4 uncached webllm fallback). The compare-and-swap mirrors the
   // prep-ready guard so cache changes from other paths (cross-tab
   // sync, health-restored cached entries) also get a promotion path.
+  //
+  // When `current` keeps its model, the other fields are still brought up
+  // to date for that model: `degraded` turns true when it goes into a health
+  // cooldown and false again once the cooldown is over. Nothing runs when a
+  // cooldown ends, so the way back shows on the next refresh after it.
   const refresh = (): void => {
     const next = recompute();
     candidates.set(next.candidates);
     const prev = current.get();
-    if (next.current.id === prev.id) return;
+    if (next.current.id === prev.id) {
+      current.set(next.current);
+      return;
+    }
     const nextEntry = allEntries.find((e) => e.id === next.current.id);
-    if (nextEntry === undefined) return;
-    if (outranksCurrent(nextEntry)) {
+    if (nextEntry !== undefined && outranksCurrent(nextEntry)) {
       current.set(next.current);
       events.emitUpgrade({ from: prev.id, to: next.current.id });
+      return;
     }
+    // `recompute` named another model that is no improvement. `current`
+    // keeps its model, and says what is true of that model now.
+    const keptEntry = allEntries.find((e) => e.id === prev.id);
+    if (keptEntry !== undefined) current.set(describe(keptEntry, Date.now()));
   };
   health.onChange(refresh);
 
@@ -656,7 +770,7 @@ function buildControl(deps: BuildControlDeps): Control {
     candidates,
     on,
     warm,
-    with: (overrides) => withOverrides(ctx, config, overrides),
+    with: (overrides) => withOverrides(ctx, raw, overrides),
   };
 }
 

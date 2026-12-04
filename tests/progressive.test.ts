@@ -273,18 +273,17 @@ describe('aiRouter progressive enhancement', () => {
     const r = aiRouter(
       { providers: { anthropic: offlineAnthropic, local: true } },
       {
-        availability: { device: fullDevice.device, cachedModels: ALL_WEBLLM_IDS },
+        availability: { device: fullDevice.device, cachedModels: ALL_WEBLLM_IDS, transformersJs: true },
         loadEngine: async (target) => {
           preppedTargets.push(target);
         },
       },
     );
-    try {
-      await r.model.doGenerate(callOptions());
-    } catch {
-      /* ignored */
-    }
-    // loadEngine ran synchronously inside the trigger (see above).
+    // warm() starts the preparation without a call. With `transformersJs: true`
+    // a call would fail over to the transformers-js entries, which are servable
+    // now, and the real engine would try to reach the network.
+    r.control.warm();
+    // loadEngine ran synchronously inside warm().
 
     // Production rule applied here too: highest-quality transformers-js
     // entry whose peakMemoryMB fits the fixture's memory budget
@@ -486,12 +485,11 @@ describe('aiRouter progressive enhancement', () => {
         },
       );
       r.control.on('prep-deferred', (e) => deferred.push({ target: e.target, reason: e.reason }));
-      // The deferred event fires synchronously at aiRouter init —
-      // before the .on subscription. Inspect via a fresh re-subscribe
-      // via prepDeferred replay (we don't have replay). Instead,
-      // construct the router INSIDE the test after registering a
-      // subscriber on a separate emitter… not exposed. Easiest: use
-      // the doGenerate call path and confirm no loaderCall fires.
+      // The deferred event is delivered one microtask after aiRouter()
+      // returns, so this subscription receives it. Its payload is asserted
+      // in tests/index-options.test.ts ('a connection that is slow at
+      // construction says why to a listener attached in the same tick,
+      // once'). This test checks the other half: no loader call fires.
       try {
         await r.model.doGenerate(callOptions());
       } catch {
