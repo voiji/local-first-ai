@@ -827,6 +827,7 @@ describe('transformers-js: each entry names its build per device', () => {
   const validRow = {
     id: 'transformers-js/org/model',
     quality: 0.2,
+    qualitySource: 'estimated',
     contextWindow: 8192,
     tools: false,
     vision: false,

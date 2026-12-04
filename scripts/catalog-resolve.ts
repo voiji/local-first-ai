@@ -18,8 +18,10 @@
  * larger script's filesystem dependencies.
  */
 import * as v from 'valibot';
-import type { QualitySource } from '../src/registry';
 import { costTierFromBlendedPerMTok, type RemoteFacts } from './provider-probes';
+
+/** The provenance values of the retired benchmark pipeline. The library's own `QualitySource` no longer holds them. */
+type QualitySource = 'aa' | 'hf-blend' | 'editorial' | 'unknown';
 
 export const IncludeEntrySchema = v.pipe(
   v.object({

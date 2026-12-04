@@ -11,7 +11,7 @@ const baseEntry = (id: string, overrides: Partial<RegistryEntry> = {}): Registry
   provider: 'anthropic',
   local: false,
   quality: 0.5,
-  qualitySource: 'editorial',
+  qualitySource: 'estimated',
   capabilitySource: 'provider',
   capabilities: { tools: true, vision: true, audio: false, json: true, contextWindow: 200_000 },
   costTier: 'medium',

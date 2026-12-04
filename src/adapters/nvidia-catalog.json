@@ -2,7 +2,7 @@
   {
     "id": "nvidia/meta/llama-3.3-70b-instruct",
     "quality": 0.145,
-    "qualitySource": "aa",
+    "qualitySource": "tier",
     "contextWindow": 131072,
     "tools": true,
     "vision": false,

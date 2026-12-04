@@ -40,8 +40,10 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import * as v from 'valibot';
-import type { QualitySource } from '../src/registry';
 import { type BenchmarkEntry, type BenchmarksFile, BenchmarksFileSchema } from './benchmarks-schema';
+
+/** The provenance values of the retired benchmark pipeline. The library's own `QualitySource` no longer holds them. */
+type QualitySource = 'aa' | 'hf-blend' | 'editorial' | 'unknown';
 
 const REPO_ROOT = resolve(import.meta.dir, '..');
 const OUTPUT_PATH = resolve(REPO_ROOT, 'data/benchmarks.json');

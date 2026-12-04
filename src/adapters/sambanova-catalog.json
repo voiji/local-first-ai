@@ -2,7 +2,7 @@
   {
     "id": "sambanova/Meta-Llama-3.3-70B-Instruct",
     "quality": 0.145,
-    "qualitySource": "aa",
+    "qualitySource": "tier",
     "contextWindow": 131072,
     "tools": true,
     "vision": false,

@@ -2,7 +2,7 @@
   {
     "id": "anthropic/claude-opus-4-7",
     "quality": 0.518,
-    "qualitySource": "aa",
+    "qualitySource": "tier",
     "contextWindow": 1000000,
     "tools": true,
     "vision": true,
@@ -14,7 +14,7 @@
   {
     "id": "anthropic/claude-sonnet-4-6",
     "quality": 0.444,
-    "qualitySource": "aa",
+    "qualitySource": "tier",
     "contextWindow": 1000000,
     "tools": true,
     "vision": true,
@@ -26,7 +26,7 @@
   {
     "id": "anthropic/claude-sonnet-4-5-20250929",
     "quality": 0,
-    "qualitySource": "unknown",
+    "qualitySource": "tier",
     "contextWindow": 1000000,
     "tools": true,
     "vision": true,
@@ -38,7 +38,7 @@
   {
     "id": "anthropic/claude-haiku-4-5-20251001",
     "quality": 0.31,
-    "qualitySource": "aa",
+    "qualitySource": "tier",
     "contextWindow": 200000,
     "tools": true,
     "vision": true,

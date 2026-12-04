@@ -25,7 +25,7 @@ const webllmEntry = (vramMB: number | null): RegistryEntry => ({
   provider: 'webllm',
   local: true,
   quality: 0.5,
-  qualitySource: 'editorial',
+  qualitySource: 'estimated',
   capabilitySource: 'provider',
   capabilities: { tools: false, vision: false, audio: false, json: true, contextWindow: 4096 },
   costTier: 'free',

@@ -12,7 +12,7 @@ const TARGET: RegistryEntry = {
   provider: 'webllm',
   local: true,
   quality: 0.5,
-  qualitySource: 'editorial',
+  qualitySource: 'estimated',
   capabilitySource: 'provider',
   capabilities: { tools: true, vision: false, audio: false, json: true, contextWindow: 8192 },
   costTier: 'free',

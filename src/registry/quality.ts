@@ -6,7 +6,6 @@ import * as v from 'valibot';
 // a sibling directory keeps the resolver simple while making the
 // physical separation explicit.
 import benchmarks from '../../data/benchmarks.json';
-import type { QualitySource } from '.';
 
 /**
  * Per-benchmark raw scores from HuggingFace Open LLM Leaderboard v2.
@@ -74,7 +73,7 @@ export const benchmarkModels: Readonly<Record<string, BenchmarkModel>> = parsed.
 
 interface QualityInfo {
   readonly quality: number;
-  readonly qualitySource: QualitySource;
+  readonly qualitySource: BenchmarkModel['qualitySource'];
 }
 
 /**
