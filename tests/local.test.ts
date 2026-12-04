@@ -89,8 +89,10 @@ describe('aiRouter with local: true', () => {
 
 describe('aiRouter mixed mode (anthropic + local: true)', () => {
   it('cached webllm beats cloud per tier ordering (DESIGN.md§122)', () => {
+    // minLocalQuality: 0 because this test is about the tier order. The default
+    // floor keeps a small cached model behind the cloud.
     const r = aiRouter(
-      { providers: { anthropic: 'sk-test', local: true } },
+      { providers: { anthropic: 'sk-test', local: true }, minLocalQuality: 0 },
       { availability: availability({ cachedModels: new Set([SMALL_MODEL]) }) },
     );
     const cur = r.control.current.get();

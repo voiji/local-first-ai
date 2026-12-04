@@ -15,7 +15,10 @@ import {
 } from './arbitraries';
 
 const NO_CAPS = { tools: false, json: false, vision: false, longContext: false };
-const NO_POLICY = { privacy: 'any' as const, costCeiling: 'standard' as const };
+// The floor is off: these properties are about the filters that judge one
+// entry alone. With the floor on, it would also drop a weak local entry that
+// one of those filters kept by mistake, and hide the mistake.
+const NO_POLICY = { privacy: 'any' as const, costCeiling: 'standard' as const, minLocalQuality: 0 };
 
 /**
  * Property-based tests guarding cross-cutting invariants that case-based
@@ -166,7 +169,7 @@ describe('properties: eligibility', () => {
   it("costCeiling: 'standard' drops every frontier entry", () => {
     fc.assert(
       fc.property(fc.array(arbitraryEntry(), { minLength: 0, maxLength: 12 }), (entries) => {
-        const eligible = filterEligible(NO_CAPS, { privacy: 'any', costCeiling: 'standard' }, entries);
+        const eligible = filterEligible(NO_CAPS, NO_POLICY, entries);
         for (const e of eligible) {
           expect(e.frontier).toBe(false);
         }

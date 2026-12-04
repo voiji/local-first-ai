@@ -30,7 +30,8 @@ const webllmIds = webllmAdapter.catalog.map((e) => e.id);
 if (transformersIds.length === 0 || webllmIds.length === 0) throw new Error('a local catalog is empty');
 
 const idsOf = (availability: AvailabilitySnapshot): readonly ModelId[] =>
-  pickPrepTargets(byId, availability).map((e) => e.id);
+  // `byId` holds local entries only, so the policy argument drops nothing.
+  pickPrepTargets(byId, availability, { privacy: 'any', costCeiling: 'standard' }, (e) => e.quality).map((e) => e.id);
 const byQualityDesc = (ids: readonly ModelId[]): readonly ModelId[] =>
   [...ids].sort((a, b) => (byId.get(b)?.quality ?? 0) - (byId.get(a)?.quality ?? 0));
 
