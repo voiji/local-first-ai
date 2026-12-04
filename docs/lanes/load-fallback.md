@@ -495,7 +495,119 @@ When the floor held back at least one local model for a call that fails, the mes
 - `board-sync` was not run: it compares the snapshot with the `bd` database, and a lane does not write the board.
 - Against the source of d072820, 14 of the 15 new tests of V1 fail. The one that passes pins a behavior that held: on transformers.js an owner whose caller aborts during the load keeps the Worker. Against the source of 5ad409a, 5 of the 7 new tests of V2 fail. The two that pass pin what a failed load releases.
 
-**VERIFY-OWED: round four in a browser. (a) WebLLM with no Worker now loads through `createSessionWithProgress` before the first call. The `load` and `abort-generate` scenarios of `playwright/tests/local-shared.pwtest.ts` on webllm show whether a first call still loads once and answers. (b) A caller that aborts during a real WebLLM load is rejected at once, and the next call answers with no second download. (c) The `worker-two` and `worker-release` scenarios of the same spec still pass on both engines.
+**VERIFY-DONE: round four in a browser. All of (a), (b) and (c) was seen in 25 leased runs in Chrome 158 on the build of 8f26198, and the numbers are in "Round four in a browser". (a) The first WebLLM call with no Worker made 1 `requestDevice` call and answered, and the 3 calls after it made 0, (b) a caller that aborted during a WebLLM download was rejected 0 ms after `abort()` and each of the 7 shards was requested once, (c) `worker-two` and `worker-release` passed on both engines.
+
+## Round four in a browser
+
+Ran on 2026-12-04 in Google Chrome 158 headless (`channel: 'chrome'`, WebGPU adapter present, Apple M1 Pro), each run alone under the e2e lease. The bundle was built from 8f26198 with no change in `src/`. That build has the merge of `main` (the `minLocalQuality` floor, `belowFloor` on `control.current`) and the one load step of V1. 25 runs, all with exit 0.
+
+Exit 0 is not the measure. The `abort`, `streams`, `cancel` and `load` scenarios assert little or nothing. Each result below was read from the numbers of the run against the pass rule of rounds one to three, which was fixed before the run. Every row is 1 run.
+
+### X0. The specs
+
+No spec needed a change for the floor or for `belowFloor`. No router of `playwright/tests/local-shared.pwtest.ts` or `playwright/tests/local-load.pwtest.ts` has a cloud provider, and neither spec compares `control.current`.
+
+Two changes were made, both in `playwright/tests/local-shared.pwtest.ts`, both because the owed checks had no scenario.
+
+- New scenario `abort-load`, with the switch `LOCAL_SHARED_ABORT_MS`. The scenario of the same name in `playwright/tests/local-load.pwtest.ts` runs transformers.js only. A call starts on a model that has not loaded, and its caller aborts after the set time. A second call starts when the first one rejects, then a third. With `LOCAL_SHARED_WORKER` the engine runs in that Worker. The rule: the first call rejects with `AbortError`, the rejection is the reason of the caller's signal, and it comes less than 500 ms after `abort()`. The second and third call answer with the same text, and the second takes longer than the third. No shard or library file is requested twice. With no Worker the page makes 1 `requestDevice` call.
+- `worker-release` now runs on transformers.js too. Before, the model that fails was a WebLLM model on both engines, so a run on transformers.js showed nothing. The failing model is now Qwen2.5-1.5B of the same engine, whose files the network guard refuses. The rule for transformers.js is the one of R3 and T6: the failed load does not free the Worker, it turns the engine off. So the first call fails with the load's own error, the 4 calls after it are refused with `LocalEngineUnusableError` in under 1 s each, and no request names the repository of the pinned model.
+
+### X1. Owed (a): WebLLM with no Worker loads once and answers
+
+Scenario `load`, SmolLM2-360M from the Cache API, 0 requests. The page counts what every engine load must do: `requestDevice`, `WebAssembly.instantiate`, shader modules and `Cache.match` for a model file.
+
+- Call 1 had 1, 2, 32 and 22 and took 0.77 s. The warm run of round one had 1, 2, 32 and 22 in 0.93 s. So the load step that the adapter now runs itself makes the same one load.
+- Calls 2 to 4 had 0 of each and took 0.10 s, 0.10 s and 0.19 s.
+- All four returned "One colour is Red.".
+
+Scenario `abort-generate`, same model, 0 requests. The call before the abort returned "apple" in 55 ms. The aborted stream ended 97 ms after its start with "Sure," and finish `other`. The two calls after it returned "apple" in 54 ms each with finish `stop`. The stream after them returned its 188 characters, and the call after that stream returned "apple" in 56 ms. So 3 of 3 calls with no stream answered after the abort, as in R2.
+
+### X2. Owed (b): an abort during a real WebLLM load
+
+Scenario `abort-load` on webllm, SmolLM2-360M, engine on the main thread, three runs.
+
+- Cold, a new empty profile, `abort()` set for 2 s. `abort()` ran at 2003 ms. The call rejected at 2003 ms with `AbortError` ("signal is aborted without reason"), and the rejection was the signal's own reason. At that moment the library file and 3 JSON files had been requested and no shard had. The 7 shards were requested 14 ms to 16.4 s after the abort, each once. The page sent 11 requests in total and none twice. The second call started at 2003 ms and returned "apple" 17.7 s later. The third call took 58 ms. Over the whole page: 1 `requestDevice`, 2 `WebAssembly.instantiate`, 32 shader modules. So the load went on after the caller left, the next call was served by that one load, and nothing was downloaded a second time.
+- Warm, the profile of the WebLLM runs, `abort()` set for 100 ms, 0 requests. `abort()` ran at 217 ms, because the load held the main thread. The call rejected at 217 ms. The second call returned "apple" in 0.54 s, and the 32 shader modules of the load were made during it. The third call took 56 ms. 1 `requestDevice` on the page.
+- Warm with a Worker (`LOCAL_SHARED_WORKER`), `abort()` set for 100 ms, 0 requests. `abort()` ran at 101 ms and the call rejected at 102 ms. The second call returned "apple" in 0.72 s and the third in 55 ms. This is the case that V1 names: before V1 such a caller waited for the load and got a full generation.
+
+Not run: a cold load in a Worker. It needs a second download of the same model.
+
+Deviation from the brief of this round: the cold run used a new empty profile and not a copy of a kept profile with one model cleared. The download is the same one model.
+
+### X3. Owed (c): `worker-two` and `worker-release`
+
+Scenario `worker-two`, one run per engine, 0 requests on each page.
+
+- WebLLM, SmolLM2-360M then Llama-3.2-1B. The first model answered with its own 116 characters in 4 of 4 calls: 1.22 s for the call that loads, then 0.35 s to 0.40 s. The 3 attempts on the second model failed in 6 ms, 0 ms and 0 ms with `RouterError`, cause `LocalWorkerHeldError`, and the `detail` named the holder.
+- transformers.js on webgpu, SmolLM2-360M `q4` then Llama-3.2-1B, on the profile of the dtype search for SmolLM2-360M, which does not hold the second model. The first model answered with its own 161 characters in 4 of 4 calls: 2.8 s for the call that loads, then 1.08 s to 1.21 s. The 3 attempts on the second model failed in 1 ms, 0 ms and 0 ms with the same error.
+
+Scenario `worker-release`, one run per engine.
+
+- WebLLM. The load of Qwen2.5-1.5B failed after 113 ms with the provider's error ("Failed to initialize WebLLM engine: Unknown error"). The guard refused its 1 request. SmolLM2-360M then loaded on the same Worker in 1.12 s and answered with its 116 characters in 3 of 3 calls. The second attempt on Qwen2.5-1.5B failed in 6 ms with `LocalWorkerHeldError`, held by SmolLM2-360M.
+- transformers.js, new in this round. The guard refused the 2 requests of Qwen2.5-1.5B (`config.json` and `tokenizer_config.json`). Its load failed after 43 ms. The 4 calls after it, 3 on SmolLM2-360M and 1 on Qwen2.5-1.5B, each failed in 0 ms with `RouterError`, cause `LocalEngineUnusableError`. No request named the repository of SmolLM2-360M. So a failed transformers.js load on a Worker turns the engine off for the page. R3 listed this as covered by unit tests only.
+
+Seen beside that check: the error of the failed load in the Worker is a plain `Error` with the message "Cannot read properties of undefined (reading 'tokenizer_class')". It does not say that two files were refused. With no Worker the same kind of failure gives the provider's load error with the HTTP cause (see Y4). Not examined further.
+
+### Y. The regression pass on the same build
+
+The load step of both adapters changed, so the earlier checks ran again, smallest models only. transformers.js on wasm is the `uint8` build now. Round two ran `q8` there, so its baseline text differs: "Count from 1 to 20" gives 69 characters, not 113.
+
+| Check | Engine | Result | Numbers |
+| --- | --- | --- | --- |
+| Y1 `abort` | webllm | pass | the call that was not aborted returned the 188 characters of the baseline in 6 of 6 pairs, in 0.74 s to 1.05 s. The aborted waiting call rejected with `AbortError` in 3 of 3, 45 ms to 52 ms after its start |
+| Y1 `abort` | transformers.js, wasm | pass | 6 of 6 returned the 69 characters of the baseline, in 20.4 s to 23.2 s. The aborted waiting call rejected with `AbortError` in 3 of 3 |
+| Y1 `streams` | webllm | pass | 6 of 6 streams with the baseline text. The second stream gave its first text 46 ms to 84 ms after the first ended (3 of 3 pairs) |
+| Y1 `streams` | transformers.js, wasm | pass | 6 of 6 streams with the baseline text. The second stream gave its first text 1.5 s after the first ended (3 of 3 pairs). Alone: 1.5 s to 1.6 s |
+| Y2 `cancel` | webllm | pass | cancelled 99 ms to 156 ms after the start. The short call after the cancel returned "apple" in 101 ms to 102 ms (3 of 3). No 10 ms timer ran more than 20 ms late |
+| Y2 `cancel` | transformers.js, wasm | pass | cancelled 2.7 s after the start. One timer ran late after the cancel, by 281 ms to 285 ms (3 of 3), then none for 3 s. The short call after the cancel returned "Apple" in 1.46 s to 1.53 s, against 1.20 s to 1.23 s idle (3 of 3) |
+| Y2 `abort-generate` | webllm | pass | see X1 |
+| Y2 `abort-generate` | transformers.js, wasm | pass | "Apple" for 3 of 3 calls with no stream after the abort, in 1.22 s to 1.23 s |
+| Y3 `abort-load` | webllm | pass | see X2 |
+| Y3 `abort-load` | transformers.js, wasm | pass | see below |
+| Y4 `engine-off` | transformers.js | pass | see below |
+| Y5 `worker-two`, `worker-release` | both | pass | see X3 |
+| Y6 `dtype` | transformers.js | pass, 6 of 6 | see below |
+| Y7 `load` | webllm | pass | see X1 |
+| Y7 `load` | transformers.js, wasm | pass | call 1 asked the Cache API for model files 9 times and took 6.6 s. Calls 2 to 4 asked 0 times. Four equal answers, 0 requests |
+
+Y1, the aborted running call. On WebLLM it ended with 5 characters and finish `other`. On transformers.js it ended with 3 characters and finish `stop`, with no error, as in rounds one and two.
+
+Y2, WebLLM `cancel`. Output limit 600 tokens. A full stream took 7.8 s and 7.9 s (2635 characters).
+
+Y2, transformers.js `cancel`. Output limit 300 tokens. A full stream took 84.5 s and 83.8 s. So the cancelled generation still ends about 0.3 s after the cancel.
+
+Y3, transformers.js. Scenario `abort-load` of `playwright/tests/local-load.pwtest.ts`, a new empty profile, SmolLM2-360M on wasm (`model_uint8.onnx`, 363,115,262 bytes). `abort()` ran at 2001 ms. The call rejected at 2002 ms with `AbortError`, and the rejection was the signal's own reason. The body of the file ended at 32.5 s. The second call returned "Paris" at 35.9 s and the third took 1.2 s. The model file had 1 `Range: bytes=0-0` request and 1 full request, both during the aborted call. This run also fetched the ONNX runtime: 15,258 bytes and 3,423,287 bytes.
+
+Y4. Scenario `engine-off`, all three pages, on a copy of the profile of the WebLLM runs. A copy, because each page deletes the transformers.js cache of the profile.
+
+- Garbage, pinned. The call failed after 0.75 s with the provider's load error ("Can't create a session. ERROR_CODE: 7"). A new router pinned to Llama-3.2-1B failed in 1 ms with `LocalEngineUnusableError` and sent 0 requests. A new router with no pin was served by WebLLM SmolLM2-360M in 0.98 s. `candidates` showed 3 of 3 transformers.js entries as not available on the same router and on two new routers.
+- Missing repository, pinned. huggingface.co answered 401 twice. The call failed after 0.15 s. The next attempt failed in 0 ms with the engine error and 0 requests. WebLLM served in 0.76 s.
+- Garbage, no pin, a router that knew no cached WebLLM model. The first call made 3 attempts: Qwen2.5-1.5B with the load error after 0.81 s, then Llama-3.2-1B and SmolLM2-360M with the engine error within 1 ms. It rejected with `RouterError`. The second call made no transformers.js attempt. The guard refused the first file of two larger WebLLM models, and WebLLM Llama-3.2-1B then served from the Cache API in 2.6 s. In round one the profile did not hold that model, and SmolLM2-360M served.
+- On all three pages: 0 requests named another transformers.js repository, and 0 requests to an `onnx-community` repository followed the first failure.
+
+Y6. Scenario `dtype` with `LOCAL_LOAD_WARM`, each entry from the profile that holds its files, 0 requests in all six runs. The file that loaded is known from the `Cache.match` calls of the page. In every run it was the file the catalog names. The pass rule is the `FACTS` list.
+
+| Entry | Device | dtype | Result | Answers | First call | Second call |
+| --- | --- | --- | --- | --- | --- | --- |
+| SmolLM2-360M | webgpu | `q4` | 3 of 3 | "Paris", "The sky is a deep shade of blue.", "The opposite of hot is cold." | 1.8 s | 0.2 s |
+| SmolLM2-360M | wasm | `uint8` | 3 of 3 | "Paris", "Blue", "Cold." | 5.6 s | 3.9 s |
+| Llama-3.2-1B | webgpu | `q4f16` | 3 of 3 | "Paris", "Blue", "Cold" | 3.1 s | 0.2 s |
+| Llama-3.2-1B | wasm | `q4f16` | 3 of 3 | "Paris", "Blue", "Cold" | 14.1 s | 8.0 s |
+| Qwen2.5-1.5B | webgpu | `uint8` | 3 of 3 | "Paris" and more text, "blue.", "Cold." | 12.7 s | 7.7 s |
+| Qwen2.5-1.5B | wasm | `q8` | 3 of 3 | "France has a capital city called Paris.", "The answer to this question is "blue".", "Cold" and more text | 24.9 s | 19.7 s |
+
+Each webgpu run made 1 `requestDevice` call and 22 to 47 shader modules. Each wasm run made 0. No entry was left out: the files of all six pairs were in a profile. The answers are the ones of the table in D.
+
+### Z. Downloads, profiles and limits
+
+- Two downloads, both for the abort checks: `model_uint8.onnx` of SmolLM2-360M (363,115,262 bytes) into a new profile, and the WebLLM model SmolLM2-360M (7 shards, 1 library file, 3 JSON files) into a second new profile. The byte count of the WebLLM files was not recorded. No model that a profile held was fetched again.
+- The `engine-off` run sent 44 requests, as the scenario does on every run. 36 went out: 32 to huggingface.co for the small files of Qwen2.5-1.5B and 4 to the jsDelivr CDN for the ONNX runtime, 11.0 MB of bodies in all. 4 were answered with garbage, 2 went to the repository that does not exist, and the guard refused 2.
+- The other 22 runs sent no request that left localhost, except the 3 requests that the guard refused in the two `worker-release` runs.
+- Which profile served what. WebLLM: the profile of the WebLLM runs, which holds SmolLM2-360M and Llama-3.2-1B. transformers.js SmolLM2-360M on wasm and on webgpu, and `worker-two`: the profile of the dtype search for that model, which holds `uint8` and `q4`. Llama-3.2-1B and Qwen2.5-1.5B: the profile of the dtype search for each.
+- The Worker scripts were built again from the installed provider packages.
+- Not run: `interfere` and `facts` of `playwright/tests/local-shared.pwtest.ts`, and `playwright/tests/local-instance.pwtest.ts`. They were not in the brief of this round.
+- Not run: the full sweep (`bash scripts/e2e-full.sh`). The `e2e-freshness` row of the gate set still has no stamp in this worktree.
+- All of this is one machine and one run per row.
 
 ## Board changes owed
 
@@ -538,6 +650,6 @@ When the floor held back at least one local model for a call that fails, the mes
 - New row, from V3: the preparation loader in `src/index.ts` calls `health.mark` for a preparation that failed, and it does not ask `isLocalRefusal`. A preparation target that is refused with `LocalWorkerHeldError` is marked unhealthy, and the mark survives a reload. The file is outside the allowlist of this lane. Default: the mark is made. Cost: low to medium, a model that a reload makes usable stays out until its cooldown ends. Condition: human (guard that mark with `isLocalRefusal`).
 - New row, from V4: the default of the floor is applied in two places, `localFloorOf` in `src/pipeline/policy.ts` and `routerFailure` in `src/router.ts`. Both read `DEFAULT_MIN_LOCAL_QUALITY`. `src/pipeline/policy.ts` is outside the allowlist of this lane, so `localFloorOf` is not exported. Default: two places. Cost: low, a change of the rule in one place gives a message with the wrong number. Condition: human (export `localFloorOf` and read it in `routerFailure`).
 - New row, from V4: the type `FloorHold` of `RouterError.heldBack` is not exported from `src/index.ts`. Default: a consumer reads the two fields with no named type. Cost: low. Condition: human (export the type).
-- Changed by V1, the row "an abort during a model load does not stop the load": on WebLLM the caller is now answered at once too, and no generation runs for it. The load itself still runs to its end on both engines. The browser check is owed (see V6).
+- Changed by V1, the row "an abort during a model load does not stop the load": on WebLLM the caller is now answered at once too, and no generation runs for it. The load itself still runs to its end on both engines. Seen in a browser on both engines: see X2 and Y3 of "Round four in a browser".
 - New row, from V3: `control.candidates` is recomputed only when health changes (`health.onChange` in `src/index.ts`). A refusal marks no health now, so no recompute follows it. A model that reads as not loadable after a Worker hold or an engine failure can show `available: true` in `control.candidates` until the next health change. Before V3 the mark of the refused model caused the recompute. The start of a hold never caused one. Routing is not affected: `pickCandidates` asks `canLoadEntry` at every call. Default: the list is stale until the next health change. Cost: low, a UI shows a model that the next call skips. Condition: human (recompute after a failed attempt, or let an adapter report a change of availability).
 - From V4, no row needed: the count in the message is every local entry that the floor dropped, whether or not the device can load it. `FloorHold` and `CHANGELOG.md` say so.
