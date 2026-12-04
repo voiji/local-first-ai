@@ -74,7 +74,7 @@ export function isBelowLocalFloor(entry: RegistryEntry, config: PolicyConfig, sc
   return entry.local && floor > 0 && !(score(entry) >= floor);
 }
 
-function localFloorOf(config: PolicyConfig): number {
+export function localFloorOf(config: PolicyConfig): number {
   return config.minLocalQuality ?? DEFAULT_MIN_LOCAL_QUALITY;
 }
 

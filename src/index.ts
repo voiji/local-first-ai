@@ -45,6 +45,7 @@ export {
   EmptyCandidatePoolError,
   type ErrorClass,
   FailedFinishError,
+  type FloorHold,
   InvalidProviderConfigError,
   LocalEngineUnusableError,
   LocalWorkerHeldError,
@@ -249,6 +250,10 @@ export interface AiRouterOptions {
    * `WebWorkerMLCEngineHandler`); they are NOT interchangeable.
    * `'prompt-api'` has no worker — Chrome runs Gemini Nano in its
    * own process; supplying one is a no-op.
+   *
+   * A Worker runs one model per page. Once a Worker of an engine holds
+   * a model, every other model of that engine is refused with
+   * `LocalWorkerHeldError` until the page reloads.
    */
   readonly localWorkers?: Readonly<Partial<Record<LocalAdapterId, Worker>>>;
 }

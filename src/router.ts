@@ -18,8 +18,7 @@ import {
 import type { EventEmitter } from './events';
 import type { Health } from './health';
 import { countPromptTextChars, inferCapabilities, type RequiredCapabilities } from './pipeline/capability';
-import { DEFAULT_MIN_LOCAL_QUALITY } from './pipeline/constants';
-import { diagnoseEligibility, filterEligible, type PolicyConfig, type ScoreFn } from './pipeline/policy';
+import { diagnoseEligibility, filterEligible, localFloorOf, type PolicyConfig, type ScoreFn } from './pipeline/policy';
 import { rankByTier } from './pipeline/ranking';
 import { type QualityFn, resolveScore } from './quality';
 import type { Registry, RegistryEntry } from './registry';
@@ -167,8 +166,7 @@ export function routerFailure(
   if (heldBack === 0) return new RouterError(attempts, reason);
   return new RouterError(attempts, reason, {
     count: heldBack,
-    // The same default the policy filter applies (`isBelowLocalFloor`).
-    minLocalQuality: deps.config.minLocalQuality ?? DEFAULT_MIN_LOCAL_QUALITY,
+    minLocalQuality: localFloorOf(deps.config),
   });
 }
 
