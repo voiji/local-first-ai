@@ -1,6 +1,9 @@
 /**
- * The cache probe of `probeBrowser()` for a transformers.js model, seen in a
- * real browser.
+ * The cache probe of `probeBrowser()` for a transformers.js model and for a
+ * WebLLM model, seen in a real browser. One test each. The WebLLM test is
+ * described at its `test.describe`.
+ *
+ * The transformers.js test:
  *
  * `probeBrowser()` asks each local adapter's `isCached` about each model of
  * its catalog. This spec starts from an empty browser profile and checks:
@@ -26,6 +29,8 @@
  * Skipped unless LOCAL_MODEL=1 (CI does not run it: it downloads a model).
  * It starts Google Chrome (`channel: 'chrome'`), because the cached tier needs
  * WebGPU and the bundled Chromium has none on a machine without a display.
+ *
+ * To run one of the two tests, add `-g transformers.js` or `-g WebLLM`.
  *
  * Other switch:
  *   CACHE_PROBE_OUT=<path>  write the full observation as JSON.
@@ -204,6 +209,140 @@ test.describe('probeBrowser() and a downloaded transformers.js model (downloads 
       // 3. A router built after the reload ranks it first and serves it.
       expect(after.candidateIds[0]).toBe(PIN);
       expect(after.current).toEqual({ id: PIN, provider: 'transformers-js', local: true, degraded: false });
+    } finally {
+      await context.close();
+    }
+  });
+});
+
+const WEBLLM_SUFFIX = 'SmolLM2-360M-Instruct-q4f16_1-MLC';
+const WEBLLM_PIN = `webllm/${WEBLLM_SUFFIX}`;
+
+interface WebllmProbeView {
+  readonly hasGPU: boolean;
+  readonly cachedModels: string[];
+  /** Each cache of the Cache API, and how many entries it holds. */
+  readonly caches: { name: string; entries: number }[];
+  readonly indexedDbNames: string[];
+}
+
+/** `probeBrowser()` with its defaults, and what the browser stores. No model is loaded. */
+function probeWebllm(page: Page): Promise<WebllmProbeView> {
+  return page.evaluate(async () => {
+    const mod = window.aiRouter;
+    if (!mod) throw new Error('ai-router bundle is not loaded');
+    const snapshot = await mod.probeBrowser();
+    const stored: { name: string; entries: number }[] = [];
+    for (const name of await caches.keys()) {
+      const cache = await caches.open(name);
+      stored.push({ name, entries: (await cache.keys()).length });
+    }
+    const databases = await indexedDB.databases();
+    return {
+      hasGPU: snapshot.device.hasGPU,
+      cachedModels: [...snapshot.cachedModels].map((id) => String(id)),
+      caches: stored,
+      indexedDbNames: databases.map((d) => d.name ?? ''),
+    };
+  });
+}
+
+/** One real call on a router pinned to the WebLLM model. */
+function loadWebllm(page: Page): Promise<{ ok: boolean; ms: number; text: string | null; error: string | null }> {
+  return page.evaluate(
+    async ({ pin }) => {
+      const mod = window.aiRouter;
+      if (!mod) throw new Error('ai-router bundle is not loaded');
+      const snapshot = await mod.probeBrowser();
+      const { model } = mod.aiRouter(
+        { providers: { local: { webllm: true } }, pin },
+        { availability: snapshot, prep: 'off' },
+      );
+      const t0 = performance.now();
+      try {
+        const res = await model.doGenerate({
+          prompt: [{ role: 'user', content: [{ type: 'text', text: 'Name one colour.' }] }],
+          maxOutputTokens: 8,
+        });
+        let text = '';
+        for (const part of res.content) if (part.type === 'text') text += part.text;
+        return { ok: true, ms: Math.round(performance.now() - t0), text, error: null };
+      } catch (e) {
+        const detail = e instanceof Error && 'detail' in e && typeof e.detail === 'string' ? ` | ${e.detail}` : '';
+        const cause = e instanceof Error && e.cause !== undefined ? ` (cause: ${String(e.cause).slice(0, 300)})` : '';
+        return {
+          ok: false,
+          ms: Math.round(performance.now() - t0),
+          text: null,
+          error: `${String(e).slice(0, 300)}${detail.slice(0, 600)}${cause}`,
+        };
+      }
+    },
+    { pin: WEBLLM_PIN },
+  );
+}
+
+/**
+ * The WebLLM half. `probeBrowser()` asks the WebLLM adapter's `isCached` about
+ * each WebLLM model of the catalog. From an empty profile:
+ *
+ *   1. `probeBrowser()` reports no cached model.
+ *   2. After one real load of SmolLM2-360M (the smallest WebLLM entry, 7 weight
+ *      files from huggingface.co) through the router, a NEW page reports that id
+ *      in `cachedModels`, and no other.
+ */
+test.describe('probeBrowser() and a downloaded WebLLM model (downloads SmolLM2-360M)', () => {
+  test.skip(() => process.env.LOCAL_MODEL !== '1');
+
+  test('WebLLM: not cached in a fresh profile; cached on a new page after a load', async ({ baseURL }) => {
+    test.setTimeout(30 * 60_000);
+    const context = await chromium.launchPersistentContext(e2eTempDir('cache-probe-webllm-profile-'), {
+      channel: 'chrome',
+      headless: true,
+      ...(baseURL !== undefined && { baseURL }),
+    });
+    const modelRequests: string[] = [];
+    context.on('request', (req) => {
+      const url = req.url();
+      if (/huggingface\.co|hf\.co|githubusercontent\.com/.test(new URL(url).hostname)) modelRequests.push(url);
+    });
+    try {
+      const page = await context.newPage();
+      await page.goto('/');
+      await waitForReady(page);
+
+      const before = await probeWebllm(page);
+      process.stdout.write(`${JSON.stringify({ before }, null, 2)}\n`);
+      expect(before.hasGPU, 'this Chrome has no WebGPU: WebLLM cannot load').toBe(true);
+      // 1. A fresh profile: nothing is cached.
+      expect(before.cachedModels).toEqual([]);
+
+      const load = await loadWebllm(page);
+      const requestsOfLoad = modelRequests.length;
+      const samePage = await probeWebllm(page);
+      await page.close();
+
+      const fresh = await context.newPage();
+      await fresh.goto('/');
+      await waitForReady(fresh);
+      const after = await probeWebllm(fresh);
+
+      const report = {
+        model: WEBLLM_PIN,
+        before,
+        load,
+        requestsOfLoad,
+        weightFileRequests: modelRequests.filter((url) => /params_shard_\d+\.bin/.test(url)).length,
+        samePage,
+        after,
+        requestsOfTheNewPage: modelRequests.length - requestsOfLoad,
+      };
+      if (OUT !== undefined) writeFileSync(OUT, JSON.stringify({ ...report, modelRequests }, null, 2));
+      process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
+
+      expect(load.ok, load.error ?? '').toBe(true);
+      // 2. A new page reports the model, and only it.
+      expect(after.cachedModels).toEqual([WEBLLM_PIN]);
     } finally {
       await context.close();
     }
