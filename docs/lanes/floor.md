@@ -10,7 +10,7 @@ Spec: section 4 of `docs/specs/2026-12-04-curated-ladder-design.md`.
 3. `PolicyConfig` and `RouterConfig` are written as literals in about 100 places in `tests/`. A required field there is a type error in each.
 4. `NO_CAPS` lived in `src/index.ts`. `pickPrepTargets` needs the same value. It moved to `src/pipeline/constants.ts`.
 5. The default floor of 0.5 drops the Prompt API entry (0.4) and three of the five WebLLM entries whenever a cloud model is eligible. Three of the four transformers.js entries go the same way.
-6. `playwright/tests/cache-probe.pwtest.ts` compares `current` exactly, at lines 53 and 211. It is outside `tests/` and outside this lane.
+6. `playwright/tests/cache-probe.pwtest.ts` compares `current` exactly, at lines 53 and 211. Its `probe` helper builds a router with a cloud provider and transformers.js, and expects a cached SmolLM2 model (quality 0.147) to rank first. The file is outside `tests/` and outside this lane. It runs only by hand with `LOCAL_MODEL=1`. The normal sweep skips it.
 7. The fixture `fullDevice` of `tests/progressive.test.ts` fits only models below the default floor. Every test in that file that has a cloud provider and expects a preparation had none under the default.
 8. `pickPrepTargets` orders its list by the catalog quality, not by the resolved score (plan surprise 13). The floor now compares the resolved score. The order is unchanged.
 
@@ -39,7 +39,12 @@ Spec: section 4 of `docs/specs/2026-12-04-curated-ladder-design.md`.
 ## Tests
 
 New file `tests/local-floor.test.ts`, 53 tests. It holds one property test with fast-check, 300 runs, through `pickCandidates` with arbitrary health.
-Each test ran red first. For T10 the rule, the schema check and the `outranksCurrent` gate were switched off and 23 of 33 tests failed. The other 10 assert that nothing is dropped. For T11 the 15 tests that need the new behavior failed before the source change.
+What was run, in order:
+
+- T10. The tests were written first. The source followed before the first run, which is a lapse. The red run came next: with the comparison in `isBelowLocalFloor`, the schema range and the `outranksCurrent` gate switched off, 23 of 33 tests failed. The other 10 assert that something is kept.
+- T11. The 20 new tests ran before the source change. 15 failed. The other 5 assert that something is kept.
+- The tests that keep something were then checked with four throwaway changes to `src/pipeline/policy.ts`, each restored after its run. Without the `cloudEligible` condition 14 of 53 tests fail. With `<=` in place of `<` 13 fail. Without the `floor > 0` condition 1 fails. Without the `entry.local` condition 9 fail.
+- Three tests never ran red: the pin test (the pin returned before the filter already), `is off at zero`, and `carries a floor of zero to a child`. No change to the rule that keeps the other tests green turns them red.
 
 The suite went from 1052 to 1105 tests, all green.
 
@@ -66,7 +71,7 @@ Signature only, for the two new parameters of `pickPrepTargets`:
 - `tests/index-options.test.ts`, 3 places.
 - `tests/index-wiring.test.ts`, 4 places.
 
-A read-only audit covered every other test where the default floor drops an entry. It found the two cases listed above (`explicit 'quality'` and the properties) and no other.
+A probe in `dropReasons` printed a line each time the default floor dropped an entry, one test file at a time. Nine files printed: `examples`, `index-control`, `index-options`, `index-wiring`, `interactions`, `local`, `prep-targets`, `properties` and the new file. A read-only audit by a subagent read each test of the first eight that reached the probe from a known line. It found the two cases listed above (`explicit 'quality'` and the properties) and no other. 72 probe lines came from asynchronous calls with no test line in the stack. They belong to the same eight files, and the audit read those files by test, so the lines are covered only as far as the audit read each listed test.
 
 ## Assumptions made in place of a question
 
@@ -87,7 +92,8 @@ A read-only audit covered every other test where the default floor drops an entr
 - `README.md` and `docs/DESIGN.md` do not list `minLocalQuality` among the configuration fields.
 - `src/events.ts:42`: the list of reasons lacks `localFloor`.
 - `src/pipeline/ranking.ts:18` and `src/pipeline/ranking.ts:65`: "a cached local (tier 1) still beats free cloud".
-- `playwright/tests/cache-probe.pwtest.ts:53` and `:211`: the exact shape of `current`. The browser sweep goes red at line 211 until the field is added.
+- `playwright/tests/cache-probe.pwtest.ts:53` and `:211`: the exact shape of `current`.
+- `playwright/tests/cache-probe.pwtest.ts:87`: the router of `probe` has a cloud provider and no `minLocalQuality`. The default floor drops the cached SmolLM2 model, so the expectations at lines 210 and 211 fail. The WebLLM half of the file pins its model and is local only. No other file under `playwright/` builds a router with a cloud provider and a local engine.
 
 ## Board changes owed
 
@@ -97,11 +103,11 @@ A read-only audit covered every other test where the default floor drops an entr
    Cost if the default is wrong: an interface that streams cannot say why no model served, for example "your local model is below the floor and the cloud is down".
    Condition: a test that calls `doStream` on a router with an empty pool and expects one `capability-mismatch` event goes green.
 
-2. **The browser test of the cache probe compares `current` without `belowFloor`.**
-   What it is: `playwright/tests/cache-probe.pwtest.ts` line 211 expects four fields. `current` has five.
-   Default on silence: the sweep fails at that test after the merge.
-   Cost if the default is wrong: a red sweep hides other regressions of the same merge.
-   Condition: `bash scripts/e2e-full.sh` reports no failure in `cache-probe.pwtest.ts`.
+2. **The manual browser test of the transformers.js cache probe fails under the default floor.**
+   What it is: in `playwright/tests/cache-probe.pwtest.ts` the router of `probe` (line 87) needs `minLocalQuality: 0`, and line 211 needs `belowFloor: false`. The test runs only with `LOCAL_MODEL=1`, so the normal sweep stays green.
+   Default on silence: the next manual run of that test fails after a 1.45 GB download.
+   Cost if the default is wrong: the evidence for the cache probe cannot be reproduced, and a person loses the time of the download.
+   Condition: `LOCAL_MODEL=1 bunx playwright test playwright/tests/cache-probe.pwtest.ts -g transformers.js` passes under the e2e lease.
 
 3. **The order of the preparation targets ignores the `quality` override.**
    What it is: `pickPrepTargets` sorts by `entry.quality`. The floor compares the resolved score. A caller who lowers a large model with an override still sees it downloaded first, if it stays above the floor.
@@ -113,6 +119,7 @@ A read-only audit covered every other test where the default floor drops an entr
    What it is: the preparation target follows the root. A child with a higher floor, or with a cloud model that the root lacks by policy, still triggers the download on its first call.
    Default on silence: the download runs and only the root uses it.
    Cost if the default is wrong: bandwidth and disk on a device where every call goes through such a child.
+   The reverse case also holds: a `privacy: 'local'` child of a root that prepares nothing (every model that fits is below the floor) gets no background download.
    Condition: a test where only a child with a floor above every target makes calls expects that the loader never runs, and goes green.
 
 5. **The public documents lack the floor.**
@@ -120,3 +127,13 @@ A read-only audit covered every other test where the default floor drops an entr
    Default on silence: T17 of the plan rewrites `README.md` and `docs/DESIGN.md`.
    Cost if the default is wrong: a caller reads that a cached local model always wins and gets the cloud.
    Condition: `grep -n minLocalQuality README.md docs/DESIGN.md` prints at least one line in each file.
+
+6. **Two tests in `tests/interactions.test.ts` assert nothing about their subject.**
+   What it is: `auto default + no built-in available` asserts only that `current` is defined. `function reading ctx.availability — demotes prompt-api when cached webllm exists` passes without its quality function, because the cached model already outranks the built-in one. Both were so before this lane.
+   Default on silence: the tests stay and guard nothing.
+   Cost if the default is wrong: a regression in the automatic `localPreference` or in the availability argument of a quality function goes unseen.
+   Condition: each test fails when the behavior in its title is removed from `src/pipeline/ranking.ts` or `src/quality.ts`.
+
+## Not run in this lane
+
+`bun run gates`, the browser sweep and the mutation run. The mutation baseline is stale: this lane changed files in its scope.
