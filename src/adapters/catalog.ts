@@ -60,7 +60,21 @@ export interface CatalogJsonEntry {
    * apply (no aggregator covers them) — schema defaults to 'provider'.
    */
   capabilitySource?: 'provider' | 'openrouter';
+  /**
+   * The ONNX build transformers.js loads, per device kind. Read by the
+   * transformers-js adapter only; it does not go onto `RegistryEntry`. An entry
+   * without it sends no dtype, and transformers.js then picks its own default
+   * for the device (q8 on wasm, fp32 on webgpu).
+   */
+  dtype?: { readonly webgpu: TransformersDtype; readonly wasm: TransformersDtype };
 }
+
+/**
+ * The names transformers.js gives its ONNX builds. `auto` is left out on
+ * purpose: this field exists to NAME a build, and `auto` names none.
+ */
+const TransformersDtypeSchema = v.picklist(['fp32', 'fp16', 'q8', 'int8', 'uint8', 'q4', 'bnb4', 'q4f16']);
+export type TransformersDtype = v.InferOutput<typeof TransformersDtypeSchema>;
 
 const CatalogJsonEntrySchemaImpl = v.object({
   id: v.string(),
@@ -81,6 +95,7 @@ const CatalogJsonEntrySchemaImpl = v.object({
   builtIn: v.exactOptional(v.boolean(), false),
   baseModelId: v.exactOptional(v.string()),
   capabilitySource: v.exactOptional(v.picklist(['provider', 'openrouter']), 'provider'),
+  dtype: v.exactOptional(v.object({ webgpu: TransformersDtypeSchema, wasm: TransformersDtypeSchema })),
 });
 // No bidirectional IsEqual here: `v.exactOptional(x, default)` makes
 // `~standard.types.output` report the field as optional, while

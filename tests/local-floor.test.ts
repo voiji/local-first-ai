@@ -416,6 +416,107 @@ describe('the floor in the router', () => {
     expect(mismatches.map((m) => [...m.droppedReasons])).toEqual([[[frontier.id, 'frontier']]]);
   });
 
+  describe('the error of a failed call names the floor', () => {
+    const down = (): LanguageModelV4 => ({
+      ...fakeModel(() => Promise.reject(new Error('down'))),
+      doStream: () => Promise.reject(new Error('down')),
+    });
+
+    for (const path of ['doGenerate', 'doStream'] as const) {
+      it(`${path}: the cloud in a cooldown and one local model below the floor`, async () => {
+        // No `events`: the message does not depend on a subscriber.
+        const router = createRouter(
+          deps({
+            registry: buildRegistry([weak, c]),
+            availability: cached(weak),
+            health: healthWithDown(new Set([c.id])),
+          }),
+        );
+
+        await expect(router[path](callOptions())).rejects.toThrow(RouterError);
+        const failure = await routerErrorOf(router[path](callOptions()));
+        expect(failure.message).toContain('minLocalQuality');
+        expect(failure.message).toBe(
+          'ai-router: no-eligible-candidates (0 attempts); 1 local model held back by minLocalQuality 0.5',
+        );
+        expect(failure.attempts).toEqual([]);
+      });
+
+      it(`${path}: the cloud fails and two local models are below the floor`, async () => {
+        const weaker = local('webllm/weaker', 0.1);
+        const router = createRouter(
+          deps({
+            registry: buildRegistry([weak, weaker, strong, c]),
+            availability: cached(weak, weaker),
+            // The default floor: the message states the number that applied.
+            config: { privacy: 'any', costCeiling: 'standard' },
+            health: healthWithDown(new Set([strong.id])),
+            resolveModel: down,
+          }),
+        );
+
+        await expect(router[path](callOptions())).rejects.toThrow(RouterError);
+        const failure = await routerErrorOf(router[path](callOptions()));
+        expect(failure.message).toBe(
+          `ai-router: all-exhausted (1 attempts); 2 local models held back by minLocalQuality ${DEFAULT_MIN_LOCAL_QUALITY}`,
+        );
+        expect(failure.attempts.map((a) => a.candidate)).toEqual([c.id]);
+        expect(failure.detail).toBe(`${c.id}: down`);
+      });
+
+      it(`${path}: with no local model held back, the message is as it was`, async () => {
+        // The floor is off, so the weak model is tried too.
+        const off = createRouter(
+          deps({
+            registry: buildRegistry([weak, c]),
+            availability: cached(weak),
+            config: { privacy: 'any', costCeiling: 'standard', minLocalQuality: 0 },
+            resolveModel: down,
+          }),
+        );
+        expect((await routerErrorOf(off[path](callOptions()))).message).toBe('ai-router: all-exhausted (2 attempts)');
+
+        // The floor is on and no local model is below it.
+        const none = createRouter(
+          deps({
+            registry: buildRegistry([strong, c]),
+            availability: cached(strong),
+            health: healthWithDown(new Set([strong.id, c.id])),
+          }),
+        );
+        expect((await routerErrorOf(none[path](callOptions()))).message).toBe(
+          'ai-router: no-eligible-candidates (0 attempts)',
+        );
+
+        // No cloud model is eligible, so the floor holds nothing back.
+        const localOnly = createRouter(
+          deps({
+            registry: buildRegistry([weak]),
+            availability: cached(weak),
+            resolveModel: down,
+          }),
+        );
+        expect((await routerErrorOf(localOnly[path](callOptions()))).message).toBe(
+          'ai-router: all-exhausted (1 attempts)',
+        );
+      });
+
+      it(`${path}: a pinned call that fails does not name the floor`, async () => {
+        const router = createRouter(
+          deps({
+            registry: buildRegistry([weak, c]),
+            availability: cached(weak),
+            config: { privacy: 'any', costCeiling: 'standard', minLocalQuality: 0.5, pin: c.id },
+            resolveModel: down,
+          }),
+        );
+        expect((await routerErrorOf(router[path](callOptions()))).message).toBe(
+          'ai-router: all-exhausted (1 attempts)',
+        );
+      });
+    }
+  });
+
   it('a pinned call that fails emits no diagnosis', async () => {
     const events = createEvents();
     const mismatches: CapabilityMismatchEvent[] = [];

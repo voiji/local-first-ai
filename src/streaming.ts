@@ -3,9 +3,9 @@ import type {
   LanguageModelV4StreamPart,
   LanguageModelV4StreamResult,
 } from '@ai-sdk/provider';
-import { type AttemptRecord, classifyError, failedFinishError, isAbort, isFailedFinish } from './errors';
+import { type AttemptRecord, failedFinishError, isAbort, isFailedFinish } from './errors';
 import type { RegistryEntry } from './registry';
-import { pickCandidates, type RouterDeps, routerFailure } from './router';
+import { failedAttempt, pickCandidates, type RouterDeps, routerFailure } from './router';
 
 /**
  * True for a part that carries generated model output. The first such part commits
@@ -159,22 +159,7 @@ function stopUpstream(reader: ReadableStreamDefaultReader<LanguageModelV4StreamP
 }
 
 function makeAttempt(deps: RouterDeps, entry: RegistryEntry, err: unknown, start: number): Outcome {
-  const classification = classifyError(err);
-  deps.health.mark(
-    entry.id,
-    classification.kind,
-    deps.now(),
-    classification.retryAfterMs !== undefined ? { retryAfterMs: classification.retryAfterMs } : undefined,
-  );
-  return {
-    kind: 'attempt',
-    attempt: {
-      candidate: entry.id,
-      error: err,
-      classification,
-      durationMs: deps.now() - start,
-    },
-  };
+  return { kind: 'attempt', attempt: failedAttempt(deps, entry, err, start) };
 }
 
 function buildCommittedStream(
