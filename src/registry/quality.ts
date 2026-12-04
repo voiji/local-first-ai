@@ -62,6 +62,16 @@ const BenchmarksSchema = v.object({
 
 const parsed = v.parse(BenchmarksSchema, benchmarks);
 
+/** One parsed row of `data/benchmarks.json`, with the schema defaults applied. */
+export type BenchmarkModel = v.InferOutput<typeof ModelEntrySchema>;
+
+/**
+ * The parsed table itself, keyed as the file keys it. The lookups below are
+ * views of this table. It is exported so a test can state what a lookup must
+ * return without a second copy of the schema.
+ */
+export const benchmarkModels: Readonly<Record<string, BenchmarkModel>> = parsed.models;
+
 interface QualityInfo {
   readonly quality: number;
   readonly qualitySource: QualitySource;

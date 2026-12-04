@@ -9,7 +9,7 @@ import {
 } from './errors';
 import { normalizeQuality, type QualityFn } from './quality';
 import { buildRegistry, type Registry } from './registry';
-import { type Config, ConfigSchema, type LocalProviderConfig, type ProviderApiConfig } from './schemas';
+import { ConfigSchema, type LocalProviderConfig, type ProviderApiConfig } from './schemas';
 
 function normalizeLocal(input: boolean | LocalProviderConfig | undefined): ResolvedLocalConfig {
   if (input === undefined || input === false) {
@@ -116,8 +116,12 @@ const PLACEHOLDER_KEYS: ReadonlySet<string> = new Set([
  * (privacy:local needs local provider; pin must exist in registry).
  *
  * Past this function, every downstream consumer can trust the shape.
+ *
+ * `input` is `unknown` because this is the trust boundary: a JavaScript caller
+ * can pass anything, and the schema is what decides. A caller in TypeScript
+ * still gets `Config` checked at the public entry points that call this.
  */
-export function resolveConfig(input: Config): ResolvedConfig {
+export function resolveConfig(input: unknown): ResolvedConfig {
   const parsed = v.safeParse(ConfigSchema, input);
   if (!parsed.success) {
     const issue = parsed.issues[0];
