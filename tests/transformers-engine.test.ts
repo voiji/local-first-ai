@@ -690,7 +690,10 @@ describe('transformers-js: the router moves on from an unusable engine', () => {
         cachedModels: new Set<ModelId>([first.id, second.id]),
       },
       events,
-      config: { privacy: 'any', costCeiling: 'high' },
+      // This test is about an engine that fails, not about the floor. With the
+      // default floor both local models (quality 0.26 and 0.147) are held back
+      // while a cloud model is eligible, and neither is tried. Zero turns it off.
+      config: { privacy: 'any', costCeiling: 'high', minLocalQuality: 0 },
       resolveModel: (e) => (e.provider === 'transformers-js' ? model(suffix(e)) : cloudModel),
       now: () => 0,
     });
