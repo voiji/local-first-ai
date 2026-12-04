@@ -889,7 +889,7 @@ describe('webllm: a Worker from the caller runs one model', () => {
     expect(textOf(await model(NEXT).doGenerate(callOptions('pear')))).toBe('pear');
     expect(textOf(await model(SMALL).doGenerate(callOptions('apple')))).toBe('apple');
 
-    // Each model loaded once, inside its own first call, as the provider does it.
+    // Each model loaded once, in the load step of its own first call.
     expect(first.counts).toEqual({ generates: 2, streams: 0, loads: 1 });
     expect(second.counts).toEqual({ generates: 1, streams: 0, loads: 1 });
     expect(adapter.catalog.map((e) => adapter.canLoadEntry(e, gpu))).toEqual(adapter.catalog.map(() => true));

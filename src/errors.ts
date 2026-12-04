@@ -35,7 +35,9 @@ export interface AttemptRecord {
 
 /**
  * The local models that the `minLocalQuality` floor held back for one failed
- * call: how many, and the floor that applied.
+ * call: how many, and the floor that applied. The count is a count of policy:
+ * every local entry that the floor dropped, whether or not this device can load
+ * it. So a lower floor lets at most that many models into the call.
  */
 export interface FloorHold {
   readonly count: number;
@@ -46,8 +48,9 @@ export class RouterError extends Error {
   /**
    * Why each candidate failed: one line per attempt, `<candidate>: <cause>`, in
    * the order tried. Empty when no candidate was attempted. `message` carries
-   * only the reason and the count, so a caller that logs `message` alone should
-   * log this too. The full errors are in `attempts`; the last one is `cause`.
+   * the reason and the count, and the floor when it held a model back (see the
+   * constructor). It names no candidate, so a caller that logs `message` alone
+   * should log this too. The full errors are in `attempts`; the last one is `cause`.
    */
   public readonly detail: string;
 
