@@ -29,10 +29,6 @@ The reviewer preferred a peer dependency, because `ai` pins an exact version and
 - `bun run typecheck`, `bun run lint`, `bun run build`: pass.
 - One adversarial review by `pr-review-toolkit:code-reviewer`: no defect found.
 
-## Left undone
-
-- The mutation baseline is stale for `src/router.ts`, `src/errors.ts`, `src/streaming.ts` and `src/pipeline/capability.ts`. The coordinator runs it once on the tree that also holds the mutation-scope lane.
-
 ## Board changes owed
 
 - Close ai-router-0j2.

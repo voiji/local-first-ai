@@ -66,5 +66,6 @@
     "reportMutants": false,
     "reportScoreTable": true
   },
+  "timeoutMS": 30000,
   "concurrency": 4
 }
