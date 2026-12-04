@@ -18,6 +18,7 @@ import {
 import type { EventEmitter } from './events';
 import type { Health } from './health';
 import { countPromptTextChars, inferCapabilities, type RequiredCapabilities } from './pipeline/capability';
+import { DEFAULT_MIN_LOCAL_QUALITY } from './pipeline/constants';
 import { diagnoseEligibility, filterEligible, type PolicyConfig, type ScoreFn } from './pipeline/policy';
 import { rankByTier } from './pipeline/ranking';
 import { type QualityFn, resolveScore } from './quality';
@@ -139,6 +140,10 @@ export function failedAttempt(deps: RouterDeps, entry: RegistryEntry, err: unkno
  *   local model that could have answered. The diagnosis is emitted only if
  *   it holds a `localFloor` reason.
  *
+ * In both cases the error itself names the floor when the floor held back at
+ * least one local model (`RouterError.heldBack`). That does not depend on
+ * `events`: a caller with no subscriber still reads it in the message.
+ *
  * A pinned call has one candidate and no policy filter, so it has no
  * diagnosis. Nothing is emitted when policy dropped no entry: an empty pool
  * is then a matter of health or of the device.
@@ -149,15 +154,22 @@ export function routerFailure(
   attempts: AttemptRecord[],
 ): RouterError {
   const tried = attempts.length > 0;
-  if (deps.events !== undefined && deps.config.pin === undefined) {
-    const caps = inferCapabilities(options);
-    const allEntries = [...deps.registry.byId.values()];
-    const availability = deps.availability ?? NO_AVAILABILITY;
-    const dropped = diagnoseEligibility(caps, deps.config, allEntries, callScore(deps.config, caps, availability));
-    const worthSaying = tried ? [...dropped.values()].includes('localFloor') : dropped.size > 0;
-    if (worthSaying) deps.events.emitCapabilityMismatch({ caps, droppedReasons: dropped });
-  }
-  return new RouterError(attempts, tried ? 'all-exhausted' : 'no-eligible-candidates');
+  const reason = tried ? 'all-exhausted' : 'no-eligible-candidates';
+  if (deps.config.pin !== undefined) return new RouterError(attempts, reason);
+
+  const caps = inferCapabilities(options);
+  const allEntries = [...deps.registry.byId.values()];
+  const availability = deps.availability ?? NO_AVAILABILITY;
+  const dropped = diagnoseEligibility(caps, deps.config, allEntries, callScore(deps.config, caps, availability));
+  const heldBack = [...dropped.values()].filter((why) => why === 'localFloor').length;
+  const worthSaying = tried ? heldBack > 0 : dropped.size > 0;
+  if (worthSaying) deps.events?.emitCapabilityMismatch({ caps, droppedReasons: dropped });
+  if (heldBack === 0) return new RouterError(attempts, reason);
+  return new RouterError(attempts, reason, {
+    count: heldBack,
+    // The same default the policy filter applies (`isBelowLocalFloor`).
+    minLocalQuality: deps.config.minLocalQuality ?? DEFAULT_MIN_LOCAL_QUALITY,
+  });
 }
 
 export function pickCandidates(deps: RouterDeps, options: LanguageModelV4CallOptions): readonly RegistryEntry[] {

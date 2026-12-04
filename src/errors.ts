@@ -33,6 +33,15 @@ export interface AttemptRecord {
   durationMs: number;
 }
 
+/**
+ * The local models that the `minLocalQuality` floor held back for one failed
+ * call: how many, and the floor that applied.
+ */
+export interface FloorHold {
+  readonly count: number;
+  readonly minLocalQuality: number;
+}
+
 export class RouterError extends Error {
   /**
    * Why each candidate failed: one line per attempt, `<candidate>: <cause>`, in
@@ -42,13 +51,24 @@ export class RouterError extends Error {
    */
   public readonly detail: string;
 
+  /**
+   * `heldBack` is set when the `minLocalQuality` floor kept at least one local
+   * model out of the call. The message then ends with that count and the floor,
+   * after the reason and the attempt count, so a caller that logs `message`
+   * alone learns which setting to change.
+   */
   constructor(
     public attempts: AttemptRecord[],
     public reason: 'all-exhausted' | 'no-eligible-candidates',
+    public readonly heldBack?: FloorHold,
   ) {
     const lastError = attempts.length > 0 ? attempts[attempts.length - 1]?.error : undefined;
+    const floorNote =
+      heldBack === undefined
+        ? ''
+        : `; ${heldBack.count} local ${heldBack.count === 1 ? 'model' : 'models'} held back by minLocalQuality ${heldBack.minLocalQuality}`;
     super(
-      `ai-router: ${reason} (${attempts.length} attempts)`,
+      `ai-router: ${reason} (${attempts.length} attempts)${floorNote}`,
       lastError !== undefined ? { cause: lastError } : undefined,
     );
     this.name = 'RouterError';
