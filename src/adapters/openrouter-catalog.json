@@ -2,7 +2,8 @@
   {
     "id": "openrouter/deepseek/deepseek-v4-flash:free",
     "quality": 0.365,
-    "qualitySource": "tier",
+    "qualitySource": "estimated",
+    "qualityRef": "estimated: carried over from the retired benchmark blend",
     "contextWindow": 1048576,
     "tools": true,
     "vision": false,
@@ -14,7 +15,8 @@
   {
     "id": "openrouter/nvidia/nemotron-3-super-120b-a12b:free",
     "quality": 0.36,
-    "qualitySource": "tier",
+    "qualitySource": "estimated",
+    "qualityRef": "estimated: carried over from the retired benchmark blend",
     "contextWindow": 1000000,
     "tools": true,
     "vision": false,
@@ -26,7 +28,8 @@
   {
     "id": "openrouter/meta-llama/llama-3.3-70b-instruct:free",
     "quality": 0.145,
-    "qualitySource": "tier",
+    "qualitySource": "estimated",
+    "qualityRef": "estimated: carried over from the retired benchmark blend",
     "contextWindow": 131072,
     "tools": true,
     "vision": false,

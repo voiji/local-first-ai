@@ -99,7 +99,7 @@ Seven config fields, four signals, five events, two methods. See `docs/DESIGN.md
 
 **Quality data**
 
-Library defaults come from catalogs that are kept by hand. Every catalog `quality` states its source in `qualitySource`: `'published'` (a published score), `'estimated'` (size and family, where no published score exists) or `'tier'` (a cloud entry, by its price step). A `published` or `estimated` entry names its evidence in `qualityRef`.
+Library defaults come from catalogs that are kept by hand. Every catalog `quality` states its source in `qualitySource`: `'published'` (a published score), `'estimated'` (no published score backs the number) or `'tier'` (the value of the entry's price step). A `published` or `estimated` entry says where its number comes from in `qualityRef`. In this release every cloud entry is `'estimated'`, with the number of the retired benchmark data, and no entry is `'tier'`.
 
 Consumers correct the defaults via `Config.quality` — strictly optional, fully overrideable.
 

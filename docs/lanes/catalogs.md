@@ -123,7 +123,7 @@ Not run, 2 of 23: `e2e-freshness` and `mutation-score`. Both need runs this lane
 2. Comment lines were edited in `src/adapters/webllm.ts`, `src/adapters/transformers-js.ts` and `src/memory-budget.ts` (surprise 34). The hook checks the whole tree, so the removal commit cannot land otherwise. `git diff` of the three files shows comment lines only. No entry was added to `.drift-referents.json`: an allowlist entry for a deleted file hides a false comment.
 3. `docs/lanes/load-fallback.md` (three sentences) and `docs/lanes/mutation.md` (one sentence) each got a few words that say the named file was deleted later. The hook forces it. Nothing else in those reports changed.
 4. `src/index.ts` changed in two lines for T13: the snapshot calls `parseConfig`, and two imports went. Surprise 31 is the reason.
-5. A cloud row needs no `qualityRef`. The task asks for one on `published` and `estimated` rows only.
+5. A cloud row needs no `qualityRef`. The task asks for one on `published` and `estimated` rows only. The review pass below reversed this: every cloud row is `estimated` now and carries a `qualityRef`.
 6. `step` is a closed list of eight tags. The tags are the ones of the proposal on `lane/ladder`. If the owner changes the tags in T16, the list in `src/adapters/catalog.ts` changes with them.
 7. `family` was filled on the eight local rows. The names follow the model names, and three of the four match the proposal. `Llama-3.2` is this lane's choice: the proposal drops that model.
 8. The script compares WebLLM builds without the old rule that an id must contain `Instruct`. The Qwen3.5 ids of the proposal do not contain it.
@@ -175,6 +175,22 @@ The spec rule that this reverses ("every quality number traces to a benchmark") 
 - `src/memory-budget.ts`: two comment lines. Forced by the hook.
 - `docs/lanes/load-fallback.md` and `docs/lanes/mutation.md`: four sentences. Forced by the hook.
 
+## Review pass
+
+A review of the lane found four things. One commit fixed each.
+
+### 1. The cloud rows were marked `tier` too early
+
+The first version departed from the plan here. T12 marked all 25 cloud rows `qualitySource: 'tier'`. `tier` says that the number is the value of the row's price step. The numbers were still the scores of the retired benchmark data, so the mark was false. The step values arrive in T16, which the owner approves first.
+
+This pass corrected it:
+
+- All 25 cloud rows are `estimated`, with `qualityRef: "estimated: carried over from the retired benchmark blend"`. That is the wording of the 8 local rows. No other field changed: each catalog file was compared with its committed version with those two keys left out, and all 13 were equal.
+- `tests/quality-source.test.ts`: the test "a cloud row is `tier`" is gone, because it pinned the false mark. Four tests replace it. A local row is never `tier`. A row marked `tier` holds 0.9, 0.7 or 0.5, and the check is shown to catch a `tier` row at 0.83 and one at 0. No cloud row is `tier` today. The schema still accepts `tier`.
+- `README.md`, `docs/DESIGN.md`, `CHANGELOG.md`, `docs/QUALITY_DATA.md` and `CLAUDE.md` now define `estimated` as "no published score backs the number, and `qualityRef` says where it comes from", and say that no row is `tier` today.
+
+T16 has to change the fourth test together with the catalogs: it fails as soon as a cloud row is marked `tier`.
+
 ## Board changes owed
 
 No board write was made in this lane.
@@ -204,7 +220,7 @@ No board write was made in this lane.
    Condition: `git grep -n hyparquet -- package.json` prints nothing.
 
 5. **Two cloud rows hold quality 0.**
-   What it is: one row of `src/adapters/anthropic-catalog.json` and one of `src/adapters/groq-catalog.json` had no benchmark and got 0. T12 kept the number and marked both `tier`. A `tier` row with quality 0 ranks last in its tier, which is not what its step says.
+   What it is: one row of `src/adapters/anthropic-catalog.json` and one of `src/adapters/groq-catalog.json` had no benchmark and got 0. T12 kept the number. The review pass marked both `estimated`, like every cloud row. A row with quality 0 ranks last among the cloud rows, which is not what its step says.
    Default on silence: T16 sets every cloud number from its step.
    Cost of a wrong default: a current model of the provider is never chosen while any other cloud model is eligible.
    Condition: `git grep -n '"quality": 0,' -- src/adapters` prints nothing.

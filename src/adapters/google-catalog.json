@@ -2,7 +2,8 @@
   {
     "id": "google/gemini-2.5-pro",
     "quality": 0.346,
-    "qualitySource": "tier",
+    "qualitySource": "estimated",
+    "qualityRef": "estimated: carried over from the retired benchmark blend",
     "contextWindow": 1048576,
     "tools": true,
     "vision": true,
@@ -14,7 +15,8 @@
   {
     "id": "google/gemini-2.5-flash",
     "quality": 0.206,
-    "qualitySource": "tier",
+    "qualitySource": "estimated",
+    "qualityRef": "estimated: carried over from the retired benchmark blend",
     "contextWindow": 1048576,
     "tools": true,
     "vision": true,

@@ -182,8 +182,8 @@ Within each tier, higher quality score wins. Tier ordering itself is **structura
 Default within-tier score is the catalog entry's `quality` field. The catalogs are kept by hand, and every entry states where its number comes from:
 
 - `qualitySource: 'published'`: the number follows a published score. `qualityRef` names the score and its source.
-- `qualitySource: 'estimated'`: no published score exists. The number follows the size and the family of the model, and `qualityRef` says so. `prompt-api/text` is one such entry (Chrome Built-in / Gemini Nano is closed-weight and has no published score).
-- `qualitySource: 'tier'`: a cloud entry. The number follows the entry's price step.
+- `qualitySource: 'estimated'`: no published score backs the number. `qualityRef` says where the number comes from. Every cloud entry is one today: its number is carried over from the retired benchmark data. `prompt-api/text` is another (Chrome Built-in / Gemini Nano is closed-weight and has no published score).
+- `qualitySource: 'tier'`: the number is the value of the entry's price step. No entry uses it today. A test refuses the mark on an entry whose number is not a step value.
 
 **Other catalog fields are written by hand too:**
 

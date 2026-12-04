@@ -272,7 +272,7 @@ Three surfaces, layered:
 
 Precedence: `pin > quality > defaults`. If `pin` is present and valid, ranking doesn't run. `quality` adjusts within-tier scores; the library still owns eligibility, tier ordering, health, and failover.
 
-Quality defaults come from catalogs that are kept by hand. Every entry states where its number comes from in `qualitySource`: `'published'` (the number follows a published score, named in `qualityRef`), `'estimated'` (no published score exists, and the number follows size and family) or `'tier'` (a cloud entry, whose number follows its price step). If you want different rankings for your workload, run your own evals and pass them via `quality`.
+Quality defaults come from catalogs that are kept by hand. Every entry states where its number comes from in `qualitySource`: `'published'` (the number follows a published score, named in `qualityRef`), `'estimated'` (no published score backs the number, and `qualityRef` says where it comes from) or `'tier'` (the number is the value of the entry's price step). No entry is `'tier'` today: the cloud entries are `'estimated'` and hold the numbers of the retired benchmark data. If you want different rankings for your workload, run your own evals and pass them via `quality`.
 
 The `quality` field accepts either form:
 

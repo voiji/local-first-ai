@@ -12,7 +12,7 @@ Routing library producing a Vercel AI SDK `LanguageModelV4` that picks the best 
 
 ## Current state
 
-All CI green. The catalogs (`src/adapters/*-catalog.json`) are kept by hand. Every catalog `quality` states its source in `qualitySource` (`'published'`, `'estimated'` or `'tier'`). Target is 1.0.0 first public release as `ai-router` (CHANGELOG.md describes the surface).
+All CI green. The catalogs (`src/adapters/*-catalog.json`) are kept by hand. Every catalog `quality` states its source in `qualitySource` (`'published'`, `'estimated'` or `'tier'`). Every row is `'estimated'` today. Target is 1.0.0 first public release as `ai-router` (CHANGELOG.md describes the surface).
 
 ## Catalog checks (when registry data ages)
 

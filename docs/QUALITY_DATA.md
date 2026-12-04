@@ -11,10 +11,12 @@ Every catalog row states its source in `qualitySource`.
 | Value | Meaning | `qualityRef` |
 |---|---|---|
 | `published` | The number follows a published score. | Names the score and its source. |
-| `estimated` | No published score exists. The number follows the size and the family of the model. | Says so in a few words. |
-| `tier` | A cloud row. The number follows the row's price step. | Not needed. |
+| `estimated` | No published score backs the number. | Says where the number comes from. |
+| `tier` | The number is the value of the row's price step: 0.9, 0.7 or 0.5. | Not needed. |
 
-The catalog schema (`src/adapters/catalog.ts`) refuses a row with no `qualitySource`. A test (`tests/quality-source.test.ts`) fails when a `published` or `estimated` row has no `qualityRef`.
+No row is `tier` today. The 25 cloud rows and the 8 local rows are all `estimated`. Their `qualityRef` says that the number is carried over from the retired benchmark data. The built-in entry in `src/adapters/prompt-api.ts` is `estimated` too.
+
+The catalog schema (`src/adapters/catalog.ts`) refuses a row with no `qualitySource`. A test (`tests/quality-source.test.ts`) fails when a `published` or `estimated` row has no `qualityRef`. The same test fails when a row is marked `tier` and its number is not a step value.
 
 A caller who disagrees with a number passes the `quality` option. See the README.
 

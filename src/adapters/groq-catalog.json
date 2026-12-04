@@ -2,7 +2,8 @@
   {
     "id": "groq/openai/gpt-oss-120b",
     "quality": 0.333,
-    "qualitySource": "tier",
+    "qualitySource": "estimated",
+    "qualityRef": "estimated: carried over from the retired benchmark blend",
     "contextWindow": 131072,
     "tools": true,
     "vision": false,
@@ -14,7 +15,8 @@
   {
     "id": "groq/llama-3.3-70b-versatile",
     "quality": 0.145,
-    "qualitySource": "tier",
+    "qualitySource": "estimated",
+    "qualityRef": "estimated: carried over from the retired benchmark blend",
     "contextWindow": 131072,
     "tools": true,
     "vision": false,
@@ -26,7 +28,8 @@
   {
     "id": "groq/qwen/qwen3-32b",
     "quality": 0,
-    "qualitySource": "tier",
+    "qualitySource": "estimated",
+    "qualityRef": "estimated: carried over from the retired benchmark blend",
     "contextWindow": 131072,
     "tools": true,
     "vision": false,

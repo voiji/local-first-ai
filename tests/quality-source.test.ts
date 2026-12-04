@@ -27,6 +27,21 @@ async function catalogRows(): Promise<ReadonlyArray<{ file: string; row: Catalog
 
 const isLocalRow = (row: CatalogJsonEntry): boolean => row.sizeMB !== undefined || row.vramMB !== undefined;
 
+/**
+ * The numbers a `tier` row may hold: one per price step. `tier` says that the
+ * number follows the row's step, so any other number makes the mark false.
+ */
+const TIER_STEP_VALUES: readonly number[] = [0.9, 0.7, 0.5];
+
+/** The ids of the rows that are marked `tier` and hold a number that is not a step value. */
+function tierRowsOffTheSteps(
+  rows: ReadonlyArray<Pick<CatalogJsonEntry, 'id' | 'qualitySource' | 'quality'>>,
+): readonly string[] {
+  return rows
+    .filter((row) => row.qualitySource === 'tier' && !TIER_STEP_VALUES.includes(row.quality))
+    .map((row) => row.id);
+}
+
 describe('qualitySource provenance', () => {
   it('every adapter catalog entry has a valid qualitySource', () => {
     let seen = 0;
@@ -75,10 +90,31 @@ describe('the catalog files state their provenance', () => {
     }
   });
 
-  it('a cloud row is tier, and a local row is published or estimated', async () => {
+  it('a local row is published or estimated, never tier', async () => {
     for (const { row } of await catalogRows()) {
-      expect({ id: row.id, tier: row.qualitySource === 'tier' }).toEqual({ id: row.id, tier: !isLocalRow(row) });
+      if (!isLocalRow(row)) continue;
+      expect({ id: row.id, tier: row.qualitySource === 'tier' }).toEqual({ id: row.id, tier: false });
     }
+  });
+
+  it('a tier row off the steps is caught, and a tier row on a step is not', () => {
+    const offStep = { id: 'x/off-step', qualitySource: 'tier', quality: 0.83 } as const;
+    const zero = { id: 'x/zero', qualitySource: 'tier', quality: 0 } as const;
+    const onStep = TIER_STEP_VALUES.map((quality) => ({ id: `x/${quality}`, qualitySource: 'tier', quality }) as const);
+    const notTier = { id: 'x/estimated', qualitySource: 'estimated', quality: 0.83 } as const;
+    expect(tierRowsOffTheSteps([offStep, zero, ...onStep, notTier])).toEqual(['x/off-step', 'x/zero']);
+  });
+
+  it('no row is marked tier until its number is a step value', async () => {
+    const rows = (await catalogRows()).map(({ row }) => row);
+    expect(rows.length).toBeGreaterThan(0);
+    expect(tierRowsOffTheSteps(rows)).toEqual([]);
+  });
+
+  it('every cloud row holds a carried-over number today, so none is marked tier', async () => {
+    const cloud = (await catalogRows()).map(({ row }) => row).filter((row) => !isLocalRow(row));
+    expect(cloud.length).toBeGreaterThan(0);
+    expect(cloud.filter((row) => row.qualitySource === 'tier').map((row) => row.id)).toEqual([]);
   });
 
   it('every published or estimated row carries a qualityRef', async () => {
