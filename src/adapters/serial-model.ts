@@ -11,23 +11,26 @@ import type { LanguageModelV4 } from '@ai-sdk/provider';
  * call at a time, an abort can only reach the call it belongs to.
  *
  * The rules:
- *   1. `doGenerate` and `doStream` on one wrapped model run strictly one at a
- *      time, in arrival order. Two wrapped models do not block each other.
- *   2. A stream holds its turn until the PROVIDER's stream ends, errors, or the
- *      consumer cancels it. Not until `doStream` returns: the provider generates
- *      while the stream is open.
+ *   1. `doGenerate` and `doStream` on one queue run strictly one at a time, in
+ *      arrival order. A model wrapped with no `queue` has a queue of its own.
+ *      Models that share a stop state (one engine, one Worker) must be given the
+ *      same queue (`createCallQueue`). Two queues do not block each other.
+ *   2. A stream holds its turn until the PROVIDER's stream ends or errors. Not
+ *      until `doStream` returns: the provider generates while the stream is open.
+ *      And not until the consumer cancels: see `untilEnd`.
  *   3. A call whose signal is aborted on arrival, or aborts while the call waits,
  *      rejects with the signal's reason and never reaches the provider. So its
  *      abort cannot touch the call that runs.
- *   4. An abort of the running call is the provider's business, as before: the
- *      options, signal included, go to it unchanged.
+ *   4. An abort of the running call is the provider's business. `doGenerate`
+ *      gets the options unchanged. `doStream` gets them with one change: its
+ *      signal is the caller's signal combined with a signal of this wrapper, which
+ *      aborts when the consumer cancels the stream.
  */
-export function serialModel(inner: LanguageModelV4): LanguageModelV4 {
-  const turns = createTurns();
+export function serialModel(inner: LanguageModelV4, queue: CallQueue = createCallQueue()): LanguageModelV4 {
   return withCalls(inner, {
     doGenerate: (options) =>
       new Promise((resolve, reject) => {
-        turns.take(
+        queue.take(
           options.abortSignal,
           (release) => {
             begin(() => inner.doGenerate(options))
@@ -39,11 +42,20 @@ export function serialModel(inner: LanguageModelV4): LanguageModelV4 {
       }),
     doStream: (options) =>
       new Promise((resolve, reject) => {
-        turns.take(
+        queue.take(
           options.abortSignal,
           (release) => {
-            begin(() => inner.doStream(options)).then(
-              (result) => resolve({ ...result, stream: untilEnd(result.stream, release) }),
+            const cancelled = new AbortController();
+            const abortSignal =
+              options.abortSignal === undefined
+                ? cancelled.signal
+                : AbortSignal.any([options.abortSignal, cancelled.signal]);
+            begin(() => inner.doStream({ ...options, abortSignal })).then(
+              (result) =>
+                resolve({
+                  ...result,
+                  stream: untilEnd(result.stream, release, (reason) => cancelled.abort(reason)),
+                }),
               (reason: unknown) => {
                 release();
                 reject(reason);
@@ -77,7 +89,8 @@ export function withCalls(
 
 type Release = () => void;
 
-interface Turns {
+/** One turn at a time, in arrival order. Made by `createCallQueue`. */
+export interface CallQueue {
   /**
    * Ask for the turn. `run` is called, synchronously at the moment the turn is
    * free, with a `release` that gives the turn to the next waiter. A second call
@@ -88,7 +101,11 @@ interface Turns {
   take(signal: AbortSignal | undefined, run: (release: Release) => void, refuse: (reason: unknown) => void): void;
 }
 
-function createTurns(): Turns {
+/**
+ * A queue of its own. Give one queue to every model that shares a stop state, so
+ * that their calls run one at a time across all of them.
+ */
+export function createCallQueue(): CallQueue {
   let busy = false;
   const waiting: Array<() => void> = [];
 
@@ -144,7 +161,7 @@ function begin<T>(call: () => PromiseLike<T>): Promise<T> {
 }
 
 /**
- * The provider's stream, with the turn released when it is over.
+ * The provider's stream, with the turn released when the PROVIDER's stream is over.
  *
  * The source is read as fast as it produces, whether or not the consumer reads.
  * Both local providers generate inside the stream's `start`, at their own pace,
@@ -153,27 +170,34 @@ function begin<T>(call: () => PromiseLike<T>): Promise<T> {
  * when the provider's stream ends, and the parts wait in this stream (at most one
  * generation's worth).
  *
- * On a consumer cancel the source is cancelled, and the turn goes back when that
- * cancel has settled, so a provider that stops its generation in `cancel` has
- * stopped before the next call starts.
+ * A consumer cancel does not end the turn. Neither provider's stream has a
+ * `cancel` handler: a cancel of the source settles at once and the generation
+ * goes on. So on a cancel the source is NOT cancelled. `stop` aborts the signal
+ * the provider was given, and the source is read to its end with every part
+ * dropped (the consumer said it wants none). The turn goes back when the source
+ * ends or its read rejects, which is when the generation has stopped. A provider
+ * that does not answer the abort keeps the turn until its generation is done.
+ * The consumer's `cancel()` settles at once: it does not wait for that.
+ *
+ * A cancel after the source has ended aborts nothing: the turn has gone to
+ * another call by then.
  */
-function untilEnd<T>(source: ReadableStream<T>, release: Release): ReadableStream<T> {
+function untilEnd<T>(source: ReadableStream<T>, release: Release, stop: (reason: unknown) => void): ReadableStream<T> {
   const reader = source.getReader();
   let cancelled = false;
+  let ended = false;
   const pump = async (controller: ReadableStreamDefaultController<T>): Promise<void> => {
     try {
       for (;;) {
         const next = await reader.read();
-        if (cancelled) return;
-        if (next.done) {
-          controller.close();
-          break;
-        }
-        controller.enqueue(next.value);
+        if (next.done) break;
+        if (!cancelled) controller.enqueue(next.value);
       }
+      ended = true;
+      if (!cancelled) controller.close();
     } catch (reason) {
-      if (cancelled) return;
-      controller.error(reason);
+      ended = true;
+      if (!cancelled) controller.error(reason);
     }
     release();
   };
@@ -184,7 +208,7 @@ function untilEnd<T>(source: ReadableStream<T>, release: Release): ReadableStrea
     },
     cancel(reason) {
       cancelled = true;
-      return reader.cancel(reason).finally(release);
+      if (!ended) stop(reason);
     },
   });
 }
