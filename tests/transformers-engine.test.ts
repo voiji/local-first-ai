@@ -58,8 +58,30 @@ interface FakeBehaviour {
   /** What the load step does. Default: it succeeds. */
   readonly load?: () => Promise<void>;
   /** What a generation does once the model has loaded. Default: it answers with the model id. */
-  readonly generate?: () => Promise<LanguageModelV4GenerateResult>;
+  readonly generate?: (options: LanguageModelV4CallOptions) => Promise<LanguageModelV4GenerateResult>;
 }
+
+interface Deferred<T> {
+  readonly promise: Promise<T>;
+  resolve(value: T): void;
+  reject(reason: unknown): void;
+}
+
+function deferred<T>(): Deferred<T> {
+  let resolve: (value: T) => void = () => {};
+  let reject: (reason: unknown) => void = () => {};
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+/** One turn of the event loop: every promise reaction queued so far has run. */
+const turn = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
+const turns = async (count: number): Promise<void> => {
+  for (let i = 0; i < count; i += 1) await turn();
+};
 
 /** A provider model: the load step and the two calls, each counted. */
 function fakeProviderModel(id: string, behaviour: FakeBehaviour = {}) {
@@ -77,9 +99,9 @@ function fakeProviderModel(id: string, behaviour: FakeBehaviour = {}) {
       loaded = true;
       return model;
     },
-    doGenerate() {
+    doGenerate(options) {
       counts.generates += 1;
-      return (behaviour.generate ?? (() => Promise.resolve(okResult(id))))();
+      return (behaviour.generate ?? (() => Promise.resolve(okResult(id))))(options);
     },
     doStream() {
       counts.streams += 1;
@@ -281,6 +303,82 @@ function catalogEntry(index: number): RegistryEntry {
   return e;
 }
 const smallEntry = catalogEntry(0);
+
+describe('transformers-js: every model of the engine shares one queue', () => {
+  // One Worker serves every transformers.js model, and the worker handler of the
+  // provider package has one stopping criteria and one current model for the
+  // Worker. So the calls of ALL models of the engine run one at a time.
+  it('a call on one model does not start, or load, until the call on another model has ended', async () => {
+    const holding = deferred<LanguageModelV4GenerateResult>();
+    const a = fakeProviderModel('org/a', { generate: () => holding.promise });
+    const b = fakeProviderModel('org/b');
+    const { model } = adapterWith({ 'org/a': a, 'org/b': b });
+
+    const first = model('org/a').doGenerate(callOptions());
+    const second = model('org/b').doGenerate(callOptions());
+    await turns(5);
+    expect(a.counts).toEqual({ loads: 1, generates: 1, streams: 0 });
+    expect(b.counts).toEqual({ loads: 0, generates: 0, streams: 0 });
+
+    holding.resolve(okResult('org/a'));
+    expect(await first).toEqual(okResult('org/a'));
+    expect(await second).toEqual(okResult('org/b'));
+    expect(b.counts).toEqual({ loads: 1, generates: 1, streams: 0 });
+  });
+
+  it('the same model on another device waits too', async () => {
+    const holding = deferred<LanguageModelV4GenerateResult>();
+    let calls = 0;
+    const a = fakeProviderModel('org/a', {
+      generate: () => {
+        calls += 1;
+        return calls === 1 ? holding.promise : Promise.resolve(okResult('org/a'));
+      },
+    });
+    const { model } = adapterWith({ 'org/a': a });
+
+    const first = model('org/a', true).doGenerate(callOptions());
+    const second = model('org/a', false).doGenerate(callOptions());
+    await turns(5);
+    expect(a.counts.generates).toBe(1);
+    holding.resolve(okResult('org/a'));
+    await Promise.all([first, second]);
+    expect(a.counts.generates).toBe(2);
+  });
+
+  it('an abort of the call on one model does not reach the call on another', async () => {
+    const running = new AbortController();
+    const reason = new Error('stop a');
+    const seenByB: (AbortSignal | undefined)[] = [];
+    // A provider model whose generation rejects when its own signal aborts.
+    const a = fakeProviderModel('org/a', {
+      generate: (options) =>
+        new Promise((_resolve, reject) => {
+          options.abortSignal?.addEventListener('abort', () => reject(options.abortSignal?.reason));
+        }),
+    });
+    const b = fakeProviderModel('org/b', {
+      generate: (options) => {
+        seenByB.push(options.abortSignal);
+        return Promise.resolve(okResult('org/b'));
+      },
+    });
+    const { model } = adapterWith({ 'org/a': a, 'org/b': b });
+    const own = new AbortController();
+
+    const first = outcome(model('org/a').doGenerate(callOptions(running.signal)));
+    const second = model('org/b').doGenerate(callOptions(own.signal));
+    await turns(5);
+    // The second model has seen nothing yet, so the abort has nothing of it to cut.
+    expect(b.counts).toEqual({ loads: 0, generates: 0, streams: 0 });
+
+    running.abort(reason);
+    expect(await first).toEqual({ ok: false, reason });
+    expect(await second).toEqual(okResult('org/b'));
+    expect(seenByB).toEqual([own.signal]);
+    expect(own.signal.aborted).toBe(false);
+  });
+});
 
 describe('transformers-js: an unusable engine reads as not available', () => {
   const asBrowser = async <T>(run: () => Promise<T>): Promise<T> => {

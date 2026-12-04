@@ -7,7 +7,7 @@ import { fitsMemoryBudget } from '../memory-budget';
 import type { RegistryEntry } from '../registry';
 import type { ModelId } from '../types/branded';
 import { CatalogJsonSchema, toRegistryEntry } from './catalog';
-import { serialModel } from './serial-model';
+import { createCallQueue, serialModel } from './serial-model';
 import type { BuildContext, LanguageModelBuilder, LocalAdapter } from './types';
 import catalogJson from './webllm-catalog.json';
 
@@ -129,11 +129,21 @@ function getProvider(): WebLLMProvider {
  * what lets a request use the engine that prep loaded. A different Worker
  * replaces the entry, because the Worker is fixed at construction.
  *
- * Calls on the instance run one at a time (`serialModel`): MLC has one interrupt
- * flag for the engine, so with two calls at once an abort of the waiting call cut
- * the running one.
+ * Calls run one at a time across every instance (see `queue`).
  */
 const models = new Map<string, { readonly worker: Worker | undefined; readonly model: LanguageModelV4 }>();
+
+/**
+ * One queue for the engine: the calls of ALL its models run one at a time (see
+ * `serialModel`). MLC has one interrupt flag per engine, so with two calls at once
+ * an abort of one call cut the other. A queue per model is not enough when there
+ * is a Worker: `ctx.workers.webllm` is one Worker for every model, the worker
+ * handler of `@mlc-ai/web-llm` owns ONE engine, and each model's interrupt message
+ * sets the flag of that engine, whichever model it runs. With no Worker each
+ * instance has an engine of its own and a queue per model would do. The rule is
+ * the same there, so that there is one rule, as for transformers.js.
+ */
+const queue = createCallQueue();
 
 export const webllmAdapter: LocalAdapter = {
   id: 'webllm',
@@ -182,6 +192,7 @@ export const webllmAdapter: LocalAdapter = {
         const settings = buildWebllmSettings(ctx, suffix);
         const model = serialModel(
           settings === undefined ? provider.languageModel(suffix) : provider.languageModel(suffix, settings),
+          queue,
         );
         models.set(suffix, { worker, model });
         return model;

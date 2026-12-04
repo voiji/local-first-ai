@@ -7,7 +7,7 @@ import { fitsMemoryBudget } from '../memory-budget';
 import type { RegistryEntry } from '../registry';
 import type { ModelId } from '../types/branded';
 import { type CatalogJsonEntry, CatalogJsonSchema, toRegistryEntry } from './catalog';
-import { serialModel, withCalls } from './serial-model';
+import { createCallQueue, serialModel, withCalls } from './serial-model';
 import catalogJson from './transformers-js-catalog.json';
 import type { BuildContext, LanguageModelBuilder, LocalAdapter } from './types';
 
@@ -152,6 +152,16 @@ export function createTransformersJsAdapter(
   };
 
   /**
+   * One queue for the engine: the calls of ALL its models run one at a time (see
+   * `serialModel`). A queue per model is not enough. `ctx.workers['transformers-js']`
+   * is one Worker for every model, and the worker handler of the provider package
+   * has one stopping criteria and one current model for the Worker, so an abort of
+   * a call on one model cut the call that ran on another. The rule is the same
+   * with no Worker, so that there is one rule.
+   */
+  const queue = createCallQueue();
+
+  /**
    * Load the model if it has not loaded, inside the call's turn (see
    * `serialModel`), so two calls never start two loads of one model.
    *
@@ -186,6 +196,7 @@ export function createTransformersJsAdapter(
           return inner.doStream(options);
         },
       }),
+      queue,
     );
     // Checked on arrival too, so a call does not wait its turn to learn that the
     // engine is gone.
@@ -210,8 +221,8 @@ export function createTransformersJsAdapter(
    * call loaded the model again and two calls at once (or prep plus a request)
    * ran two loads of one model. With one instance there is one load.
    *
-   * Calls on the instance run one at a time (`serialModel`): the provider has one
-   * stop state per instance, so two calls at once let an abort cut the wrong one.
+   * Calls run one at a time across every instance (see `queue`): two calls at
+   * once let an abort cut the wrong one.
    *
    * A different Worker replaces the entry, because the Worker is fixed at
    * construction.

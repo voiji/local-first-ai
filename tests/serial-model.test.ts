@@ -815,6 +815,26 @@ describe('the local adapters queue their shared instance', () => {
     expect(await settled(model.doStream(call('a', AbortSignal.abort(reason))))).toEqual({ ok: false, reason });
   });
 
+  it('webllm: two models share one queue', async () => {
+    // With a Worker, every WebLLM model runs on the one MLC engine of the Worker,
+    // which has one interrupt flag. So a call on a second model waits for the call
+    // on the first. A call that waits and aborts is refused with its own reason. A
+    // call with a queue of its own would have reached the provider at once, and
+    // failed in the provider's way: there is no engine here.
+    const builder = webllmAdapter.createProvider();
+    const first = settled(builder.languageModel('queue-check-one', { hasGPU: true }).doGenerate(call('a')));
+    const waiting = new AbortController();
+    const second = settled(
+      builder.languageModel('queue-check-two', { hasGPU: true }).doGenerate(call('b', waiting.signal)),
+    );
+    waiting.abort(reason);
+    expect(await second).toEqual({ ok: false, reason });
+    // The first call did reach the provider, which has no engine to run on.
+    const outcome = await first;
+    expect(outcome.ok).toBe(false);
+    if (!outcome.ok) expect(outcome.reason).not.toBe(reason);
+  });
+
   it('transformers-js', async () => {
     const model = transformersJsAdapter.createProvider().languageModel('org/queue-check-model', { hasGPU: false });
     expect(await settled(model.doGenerate(call('a', AbortSignal.abort(reason))))).toEqual({ ok: false, reason });
