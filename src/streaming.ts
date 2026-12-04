@@ -7,10 +7,44 @@ import { type AttemptRecord, classifyError, isAbort, RouterError } from './error
 import type { RegistryEntry } from './registry';
 import { pickCandidates, type RouterDeps } from './router';
 
-const COMMITTING_TYPES: ReadonlySet<LanguageModelV4StreamPart['type']> = new Set(['text-delta', 'tool-call']);
-
+/**
+ * True for a part that carries generated model output. The first such part commits
+ * the stream to its candidate.
+ *
+ * This mirrors ai@7's `isOutputChunk`, the function that `ai/internal` exports,
+ * written for V4 provider parts. There, text and reasoning deltas carry `text`.
+ * Here, they carry `delta`. ai@7 stops its `timeout.firstChunkMs` timer only when
+ * it sees an output chunk, so a part that is output for ai@7 must not wait in the
+ * buffer. `tests/streaming.test.ts` pins the two rules together.
+ *
+ * A delta with an empty string is not output. Parts such as `text-start`,
+ * `tool-input-start`, `custom`, `source`, `stream-start` and `response-metadata`
+ * are not output.
+ */
 export function isCommitPart(part: LanguageModelV4StreamPart): boolean {
-  return COMMITTING_TYPES.has(part.type);
+  switch (part.type) {
+    case 'text-delta':
+    case 'reasoning-delta':
+    case 'tool-input-delta':
+      return part.delta.length > 0;
+    case 'file':
+    case 'reasoning-file':
+    case 'tool-call':
+      return true;
+    default:
+      return false;
+  }
+}
+
+type FinishReason = Extract<LanguageModelV4StreamPart, { type: 'finish' }>['finishReason'];
+
+/**
+ * A finish reason that says the candidate did not complete its answer. `interrupted`
+ * means the provider stream ended without a completion signal. Every other reason is
+ * a normal finish.
+ */
+function isFailedFinish(reason: FinishReason): boolean {
+  return reason.unified === 'error' || reason.unified === 'interrupted';
 }
 
 export async function streamWithFailover(
@@ -89,14 +123,34 @@ async function tryCandidate(
     const part = chunk.value;
 
     if (part.type === 'error') {
-      reader.releaseLock();
+      stopUpstream(reader, part.error);
       if (isAbort(part.error, options.abortSignal)) {
         return { kind: 'aborted', error: part.error };
       }
       return makeAttempt(deps, entry, part.error, start);
     }
 
-    if (isCommitPart(part)) {
+    // A finish part that arrives before any output chunk decides the candidate.
+    if (part.type === 'finish') {
+      // The caller's abort wins over any finish, as it does when the stream closes.
+      const signal = options.abortSignal;
+      if (signal?.aborted === true) {
+        stopUpstream(reader, signal.reason);
+        return { kind: 'aborted', error: signal.reason };
+      }
+      if (isFailedFinish(part.finishReason)) {
+        const { unified, raw } = part.finishReason;
+        const failure = new Error(
+          `stream finished with reason '${unified}' (raw: ${raw === undefined ? 'none' : `'${raw}'`}) before any output`,
+        );
+        stopUpstream(reader, failure);
+        return makeAttempt(deps, entry, failure, start);
+      }
+    }
+
+    // A normal finish with no output chunk is a complete answer (for example only
+    // `custom` parts). It is delivered, not dropped.
+    if (isCommitPart(part) || part.type === 'finish') {
       const wrapped = buildCommittedStream(buffered, part, reader);
       return {
         kind: 'committed',
@@ -106,6 +160,18 @@ async function tryCandidate(
 
     buffered.push(part);
   }
+}
+
+/**
+ * Tells the provider to stop a stream that the router gives up on, in case the
+ * provider keeps it open. Cancel FIRST, then release: a released reader cannot
+ * cancel. The cancel is not awaited, because a slow or failing cancel must not
+ * delay or replace the outcome. Its rejection has no reader: the outcome already
+ * carries the real failure.
+ */
+function stopUpstream(reader: ReadableStreamDefaultReader<LanguageModelV4StreamPart>, reason: unknown): void {
+  reader.cancel(reason).catch(() => undefined);
+  reader.releaseLock();
 }
 
 function makeAttempt(deps: RouterDeps, entry: RegistryEntry, err: unknown, start: number): Outcome {

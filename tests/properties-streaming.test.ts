@@ -11,7 +11,7 @@ import { type AttemptEvent, createEvents } from '../src/events';
 import { createHealth, type Health } from '../src/health';
 import type { Registry, RegistryEntry } from '../src/registry';
 import type { RouterDeps } from '../src/router';
-import { streamWithFailover } from '../src/streaming';
+import { isCommitPart, streamWithFailover } from '../src/streaming';
 import type { ModelId } from '../src/types/branded';
 import { entry } from './helpers/registry-entry';
 
@@ -106,20 +106,80 @@ const rejected = async (p: Promise<unknown>): Promise<unknown> => {
   throw new Error('expected a rejection');
 };
 
-// Parts whose commit behavior tests/streaming.test.ts already asserts.
+// Parts whose commit behavior tests/streaming.test.ts already asserts, one row at a time.
+// Preamble parts carry no output: they stay buffered. A committing part is an output chunk.
+const png = { type: 'data', data: new Uint8Array([137, 80, 78, 71]) } as const;
 const preambleKinds: ReadonlyArray<(id: string) => LanguageModelV4StreamPart> = [
   () => ({ type: 'stream-start', warnings: [] }),
   () => ({ type: 'response-metadata' }),
   () => ({ type: 'ping' }),
+  (id) => ({ type: 'text-start', id }),
+  (id) => ({ type: 'text-delta', id, delta: '' }),
+  (id) => ({ type: 'text-end', id }),
   (id) => ({ type: 'reasoning-start', id }),
-  (id) => ({ type: 'reasoning-delta', id, delta: id }),
+  (id) => ({ type: 'reasoning-delta', id, delta: '' }),
   (id) => ({ type: 'reasoning-end', id }),
   (id) => ({ type: 'tool-input-start', id, toolName: 'do' }),
+  (id) => ({ type: 'tool-input-delta', id, delta: '' }),
+  (id) => ({ type: 'tool-input-end', id }),
+  (id) => ({ type: 'custom', kind: 'acme.marker', providerMetadata: { acme: { id } } }),
+  (id) => ({ type: 'source', sourceType: 'url', id, url: `https://example.com/${id}` }),
 ];
 const committingKinds: ReadonlyArray<(id: string) => LanguageModelV4StreamPart> = [
   (id) => ({ type: 'text-delta', id, delta: id }),
+  (id) => ({ type: 'reasoning-delta', id, delta: id }),
+  (id) => ({ type: 'tool-input-delta', id, delta: id }),
   (id) => ({ type: 'tool-call', toolCallId: id, toolName: 'do', input: '{}' }),
+  () => ({ type: 'file', mediaType: 'image/png', data: png }),
+  () => ({ type: 'reasoning-file', mediaType: 'image/png', data: png }),
 ];
+
+const usage = {
+  inputTokens: { total: 1, noCache: 1, cacheRead: undefined, cacheWrite: undefined },
+  outputTokens: { total: 1, text: 1, reasoning: undefined },
+};
+// A finish part that reports a completed answer, and one that reports a failed one.
+const normalFinishKinds: ReadonlyArray<(id: string) => LanguageModelV4StreamPart> = [
+  () => ({ type: 'finish', usage, finishReason: { unified: 'stop', raw: 'end_turn' } }),
+  () => ({ type: 'finish', usage, finishReason: { unified: 'length', raw: 'max_tokens' } }),
+  () => ({ type: 'finish', usage, finishReason: { unified: 'content-filter', raw: 'refusal' } }),
+  () => ({ type: 'finish', usage, finishReason: { unified: 'tool-calls', raw: 'tool_use' } }),
+  () => ({ type: 'finish', usage, finishReason: { unified: 'other', raw: undefined } }),
+];
+const failedFinishKinds: ReadonlyArray<(id: string) => LanguageModelV4StreamPart> = [
+  () => ({ type: 'finish', usage, finishReason: { unified: 'error', raw: 'server_error' } }),
+  () => ({ type: 'finish', usage, finishReason: { unified: 'interrupted', raw: undefined } }),
+];
+const errorPartKinds: ReadonlyArray<(id: string) => LanguageModelV4StreamPart> = [
+  (id) => ({ type: 'error', error: Object.assign(new Error(`down ${id}`), { statusCode: 503 }) }),
+];
+
+// What a part does to a candidate that has not committed yet.
+const roles = {
+  preamble: { kinds: preambleKinds, effect: 'buffer' },
+  output: { kinds: committingKinds, effect: 'commit' },
+  'normal-finish': { kinds: normalFinishKinds, effect: 'commit' },
+  'failed-finish': { kinds: failedFinishKinds, effect: 'fail' },
+  'error-part': { kinds: errorPartKinds, effect: 'fail' },
+} as const;
+type Role = keyof typeof roles;
+
+// One part per read and nothing read ahead, so `pulls` is how many reads the router made.
+const stepwiseStream = (parts: readonly LanguageModelV4StreamPart[]) => {
+  const state = { pulls: 0 };
+  const stream = new ReadableStream<LanguageModelV4StreamPart>(
+    {
+      pull(controller) {
+        const part = parts[state.pulls];
+        state.pulls += 1;
+        if (part !== undefined) controller.enqueue(part);
+        else controller.close();
+      },
+    },
+    { highWaterMark: 0 },
+  );
+  return { stream, state };
+};
 
 const build = (tag: string, kinds: ReadonlyArray<(id: string) => LanguageModelV4StreamPart>, picks: number[]) =>
   picks.map((k, i) => {
@@ -204,6 +264,72 @@ describe('streamWithFailover properties', () => {
         expect(out.error).toBe(boom);
         expect(bCalls).toBe(0);
         expect(health.isHealthy(a.id, 0)).toBe(true);
+      }),
+    );
+  });
+});
+
+describe('streamWithFailover: where a candidate commits', () => {
+  // Preamble parts are three times as likely as each other role, so that the deciding
+  // part is often deep in the sequence.
+  const roleArb = fc.constantFrom<Role>(
+    'preamble',
+    'preamble',
+    'preamble',
+    'output',
+    'normal-finish',
+    'failed-finish',
+    'error-part',
+  );
+  const sequenceArb = fc.array(fc.record({ role: roleArb, kind: fc.nat(50) }), { maxLength: 12 });
+
+  it('a candidate commits at its first output chunk or normal finish, and is then delivered whole; a failure before that fails over', async () => {
+    await fc.assert(
+      fc.asyncProperty(sequenceArb, async (sequence) => {
+        const parts = sequence.flatMap(({ role, kind }, i) => build(`a-${i}`, roles[role].kinds, [kind]));
+        const effects = sequence.map(({ role }) => roles[role].effect);
+        // The first part that is not buffered decides the candidate. No such part: the
+        // stream closes while buffering, which is a failure at the read after the last part.
+        const deciding = effects.findIndex((effect) => effect !== 'buffer');
+        const commits = deciding !== -1 && effects[deciding] === 'commit';
+        const readsUntilDecided = (deciding === -1 ? parts.length : deciding) + 1;
+
+        // The output chunk rule and the generator agree on every part.
+        expect(parts.map(isCommitPart)).toEqual(sequence.map(({ role }) => role === 'output'));
+
+        const a = entry('anthropic/a', { quality: 0.9 });
+        const b = entry('anthropic/b', { quality: 0.5 });
+        const upstream = stepwiseStream(parts);
+        const fromB: LanguageModelV4StreamPart = { type: 'text-delta', id: 'b', delta: 'from b' };
+        let bCalls = 0;
+        const models = new Map<ModelId, LanguageModelV4>([
+          [a.id, fakeModel(() => Promise.resolve(streamOf(upstream.stream)))],
+          [
+            b.id,
+            fakeModel(() => {
+              bCalls += 1;
+              return Promise.resolve(streamOf(closedStream([fromB])));
+            }),
+          ],
+        ]);
+        const health = createHealth();
+        const result = await streamWithFailover(depsFor([a, b], models, { health }), callOptions());
+
+        // The router read exactly up to the deciding part before it returned.
+        expect(upstream.state.pulls).toBe(readsUntilDecided);
+        const out = await drain(result.stream);
+        expect(out.failed).toBe(false);
+        if (commits) {
+          // Nothing dropped, nothing duplicated, nothing reordered. Parts after the commit
+          // pass through, error parts and failed finish parts included.
+          expect(out.parts).toEqual(parts);
+          expect(bCalls).toBe(0);
+          expect(health.isHealthy(a.id, 0)).toBe(true);
+        } else {
+          expect(out.parts).toEqual([fromB]);
+          expect(bCalls).toBe(1);
+          expect(health.isHealthy(a.id, 0)).toBe(false);
+        }
       }),
     );
   });

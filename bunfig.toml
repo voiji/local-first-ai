@@ -1,0 +1,3 @@
+[test]
+# Fails any test that calls the real `fetch`. See the file for what it covers.
+preload = ["./tests/helpers/no-network.ts"]

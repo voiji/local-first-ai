@@ -356,8 +356,9 @@ if (parsed.ok) usePin(parsed.value);
 
 ### 17. Expecting failover *after* a stream has produced content
 
-A stream commits to one model the instant it yields a content chunk (first text
-delta or tool call). Fail before that → transparent retry on the next candidate.
+A stream commits to one model the instant it yields an output chunk (the first
+non-empty text, reasoning or tool-input delta, a file, a reasoning file or a tool
+call), or when it reaches a normal finish. Fail before that → transparent retry on the next candidate.
 Fail *after* → the error propagates **unchanged**, no retry. This is deliberate:
 mid-stream model swaps would splice two different models' outputs into one
 "assistant message." Don't write recovery logic that assumes the router will

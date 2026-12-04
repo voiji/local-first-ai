@@ -216,9 +216,29 @@ Cross-tab coordination: `navigator.locks` ensures only one tab actually download
 
 ### Streaming
 
-A stream commits to one model the moment it produces a content chunk. If a candidate fails before yielding any content, the router transparently retries with the next candidate; if a candidate fails mid-stream, the error propagates unchanged. This preserves the "one assistant message comes from one mind" contract that downstream code (UI rendering, tool-call handlers, content filters) depends on. Mid-stream model swaps would mix outputs across models with different stylistic, factual, and tool-use profiles — semantically incoherent results that look like text but aren't.
+A stream commits to one model the moment it produces an output chunk. If a candidate fails before it yields any output, the router retries with the next candidate, and the caller does not see the failure. If a candidate fails after the commit, the error propagates unchanged. This preserves the "one assistant message comes from one mind" contract that downstream code (UI rendering, tool-call handlers, content filters) depends on. A model swap in the middle of a stream would mix the outputs of two models that differ in style, in facts and in tool use. The result would look like text and would not be coherent.
 
-"Content" means the first chunk that contributes to the final assistant message: text deltas and tool calls. Reasoning preambles, response metadata, and tool-call planning streams emitted before the call itself don't count.
+An output chunk is a part that carries generated model output. These parts are output chunks:
+
+- a `text-delta`, a `reasoning-delta` or a `tool-input-delta` whose delta is not empty
+- a `file` or a `reasoning-file`
+- a `tool-call`
+
+Every other part, except a `finish` part and an `error` part, is held in a buffer until the stream commits. This includes a delta with an empty string, `text-start`, `tool-input-start`, `custom`, `source`, `stream-start` and `response-metadata`. When the stream commits, the router replays the buffer in order and then passes the rest of the stream through.
+
+The rule mirrors `isOutputChunk` in `ai@7`, for two reasons. First, `ai@7` stops its `timeout.firstChunkMs` timer only when it sees an output chunk. If the router held reasoning back, the timer would never see it, and `ai@7` would abort a model that thinks for a long time. Second, the caller sees reasoning live.
+
+The cost is that a failure after reasoning starts is not failed over. The caller gets the reasoning parts and then the error.
+
+A candidate can finish without any output chunk, for example when it sends only `custom` parts. The `finish` part then decides:
+
+- A `finish` part with any reason other than `error` or `interrupted` commits the stream. The router delivers every buffered part, then the `finish` part, then the rest of the stream.
+- A `finish` part with the reason `error` or `interrupted` is a failed attempt. Nothing reached the caller, so the router marks the candidate unhealthy and tries the next one. The attempt error names the unified reason and the raw reason.
+- A stream that closes with no `finish` part and no output chunk is a failed attempt.
+
+If the caller's signal is aborted when the `finish` part arrives or the stream closes, the abort wins. The router rethrows the signal's reason and tries no other candidate.
+
+After the commit, a `finish` part with the reason `error` passes through to the caller unchanged.
 
 ### Failure recovery
 
@@ -440,7 +460,7 @@ These are part of the stability contract; break only at major versions:
 - The canonical `provider/model-id` format (branded as `ModelId`) used by `pin` and event payloads.
 - The `Signal<T>` contract (`get` returns immutable snapshots; `subscribe` fires only on change; returns unsubscribe function).
 - `RouterError.attempts` shape and `ErrorClass` enum values.
-- The streaming commit boundary semantics ("first content chunk commits the stream").
+- The streaming commit boundary semantics ("first output chunk commits the stream", see Streaming above).
 - `RankContext` shape (`{ required, availability }`) when used as input to a consumer-supplied `quality` function.
 - `RequiredCapabilities` enum keys (`tools`, `vision`, `json`, `longContext`). Adding a new boolean key in a minor version requires the field to default to `false` for old consumer functions.
 - `AvailabilitySnapshot` shape (re-exported from `ai-router` for `quality` function typing). Adding optional fields in minor versions is allowed; renames or required-field additions are major.
