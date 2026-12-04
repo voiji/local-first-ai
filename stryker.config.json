@@ -1,0 +1,45 @@
+{
+  "$schema": "./node_modules/@stryker-mutator/core/schema/stryker-schema.json",
+  "testRunner": "command",
+  "commandRunner": {
+    "command": "https_proxy=http://127.0.0.1:9 http_proxy=http://127.0.0.1:9 bun test tests/ --bail --preload ./tests/helpers/mutation-seed.ts --path-ignore-patterns 'tests/drift-referents.test.ts'"
+  },
+  "coverageAnalysis": "off",
+  "mutate": [
+    "src/pipeline/*.ts",
+    "src/availability.ts",
+    "src/config.ts",
+    "src/schemas.ts",
+    "src/quality.ts",
+    "src/registry/quality.ts",
+    "src/health.ts",
+    "src/memory-budget.ts",
+    "src/errors.ts",
+    "src/types/branded.ts"
+  ],
+  "ignorePatterns": [
+    "dist",
+    "playwright-dist",
+    "graphify-out",
+    "test-results",
+    "plans",
+    "reports",
+    ".archive",
+    ".serena",
+    ".beads",
+    ".evidence"
+  ],
+  "reporters": ["clear-text", "progress", "json", "html"],
+  "jsonReporter": {
+    "fileName": "reports/mutation/mutation.json"
+  },
+  "htmlReporter": {
+    "fileName": "reports/mutation/mutation.html"
+  },
+  "clearTextReporter": {
+    "logTests": false,
+    "reportMutants": false,
+    "reportScoreTable": true
+  },
+  "concurrency": 4
+}
