@@ -365,6 +365,103 @@ describe('the WebLLM interrupt flag is cleared after an interrupted call', () =>
   });
 });
 
+describe('a stream that fails for a caller that has aborted', () => {
+  it('doStream that rejects after an abort on a loaded model clears the flag first, then rejects with its own reason', async () => {
+    const { model: inner, log, counts, interrupted } = fakeMlcModel();
+    const ac = new AbortController();
+    const refusal = new Error('the stream did not start');
+    const model = wrapped({
+      ...inner,
+      // The provider's stream: the clearing stream runs, any other call is
+      // interrupted by its caller and then rejects.
+      doStream: (options) => {
+        if (promptText(options) === '.') return inner.doStream(options);
+        void inner.doGenerate(callOptions('a long answer', ac.signal));
+        return turn().then(() => {
+          ac.abort();
+          return Promise.reject(refusal);
+        });
+      },
+    });
+
+    const outcome = failure(model.doStream(callOptions('count', ac.signal)));
+    // A call behind it waits for the turn, so it starts after the flag is clear.
+    const next = model.doGenerate(callOptions('apple'));
+
+    expect(await outcome).toBe(refusal);
+    // The clearing stream had ended when the rejection reached the caller.
+    expect(log).toContain('stream:end:.');
+    expect(counts.streams).toBe(1);
+    expect(interrupted()).toBe(false);
+    expect(textOf(await next)).toBe('apple');
+    expect(log.indexOf('generate:start:apple')).toBeGreaterThan(log.indexOf('stream:end:.'));
+  });
+
+  it('doStream that rejects while nobody aborted starts no clearing stream', async () => {
+    const { model: inner, counts } = fakeMlcModel({ failStreams: () => true });
+    const model = wrapped(inner);
+
+    expect(await failure(model.doStream(callOptions('count')))).toEqual(new Error('the stream did not start'));
+    // One stream: the call itself. No clearing stream followed it.
+    expect(counts).toEqual({ generates: 0, streams: 1, loads: 0 });
+  });
+
+  /** A provider stream that sends one part and then errors, when the test says so. */
+  function failingSource(broken: Error) {
+    let fail: () => void = () => {};
+    const stream = new ReadableStream<LanguageModelV4StreamPart>({
+      start(controller) {
+        controller.enqueue({ type: 'text-delta', id: 't', delta: 'par' });
+        fail = () => controller.error(broken);
+      },
+    });
+    return { stream, fail: () => fail() };
+  }
+
+  it('a source that errors after an abort ends only when the clearing step has run', async () => {
+    const { model: inner, log, interrupted } = fakeMlcModel();
+    const broken = new Error('the source broke');
+    const source = failingSource(broken);
+    const ac = new AbortController();
+    const model = clearedAfterInterrupt({
+      ...inner,
+      doStream: (options) => (promptText(options) === '.' ? inner.doStream(options) : Promise.resolve(source)),
+    });
+
+    const { stream } = await model.doStream(callOptions('count', ac.signal));
+    const reader = stream.getReader();
+    // The part reaches the reader at once, before the source is over.
+    expect(await reader.read()).toEqual({ done: false, value: { type: 'text-delta', id: 't', delta: 'par' } });
+
+    // The caller aborts, the engine's flag is set, and the source errors.
+    void inner.doGenerate(callOptions('a long answer', ac.signal));
+    await turn();
+    ac.abort();
+    expect(interrupted()).toBe(true);
+    source.fail();
+
+    expect(await failure(reader.read())).toBe(broken);
+    // The reader saw the error only after the clearing stream had ended.
+    expect(log).toContain('stream:end:.');
+    expect(interrupted()).toBe(false);
+  });
+
+  it('a source that errors while nobody aborted passes its error on, and no clearing stream runs', async () => {
+    const { model: inner, counts } = fakeMlcModel();
+    const broken = new Error('the source broke');
+    const source = failingSource(broken);
+    const model = clearedAfterInterrupt({ ...inner, doStream: () => Promise.resolve(source) });
+
+    const { stream } = await model.doStream(callOptions('count'));
+    const reader = stream.getReader();
+    await reader.read();
+    source.fail();
+
+    expect(await failure(reader.read())).toBe(broken);
+    expect(counts.streams).toBe(0);
+  });
+});
+
 describe('a flag that could not be cleared is an error, never an empty answer', () => {
   it('when the clearing stream fails, the next call with no stream throws and the one after it answers', async () => {
     let fail = false;

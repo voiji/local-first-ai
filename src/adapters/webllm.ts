@@ -168,6 +168,12 @@ export function clearedAfterInterrupt(inner: LoadableModel): LanguageModelV4 {
   const clear = async (): Promise<void> => {
     try {
       if ((await inner.availability()) !== 'available') return;
+      // This stream has no timeout, and that adds no new kind of hang. MLC ignores
+      // the request signal, so a timeout here could not stop the engine: it could
+      // only give the turn to a call that then meets the same engine. And the call
+      // this follows already waited on that engine for its own generation, with
+      // no timeout either. An engine that has stopped answering hangs that call
+      // before this stream begins.
       const { stream } = await inner.doStream(CLEARING_CALL);
       const reader = stream.getReader();
       for (;;) {

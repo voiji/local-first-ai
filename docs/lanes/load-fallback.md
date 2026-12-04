@@ -441,6 +441,58 @@ Limits and assumptions.
 - One file was downloaded that the machine already had. The `abort-generate` run on transformers.js used the profile of the WebLLM runs, which did not hold `model_uint8.onnx` of SmolLM2-360M. The run fetched it: 1 `Range: bytes=0-0` request and 1 full request, 363,115,262 bytes, and the first call took 67.6 s. The profile of the dtype search already held that file. The other 10 runs sent no request that left localhost, except the 1 request that the guard refused in `worker-release`.
 - The gate set (`bun run gates`) stops at its 7th row of 25, `e2e-freshness`: this worktree has no stamp of a full browser sweep. The 6 rows before it passed. Run one by one, these rows also passed: `check-red-arms`, `check-review-undone`, `check-lane-pending`, `check-mirrors`, `check-test-clones`, `check-type-laundering`, typecheck, test, build and `check-bundle`. The full sweep (`bash scripts/e2e-full.sh`) was not run.
 
+## Round four: the review findings
+
+A review of rounds one to three found five defects. This round fixes them. No browser ran in this round.
+
+### V0. The engine failover test after the merge of `main`
+
+`tests/transformers-engine.test.ts` failed after the merge: "after the first load fails, the second entry is refused with no load and the next provider serves". The cause is the `minLocalQuality` floor that `main` brought (default 0.5). The two transformers.js entries of the test have quality 0.26 and 0.147, and a cloud model is eligible. `diagnoseEligibility` returns `localFloor` for both, so neither was tried. The test is about an engine that fails, so its configuration now sets `minLocalQuality: 0`. Its assertions did not change. Commit 64b96c1.
+
+### V1. One load step for both adapters
+
+The load step was written twice, in `src/adapters/webllm.ts` and in `src/adapters/transformers-js.ts`, and the two copies differed. On WebLLM with a Worker, a caller that aborted during a load waited until the load ended. The call then ran a full generation of 25 tokens and a clearing stream, and returned a success.
+
+`loadFirst` in `src/adapters/serial-model.ts` is now the one step. The engines differ in three named rules (`LoadRules`): what refuses a call, what a load claims, and what a failed load does. WebLLM gives the Worker back. transformers.js marks the engine, unless the load rejected with an abort error. Commit 5ad409a.
+
+- A caller that aborts during a load is rejected at once with the signal's reason. The load goes on and keeps the turn.
+- A call whose signal is aborted when the load ends never reaches the model. The same holds for a loaded model when the abort comes before the model is asked. That second check is new on both engines.
+- An owner whose caller aborts during the load keeps the Worker.
+- An abort never marks the transformers.js engine. A load that fails after its caller left marks it, and is not an unhandled rejection.
+- WebLLM with no Worker runs the step too. Before, the provider package loaded the model inside its first call. It adds its abort listener only after the load, so that path had the same defect. The load call is the same one in the package: `createSessionWithProgress` and the first `doGenerate` both go through the package's one engine getter.
+
+### V2. A Worker hold is a rule for the page
+
+`canLoadEntry` answered for the page and an attempt answered for its own Worker. Router A gives Worker W1 and loads model X. For router B with no Worker, or with a free Worker W2, `canLoadEntry` answered `false` for model Y, and a direct attempt on Y loaded it.
+
+The Worker was not passed to `canLoadEntry`. Its signature is `canLoadEntry(entry, av)` in `src/adapters/types.ts`. It is called from `src/availability.ts`, with the snapshot that `src/index.ts` builds. `AvailabilitySnapshot` is a public type with no Workers in it. All three files are outside the allowlist of this lane.
+
+So the attempt follows the page rule too. In `createWorkerOwners` there is one holder for the engine. Once a Worker of the engine holds a model, every other model of the engine is refused with `LocalWorkerHeldError`, on every Worker and with none. `blocks` and `assertFree` read the same holder. transformers.js compares the build for the device, so the other build of the holder now reads as not loadable, as an attempt on it is refused. Commit 264071c.
+
+The tests cover no Worker, another Worker and the same Worker on both engines. In each case `canLoadEntry` equals the outcome of the attempt.
+
+### V3. A refusal is not a health failure
+
+`LocalWorkerHeldError` and `LocalEngineUnusableError` marked the model unhealthy. Health is stored in `sessionStorage`, which survives the reload that frees the Worker or the engine. `isLocalRefusal` in `src/errors.ts` is the one predicate. `failedAttempt` in `src/router.ts` is the one record of a failed attempt for `doGenerate` and `doStream`, and it skips the mark for a refusal. The attempt stays in `RouterError.attempts`, in `RouterError.detail` and in the `'attempt'` event. Tests: `tests/local-refusal.test.ts`. Commit b60eeba.
+
+### V4. The error of a failed call names the floor
+
+When the floor held back at least one local model for a call that fails, the message of the `RouterError` ends with the count and the floor: `ai-router: no-eligible-candidates (0 attempts); 1 local model held back by minLocalQuality 0.5`. The text before the ending is unchanged. With no local model held back, and for a pinned call, the whole message is unchanged. `routerFailure` builds it for both paths, and it does not need an event subscriber. `RouterError.heldBack` carries the two numbers. Commit df81b92.
+
+### V5. Small items
+
+- The clearing stream in `clearedAfterInterrupt` has a comment that says it has no timeout and why.
+- New tests in `tests/webllm-engine.test.ts`: a `doStream` that rejects after an abort on a loaded model, and a provider stream that errors after an abort. In both the clearing stream ends before the caller sees the failure. Each test fails when the clearing step is taken out of the source.
+- `CHANGELOG.md` has the Worker rule for the page, the refusal rule, the load step and the ending of the message.
+
+### V6. Test results of round four
+
+- `bun test tests/`: 1248 pass, 0 fail, 75 files. The round began with 1204 pass and 1 fail of 1205.
+- `bun run typecheck`, `bun run lint`: clean.
+- Against the source of d072820, 14 of the 15 new tests of V1 fail. The one that passes pins a behavior that held: on transformers.js an owner whose caller aborts during the load keeps the Worker. Against the source of 5ad409a, 5 of the 7 new tests of V2 fail. The two that pass pin what a failed load releases.
+
+**VERIFY-OWED: round four in a browser. (a) WebLLM with no Worker now loads through `createSessionWithProgress` before the first call. The `abort-generate` and `instance` scenarios of `playwright/tests/local-shared.pwtest.ts` on webllm show whether a first call still loads once and answers. (b) A caller that aborts during a real WebLLM load is rejected at once, and the next call answers with no second download. (c) The `worker-two` scenario still refuses the second model on both engines.
+
 ## Board changes owed
 
 - New row (upstream): `@huggingface/transformers` 4.2.0 keeps its session chain rejected after one failed session, so no other transformers.js model loads until reload. The adapter now contains it (T6). Default: the engine stays off for the page after any load failure. Cost: medium, one failed download turns transformers.js off until reload. Condition: human (report upstream), then remove the mark when a version without the defect is the minimum.
@@ -474,3 +526,12 @@ Limits and assumptions.
 - Settled by B1: a consumer cancel of a transformers.js stream stops the generation. The main thread was blocked for 0.3 s after the cancel, not 98 s (3 of 3).
 - Changed by C, the row "an abort during a model load does not stop the load": on transformers.js the caller is now answered 1 ms after the abort, and the next call shares the one load. The load itself still runs to its end. WebLLM is unchanged and was not run.
 - Changed by F, the row "the call that meets the failed load rejects, though a WebLLM model can load": the cause is known. A call takes its candidate list once (`src/router.ts:69`), and the list holds only the entries that are available at that moment when there is one (`src/router.ts:151`). The decision is still a human one.
+
+### From round four
+
+- New row, the limit of V2: a Worker hold is a rule for the page, because `canLoadEntry` gets no Worker. On a page with two routers, a router with no Worker, or with a second Worker for the same engine, cannot run another model of that engine once the first router's Worker holds one. A model that had loaded with no Worker before the hold began is refused too. Default: the page rule stays. Cost: low, it needs two routers with different Workers on one page. Medium for such a page: a working model stops serving. Condition: human (decide whether `AvailabilitySnapshot` carries the Workers of the router, which changes a public type, `src/availability.ts`, `src/adapters/types.ts` and `src/index.ts`).
+- New row, from V2: the comment of the public option `localWorkers` in `src/index.ts` does not state the page rule. The file is outside the allowlist of this lane. `CHANGELOG.md`, `LocalWorkerHeldError` and `createWorkerOwners` state it. Default: the comment stays as it is. Cost: low. Condition: human (add the rule to the comment).
+- New row, from V3: the preparation loader in `src/index.ts` calls `health.mark` for a preparation that failed, and it does not ask `isLocalRefusal`. A preparation target that is refused with `LocalWorkerHeldError` is marked unhealthy, and the mark survives a reload. The file is outside the allowlist of this lane. Default: the mark is made. Cost: low to medium, a model that a reload makes usable stays out until its cooldown ends. Condition: human (guard that mark with `isLocalRefusal`).
+- New row, from V4: the default of the floor is applied in two places, `localFloorOf` in `src/pipeline/policy.ts` and `routerFailure` in `src/router.ts`. Both read `DEFAULT_MIN_LOCAL_QUALITY`. `src/pipeline/policy.ts` is outside the allowlist of this lane, so `localFloorOf` is not exported. Default: two places. Cost: low, a change of the rule in one place gives a message with the wrong number. Condition: human (export `localFloorOf` and read it in `routerFailure`).
+- New row, from V4: the type `FloorHold` of `RouterError.heldBack` is not exported from `src/index.ts`. Default: a consumer reads the two fields with no named type. Cost: low. Condition: human (export the type).
+- Changed by V1, the row "an abort during a model load does not stop the load": on WebLLM the caller is now answered at once too, and no generation runs for it. The load itself still runs to its end on both engines. The browser check is owed (see V6).
