@@ -1,12 +1,17 @@
+import { webllmAdapter } from '../adapters/webllm';
+import { modelId } from '../types/branded';
+
 export interface CacheProbe {
   isCached(modelId: string): Promise<boolean>;
 }
 
 export interface CacheProbeOpts {
   /**
-   * Cache lookup function. Defaults to a dynamic import of
-   * `@mlc-ai/web-llm`'s `hasModelInCache` when called in a browser
-   * environment with an `indexedDB` global.
+   * Cache lookup function. Defaults to `isCached` of the WebLLM adapter,
+   * which asks `hasModelInCache` of `@mlc-ai/web-llm` in a browser
+   * environment with an `indexedDB` global. The adapter imports that
+   * package once for the page, so a probe of many models runs one import,
+   * also when the package is absent.
    *
    * Tests inject a deterministic implementation; the production wiring
    * is handled by the aiRouter() factory when local: true.
@@ -27,8 +32,7 @@ export function createCacheProbe(opts: CacheProbeOpts = {}): CacheProbe {
   };
 }
 
-async function defaultHasModelInCache(modelId: string): Promise<boolean> {
-  if (typeof indexedDB === 'undefined') return false;
-  const mod = await import('@mlc-ai/web-llm');
-  return mod.hasModelInCache(modelId);
+async function defaultHasModelInCache(suffix: string): Promise<boolean> {
+  const id = modelId(`webllm/${suffix}`);
+  return id.isOk() ? webllmAdapter.isCached(id.value) : false;
 }

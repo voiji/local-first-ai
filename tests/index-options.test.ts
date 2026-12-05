@@ -4,7 +4,9 @@ import {
   type AiRouterOptions,
   aiRouter,
   type Config,
+  LocalEnginePackageError,
   type PrepDeferredEvent,
+  type PrepErrorEvent,
   type RegistryEntry,
   type UpgradeEvent,
 } from '../src';
@@ -434,6 +436,59 @@ describe('health survives into the next router of the same browser session', () 
   afterEach(() => {
     Reflect.deleteProperty(globalThis, 'sessionStorage');
     if (original !== undefined) Object.defineProperty(globalThis, 'sessionStorage', original);
+  });
+
+  it('a preparation that its engine refused marks no health, and the engine is reported once', async () => {
+    const store = new Map<string, string>();
+    Object.defineProperty(globalThis, 'sessionStorage', {
+      configurable: true,
+      value: {
+        getItem: (k: string): string | null => store.get(k) ?? null,
+        setItem: (k: string, val: string): void => {
+          store.set(k, val);
+        },
+      },
+    });
+    // What a preparation meets when the package of the engine is absent. The
+    // refusal is for the engine, so every other target of it is refused too.
+    const refusal = new LocalEnginePackageError(
+      'transformers-js',
+      '@browser-ai/transformers-js',
+      new Error("Cannot find package '@browser-ai/transformers-js'"),
+    );
+    const tried: ModelId[] = [];
+    const prepErrors: PrepErrorEvent[] = [];
+    const r = aiRouter(
+      { providers: { anthropic: offlineAnthropic, local: { transformersJs: true } }, minLocalQuality: 0 },
+      {
+        availability: { ...roomyDevice, transformersJs: true },
+        loadEngine: async (id) => {
+          tried.push(id);
+          throw refusal;
+        },
+      },
+    );
+    expect(transformersJsCatalogJson.length).toBeGreaterThan(1);
+    const servable = (): string[] =>
+      r.control.candidates
+        .get()
+        .filter((c) => c.available && c.id.startsWith('transformers-js/'))
+        .map((c) => c.id);
+    const before = servable();
+    r.control.on('prep-error', (e) => prepErrors.push(e));
+    const exhausted = untilEvent(r.control, 'prep-error', (e) => e.final);
+    r.control.warm();
+    await exhausted;
+
+    // One load, one event: the other targets of the engine are not started.
+    expect(tried).toHaveLength(1);
+    expect(prepErrors).toHaveLength(1);
+    expect(prepErrors[0]?.error.cause).toBe(refusal);
+    expect(prepErrors[0]?.id).toBe(tried[0] as string);
+    // Nothing reached the storage that survives a reload, and no model went unhealthy.
+    expect(store.size).toBe(0);
+    expect(servable()).toEqual(before);
+    expect(r.control.status.get()).toBe('ready');
   });
 
   it('a model that failed with an auth error is still unhealthy for a router built afterwards', async () => {

@@ -126,6 +126,33 @@ export class LocalEngineUnusableError extends Error {
 }
 
 /**
+ * A local engine that cannot serve because the import of its package failed.
+ * The engine packages are optional peers, and an adapter imports its package
+ * at the moment the engine is first needed. The usual reason is that the
+ * package is not installed. `cause` is what the import rejected with, and it
+ * tells that case from a package that is installed and threw while it loaded.
+ *
+ * The import is tried once for the page. The adapter throws this same error
+ * for every call until the engine reads as not available, which is from the
+ * first refused call on. `engine` is the adapter id. `packageName` is the
+ * package whose import failed.
+ *
+ * It is a `LocalEngineUnusableError`, so `isLocalRefusal` holds and the router
+ * marks no health for it. Unlike its parent, a reload does not clear it.
+ */
+export class LocalEnginePackageError extends LocalEngineUnusableError {
+  constructor(
+    engine: string,
+    public readonly packageName: string,
+    cause: unknown,
+  ) {
+    super(engine, cause);
+    this.message = `ai-router: local engine '${engine}' cannot run, because the import of its package '${packageName}' failed. Install '${packageName}' to use this engine`;
+    this.name = 'LocalEnginePackageError';
+  }
+}
+
+/**
  * A model that cannot load because the Worker of its engine is held by another
  * model. A caller can give one Worker per local engine (`localWorkers`), and one
  * Worker runs ONE model: a second model on it broke the first (a call that never

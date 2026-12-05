@@ -77,7 +77,7 @@ describe('webllm adapter: engine settings', () => {
   const mlcId = row.id.slice('webllm/'.length);
 
   it('a catalog model gets an app config that sets the context window of that model only', () => {
-    const settings = buildWebllmSettings({ hasGPU: true }, mlcId);
+    const settings = buildWebllmSettings({ hasGPU: true }, { mlcSuffix: mlcId, prebuilt: prebuiltAppConfig });
     const appConfig = settings?.engineConfig?.appConfig;
     if (appConfig === undefined) throw new Error('expected an app config for a catalog model');
     expect(Object.keys(settings ?? {})).toEqual(['engineConfig']);
@@ -105,16 +105,19 @@ describe('webllm adapter: engine settings', () => {
     for (const entry of webllmCatalogJson) {
       const id = entry.id.slice('webllm/'.length);
       expect(prebuiltIds.has(id)).toBe(true);
-      const record = buildWebllmSettings({ hasGPU: true }, id)?.engineConfig?.appConfig?.model_list.find(
-        (r) => r.model_id === id,
-      );
+      const record = buildWebllmSettings(
+        { hasGPU: true },
+        { mlcSuffix: id, prebuilt: prebuiltAppConfig },
+      )?.engineConfig?.appConfig?.model_list.find((r) => r.model_id === id);
       expect(record?.overrides?.context_window_size).toBe(entry.contextWindow);
     }
   });
 
   it('a model outside the catalog gets no app config', () => {
-    expect(buildWebllmSettings({ hasGPU: true }, 'not-a-catalog-model')).toBeUndefined();
-    expect(buildWebllmSettings({ hasGPU: true }, row.id)).toBeUndefined();
+    expect(
+      buildWebllmSettings({ hasGPU: true }, { mlcSuffix: 'not-a-catalog-model', prebuilt: prebuiltAppConfig }),
+    ).toBeUndefined();
+    expect(buildWebllmSettings({ hasGPU: true }, { mlcSuffix: row.id, prebuilt: prebuiltAppConfig })).toBeUndefined();
     expect(buildWebllmSettings({ hasGPU: true })).toBeUndefined();
   });
 });
