@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import type { LanguageModelV4CallOptions, LanguageModelV4StreamPart } from '@ai-sdk/provider';
+import type { LanguageModelV4, LanguageModelV4CallOptions, LanguageModelV4StreamPart } from '@ai-sdk/provider';
 import catalog from '../src/adapters/webllm-catalog.json';
 import {
   EMPTY_THINK_BLOCK,
@@ -7,6 +7,7 @@ import {
   stripEmptyThinkFromStream,
   thinkingOffOptions,
   thinksByDefault,
+  withoutThinking,
 } from '../src/adapters/webllm-thinking';
 
 const CALL: LanguageModelV4CallOptions = {
@@ -30,6 +31,14 @@ async function partsOf(parts: readonly LanguageModelV4StreamPart[]): Promise<Lan
   return out;
 }
 
+const FINISH: LanguageModelV4StreamPart = {
+  type: 'finish',
+  finishReason: { unified: 'stop', raw: 'stop' },
+  usage: {
+    inputTokens: { total: 1, noCache: undefined, cacheRead: undefined, cacheWrite: undefined },
+    outputTokens: { total: 1, text: undefined, reasoning: undefined },
+  },
+};
 const delta = (text: string): LanguageModelV4StreamPart => ({ type: 'text-delta', id: 't', delta: text });
 const textOf = (parts: readonly LanguageModelV4StreamPart[]): string =>
   parts.map((p) => (p.type === 'text-delta' ? p.delta : '')).join('');
@@ -140,8 +149,104 @@ describe('stripEmptyThinkFromStream', () => {
     expect(await partsOf(parts)).toEqual(parts);
   });
 
+  it('gives back a held start when the stream finishes with no text-end', async () => {
+    const out = await partsOf([delta('<think>'), FINISH]);
+    expect(textOf(out)).toBe('<think>');
+    expect(out.map((p) => p.type)).toEqual(['text-delta', 'finish']);
+  });
+
+  it('gives back a held start when the stream closes with no further part', async () => {
+    expect(textOf(await partsOf([delta('<think>\n')]))).toBe('<think>\n');
+  });
+
+  it('keeps the text of each block in its block when a second block begins', async () => {
+    const out = await partsOf([
+      { type: 'text-delta', id: 'a', delta: '<th' },
+      { type: 'text-delta', id: 'b', delta: 'hello' },
+    ]);
+    expect(out).toEqual([
+      { type: 'text-delta', id: 'a', delta: '<th' },
+      { type: 'text-delta', id: 'b', delta: 'hello' },
+    ]);
+  });
+
   it('looks at the start of the answer only: a later block stays', async () => {
     const out = await partsOf([delta('A'), delta(EMPTY_THINK_BLOCK), delta('B')]);
     expect(textOf(out)).toBe(`A${EMPTY_THINK_BLOCK}B`);
+  });
+});
+
+describe('withoutThinking', () => {
+  const provider = (): { model: LanguageModelV4; seen: LanguageModelV4CallOptions[] } => {
+    const seen: LanguageModelV4CallOptions[] = [];
+    const model: LanguageModelV4 = {
+      specificationVersion: 'v4',
+      provider: 'web-llm',
+      modelId: 'Qwen3.5-2B-q4f16_1-MLC',
+      supportedUrls: {},
+      doGenerate: async (options) => {
+        seen.push(options);
+        return {
+          content: [{ type: 'text', text: `${EMPTY_THINK_BLOCK}Paris.` }],
+          finishReason: { unified: 'stop', raw: 'stop' },
+          usage: {
+            inputTokens: { total: 1, noCache: undefined, cacheRead: undefined, cacheWrite: undefined },
+            outputTokens: { total: 1, text: undefined, reasoning: undefined },
+          },
+          warnings: [],
+        };
+      },
+      doStream: async (options) => {
+        seen.push(options);
+        return {
+          stream: new ReadableStream<LanguageModelV4StreamPart>({
+            start(controller) {
+              controller.enqueue(delta(EMPTY_THINK_BLOCK));
+              controller.enqueue(delta('Paris.'));
+              controller.close();
+            },
+          }),
+        };
+      },
+    };
+    return { model, seen };
+  };
+  const OFF = { 'web-llm': { extra_body: { enable_thinking: false } } };
+
+  it('sends the option to the provider and answers with no block, for both calls', async () => {
+    const { model, seen } = provider();
+    const wrapped = withoutThinking(model);
+
+    const generated = await wrapped.doGenerate(CALL);
+    expect(generated.content).toEqual([{ type: 'text', text: 'Paris.' }]);
+
+    const { stream } = await wrapped.doStream(CALL);
+    const reader = stream.getReader();
+    let text = '';
+    for (;;) {
+      const next = await reader.read();
+      if (next.done) break;
+      if (next.value.type === 'text-delta') text += next.value.delta;
+    }
+    expect(text).toBe('Paris.');
+    expect(seen.map((o) => o.providerOptions)).toEqual([OFF, OFF]);
+  });
+
+  it('sends the options of a caller who gave an extra_body as written, and still removes the empty block', async () => {
+    const { model, seen } = provider();
+    const mine = { 'web-llm': { extra_body: { enable_thinking: false, enable_latency_breakdown: true } } };
+    const generated = await withoutThinking(model).doGenerate({ ...CALL, providerOptions: mine });
+    expect(seen[0]?.providerOptions).toBe(mine);
+    expect(generated.content).toEqual([{ type: 'text', text: 'Paris.' }]);
+  });
+
+  it('keeps the identity of the model it wraps', () => {
+    const { model } = provider();
+    const wrapped = withoutThinking(model);
+    expect([wrapped.provider, wrapped.modelId, wrapped.specificationVersion]).toEqual([
+      'web-llm',
+      'Qwen3.5-2B-q4f16_1-MLC',
+      'v4',
+    ]);
   });
 });

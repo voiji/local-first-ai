@@ -10,7 +10,8 @@
  * So the adapter does two things for these models, and only for them:
  *   1. It asks MLC for no thinking, unless the caller gave an `extra_body` for
  *      `web-llm` in `providerOptions`. A caller who gives one decides alone.
- *   2. It removes the one empty block from the start of the answer.
+ *   2. It removes the one empty block from the start of the answer, whoever
+ *      asked for no thinking. An empty block carries nothing.
  *
  * A block that holds thoughts is never removed: the caller asked for them.
  * MLC writes the empty block for ANY model when asked, so the option must not
@@ -33,6 +34,8 @@ export const EMPTY_THINK_BLOCK = '<think>\n\n</think>\n\n';
 
 const HasExtraBody = v.looseObject({ extra_body: v.unknown() });
 
+type TextDelta = Extract<LanguageModelV4StreamPart, { type: 'text-delta' }>;
+
 /** Whether the MLC build `suffix` thinks unless told not to. */
 export function thinksByDefault(suffix: string): boolean {
   return suffix.startsWith('Qwen3.5-') || suffix.startsWith('Qwen3-');
@@ -40,7 +43,7 @@ export function thinksByDefault(suffix: string): boolean {
 
 /**
  * `options` with thinking turned off. `null` when the caller gave an
- * `extra_body` for this provider: the call then goes out as the caller wrote it.
+ * `extra_body` for this provider: the options then go out as the caller wrote them.
  */
 export function thinkingOffOptions(options: LanguageModelV4CallOptions): LanguageModelV4CallOptions | null {
   const mine = options.providerOptions?.[PROVIDER_KEY];
@@ -72,10 +75,17 @@ export function stripEmptyThinkFromContent(content: readonly LanguageModelV4Cont
 export function stripEmptyThinkFromStream(
   source: ReadableStream<LanguageModelV4StreamPart>,
 ): ReadableStream<LanguageModelV4StreamPart> {
-  /** The text held so far. `null` once the start of the answer is decided. */
-  let held: string | null = '';
-  /** The last delta that was held: what is given back takes its shape. */
-  let last: Extract<LanguageModelV4StreamPart, { type: 'text-delta' }> | null = null;
+  /**
+   * The text held so far, and the delta that takes it when it is given back.
+   * `null` once the start of the answer is decided. Only the first text block
+   * is looked at: a delta of another block decides the start as it is.
+   */
+  let held: { text: string; last: TextDelta } | null | undefined;
+
+  const giveBack = (controller: TransformStreamDefaultController<LanguageModelV4StreamPart>): void => {
+    if (held !== null && held !== undefined) controller.enqueue({ ...held.last, delta: held.text });
+    held = null;
+  };
 
   return source.pipeThrough(
     new TransformStream<LanguageModelV4StreamPart, LanguageModelV4StreamPart>({
@@ -86,28 +96,30 @@ export function stripEmptyThinkFromStream(
         }
         if (part.type !== 'text-delta') {
           // The text ended, or the stream did, before the start was decided.
-          if ((part.type === 'text-end' || part.type === 'finish') && last !== null && held.length > 0) {
-            controller.enqueue({ ...last, delta: held });
-            held = null;
-          }
+          if (part.type === 'text-end' || part.type === 'finish') giveBack(controller);
           controller.enqueue(part);
           return;
         }
-        const text: string = held + part.delta;
+        if (held !== undefined && held.last.id !== part.id) {
+          // A second text block began: the first was no empty block.
+          giveBack(controller);
+          controller.enqueue(part);
+          return;
+        }
+        const text = (held?.text ?? '') + part.delta;
         if (text.startsWith(EMPTY_THINK_BLOCK)) {
           held = null;
           const rest = text.slice(EMPTY_THINK_BLOCK.length);
           if (rest.length > 0) controller.enqueue({ ...part, delta: rest });
         } else if (EMPTY_THINK_BLOCK.startsWith(text)) {
-          held = text;
-          last = part;
+          held = { text, last: part };
         } else {
           held = null;
           controller.enqueue({ ...part, delta: text });
         }
       },
       flush(controller) {
-        if (held !== null && held.length > 0 && last !== null) controller.enqueue({ ...last, delta: held });
+        giveBack(controller);
       },
     }),
   );
@@ -117,15 +129,11 @@ export function stripEmptyThinkFromStream(
 export function withoutThinking(inner: LanguageModelV4): LanguageModelV4 {
   return withCalls(inner, {
     doGenerate: async (options) => {
-      const off = thinkingOffOptions(options);
-      if (off === null) return inner.doGenerate(options);
-      const result = await inner.doGenerate(off);
+      const result = await inner.doGenerate(thinkingOffOptions(options) ?? options);
       return { ...result, content: stripEmptyThinkFromContent(result.content) };
     },
     doStream: async (options) => {
-      const off = thinkingOffOptions(options);
-      if (off === null) return inner.doStream(options);
-      const result = await inner.doStream(off);
+      const result = await inner.doStream(thinkingOffOptions(options) ?? options);
       return { ...result, stream: stripEmptyThinkFromStream(result.stream) };
     },
   });

@@ -33,15 +33,32 @@ import webllmCatalogJson from '../src/adapters/webllm-catalog.json';
 const transformersJsRows = v.parse(CatalogJsonSchema, transformersJsCatalogJson);
 const webllmRows = v.parse(CatalogJsonSchema, webllmCatalogJson);
 
-const QWEN35_SMALL = { num_hidden_layers: 24, num_attention_heads: 8, num_key_value_heads: 2, head_dim: 256 };
-const QWEN35_LARGE = { num_hidden_layers: 32, num_attention_heads: 16, num_key_value_heads: 4, head_dim: 256 };
+/** Qwen3.5 is a hybrid: every fourth layer is a full-attention layer, as `layer_types` of its `config.json` says. */
+const hybridLayers = (n: number): string[] =>
+  Array.from({ length: n }, (_, i) => (i % 4 === 3 ? 'full_attention' : 'linear_attention'));
+const QWEN35_SMALL = {
+  num_hidden_layers: 24,
+  num_attention_heads: 8,
+  num_key_value_heads: 2,
+  head_dim: 256,
+  layer_types: hybridLayers(24),
+};
+const QWEN35_LARGE = {
+  num_hidden_layers: 32,
+  num_attention_heads: 16,
+  num_key_value_heads: 4,
+  head_dim: 256,
+  layer_types: hybridLayers(32),
+};
 
 /**
  * The fields of each model's `config.json` that the rule reads, as Hugging Face
  * publishes them. The Qwen3.5 models state them under `text_config`. Three
  * models are in no catalog today and stay here as examples of the rule.
  */
-const HF_CONFIGS: Readonly<Record<string, Record<string, number> | { text_config: Record<string, number> }>> = {
+const HF_CONFIGS: Readonly<
+  Record<string, Record<string, number> | { text_config: Record<string, number | string[]> }>
+> = {
   'SmolLM2-360M': { hidden_size: 960, num_hidden_layers: 32, num_attention_heads: 15, num_key_value_heads: 5 },
   'Llama-3.2-1B': { hidden_size: 2048, num_hidden_layers: 16, num_attention_heads: 32, num_key_value_heads: 8 },
   'Qwen2.5-1.5B': { hidden_size: 1536, num_hidden_layers: 28, num_attention_heads: 12, num_key_value_heads: 2 },
@@ -249,14 +266,14 @@ describe('webllmMemory reproduces the catalog', () => {
     }
   });
 
-  it('the peak memory of each WebLLM row: the rule, and 3650 measured in Chrome for Qwen3.5-2B', () => {
+  it('the peak memory of each WebLLM row: the rule, and 4324 measured in Chrome for Qwen3.5-2B', () => {
     expect(webllmRows.map((row) => [modelOf(row.id), row.vramMB, row.peakMemoryMB, row.kvBytesPerCtxToken])).toEqual([
       ['SmolLM2-360M', 376, 1256, 40960],
-      ['Qwen3.5-0.8B', 1629, 4270, 49152],
-      ['Qwen3.5-2B', 2245, 3650, 49152],
-      ['Qwen3.5-4B', 3868, 9918, 131072],
+      ['Qwen3.5-0.8B', 1629, 4126, 12288],
+      ['Qwen3.5-2B', 2245, 4324, 12288],
+      ['Qwen3.5-4B', 3868, 9534, 32768],
       ['Phi-4-mini', 3438, 8894, 131072],
-      ['Qwen3.5-9B', 6433, 16022, 131072],
+      ['Qwen3.5-9B', 6433, 15638, 32768],
     ]);
   });
 

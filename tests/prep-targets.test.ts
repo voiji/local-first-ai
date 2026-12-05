@@ -2,7 +2,7 @@ import { describe, expect, it } from 'bun:test';
 import type { LanguageModelV4CallOptions } from '@ai-sdk/provider';
 import { aiRouter, type UpgradeEvent } from '../src';
 import { anthropicAdapter, transformersJsAdapter, webllmAdapter } from '../src/adapters';
-import { type AvailabilitySnapshot, canLoad } from '../src/availability';
+import { type AvailabilitySnapshot, canLoad, fitsMemoryBudgetAtCtx } from '../src/availability';
 import { pickPrepTargets } from '../src/prep-targets';
 import { type ModelId, modelIdOrThrow } from '../src/types/branded';
 import { offlineAnthropic } from './helpers/offline-provider';
@@ -35,13 +35,13 @@ const idsOf = (availability: AvailabilitySnapshot): readonly ModelId[] =>
 const byQualityDesc = (ids: readonly ModelId[]): readonly ModelId[] =>
   [...ids].sort((a, b) => (byId.get(b)?.quality ?? 0) - (byId.get(a)?.quality ?? 0));
 
-describe('the default device gets a local model above the default floor', () => {
-  // What Chrome reports on a desktop with 8 GB: half of the memory for the page,
-  // and the largest buffer WebGPU states.
+describe('which device gets a local model above the default floor', () => {
+  const QWEN_2B = modelIdOrThrow('webllm/Qwen3.5-2B-q4f16_1-MLC');
+  // The largest buffer WebGPU states in Chrome, and half of the device memory for the page.
   const device = (tabBudgetMB: number) => ({
     hasGPU: true,
     gpuMaxBuffer: 4 * 1024 * MIB - 4,
-    memoryGB: 8,
+    memoryGB: (tabBudgetMB * 2) / 1024,
     tabBudgetMB,
   });
   const withCloud = new Map([...localEntries, ...anthropicAdapter.catalog].map((e) => [e.id, e]));
@@ -54,22 +54,22 @@ describe('the default device gets a local model above the default floor', () => 
       (e) => e.quality,
     ).map((e) => e.id);
 
-  it('offers Qwen3.5-2B, and nothing else, with the default budget of 4096 MB', () => {
-    expect(targets(4096)).toEqual([modelIdOrThrow('webllm/Qwen3.5-2B-q4f16_1-MLC')]);
+  it('a device that reports 16 GB (a budget of 8192 MB) is offered Qwen3.5-2B, and nothing else', () => {
+    expect(targets(8192)).toEqual([QWEN_2B]);
   });
 
-  it('offers nothing when the budget is below the measured peak of that model', () => {
-    expect(targets(3649)).toEqual([]);
-    expect(targets(3650)).toEqual([modelIdOrThrow('webllm/Qwen3.5-2B-q4f16_1-MLC')]);
+  it('a device that reports 8 GB (4096 MB) is offered nothing: the measured peak of Qwen3.5-2B is above it', () => {
+    expect(targets(4096)).toEqual([]);
+    expect(targets(4323)).toEqual([]);
+    expect(targets(4324)).toEqual([QWEN_2B]);
   });
 
-  it('the window of Qwen3.5-2B fits the default budget in full, not only at the baseline', () => {
-    const row = webllmAdapter.catalog.find((e) => e.id === 'webllm/Qwen3.5-2B-q4f16_1-MLC');
-    if (row?.peakMemoryMB === undefined || row.kvBytesPerCtxToken === undefined)
-      throw new Error('row lacks memory fields');
-    const atWindowMB =
-      row.peakMemoryMB + (row.kvBytesPerCtxToken * (row.capabilities.contextWindow - 4096)) / (1024 * 1024);
-    expect(atWindowMB).toBeLessThanOrEqual(4096);
+  it('Qwen3.5-2B passes the gate of a 16 GB device at its whole context window', () => {
+    const row = webllmAdapter.catalog.find((e) => e.id === QWEN_2B);
+    if (row === undefined) throw new Error('the row is gone');
+    const av = { device: device(8192), cachedModels: new Set<ModelId>() };
+    expect(row.capabilities.contextWindow).toBe(8192);
+    expect(fitsMemoryBudgetAtCtx(row, av, row.capabilities.contextWindow)).toBe(true);
   });
 });
 

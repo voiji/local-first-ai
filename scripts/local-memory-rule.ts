@@ -44,6 +44,7 @@ const WEBLLM_SIZE_PER_VRAM = 0.85;
 
 /** The three numbers of a model's configuration that the rule reads. */
 export interface ModelArch {
+  /** The layers that keep a key-value cache (see `cachedLayers`). */
   readonly numHiddenLayers: number;
   readonly numKeyValueHeads: number;
   readonly headDim: number;
@@ -63,6 +64,7 @@ const HfModelConfigSchema = v.object({
   num_attention_heads: v.number(),
   num_key_value_heads: v.optional(v.number()),
   head_dim: v.optional(v.number()),
+  layer_types: v.optional(v.array(v.string())),
 });
 
 /** A configuration that keeps the text model in a block of its own, as `Qwen/Qwen3.5-2B` does. */
@@ -77,13 +79,27 @@ const NestedTextConfigSchema = v.object({ text_config: HfModelConfigSchema });
  * level states no architecture. Returns `null` for anything that is not such a
  * configuration.
  */
+/** The value of `layer_types` for a layer that keeps a key-value cache. */
+const FULL_ATTENTION = 'full_attention';
+
+/**
+ * How many layers keep a key-value cache. A hybrid model (Qwen3.5) names the
+ * kind of each layer in `layer_types`: only a full-attention layer keeps a
+ * cache that grows with the context. The other layers hold a state of fixed
+ * size. With no `layer_types`, every layer keeps a cache.
+ */
+function cachedLayers(numHiddenLayers: number, layerTypes: readonly string[] | undefined): number {
+  if (layerTypes === undefined) return numHiddenLayers;
+  return layerTypes.filter((kind) => kind === FULL_ATTENTION).length;
+}
+
 export function archFromHfConfig(raw: unknown): ModelArch | null {
   const top = v.safeParse(HfModelConfigSchema, raw);
   const nested = top.success ? null : v.safeParse(NestedTextConfigSchema, raw);
   const c = top.success ? top.output : nested?.success === true ? nested.output.text_config : null;
   if (c === null) return null;
   return {
-    numHiddenLayers: c.num_hidden_layers,
+    numHiddenLayers: cachedLayers(c.num_hidden_layers, c.layer_types),
     numKeyValueHeads: c.num_key_value_heads ?? c.num_attention_heads,
     headDim: c.head_dim ?? Math.floor(c.hidden_size / c.num_attention_heads),
   };

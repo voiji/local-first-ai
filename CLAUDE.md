@@ -18,11 +18,11 @@ Text generation is the priority of this release. `examples/quickstart.ts` is the
 
 The catalogs (`src/adapters/*-catalog.json`) are kept by hand. Every catalog `quality` states its source in `qualitySource` (`'published'`, `'estimated'` or `'tier'`). Every local row is `'published'` (an MMLU-Pro score), every cloud row is `'tier'` (0.9, 0.7 or 0.5), and the built-in Prompt API row is `'estimated'`. `minLocalQuality` is the floor between local models and the cloud, and its default is 0.5.
 
-The owner approved the ladder and the default floor. Both were applied on 2026-12-05, and `docs/LADDER.md` holds them. Three things are still open:
+The owner approved the ladder and the default floor. Both were applied on 2026-12-05, and `docs/LADDER.md` holds them. These things are still open:
 
 - The cloud model ids are unverified until `bun run verify-catalogs` runs with provider keys.
 - The Qwen3.5 scores are vendor numbers.
-- `webllm/Qwen3.5-2B-q4f16_1-MLC` is the one local model at or above the floor that fits a default browser (4096 MB). Its peak memory is measured in Chrome 158 on one machine. The three other rows above the floor keep extrapolated numbers.
+- `webllm/Qwen3.5-2B-q4f16_1-MLC` is the smallest local model at or above the floor. Its peak memory (4324 MB) is measured in Chrome 158 on one machine. It loads on a device that reports 16 GB or more. A device that reports 8 GB stays on the cloud (board row `ai-router-8gu`).
 - The Qwen3.5 builds think by default. The WebLLM adapter turns thinking off for them (`src/adapters/webllm-thinking.ts`).
 
 The catalogs of `github`, `hyperbolic` and `sambanova` are empty. `bun run verify-local-catalogs` exits with code 1 today: it flags `sizeMB` of the six WebLLM rows, which hold the real download size and not the size that the memory rule expects.

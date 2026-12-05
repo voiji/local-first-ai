@@ -35,9 +35,9 @@
     "typicalFirstTokenMs": 250,
     "sizeMB": 427,
     "vramMB": 1629,
-    "peakMemoryMB": 4270,
+    "peakMemoryMB": 4126,
     "peakMemoryConfidence": "extrapolated",
-    "kvBytesPerCtxToken": 49152
+    "kvBytesPerCtxToken": 12288
   },
   {
     "id": "webllm/Qwen3.5-2B-q4f16_1-MLC",
@@ -55,9 +55,9 @@
     "typicalFirstTokenMs": 400,
     "sizeMB": 1032,
     "vramMB": 2245,
-    "peakMemoryMB": 3650,
+    "peakMemoryMB": 4324,
     "peakMemoryConfidence": "measured",
-    "kvBytesPerCtxToken": 49152
+    "kvBytesPerCtxToken": 12288
   },
   {
     "id": "webllm/Qwen3.5-4B-q4f16_1-MLC",
@@ -75,9 +75,9 @@
     "typicalFirstTokenMs": 600,
     "sizeMB": 2280,
     "vramMB": 3868,
-    "peakMemoryMB": 9918,
+    "peakMemoryMB": 9534,
     "peakMemoryConfidence": "extrapolated",
-    "kvBytesPerCtxToken": 131072
+    "kvBytesPerCtxToken": 32768
   },
   {
     "id": "webllm/Phi-4-mini-instruct-q4f16_1-MLC",
@@ -115,8 +115,8 @@
     "typicalFirstTokenMs": 1000,
     "sizeMB": 4827,
     "vramMB": 6433,
-    "peakMemoryMB": 16022,
+    "peakMemoryMB": 15638,
     "peakMemoryConfidence": "extrapolated",
-    "kvBytesPerCtxToken": 131072
+    "kvBytesPerCtxToken": 32768
   }
 ]

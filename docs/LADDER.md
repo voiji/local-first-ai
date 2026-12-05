@@ -107,30 +107,35 @@ With the default floor, four local rows pass:
 
 | Row | Quality | `sizeMB` | `vramMB` | `peakMemoryMB` | `contextWindow` |
 |---|---|---|---|---|---|
-| `webllm/Qwen3.5-2B-q4f16_1-MLC` | 0.55 | 1032 | 2245 | 3650 (measured) | 8192 |
+| `webllm/Qwen3.5-2B-q4f16_1-MLC` | 0.55 | 1032 | 2245 | 4324 (measured) | 8192 |
 | `webllm/Phi-4-mini-instruct-q4f16_1-MLC` | 0.53 | 2079 | 3438 | 8894 | 16384 |
-| `webllm/Qwen3.5-4B-q4f16_1-MLC` | 0.79 | 2280 | 3868 | 9918 | 16384 |
-| `webllm/Qwen3.5-9B-q4f16_1-MLC` | 0.83 | 4827 | 6433 | 16022 | 16384 |
+| `webllm/Qwen3.5-4B-q4f16_1-MLC` | 0.79 | 2280 | 3868 | 9534 | 16384 |
+| `webllm/Qwen3.5-9B-q4f16_1-MLC` | 0.83 | 4827 | 6433 | 15638 | 16384 |
 
 Every other local row is below the floor: the two other WebLLM rows, both transformers.js rows and the built-in row.
 
-### One row above the floor fits a default browser
+### Which device gets a local model above the floor
 
-The memory gate (`src/memory-budget.ts`) gives a page half of the device memory that the probe reports. A desktop browser that reports no memory gets 4096 MB. Chrome 158 on a Mac with 32 GB reported 32 GB, so the page there got 16384 MB.
+The memory gate (`src/memory-budget.ts`) gives a page half of the device memory that the probe reports. Chrome 158 on a Mac with 32 GB reported 32 GB, so the page there got 16384 MB. A desktop browser that reports no memory is taken as 8 GB and gets 4096 MB. Safari on a Mac gets 1500 MB at most.
 
-`webllm/Qwen3.5-2B-q4f16_1-MLC` is the one row at or above the floor that fits 4096 MB. Its `peakMemoryMB` is measured, and the three other rows are extrapolated.
+`webllm/Qwen3.5-2B-q4f16_1-MLC` is the smallest row at or above the floor. Its `peakMemoryMB` is 4324, and it is measured. So:
+
+- A device that reports 16 GB or more (a budget of 8192 MB or more) downloads this model in the background and then answers on the device.
+- A device that reports 8 GB, a browser that reports no memory, and Safari stay on the cloud. Board row `ai-router-8gu` records this.
 
 The measurement, on 2026-12-05:
 
-- Machine and browser: Apple M1 Pro, Google Chrome 158, headless, WebGPU, no Worker.
-- Method: the sum of the memory footprint (`footprint` on macOS) of every process of that browser, sampled every 1.5 seconds. This sum includes the GPU process.
-- Result with a context window of 16384: 262 MB before the load, 4449 MB at the highest sample, over three calls. One call had a prompt of 2833 tokens.
-- So the model added 4187 MB at a window of 16384. The key-value cache (the memory that holds the context) takes 49152 bytes per token. That gives 3611 MB at the baseline of 4096 tokens. The row holds 3650.
-- At a window of 16384 the model does not fit 4096 MB. So the row has a `contextWindow` of 8192, which gives about 3840 MB.
+- Machine and browser: Apple M1 Pro, Google Chrome 158, headless, WebGPU, no Worker, a context window of 8192.
+- Method: the sum of the memory footprint (`footprint` on macOS) of every process of that browser, sampled every 1.5 seconds. This sum includes the GPU process. The number is the highest sample minus the browser before the load (262 MB).
+- With a prompt of 2837 tokens, two runs: 3968 MB and 4011 MB.
+- With a prompt of 6037 tokens, one run: 4324 MB. The row holds this number.
+- At the highest sample of a short run, the GPU process held about 2880 MB and the page process about 1240 MB.
 
-The measurement is from one machine. A GPU of another vendor can need a different amount.
+The measurement is from one machine. A GPU of another vendor can need a different amount. The memory grows with the length of the prompt by more than the key-value cache (the memory that holds the context) explains: about 310 MB for 3200 more tokens.
 
-The extrapolated numbers err on the high side. The rule gave 5737 MB for this row. The same run loaded `webllm/Qwen3.5-9B-q4f16_1-MLC` beside it, and that added about 6700 MB at a window of 16384. The rule gives 17558 MB. The rows of Phi-4-mini, Qwen3.5-4B and Qwen3.5-9B keep the extrapolated numbers until a person measures them. With those numbers, they need a device that reports 32 GB.
+The Qwen3.5 models are hybrids. Only every fourth layer keeps a key-value cache, as `layer_types` in the `config.json` of each model says. The memory rule counts those layers only. That gives 12288 bytes per token for the 0.8B and 2B rows and 32768 for the 4B and 9B rows.
+
+The extrapolated numbers err on the high side. The rule gives 5593 MB for the 2B row. One run loaded `webllm/Qwen3.5-9B-q4f16_1-MLC` beside the 2B model at a window of 16384, and that added about 6700 MB. The rule gives 15638 MB. The rows of Phi-4-mini, Qwen3.5-4B and Qwen3.5-9B keep the extrapolated numbers until a person measures them. With those numbers, the two 4B rows need a device that reports 32 GB, and the 9B row loads on no device.
 
 ### Thinking text
 

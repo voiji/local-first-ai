@@ -42,11 +42,11 @@ for await (const chunk of result.textStream) write(chunk);
 
 ### What happens today
 
-With this configuration, the cloud answers first. In a browser with WebGPU and enough memory, the router then downloads `webllm/Qwen3.5-2B-q4f16_1-MLC` (1032 MB) in the background, and later calls are answered on the device. The conditions:
+With this configuration, the cloud answers first. In a Chrome browser with WebGPU on a device that reports 16 GB of memory or more, the router then downloads `webllm/Qwen3.5-2B-q4f16_1-MLC` (1032 MB) in the background, and later calls are answered on the device. On other devices the cloud answers every call. The conditions:
 
 - To replace the cloud, a local model needs a quality number that passes the quality floor, `minLocalQuality`. The default floor is 0.5.
-- Four local models pass the default floor today. `webllm/Qwen3.5-2B-q4f16_1-MLC` needs the least memory: about 3840 MB, measured in Chrome 158 on one machine. The three others need a device that reports 32 GB of memory.
-- The router gives a page half of the device memory that the browser reports. A desktop browser that reports no memory gets 4096 MB. Safari on a Mac gets 1500 MB at most, so Safari stays on the cloud.
+- Four local models pass the default floor today. `webllm/Qwen3.5-2B-q4f16_1-MLC` needs the least memory: 4324 MB, measured in Chrome 158 on one machine.
+- The router gives a page half of the device memory that the browser reports. A device that reports 16 GB gets 8192 MB, and the model fits. A device that reports 8 GB gets 4096 MB, and so does a desktop browser that reports no memory. The model does not fit there. Safari on a Mac gets 1500 MB at most.
 - Every transformers.js model and the Chrome Prompt API model are below the default floor. With a cloud key, they do not serve.
 
 On a server there is no browser, so the cloud answers every call there too.
