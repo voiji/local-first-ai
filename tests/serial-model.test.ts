@@ -21,9 +21,17 @@ import type {
   LanguageModelV4StreamPart,
 } from '@ai-sdk/provider';
 import fc from 'fast-check';
-import { createCallQueue, serialModel } from '../src/adapters/serial-model';
-import { transformersJsAdapter } from '../src/adapters/transformers-js';
-import { webllmAdapter } from '../src/adapters/webllm';
+import {
+  createCallQueue,
+  type LoadableModel,
+  type LoadRules,
+  loadFirst,
+  reportLoadProgress,
+  serialModel,
+  watchLoadProgress,
+} from '../src/adapters/serial-model';
+import { createTransformersJsAdapter, transformersJsAdapter } from '../src/adapters/transformers-js';
+import { createWebllmAdapter, webllmAdapter } from '../src/adapters/webllm';
 
 interface Deferred<T> {
   readonly promise: Promise<T>;
@@ -840,4 +848,121 @@ describe('the local adapters queue their shared instance', () => {
     expect(await settled(model.doGenerate(call('a', AbortSignal.abort(reason))))).toEqual({ ok: false, reason });
     expect(await settled(model.doStream(call('a', AbortSignal.abort(reason))))).toEqual({ ok: false, reason });
   });
+});
+
+/**
+ * A provider model whose load step reports download fractions, as the load step
+ * of both provider packages does. `given` holds what each load step was called with.
+ */
+function downloadingModel(fractions: readonly number[]): {
+  readonly model: LoadableModel;
+  readonly given: unknown[];
+} {
+  let loaded = false;
+  const given: unknown[] = [];
+  const model: LoadableModel = {
+    specificationVersion: 'v4',
+    provider: 'fake',
+    modelId: 'fake',
+    supportedUrls: {},
+    availability: () => Promise.resolve(loaded ? 'available' : 'downloadable'),
+    async createSessionWithProgress(onDownloadProgress) {
+      given.push(onDownloadProgress);
+      for (const fraction of fractions) {
+        await Promise.resolve();
+        onDownloadProgress?.(fraction);
+      }
+      loaded = true;
+      return model;
+    },
+    doGenerate: () => Promise.resolve(result('x')),
+    doStream: () => Promise.resolve({ stream: new ReadableStream({ start: (c) => c.close() }) }),
+  };
+  return { model, given };
+}
+
+const NO_RULES: LoadRules = { refuse: () => {}, claim: () => {}, loadFailed: () => {} };
+
+describe('loadFirst: download progress', () => {
+  it('passes its progress callback to the load step of the provider, unchanged', async () => {
+    const { model: inner, given } = downloadingModel([0.25, 0.5, 1]);
+    const seen: number[] = [];
+    const onProgress = (fraction: number): void => {
+      seen.push(fraction);
+    };
+    const model = loadFirst(inner, inner, createCallQueue(), NO_RULES, onProgress);
+    await model.doGenerate(call('a'));
+    expect(given).toEqual([onProgress]);
+    expect(seen).toEqual([0.25, 0.5, 1]);
+    // The model has loaded: the next call runs no load step and reports nothing.
+    await model.doGenerate(call('b'));
+    expect(given.length).toBe(1);
+    expect(seen).toEqual([0.25, 0.5, 1]);
+  });
+
+  it('with no progress callback the load step gets none, and the load runs', async () => {
+    const { model: inner, given } = downloadingModel([0.5]);
+    const model = loadFirst(inner, inner, createCallQueue(), NO_RULES);
+    await model.doGenerate(call('a'));
+    expect(given).toEqual([undefined]);
+  });
+});
+
+describe('watchLoadProgress', () => {
+  it('a watcher hears what is reported for its model, until it stops', () => {
+    const a = downloadingModel([]).model;
+    const b = downloadingModel([]).model;
+    const seenA: number[] = [];
+    const seenB: number[] = [];
+    const stopA = watchLoadProgress(a, (fraction) => seenA.push(fraction));
+    watchLoadProgress(b, (fraction) => seenB.push(fraction));
+    reportLoadProgress(a, 0.25);
+    reportLoadProgress(b, 0.75);
+    expect(seenA).toEqual([0.25]);
+    expect(seenB).toEqual([0.75]);
+    stopA();
+    stopA();
+    reportLoadProgress(a, 0.5);
+    reportLoadProgress(b, 1);
+    expect(seenA).toEqual([0.25]);
+    expect(seenB).toEqual([0.75, 1]);
+  });
+
+  it('a report for a model with no watcher does nothing, and two watchers both hear', () => {
+    const { model } = downloadingModel([]);
+    expect(() => reportLoadProgress(model, 0.5)).not.toThrow();
+    const first: number[] = [];
+    const second: number[] = [];
+    watchLoadProgress(model, (fraction) => first.push(fraction));
+    watchLoadProgress(model, (fraction) => second.push(fraction));
+    reportLoadProgress(model, 0.5);
+    expect(first).toEqual([0.5]);
+    expect(second).toEqual([0.5]);
+  });
+
+  // The path of the default loader of a preparation: it asks the adapter for
+  // the model, watches it, and runs one call. The fractions of the provider's
+  // load step must arrive, for both engines.
+  const adapters = {
+    webllm: (inner: LoadableModel) =>
+      createWebllmAdapter(() => inner)
+        .createProvider()
+        .languageModel('SmolLM2-360M-Instruct-q4f16_1-MLC', { hasGPU: true }),
+    'transformers-js': (inner: LoadableModel) =>
+      createTransformersJsAdapter(() => inner)
+        .createProvider()
+        .languageModel('org/progress-model', { hasGPU: false }),
+  };
+  for (const [engine, build] of Object.entries(adapters)) {
+    it(`the model of the ${engine} adapter reports the fractions of its load to a watcher`, async () => {
+      const { model: inner, given } = downloadingModel([0.1, 0.6, 1]);
+      const model = build(inner);
+      const seen: number[] = [];
+      const stop = watchLoadProgress(model, (fraction) => seen.push(fraction));
+      await model.doGenerate(call('a'));
+      expect(given.length).toBe(1);
+      expect(seen).toEqual([0.1, 0.6, 1]);
+      stop();
+    });
+  }
 });

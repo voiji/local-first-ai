@@ -1,11 +1,19 @@
-import { afterEach, describe, expect, it } from 'bun:test';
+import { afterEach, describe, expect, it, setSystemTime } from 'bun:test';
 import type { LanguageModelV4CallOptions } from '@ai-sdk/provider';
-import { type AiRouterOptions, aiRouter, type Config, type PrepDeferredEvent, type UpgradeEvent } from '../src';
+import {
+  type AiRouterOptions,
+  aiRouter,
+  type Config,
+  type PrepDeferredEvent,
+  type RegistryEntry,
+  type UpgradeEvent,
+} from '../src';
 import transformersJsCatalogJson from '../src/adapters/transformers-js-catalog.json';
 import webllmCatalogJson from '../src/adapters/webllm-catalog.json';
 import type { AvailabilitySnapshot } from '../src/availability';
 import { DEFAULT_MIN_LOCAL_QUALITY } from '../src/pipeline/constants';
 import { type ModelId, modelIdOrThrow } from '../src/types/branded';
+import { anthropicEndpoint } from './helpers/anthropic-endpoint';
 import { untilEvent, untilSignal } from './helpers/await-signal';
 import { offlineAnthropic } from './helpers/offline-provider';
 
@@ -65,6 +73,7 @@ describe('the connection decides whether a model is prepared in the background',
   afterEach(() => {
     Reflect.deleteProperty(globalThis.navigator, 'connection');
     if (original !== undefined) Object.defineProperty(globalThis.navigator, 'connection', original);
+    setSystemTime();
   });
 
   /** `navigator.connection` with the two fields the router reads and a `change` event. */
@@ -179,6 +188,49 @@ describe('the connection decides whether a model is prepared in the background',
     expect(deferred).toHaveLength(1);
     expect(deferred[0]?.reason).toBe('network');
     expect(deferred[0]?.target.startsWith('webllm/')).toBe(true);
+  });
+
+  // A preparation that ends with no error (the connection turned slow) marks
+  // no health, so no health change tells the controls to look again. The end
+  // of the preparation itself must do it.
+  it('a preparation that the connection ends, with no error, still makes the control look again', async () => {
+    const t0 = 1_800_000_000_000;
+    setSystemTime(new Date(t0));
+    const connection = installConnection({ effectiveType: '4g' });
+    const endpoint = anthropicEndpoint();
+    const loader = hangingLoader();
+    const r = aiRouter(
+      {
+        providers: { anthropic: { apiKey: 'sk-test', fetch: endpoint.fetch }, local: { webllm: true } },
+        costCeiling: 'high',
+        quality: (e: RegistryEntry): number | null => (e.local ? 0.8 : null),
+      },
+      { availability: roomyDevice, loadEngine: loader.loadEngine },
+    );
+    const [best, second] = r.control.candidates
+      .get()
+      .map((c) => c.id)
+      .filter((id) => id.startsWith('anthropic/'));
+    if (best === undefined || second === undefined) throw new Error('the anthropic catalog needs two entries');
+
+    // The best model fails once. The call settles, and the preparation starts.
+    endpoint.failing.add(best.slice(best.indexOf('/') + 1));
+    await r.model.doGenerate(callOptions());
+    expect(r.control.status.get()).toBe('preparing');
+    const child = r.control.with({});
+    expect(child.control.current.get().id).toBe(second);
+    const upgrades: UpgradeEvent[] = [];
+    child.control.on('upgrade', (e) => upgrades.push(e));
+
+    // The cooldown of the best model is over when the connection turns slow.
+    setSystemTime(new Date(t0 + 10 * 60_000));
+    endpoint.failing.clear();
+    connection.set({ effectiveType: '3g' });
+    await untilSignal(r.control.status, (s) => s === 'ready');
+
+    expect(loader.aborted).toBe(true);
+    expect(upgrades).toEqual([{ from: second, to: best }]);
+    expect(child.control.current.get().id).toBe(best);
   });
 
   it('a connection change that leaves the connection fast does not touch the download', () => {

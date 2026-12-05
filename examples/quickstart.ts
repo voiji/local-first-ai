@@ -87,11 +87,22 @@ const stopShowModel = control.current.subscribe(showModel);
 // The moment the local model takes over.
 const stopUpgrade = control.on('upgrade', ({ from, to }) => console.log(`[upgrade] ${from} -> ${to}`));
 
-// TODO(prep-budget): the next note states the default budget.
-// A download has 60 seconds by default. If it takes longer, the router
-// stops waiting and stays on the cloud for this page, and no event fires.
-// To give a download more time, pass `prep: { budgetMs: 600_000 }` in the
-// options of `aiRouter()`.
+// Show the download. `control.progress` is `null` while no download runs.
+// During a download it is a fraction from 0 to 1, and it only rises.
+// With a model of the transformers.js engine it reads near 100% from the
+// first second, and the model of this example is such a model.
+const stopProgress = control.progress.subscribe((fraction) => {
+  if (fraction !== null) console.log(`[download] ${Math.round(fraction * 100)}%`);
+});
+
+// A download has no time limit, and a first download can take minutes. If
+// it still runs after 60 seconds, the 'prep-slow' event fires once. The
+// download goes on, and 'upgrade' fires when it ends. To get the event at
+// another time, pass `prep: { budgetMs: 120_000 }` in the options of
+// `aiRouter()`.
+const stopSlow = control.on('prep-slow', ({ target, elapsedMs }) =>
+  console.log(`[download] ${target} is taking a while: ${Math.round(elapsedMs / 1000)} s so far`),
+);
 
 // Handle a failed call. `streamText` does not throw the error out of the
 // `for await` loop: the loop ends with no text. `ai` passes the error to
@@ -118,6 +129,8 @@ for await (const chunk of second.textStream) write(chunk);
 // When the page or the component goes away, remove the listeners.
 stopShowModel();
 stopUpgrade();
+stopProgress();
+stopSlow();
 
 // Print one chunk of text. A page appends the text to an element.
 function write(text: string): void {

@@ -6,7 +6,7 @@ import webllmCatalogJson from '../src/adapters/webllm-catalog.json';
 import type { AvailabilitySnapshot } from '../src/availability';
 import { DEFAULT_MIN_LOCAL_QUALITY } from '../src/pipeline/constants';
 import { type ModelId, modelIdOrThrow } from '../src/types/branded';
-import { untilEvent, untilSignal } from './helpers/await-signal';
+import { untilEvent } from './helpers/await-signal';
 import { offlineAnthropic } from './helpers/offline-provider';
 
 /**
@@ -150,48 +150,6 @@ describe('after a health cooldown ran out', () => {
 
     expect(tried.length).toBe(webllmCatalogJson.length);
     expect(new Set(tried).size).toBe(tried.length);
-  });
-
-  it('a preparation that gives up without an error still makes the control look again', async () => {
-    setSystemTime(new Date(t0));
-    const endpoint = anthropicEndpoint();
-    const r = aiRouter(
-      {
-        providers: { anthropic: { apiKey: 'sk-test', fetch: endpoint.fetch }, local: { webllm: true } },
-        costCeiling: 'high',
-        quality: everyLocalPassesTheFloor,
-      },
-      {
-        availability: roomy,
-        // The download never finishes; the 20 ms budget ends it ('budget', not an error).
-        prep: { budgetMs: 20 },
-        loadEngine: (_id, signal) =>
-          new Promise<void>((_resolve, reject) => {
-            signal.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')));
-          }),
-      },
-    );
-    const [best, second] = r.control.candidates
-      .get()
-      .map((c) => c.id)
-      .filter((id) => id.startsWith('anthropic/'));
-    if (best === undefined || second === undefined) throw new Error('the anthropic catalog needs two entries');
-
-    // The best model fails once. The call settles, and the preparation starts.
-    endpoint.failing.add(suffixOf(best));
-    await r.model.doGenerate(callOptions());
-    expect(r.control.status.get()).toBe('preparing');
-    const child = r.control.with({});
-    expect(child.control.current.get().id).toBe(second);
-    const upgrades: UpgradeEvent[] = [];
-    child.control.on('upgrade', (e) => upgrades.push(e));
-
-    setSystemTime(new Date(later));
-    endpoint.failing.clear();
-    await untilSignal(r.control.status, (s) => s === 'ready');
-
-    expect(upgrades).toEqual([{ from: second, to: best }]);
-    expect(child.control.current.get().id).toBe(best);
   });
 
   it('a child that started on the second-best model moves up on the next health change, and says so', async () => {

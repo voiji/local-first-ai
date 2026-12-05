@@ -14,6 +14,7 @@ import {
   createWorkerOwners,
   type LoadableModel,
   loadFirst,
+  reportLoadProgress,
   type WorkerTenant,
   withCalls,
 } from './serial-model';
@@ -317,11 +318,19 @@ export function createWebllmAdapter(
     const tenant: WorkerTenant = { key: id, id };
     // What this engine adds to the load step: a call is refused while the Worker
     // is held by another model, and a failed load gives the Worker back.
-    const model = loadFirst(inner, calls, queue, {
-      refuse: () => owners.assertFree(tenant),
-      claim: () => owners.claim(worker, tenant),
-      loadFailed: () => owners.release(worker, tenant),
-    });
+    // The download fractions of the load go to whoever watches this model
+    // (`watchLoadProgress`): the default loader of a preparation does.
+    const model: LanguageModelV4 = loadFirst(
+      inner,
+      calls,
+      queue,
+      {
+        refuse: () => owners.assertFree(tenant),
+        claim: () => owners.claim(worker, tenant),
+        loadFailed: () => owners.release(worker, tenant),
+      },
+      (fraction) => reportLoadProgress(model, fraction),
+    );
     models.set(suffix, { worker, model });
     return model;
   };

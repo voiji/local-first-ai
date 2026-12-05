@@ -95,9 +95,51 @@ export function withCalls(
 export type LoadableModel = LanguageModelV4 & {
   /** `'available'` once the model has loaded. */
   availability(): Promise<'unavailable' | 'downloadable' | 'downloading' | 'available'>;
-  /** Downloads the model and creates its session or engine. Rejects when either fails. */
-  createSessionWithProgress(): Promise<object>;
+  /**
+   * Downloads the model and creates its session or engine. Rejects when either
+   * fails. Both provider packages call `onDownloadProgress` with the fraction
+   * of the download that is there, from 0 to 1. The fraction of
+   * transformers.js can fall: it counts a file only from the moment the file
+   * starts, so the total grows during the load.
+   */
+  createSessionWithProgress(onDownloadProgress?: LoadProgressListener): Promise<object>;
 };
+
+/** Hears the fractions that the load step of a provider reports. */
+export type LoadProgressListener = (fraction: number) => void;
+
+/** Who watches the load of each model that a local adapter hands out. */
+const loadWatchers = new WeakMap<LanguageModelV4, Set<LoadProgressListener>>();
+
+/**
+ * Hear the download fractions of the load of `model`, as the provider reports
+ * them. `model` is what a local adapter handed out. Returns the function that
+ * stops the watch.
+ *
+ * A call cannot carry a callback: the call options of `LanguageModelV4` have no
+ * place for one. And an adapter hands out one instance per model, built once,
+ * so a callback given when the model is built reaches the first caller only.
+ * So the watch is by model. Whichever call starts the load, every watcher of
+ * the model hears its fractions.
+ */
+export function watchLoadProgress(model: LanguageModelV4, listener: LoadProgressListener): () => void {
+  const watchers = loadWatchers.get(model) ?? new Set<LoadProgressListener>();
+  loadWatchers.set(model, watchers);
+  watchers.add(listener);
+  return () => {
+    watchers.delete(listener);
+  };
+}
+
+/**
+ * Tell the watchers of `model` a fraction. An adapter passes this to
+ * `loadFirst` as the progress callback of the model that it hands out.
+ */
+export function reportLoadProgress(model: LanguageModelV4, fraction: number): void {
+  const watchers = loadWatchers.get(model);
+  if (watchers === undefined) return;
+  for (const listener of [...watchers]) listener(fraction);
+}
 
 /** What differs between the engines in the load step of `loadFirst`. */
 export interface LoadRules {
@@ -153,12 +195,16 @@ export interface LoadRules {
  * once. After that the queued promise still rejects, when the load ends, with
  * the abort reason or the load failure. The race has handled it, so it is not an
  * unhandled rejection.
+ *
+ * `onProgress` goes to the load step of the provider unchanged. It hears the
+ * download fractions of every load that this model starts.
  */
 export function loadFirst(
   inner: LoadableModel,
   calls: LanguageModelV4,
   queue: CallQueue,
   rules: LoadRules,
+  onProgress?: LoadProgressListener,
 ): LanguageModelV4 {
   const loaded = async (signal: AbortSignal | undefined, leave: (reason: unknown) => void): Promise<void> => {
     rules.refuse();
@@ -170,7 +216,7 @@ export function loadFirst(
     rules.claim();
     signal?.addEventListener('abort', onAbort, { once: true });
     try {
-      await inner.createSessionWithProgress();
+      await inner.createSessionWithProgress(onProgress);
     } catch (err) {
       rules.loadFailed(err);
       throw err;

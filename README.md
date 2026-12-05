@@ -70,11 +70,10 @@ In a browser page with WebGPU, this then happens:
 
 1. The first call. No local model is in the cache, so the cloud model answers at once.
 2. The first answer ends. The router starts to download one local model in the background. It picks the best model that fits the device and that passes the floor. With a memory budget of 4096 MB and the floor at 0, that model is a Llama 3.2 model with 1 billion parameters today.
-3. The download ends inside its time limit. The `upgrade` event fires. Later answers come from the device.
+3. The download ends. The `upgrade` event fires. Later answers come from the device.
 4. The next visit. The model is in the cache, so the first answer comes from the device.
 
-<!-- TODO(prep-budget): the next sentence states the default budget. -->
-A background download has 60 seconds by default. If it takes longer, the router stays on the cloud for this page, and no event reports it. `prep: { budgetMs }` sets another limit.
+A background download has no time limit, and a first download can take minutes. `control.progress` shows the download as a fraction from 0 to 1. With a model of the transformers.js engine, the fraction reads near 1 from the first second. If the download still runs after 60 seconds, the `prep-slow` event fires once and the download goes on. `prep: { budgetMs }` sets another time for that event.
 
 Two cases differ:
 
@@ -206,7 +205,7 @@ aiRouter({ providers, pin: 'anthropic/claude-sonnet-4-6' });
 | Field | What it does |
 |---|---|
 | `availability` | The device snapshot from `probeBrowser()`. Without it, the router uses no local model. |
-| `prep` | When the background download runs: `'sequential'` (default) or `'concurrent'`. `'off'` turns the background download off. The object form `{ mode, budgetMs, respectsConnection }` also sets the time limit of a download. |
+| `prep` | When the background download runs: `'sequential'` (default) or `'concurrent'`. `'off'` turns the background download off. The object form `{ mode, budgetMs, respectsConnection }` also sets the time after which a download that still runs fires `prep-slow`. |
 | `localWorkers` | A Web Worker for WebLLM, for transformers.js, or for both, so that a model runs off the main thread. |
 | `crossTab` | `createBrowserCrossTab()` lets one tab download a model while the other tabs wait for it. |
 | `loadEngine` | Your own function to download and load a model, for example to report download progress. |
@@ -269,6 +268,7 @@ A failed model goes into a cooldown and is skipped for a short time. An abort fr
 |---|---|---|
 | `upgrade` | A downloaded local model takes over. | `{ from, to }` |
 | `attempt` | Each attempt of a call, failed or not. | `{ id, ok, error? }` |
+| `prep-slow` | A background download still runs after `prep.budgetMs` (60 seconds by default). It fires once for each download, and the download goes on. | `{ target, elapsedMs }` |
 | `prep-error` | A background download failed. | `{ id, error, final }` |
 | `prep-deferred` | A download waits for the first call, or a slow connection stopped it. | `{ target, reason }` |
 | `capability-mismatch` | Just before a call fails because policy or the needs of the call dropped models. | `{ caps, droppedReasons }` |
@@ -280,11 +280,10 @@ A failed model goes into a cooldown and is skipped for a short time. An abort fr
 - With a cloud provider configured and the defaults of today, a typical browser downloads no local model and the cloud answers every call. See [What happens today](#what-happens-today).
 - You must install `ai` and ten more packages, even to use one cloud provider: the five `@ai-sdk/*` packages, the three `@browser-ai/*` packages, `@mlc-ai/web-llm` and `@huggingface/transformers`. At load, the built package imports the provider packages, also the ones you do not configure. An import with one of them absent fails.
   <!-- TODO(owner): packaging decision -->
-- A background download has 60 seconds by default. If it takes longer, the router stays on the cloud for this page, and no event reports it. Set `prep: { budgetMs }` for large models. `control.warm()` starts the download again.
-  <!-- TODO(prep-budget): this item states the default budget. -->
+- A background download has no time limit. If it still runs after `prep.budgetMs` (60 seconds by default), the `prep-slow` event fires once and the download goes on. A download that never ends leaves `control.status` at `'preparing'` for the life of the page, and the cloud keeps answering.
 - `prep: 'off'` turns off the background download only. If no model is ready at the start of a call, that call can still load a local model that is not in the cache.
 - The key `cerebras` adds no model, because the Cerebras catalog is empty.
-- Download progress is coarse. By default `control.progress` reports 0 and then 1.
+- `control.progress` only rises, and that hides the download of a transformers.js model. That engine counts a file from the moment the file starts. Its small files arrive first, so `control.progress` is near 1 after about a second and stays there until the model is ready. With WebLLM the fraction follows the download.
 - An abort does not stop a model download that is running. The call rejects at once, the download goes on, and the next call uses the model.
 - With a Worker from `localWorkers`, an engine serves one model per page. Every other model of that engine is refused with `LocalWorkerHeldError` until the page reloads.
 - A failed transformers.js load turns that engine off until the page reloads. Every later attempt on a transformers.js model is refused with `LocalEngineUnusableError`. The router then tries the next candidate of the call. A call takes its candidates once, at its start. If a model was ready then, the candidates are the ready models only, and a model that needs a download is not one of them. If every candidate fails, the call fails, and the next call is served.

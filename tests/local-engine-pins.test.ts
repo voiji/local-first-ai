@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'bun:test';
+import { readFileSync } from 'node:fs';
 import * as v from 'valibot';
 import { CatalogJsonSchema } from '../src/adapters/catalog';
 import { parseConfig, resolveConfig } from '../src/config';
@@ -51,6 +52,26 @@ describe('errors of the local engines', () => {
     expect(e.message).toContain("'webllm'");
     expect(e.message).toContain("'model-a'");
     expect(e.message).toContain("'model-b'");
+  });
+});
+
+// `isEngineLoadError` in `src/index.ts` knows a load failure of a local engine
+// by these two messages. A new version of a provider package that words them
+// another way must fail here, and not go unnoticed.
+describe('the load errors of the provider packages', () => {
+  const sourceOf = (pkg: string): string =>
+    readFileSync(new URL(`../node_modules/@browser-ai/${pkg}/dist/index.mjs`, import.meta.url), 'utf8');
+
+  it('web-llm throws a LoadSettingError that begins "Failed to initialize WebLLM engine"', () => {
+    expect(sourceOf('web-llm')).toContain(
+      'throw new LoadSettingError({\n        message: `Failed to initialize WebLLM engine: ',
+    );
+  });
+
+  it('transformers-js throws a LoadSettingError that begins "Failed to initialize TransformersJS model"', () => {
+    expect(sourceOf('transformers-js')).toContain(
+      'throw new LoadSettingError({\n        message: `Failed to initialize TransformersJS model: ',
+    );
   });
 });
 

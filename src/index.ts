@@ -1,4 +1,4 @@
-import type { LanguageModelV4 } from '@ai-sdk/provider';
+import { type LanguageModelV4, LoadSettingError } from '@ai-sdk/provider';
 import { ADAPTERS } from './adapters';
 import type { BuildContext, LanguageModelBuilder, LocalAdapterId } from './adapters/types';
 import { type AvailabilitySnapshot, canLoad, isAvailable, NO_AVAILABILITY } from './availability';
@@ -12,6 +12,7 @@ import {
   type EventEmitter,
   type PrepDeferredEvent,
   type PrepErrorEvent,
+  type PrepSlowEvent,
   type UpgradeEvent,
 } from './events';
 import { createHealth, createSessionHealthStorage, type Health } from './health';
@@ -19,7 +20,7 @@ import { NO_CAPS } from './pipeline/constants';
 import { filterEligible, isBelowLocalFloor, type ScoreFn } from './pipeline/policy';
 import { rankByTier } from './pipeline/ranking';
 import { pickPrepTargets } from './prep-targets';
-import { wrapWithPrepTrigger } from './prep-trigger';
+import { warmUpLoader, wrapWithPrepTrigger } from './prep-trigger';
 import { createPrepare, type Prepare, type PrepareDeps, type PrepareStatus } from './prepare';
 import { type RankContext, resolveScore } from './quality';
 import type { RegistryEntry } from './registry';
@@ -58,6 +59,7 @@ export type {
   EventEmitter,
   PrepDeferredEvent,
   PrepErrorEvent,
+  PrepSlowEvent,
   UpgradeEvent,
 } from './events';
 export type { RequiredCapabilities } from './pipeline/capability';
@@ -122,6 +124,7 @@ export type ControlEventMap = {
   attempt: AttemptEvent;
   'prep-error': PrepErrorEvent;
   'prep-deferred': PrepDeferredEvent;
+  'prep-slow': PrepSlowEvent;
   'capability-mismatch': CapabilityMismatchEvent;
 };
 
@@ -157,13 +160,20 @@ export interface Control {
    *                     is delivered a microtask after `aiRouter()` returns:
    *                     subscribe in the same tick to receive it. Events are
    *                     not replayed to a later subscriber.
+   *   `'prep-slow'`     fires once per preparation, when the load still runs
+   *                     after `prep.budgetMs` (target + elapsed ms). The load
+   *                     goes on. `'upgrade'` follows when it ends, at any time.
    */
   on<E extends keyof ControlEventMap>(event: E, handler: (e: ControlEventMap[E]) => void): () => void;
 }
 
 export interface PrepConfig {
   readonly mode?: 'sequential' | 'concurrent' | 'off';
-  /** Wall-clock cap on a single prep attempt. Default 60_000 per DESIGN.md§132. */
+  /**
+   * Time after which a preparation that still loads fires `'prep-slow'`.
+   * Default 60_000. It stops nothing: the load goes on, and the model
+   * serves when the load ends.
+   */
   readonly budgetMs?: number;
   /** Auto-skip prep on slow connections (default true). */
   readonly respectsConnection?: boolean;
@@ -184,13 +194,14 @@ export interface AiRouterOptions {
   /**
    * Engine loader for progressive enhancement. Called when the router
    * decides to prepare an uncached webllm target on first call. Receives
-   * target id, abort signal, and a 0..1 progress callback.
+   * target id, abort signal, and a 0..1 progress callback. The signal
+   * aborts when the connection turns constrained during the load, and
+   * never because of `prep.budgetMs`.
    *
-   * Default: triggers a tiny doGenerate() against the webllm client to
-   * force WebLLM's lazy init. Progress reports 0 then 1 (no granular
-   * download progress without provider-side initProgressCallback).
-   * Consumers wanting real progress should provide their own loader
-   * that wires through @mlc-ai/web-llm's MLCEngineConfig.
+   * Default: one generation of one output token on the local model. The
+   * adapter loads the model before it. Progress reports 0, then the
+   * download fractions of the provider as they rise, then 1 when the
+   * model is ready.
    */
   readonly loadEngine?: PrepareDeps['loadEngine'];
 
@@ -218,9 +229,10 @@ export interface AiRouterOptions {
    *
    *   Object form (power-user / test escape hatch):
    *     `{ mode?, budgetMs?, respectsConnection? }`
-   *       budgetMs — wall-clock cap on a single prep attempt. Default
-   *         60_000 per DESIGN.md§132. Mostly for tests; production
-   *         consumers rarely need it.
+   *       budgetMs — time after which a preparation that still loads
+   *         fires `'prep-slow'`. Default 60_000. It stops nothing: a
+   *         load cannot be stopped, so it goes on and the model serves
+   *         when it ends.
    *       respectsConnection — auto-skip prep when the browser reports
    *         `effectiveType` of `'2g'`/`'slow-2g'`/`'3g'` or
    *         `saveData === true`. Default `true`. Treats prep as
@@ -412,7 +424,7 @@ export function aiRouter(input: Config, opts: AiRouterOptions = {}): { model: La
   }
   const prepare =
     prepMode !== 'off' && prepTarget !== undefined
-      ? buildPrepare(builders, resolved.registry.byId, opts, prepBuildCtx, prepCfg)
+      ? buildPrepare(builders, resolved.registry.byId, opts, prepBuildCtx, prepCfg, events)
       : undefined;
 
   if (prepare && respectsConnection && prepTarget !== undefined) {
@@ -531,13 +543,55 @@ function buildPrepare(
   opts: AiRouterOptions,
   buildCtx: BuildContext,
   prepCfg: ResolvedPrep,
+  events: EventEmitter,
 ): Prepare {
   const baseLoader: PrepareDeps['loadEngine'] = opts.loadEngine ?? defaultEngineLoader(builders, byId, buildCtx);
   const loader: PrepareDeps['loadEngine'] = opts.crossTab ? withCrossTab(opts.crossTab, baseLoader) : baseLoader;
   return createPrepare({
     loadEngine: loader,
     ...(prepCfg.budgetMs !== undefined && { budgetMs: prepCfg.budgetMs }),
+    onSlow: (target, elapsedMs) => events.emit('prep-slow', { target, elapsedMs }),
+    ownsRejection: isEngineLoadError,
   });
+}
+
+/**
+ * How the load step of each local provider package begins the message of its
+ * failure. `tests/local-engine-pins.test.ts` holds both against the sources
+ * of the packages.
+ */
+const ENGINE_LOAD_ERROR_PREFIXES: readonly string[] = [
+  'Failed to initialize WebLLM engine',
+  'Failed to initialize TransformersJS model',
+];
+
+/**
+ * True for the error that a local provider package throws when a load fails:
+ * a `LoadSettingError` of the AI SDK with the message of that package. It is
+ * the `ownsRejection` of the preparation: an unhandled rejection in the page
+ * ends a preparation only when its reason is this error, and only until the
+ * budget passes.
+ *
+ * The class alone is not enough. The AI SDK throws it for a missing setting
+ * of any provider package, a cloud package included. So the message decides
+ * too. A package that words its message another way gives "not mine", which
+ * is the safe side.
+ *
+ * `isInstance` and not `instanceof`: each provider package carries its own
+ * copy of the class, and the copies share one marker.
+ *
+ * This is not a sound test, and no sound test exists. The engines leave
+ * promises with no handler in a few places, and those reject with plain
+ * platform errors (a `DOMException` of the Cache API, a `TypeError`) that an
+ * analytics request also produces. So those are "not mine". And this error
+ * can come from another load in the page: a second router, or a direct use of
+ * a provider package. The preparation then ends while its own load still
+ * runs. It starts no load beside it (`createPrepare` runs one loader at a
+ * time), but the end of that load goes unnoticed.
+ */
+function isEngineLoadError(reason: unknown): boolean {
+  if (!LoadSettingError.isInstance(reason)) return false;
+  return ENGINE_LOAD_ERROR_PREFIXES.some((prefix) => reason.message.startsWith(prefix));
 }
 
 function defaultEngineLoader(
@@ -545,19 +599,13 @@ function defaultEngineLoader(
   byId: ReadonlyMap<ModelId, RegistryEntry>,
   buildCtx: BuildContext,
 ): PrepareDeps['loadEngine'] {
-  return async (target, signal, onProgress) => {
+  return warmUpLoader((target) => {
     const entry = byId.get(target);
     if (!entry) throw new Error(`ai-router: prep target ${target} missing from registry`);
     const builder = builders.get(entry.provider);
     if (!builder) throw new Error(`ai-router: no client for prep target's provider '${entry.provider}'`);
-    onProgress(0);
-    const model = builder.languageModel(suffix(target), buildCtx);
-    await model.doGenerate({
-      prompt: [{ role: 'user', content: [{ type: 'text', text: '.' }] }],
-      abortSignal: signal,
-    });
-    onProgress(1);
-  };
+    return builder.languageModel(suffix(target), buildCtx);
+  });
 }
 
 /**

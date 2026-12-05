@@ -48,6 +48,9 @@ github · nvidia · sambanova · hyperbolic · mistral
 - `'off'` turns off the background download only. If no model is ready at the start of a call, the router can still load a local model that is not in the cache.
 - Compare-and-swap on prep completion — refuses to downgrade `current` to a freshly-cached but lower-ranked entry.
 - Connection-aware: skips prep on 2g/3g/saveData by default.
+- Slow-aware: `prep.budgetMs` (default 60 000) is the time after which a preparation that still loads is reported as slow. It stops nothing. The `'prep-slow'` event fires once per preparation, with `target` and `elapsedMs`. `control.status` stays `'preparing'`. When the load ends, at any time, the model is ready, as for a fast load. If the model outranks the model that serves, `'upgrade'` fires. A load that fails ends with `'prep-error'`, before the budget or after it. No second load starts while one runs. Before this, `budgetMs` was a cap: at 60 seconds the preparation was given up with no event, the download went on in the browser, and the router stayed on the cloud until the page was reloaded. The smallest WebLLM model is SmolLM2-360M, with 7 weight files. In Chrome on an Apple M1 Pro, its first load took 6 s to 7 s in six runs and 320 s in one run. All seven runs were on one day, and the speed of the model host made the difference. `docs/lanes/prep-budget.md` has the runs. So a first visit can pass 60 seconds by a wide margin. A `loadEngine` of the caller no longer sees its signal abort at the budget. The signal aborts only when the connection turns constrained during the load.
+- Download progress: the default loader reports to `control.progress`. The first value is 0. The download fractions of the provider follow. The last value is 1, and it means that the model is ready. The values only rise.
+- A rejection with no handler in other code of the page does not end a preparation. A load error of a local engine with no handler does, and only before the end of `budgetMs`. The router knows that error by its class and by the start of its message. After that time, only the result of the load ends a preparation.
 - Cross-tab coordination — one tab downloads, others observe via `navigator.locks` + `BroadcastChannel`.
 
 **Smart defaults**
@@ -96,7 +99,7 @@ interface Control {
   candidates: Signal<Array<{ id, score, available }>>;
   with(overrides: Partial<Config>): { model, control };
   warm(): void;
-  on(event, handler): () => void;  // 'upgrade' | 'attempt' | 'prep-error' | 'prep-deferred' | 'capability-mismatch'
+  on(event, handler): () => void;  // 'upgrade' | 'attempt' | 'prep-error' | 'prep-deferred' | 'prep-slow' | 'capability-mismatch'
 }
 ```
 
@@ -144,8 +147,7 @@ The README lists them under "Known limits". The main ones:
 - With a cloud provider configured, a typical browser downloads no local model today. The default floor and the catalogs of today leave no download target, so the cloud answers every call.
 <!-- TODO(owner): packaging decision -->
 - `ai` and ten more packages must be installed, even to use one cloud provider: the five `@ai-sdk/*` packages, the three `@browser-ai/*` packages, `@mlc-ai/web-llm` and `@huggingface/transformers`. At load, the built package imports the provider packages, also the ones that the caller does not configure.
-<!-- TODO(prep-budget): the next item states the default budget. -->
-- A background download has 60 seconds by default (`prep: { budgetMs }` changes it). A download that takes longer brings no upgrade on that page, and no event reports it.
+- A background download has no time limit. A download that never ends leaves `control.status` at `'preparing'` for the life of the page. The `'prep-slow'` event is the one signal, and the cloud keeps answering.
 - An abort does not stop a model download that is running.
 - transformers.js fetches its ONNX runtime from the jsDelivr CDN at the first load. A page that cannot reach that host cannot use the engine.
 - `control.current` is computed without the needs of a single call.

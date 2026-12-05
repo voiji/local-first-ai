@@ -71,6 +71,19 @@ export interface PrepDeferredEvent {
 }
 
 /**
+ * Fires once per preparation, when the load of `target` still runs after
+ * `prep.budgetMs` (default 60 seconds). The preparation is not stopped and
+ * nothing else changes: `control.status` stays `'preparing'`, and when the
+ * load ends `upgrade` or `prep-error` follows as for a fast load. An
+ * interface can say that the download takes long.
+ */
+export interface PrepSlowEvent {
+  readonly target: string;
+  /** Milliseconds since the preparation started. Never less than the budget. */
+  readonly elapsedMs: number;
+}
+
+/**
  * Event-name → payload type. Add a key here to make the new event
  * automatically available via the unified `on(event, handler)` overload
  * with full type safety.
@@ -80,6 +93,7 @@ export type EventMap = {
   attempt: AttemptEvent;
   'prep-error': PrepErrorEvent;
   'prep-deferred': PrepDeferredEvent;
+  'prep-slow': PrepSlowEvent;
   'capability-mismatch': CapabilityMismatchEvent;
 };
 
@@ -108,6 +122,7 @@ export function createEvents(): EventEmitter {
     attempt: new Set(),
     'prep-error': new Set(),
     'prep-deferred': new Set(),
+    'prep-slow': new Set(),
     'capability-mismatch': new Set(),
   };
 
