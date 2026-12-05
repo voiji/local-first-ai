@@ -120,7 +120,8 @@ The memory gate (`src/memory-budget.ts`) gives a page half of the device memory 
 
 `webllm/Qwen3.5-2B-q4f16_1-MLC` is the smallest row at or above the floor. Its `peakMemoryMB` is 4324, and it is measured. So:
 
-- A device that reports 16 GB or more (a budget of 8192 MB or more) downloads this model in the background and then answers on the device.
+- A device that reports 16 GB (a budget of 8192 MB) downloads this model in the background and then answers on the device. Seen in Chrome 158 with the device set to 16 GB.
+- A device that reports 32 GB downloads `webllm/Qwen3.5-4B-q4f16_1-MLC` (2280 MB), the best model that passes the gates there. Seen in Chrome 158 on a Mac with 32 GB: `upgrade` after 51 s, and the next answer came from the 4B model with no thinking text.
 - A device that reports 8 GB, a browser that reports no memory, and Safari stay on the cloud. Board row `ai-router-8gu` records this.
 
 The measurement, on 2026-12-05:
@@ -135,7 +136,7 @@ The measurement is from one machine. A GPU of another vendor can need a differen
 
 The Qwen3.5 models are hybrids. Only every fourth layer keeps a key-value cache, as `layer_types` in the `config.json` of each model says. The memory rule counts those layers only. That gives 12288 bytes per token for the 0.8B and 2B rows and 32768 for the 4B and 9B rows.
 
-The extrapolated numbers err on the high side. The rule gives 5593 MB for the 2B row. One run loaded `webllm/Qwen3.5-9B-q4f16_1-MLC` beside the 2B model at a window of 16384, and that added about 6700 MB. The rule gives 15638 MB. The rows of Phi-4-mini, Qwen3.5-4B and Qwen3.5-9B keep the extrapolated numbers until a person measures them. With those numbers, the two 4B rows need a device that reports 32 GB, and the 9B row loads on no device.
+The extrapolated numbers err on the high side. The rule gives 5593 MB for the 2B row. One run loaded a second model beside the 2B model at a window of 16384, and that added about 6700 MB. By the target rule that model was `webllm/Qwen3.5-4B-q4f16_1-MLC`, for which the rule gives 9534 MB. The rows of Phi-4-mini, Qwen3.5-4B and Qwen3.5-9B keep the extrapolated numbers until a person measures them. With those numbers, the two 4B rows need a device that reports 32 GB. The 9B row is no download target in Chrome: it needs a GPU buffer of 6433 MiB, and Chrome 158 states a largest buffer of 4096 MiB.
 
 ### Thinking text
 

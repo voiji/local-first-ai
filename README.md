@@ -46,7 +46,7 @@ for await (const chunk of result.textStream) write(chunk);
 
 ### What happens today
 
-With this configuration, the cloud answers first. In a Chrome browser with WebGPU on a device that reports 16 GB of memory or more, the router then downloads `webllm/Qwen3.5-2B-q4f16_1-MLC` (1032 MB) in the background, and later calls are answered on the device. On other devices the cloud answers every call. The conditions:
+With this configuration, the cloud answers first. In a Chrome browser with WebGPU on a device that reports 16 GB of memory or more, the router then downloads a local model in the background, and later calls are answered on the device. On a device that reports 16 GB the model is `webllm/Qwen3.5-2B-q4f16_1-MLC` (1032 MB). On a device that reports 32 GB it is `webllm/Qwen3.5-4B-q4f16_1-MLC` (2280 MB). On other devices the cloud answers every call. The conditions:
 
 - To replace the cloud, a local model needs a quality number that passes the quality floor, `minLocalQuality`. The default floor is 0.5.
 - Four local models pass the default floor today. `webllm/Qwen3.5-2B-q4f16_1-MLC` needs the least memory: 4324 MB, measured in Chrome 158 on one machine.

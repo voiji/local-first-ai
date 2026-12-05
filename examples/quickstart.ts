@@ -37,9 +37,11 @@ for await (const chunk of result.textStream) write(chunk);
 // What happens with a cloud key and the default floor of 0.5:
 //
 // The cloud answers first. In Chrome with WebGPU, on a device that reports
-// 16 GB of memory or more, the router then downloads
-// `webllm/Qwen3.5-2B-q4f16_1-MLC` (1032 MB) in the background, and later
-// calls are answered on the device. The model needs 4324 MB, and the router
+// 16 GB of memory or more, the router then downloads a local model in the
+// background, and later calls are answered on the device. On a device that
+// reports 16 GB the model is `webllm/Qwen3.5-2B-q4f16_1-MLC` (1032 MB). On
+// a device that reports 32 GB it is `webllm/Qwen3.5-4B-q4f16_1-MLC`
+// (2280 MB). The 2B model needs 4324 MB, and the router
 // gives a page half of the device memory that the browser reports. So a
 // device that reports 8 GB stays on the cloud, and so does Safari.
 //
