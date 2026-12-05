@@ -1,6 +1,6 @@
 # Lane: ladder (task T16, the approved ladder applied)
 
-Task T16 of `docs/specs/2026-12-04-curated-ladder-plan.md`. The data source is `docs/lanes/ladder-proposal.md`, with the six decisions of the owner from 2026-12-05.
+Task T16 of `docs/specs/2026-12-04-curated-ladder-plan.md`. The data source is `docs/lanes/ladder-proposal.md`, with the six decisions of the owner. The work was done on 2026-12-05.
 
 **VERIFY-OWED: one load of webllm/Qwen3.5-2B-q4f16_1-MLC in real Chrome, with a check of the stream for thinking text.
 
@@ -26,7 +26,7 @@ The fit test is this: with the default budget (4096 MB), the default floor, a de
 - **`scripts/local-memory-rule.ts`:** `archFromHfConfig` reads a nested `text_config` when the top level states no architecture. No constant changed.
 - **`src/adapters/webllm.ts`:** `mlcToBaseModelId` knows `Qwen3.5-…` ids.
 - **Tests:** new `tests/ladder.test.ts` (27 tests). The test "no cloud row is `tier` today" is replaced by "every cloud row is marked tier". Tests that named a removed id name a current one.
-- **Model ids:** `examples/pinned.ts`, `examples/quality-override.ts`, `examples/playground.ts`, `README.md` and one id in `docs/DESIGN.md`.
+- **Model ids:** `examples/pinned.ts`, `examples/quality-override.ts`, `examples/playground.ts`, `README.md` and one id in `docs/DESIGN.md`. The pin of `examples/playground.ts` is now `webllm/SmolLM2-360M-Instruct-q4f16_1-MLC`. It was the Llama-3.2-1B row, which stated no peak memory and so passed the memory gate on any device. SmolLM2-360M (1256 MB) is the only WebLLM row whose peak fits a default browser.
 - **Documents:** `docs/LADDER.md`, the "Current state" section of `CLAUDE.md`, one ledger line of the plan.
 
 ## Memory numbers of the WebLLM rows
@@ -127,7 +127,8 @@ Not changed, and stale after this lane:
 2. Comments that use a removed local id as an example: `src/probes/browser.ts`, `src/adapters/webllm.ts`, `src/adapters/transformers-js.ts`, `src/quality.ts`.
 3. `package.json`: the WebLLM peer range (decision 5).
 4. `CHANGELOG.md`: I did not read it for removed ids in prose. Its code blocks pass the id test.
-5. Fixtures of the provider probes (`tests/fixtures/*.json`) hold old ids. They are sample answers of a provider, not catalog data, and their tests pass.
+5. Fixtures of the provider probes (`tests/fixtures/*.json`) and `tests/provider-probes.test.ts` hold old ids. They are sample answers of a provider, not catalog data, and their tests pass. `tests/local-catalog-checks.test.ts` and `tests/local-memory-rule.test.ts` name builds that no catalog holds, as inputs of pure functions.
+6. `playwright/tests/local-shared.pwtest.ts` names three removed ids, at lines 131, 132 and 137: `Llama-3.2-1B-Instruct-q4f16_1-MLC` and `onnx-community/Llama-3.2-1B-Instruct-ONNX` as the second model of the scenario `worker-two`, and `webllm/Qwen2.5-1.5B-Instruct-q4f16_1-MLC` as the model of `worker-release` that cannot load. A leased run of those scenarios pins an id that no catalog holds. `playwright/` is outside the allowlist, and this lane ran no browser.
 
 ## Test counts
 
@@ -135,6 +136,8 @@ Not changed, and stale after this lane:
 - After: 1384 tests in 75 files, 1384 passed and 0 failed.
 - `bun run typecheck`, `bun run typecheck:examples`, `bun run lint` and `bun run build` pass.
 - `bun run verify-local-catalogs` exits with code 1, as shown above.
+- No test was skipped.
+- `bun run verify-local-catalogs` is in no gate and not in `bun run ci`, so its exit code turns no other check red.
 - Not run: the browser sweep, Playwright, `bun run mutation`, `bun run gates`, `bun run verify-catalogs` (it needs provider keys).
 
 ## Board changes owed
@@ -183,7 +186,13 @@ No board write was made in this lane.
    Cost of a wrong default: a caller believes a host is in use.
    Condition: a human decision on whether `aiRouter()` reports a configured provider with no row.
 
-8. **The mutation baseline is stale.**
+8. **New row: the browser scenarios pin removed models.**
+   What it is: `playwright/tests/local-shared.pwtest.ts` pins three ids that left the catalogs (item 6 of "Outside the allowlist").
+   Default on silence: the scenarios `worker-two` and `worker-release` fail or test nothing on their next leased run.
+   Cost of a wrong default: a leased browser run is spent on a missing model id.
+   Condition: `git grep -n -E "Llama-3\.2-1B|Qwen2\.5-1\.5B-Instruct-q4f16_1-MLC" -- playwright` prints nothing.
+
+9. **The mutation baseline is stale.**
    What it is: `src/adapters/prompt-api.ts` is in the `mutate` list and changed (one comment and one string). This lane did not run the mutation run.
    Default on silence: the plan's mutation rerun after the merge.
    Cost of a wrong default: `bun run gates` stays red at `mutation-score`.

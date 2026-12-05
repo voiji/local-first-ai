@@ -28,7 +28,7 @@ const cloudEntry: RegistryEntry = {
 };
 
 const webllmEntry: RegistryEntry = {
-  id: modelIdOrThrow('webllm/Llama-3.2-1B-Instruct-q4f16_1-MLC'),
+  id: modelIdOrThrow('webllm/Qwen3.5-0.8B-q4f16_1-MLC'),
   provider: 'webllm',
   local: true,
   quality: 0.45,
@@ -92,7 +92,7 @@ describe('isAvailable', () => {
 
   describe('transformers-js memory gate', () => {
     const tjsEntry = (peakMemoryMB: number | undefined): RegistryEntry => ({
-      id: modelIdOrThrow('transformers-js/onnx-community/Llama-3.2-1B-Instruct-ONNX'),
+      id: modelIdOrThrow('transformers-js/onnx-community/Qwen2.5-1.5B-Instruct'),
       provider: 'transformers-js',
       local: true,
       quality: 0.475,
@@ -166,7 +166,7 @@ describe('isAvailable', () => {
   describe('context-aware memory gate', () => {
     // ~32 KB/token, similar to Llama-3.2-1B (2 × 16 layers × 8 KV heads × 64 head_dim × 2 fp16 bytes).
     const baseEntry: RegistryEntry = {
-      id: modelIdOrThrow('transformers-js/onnx-community/Llama-3.2-1B-Instruct-ONNX'),
+      id: modelIdOrThrow('transformers-js/onnx-community/Qwen2.5-1.5B-Instruct'),
       provider: 'transformers-js',
       local: true,
       quality: 0.26,

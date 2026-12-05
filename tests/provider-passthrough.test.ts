@@ -32,7 +32,7 @@ describe('ProviderApiConfig.fetch + headers pass-through', () => {
     const builder = anthropicAdapter.createProvider({ apiKey: 'sk-test', fetch: mockFetch });
     await swallow(
       builder
-        .languageModel('claude-sonnet-4-5', { hasGPU: false })
+        .languageModel('claude-sonnet-5-5', { hasGPU: false })
         .doGenerate({ prompt: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }] }),
     );
     expect(invoked).toBe(true);
@@ -51,7 +51,7 @@ describe('ProviderApiConfig.fetch + headers pass-through', () => {
     });
     await swallow(
       builder
-        .languageModel('claude-sonnet-4-5', { hasGPU: false })
+        .languageModel('claude-sonnet-5-5', { hasGPU: false })
         .doGenerate({ prompt: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }] }),
     );
     expect(capturedHeaders?.['x-org-id']).toBe('acme');

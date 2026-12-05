@@ -125,7 +125,7 @@ describe('createMemoryCrossTabHub', () => {
 });
 
 describe('withCrossTab', () => {
-  const TARGET = 'webllm/Llama-3.2-1B-Instruct-q4f16_1-MLC';
+  const TARGET = 'webllm/Qwen3.5-0.8B-q4f16_1-MLC';
 
   /** Stub inner loader that simulates WebLLM's cache-aware engine.reload. */
   const makeSharedInner = () => {

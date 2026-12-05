@@ -24,7 +24,7 @@ The catalog schema (`src/adapters/catalog.ts`) refuses a row with no `qualitySou
 
 ## The ladder today
 
-The owner approved this ladder on 2026-12-05. The proposal with every source link is `docs/lanes/ladder-proposal.md`.
+The owner approved this ladder. It was applied to the catalogs on 2026-12-05. The proposal with every source link is `docs/lanes/ladder-proposal.md`.
 
 ### Local rows
 

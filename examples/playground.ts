@@ -61,7 +61,7 @@ control.progress.subscribe((p) => p !== null && console.log(`prep: ${(p * 100).t
 
 // Specialized child routers for different call shapes — share health,
 // per-call override.
-const summarize = control.with({ pin: 'webllm/Qwen3.5-0.8B-q4f16_1-MLC' });
+const summarize = control.with({ pin: 'webllm/SmolLM2-360M-Instruct-q4f16_1-MLC' });
 const research = control.with({ costCeiling: 'high' });
 
 await generateText({ model: summarize.model, prompt: 'tldr the news today.' });

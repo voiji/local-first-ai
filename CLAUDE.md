@@ -18,7 +18,7 @@ Text generation is the priority of this release. `examples/quickstart.ts` is the
 
 The catalogs (`src/adapters/*-catalog.json`) are kept by hand. Every catalog `quality` states its source in `qualitySource` (`'published'`, `'estimated'` or `'tier'`). Every local row is `'published'` (an MMLU-Pro score), every cloud row is `'tier'` (0.9, 0.7 or 0.5), and the built-in Prompt API row is `'estimated'`. `minLocalQuality` is the floor between local models and the cloud, and its default is 0.5.
 
-The owner approved the ladder and the default floor on 2026-12-05. `docs/LADDER.md` holds both. Three things are still open:
+The owner approved the ladder and the default floor. Both were applied on 2026-12-05, and `docs/LADDER.md` holds them. Three things are still open:
 
 - The cloud model ids are unverified until `bun run verify-catalogs` runs with provider keys.
 - The Qwen3.5 scores are vendor numbers.

@@ -219,14 +219,13 @@ describe('the ladder: cloud rows', () => {
     expect(withEntries).toBe(MODEL_MAKERS.length + HOSTS.length);
   });
 
-  it('with the default cost ceiling, each provider with entries serves its standard row first', async () => {
+  it('with the default cost ceiling, a router of one provider starts on the standard row of that provider', async () => {
     for (const provider of [...MODEL_MAKERS, ...HOSTS]) {
-      const standard = (await rowsOf(provider)).find((row) => row.step === 'standard');
-      const adapter = ADAPTERS.find((a) => a.id === provider);
-      if (standard === undefined || adapter === undefined) throw new Error(`${provider} has no standard row`);
-      const best = adapter.catalog.filter((entry) => !entry.frontier).sort((a, b) => b.quality - a.quality)[0];
-      expect({ provider, quality: best?.quality }).toEqual({ provider, quality: 0.7 });
-      expect(adapter.catalog.some((entry) => entry.id === standard.id && !entry.frontier)).toBe(true);
+      const standard = (await rowsOf(provider)).filter((row) => row.step === 'standard');
+      expect({ provider, standardRows: standard.length }).toEqual({ provider, standardRows: 1 });
+      const router = aiRouter({ providers: { [provider]: { apiKey: 'k', fetch: offlineFetch } } });
+      const current: string = router.control.current.get().id;
+      expect({ provider, current }).toEqual({ provider, current: standard[0]?.id ?? '' });
     }
   });
 

@@ -3,7 +3,7 @@ import * as fc from 'fast-check';
 import { createPrepare, type PrepareDeps, type PrepareStatus } from '../src/prepare';
 import { type ModelId, modelIdOrThrow } from '../src/types/branded';
 
-const A = modelIdOrThrow('webllm/Llama-3.2-1B-Instruct-q4f16_1-MLC');
+const A = modelIdOrThrow('webllm/Qwen3.5-0.8B-q4f16_1-MLC');
 const B = modelIdOrThrow('webllm/Phi-3-mini-4k-instruct-q4f16_1-MLC');
 
 type RejectionHandler = (ev: { reason: unknown }) => void;
