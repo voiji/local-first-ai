@@ -39,7 +39,7 @@
         "@browser-ai/transformers-js": "^3",
         "@browser-ai/web-llm": "^3",
         "@huggingface/transformers": "^3 || ^4",
-        "@mlc-ai/web-llm": ">=0.2.83",
+        "@mlc-ai/web-llm": "^0.2.83",
         "ai": "^7.0.0",
       },
       "optionalPeers": [

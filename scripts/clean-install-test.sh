@@ -10,6 +10,7 @@
 #   - a package that dist/ imports at the top level and `dependencies`
 #     does not install (a type-check cannot see this: only a run can)
 #   - a local engine whose absent package is not reported by name
+#   - published types that import a type of an optional engine package
 #
 # Run via: bun run scripts/clean-install-test.sh
 # Designed to fail loudly. No silent catches.
@@ -114,6 +115,27 @@ EOF
 echo "[clean-install] type-checking smoke import..."
 npx --no-install tsc
 
+# The published types must not import a type of an engine package. This
+# install has none of them, and `skipLibCheck` hides the import: the type
+# reads as `any` and tsc says nothing. `skipLibCheck: false` was tried and is
+# not used: it fails on a clean tree, on types of `@ai-sdk/provider` that
+# need `@types/json-schema`. So the import specifiers are read. Lines of a
+# comment are left out, because the documentation names the packages.
+echo "[clean-install] reading the published types for engine imports..."
+ENGINE_IMPORT="(from|import\\()[[:space:]]*['\"](@browser-ai/(core|transformers-js|web-llm)|@huggingface/transformers|@mlc-ai/web-llm)['\"/]"
+LEAKS="$(grep -rnE --include='*.d.ts' "$ENGINE_IMPORT" node_modules/ai-router/dist | grep -vE '^[^:]+:[0-9]+:[[:space:]]*(\*|/\*|//)' || true)"
+if [ -n "$LEAKS" ]; then
+  echo "[clean-install] FAILED: the published types import an optional engine package:" >&2
+  echo "$LEAKS" >&2
+  exit 1
+fi
+DTS_COUNT="$(find node_modules/ai-router/dist -name '*.d.ts' | wc -l | tr -d ' ')"
+if [ "$DTS_COUNT" -eq 0 ]; then
+  echo "[clean-install] FAILED: no .d.ts file in the installed dist, so nothing was read" >&2
+  exit 1
+fi
+echo "[clean-install] $DTS_COUNT .d.ts files, no engine import"
+
 # The run. `smoke.mjs` is what a consumer's first line does.
 cat > smoke.mjs <<'EOF'
 import assert from 'node:assert/strict';
@@ -180,7 +202,8 @@ const again = await local.model.doGenerate(call).then(
   () => assert.fail('the second call answered'),
   (reason) => reason,
 );
-const namedAgain = (again.attempts ?? []).filter((a) => a.error instanceof lib.LocalEnginePackageError);
+assert.ok(again instanceof lib.RouterError, `expected RouterError on the second call, got ${again}`);
+const namedAgain = again.attempts.filter((a) => a.error instanceof lib.LocalEnginePackageError);
 assert.equal(namedAgain.length, 0, 'WebLLM was tried again after its package failed to import');
 
 // 6. An unhandled rejection ends node with a non-zero code, so reaching
