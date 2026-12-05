@@ -6,6 +6,8 @@ Task T16 of `docs/specs/2026-12-04-curated-ladder-plan.md`. The data source is `
 
 **VERIFY-DONE (2026-12-05, orchestrator, Chrome 158, Apple M1 Pro): the browser held 262 MB before the load and 4449 MB at the highest sample, at a window of 16384. The row now holds `peakMemoryMB: 3650` (measured, at 4096 tokens) and `contextWindow: 8192`. The fit test is in `tests/ladder.test.ts`. The numbers and the method are in `docs/LADDER.md`.
 
+**VERIFY-DONE (2026-12-05, orchestrator, Chrome 158): the default flow, with the device set to 8 GB and a budget of 4096 MB, a cloud key, the default floor and a stubbed cloud answer. The first call came from the cloud. The preparation downloaded `webllm/Qwen3.5-2B-q4f16_1-MLC` and sent `upgrade` after 20.4 s. The second call came from the device: "The capital of France is Paris." One cloud request in total. An earlier run of the same flow showed no preparation, because the browser bundle was built before the catalog changed.
+
 The fit test is this: with the default budget (4096 MB), the default floor, a device with WebGPU and a cloud provider, the preparation target is not null and is at or above the floor. It was false with the extrapolated number. It holds with the measured number.
 
 ## The decisions that were applied
