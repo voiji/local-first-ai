@@ -4,6 +4,8 @@
 
 A structural routing layer for LLM calls. Reads each call's shape and picks a capable, healthy model from configured cloud providers + local browser inference, respecting privacy and cost preferences. Returns a Vercel AI SDK `LanguageModelV4` that drops into `generateText` / `streamText` (including structured `output`) unchanged. Built on `ai@^7` / `@ai-sdk/provider@^4`. Requires Node 22 or later, which `ai@7` requires.
 
+Text generation is the focus of this release. The cloud answers the first call. A local model downloads in the background, and later answers come from the device. A device that fits no local model above the quality floor stays on the cloud. `examples/quickstart.ts` shows it. Vision and tool-calling routing exist, but they are not the focus.
+
 ### What's in 1.0.0
 
 **Cloud providers** (11). First-party AI SDK adapters; the library does not bundle them.
@@ -23,6 +25,9 @@ github · nvidia · sambanova · hyperbolic · mistral
 
 - Capability-aware: tools, vision, JSON, longContext inferred from each call. The prompt length counts system text, `text` parts and `file` parts that carry inline text. A long document sent as an inline text file sets `longContext` and raises the request-size estimate, as the same text in a `text` part does.
 - Tier-aware: built-in > cached local + GPU > cloud > slow local > uncached local.
+- Order-aware: if two candidates have the same rank, the order of the providers in the caller's `providers` object decides. The provider named first comes first.
+- Pin-aware: `pin` names one model and bypasses eligibility, the floor and ranking. A pinned call has one candidate and does not fail over.
+- Serial on a local engine: calls on one local engine run one at a time, in arrival order. A second call waits for the first.
 - Health-aware: per-provider error classification + cooldown. Honors `Retry-After` (integer-seconds or HTTP-date) up to 24h for rate-limit, 60s for transient network outages.
 - Cost-aware: `costPreference: 'free'` biases within-tier ranking toward `costTier='free'` candidates, enabling free-tier hopping across multiple cloud providers — when one provider's daily quota exhausts (429), the router rotates to the next free candidate.
 - Streaming-coherent: one assistant message comes from one model. A stream commits at its first output chunk, by the same rule as `ai@7`: a non-empty text, reasoning or tool-input delta, a file, a reasoning file or a tool call. Reasoning reaches the caller live and stops `timeout.firstChunkMs`. A failure before the commit fails over. A failure after it, including one after reasoning starts, propagates. A stream that reaches a normal finish with no output chunk is delivered whole. A finish with the reason `error` or `interrupted` before any output chunk fails over.
@@ -65,6 +70,7 @@ interface Config {
   costPreference?:  'quality' | 'free';         // default: 'quality'
   pin?:             string;
   quality?:         Record<string, number> | ((entry, ctx) => number | null);
+  minLocalQuality?: number;                     // 0 to 1, default: 0.5
 }
 
 interface AiRouterOptions {
@@ -84,7 +90,7 @@ interface ProviderApiConfig {
 
 interface Control {
   status:     Signal<'ready' | 'preparing'>;
-  current:    Signal<{ id, provider, local, degraded }>;
+  current:    Signal<{ id, provider, local, degraded, belowFloor }>;
   progress:   Signal<number | null>;
   candidates: Signal<Array<{ id, score, available }>>;
   with(overrides: Partial<Config>): { model, control };
@@ -95,13 +101,40 @@ interface Control {
 
 `Signal<T>` is the reactive primitive — `{ get(): T; subscribe(fn): () => void }`. Compatible with `useSyncExternalStore` natively (`useSyncExternalStore(s.subscribe, s.get)`); the `ai-router/svelte` subpath ships `svelteStore(signal)` because Svelte stores demand sync-fire-on-subscribe.
 
-Seven config fields, four signals, five events, two methods. See `docs/DESIGN.md` for the full design rationale and `docs/DEPLOYMENT.md` for the server-only / client-local / proxy patterns.
+The call is `aiRouter(config, options?)`. It returns `{ model, control }`.
+
+Eight config fields, five options, four signals, five events, two methods. See `docs/DESIGN.md` for the design and its reasons, and `docs/DEPLOYMENT.md` for the server-only / client-local / proxy patterns.
+
+The package `ai-router` also exports:
+
+- Probes: `probeBrowser`, `probeDevice`, `createCacheProbe`, `allWebllmSuffixes`, `NO_AVAILABILITY`, `NO_DEVICE`.
+- Errors: `RouterError`, `NoProvidersError`, `InvalidProviderConfigError`, `MissingPinnedModelError`, `EmptyCandidatePoolError`, `LocalEngineUnusableError`, `LocalWorkerHeldError`, `FailedFinishError`, and the function `classifyError`.
+- Coordination between tabs: `createBrowserCrossTab`, `createMemoryCrossTabHub`, `withCrossTab`, `NO_CROSS_TAB`.
+- Model ids: `modelId`, `modelIdOrThrow`.
+- The default floor: `DEFAULT_MIN_LOCAL_QUALITY`.
+- Types for a `quality` function: `RegistryEntry`, `QualitySource`, `RankContext`, `RequiredCapabilities`.
+- Types of `control` and the options: `Control`, `ControlCurrent`, `ControlCandidate`, `AiRouterOptions`, `PrepConfig`, `Signal`.
+- Types of errors and events: `AttemptRecord`, `FloorHold`, `DropReason`, and the payload type of each event.
+
+`ai-router/registry` exports the registry types and `buildRegistry`. `ai-router/svelte` exports `svelteStore`.
 
 **Quality data**
 
 Library defaults come from catalogs that are kept by hand. Every catalog `quality` states its source in `qualitySource`: `'published'` (a published score), `'estimated'` (no published score backs the number) or `'tier'` (the value of the entry's price step). A `published` or `estimated` entry says where its number comes from in `qualityRef`. In this release every cloud entry is `'estimated'`, with the number of the retired benchmark data, and no entry is `'tier'`.
 
 Consumers correct the defaults via `Config.quality` — strictly optional, fully overrideable.
+
+`docs/LADDER.md` says how the catalogs are kept and how to change a model. The list of models and their numbers can change in any release.
+
+**Known limits**
+
+The README lists them under "Known limits". The main ones:
+
+- Every provider package must be installed. The built package imports all of them at load, also the ones that the caller does not configure.
+- A background download has 60 seconds by default (`prep: { budgetMs }` changes it). A download that takes longer brings no upgrade on that page, and no event reports it.
+- An abort does not stop a model download that is running.
+- transformers.js fetches its ONNX runtime from the jsDelivr CDN at the first load. A page that cannot reach that host cannot use the engine.
+- `control.current` is computed without the needs of a single call.
 
 **Out of scope**
 
