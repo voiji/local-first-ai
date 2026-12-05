@@ -27,7 +27,7 @@ What the library deliberately doesn't do: predict quality from prompt content (u
 
 ## Architecture
 
-- Built on Vercel AI SDK 7 with the `LanguageModelV4` model spec; `peerDependencies: { "ai": "^7.0.0" }`, with `@ai-sdk/*@^4` and `@browser-ai/*@^3` (the first local-engine adapters that support SDK 7). SDK 7 requires Node 22 or later. The router accepts and emits V4 only; it has no V3 compatibility layer.
+- Built on Vercel AI SDK 7 with the `LanguageModelV4` model spec; `peerDependencies: { "ai": "^7.0.0" }`. The `@ai-sdk/*@^4` cloud packages are dependencies. The `@browser-ai/*@^3` local-engine adapters (the first that support SDK 7) are optional peers, and the router imports each at the first use of its engine. SDK 7 requires Node 22 or later. The router accepts and emits V4 only; it has no V3 compatibility layer.
 - Cloud providers are first-party AI SDK adapters (`@ai-sdk/anthropic`, `@ai-sdk/openai`, etc.). The library does not bundle them.
 - Local inference covers three engines: WebLLM (`@browser-ai/web-llm`), Chrome Built-in Prompt API (`@browser-ai/core` → Gemini Nano / Phi Silica), and transformers.js (`@browser-ai/transformers-js`). From the consumer's API, `local: true` enables all three; `local: { webllm, transformersJs, promptApi }` selects a subset.
 - A small curated registry (bundled, ~20-30KB gzipped per typical config) records per-model capability bits, size, pricing tier, and quality score.

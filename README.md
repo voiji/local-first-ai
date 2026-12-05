@@ -10,17 +10,21 @@ It needs `ai@^7` and Node 22 or later.
 
 ## Quickstart
 
-Install the router, `ai`, and the provider packages:
+Install the router and `ai`:
 
 ```sh
-npm install ai-router ai \
-  @ai-sdk/anthropic @ai-sdk/openai @ai-sdk/google @ai-sdk/mistral @ai-sdk/openai-compatible \
-  @browser-ai/core @browser-ai/web-llm @browser-ai/transformers-js \
-  @mlc-ai/web-llm @huggingface/transformers
+npm install ai-router ai
 ```
 
-<!-- TODO(owner): packaging decision -->
-Today you must install `ai` and all ten packages of this command, even to use one cloud provider. At load, the built package imports every provider package. See [Known limits](#known-limits).
+The cloud provider packages come with `ai-router`. A local engine is optional. To use one, install its packages:
+
+```sh
+npm install @browser-ai/web-llm @mlc-ai/web-llm                    # WebLLM (needs WebGPU)
+npm install @browser-ai/transformers-js @huggingface/transformers  # transformers.js (experimental)
+npm install @browser-ai/core                                       # the Chrome Prompt API
+```
+
+The router imports an engine package at the first moment that it needs the engine. If the package is absent, the first call on that engine fails with `LocalEnginePackageError`, which names the package. The router then tries the next candidate, and the engine stays off until the page reloads.
 
 Make the router, call `streamText`, and print the stream:
 
@@ -50,8 +54,6 @@ With this configuration, the cloud answers first. In a Chrome browser with WebGP
 - Every transformers.js model and the Chrome Prompt API model are below the default floor. With a cloud key, they do not serve.
 
 On a server there is no browser, so the cloud answers every call there too.
-
-TODO(owner): replace this section after the ladder decision. The list of local models and the default floor are under review for this release.
 
 ### See the local path now
 
@@ -277,12 +279,12 @@ A failed model goes into a cooldown and is skipped for a short time. An abort fr
 
 ## Known limits
 
-- With a cloud provider configured and the defaults of today, a typical browser downloads no local model and the cloud answers every call. See [What happens today](#what-happens-today).
-- You must install `ai` and ten more packages, even to use one cloud provider: the five `@ai-sdk/*` packages, the three `@browser-ai/*` packages, `@mlc-ai/web-llm` and `@huggingface/transformers`. At load, the built package imports the provider packages, also the ones you do not configure. An import with one of them absent fails.
-  <!-- TODO(owner): packaging decision -->
+- A device that reports 8 GB of memory, a browser that reports no memory, and Safari download no local model with the defaults. The cloud answers every call there. See [What happens today](#what-happens-today).
+- A browser bundle of your application fails to build if an engine package is absent, because the bundler cannot resolve the dynamic import. Install the package, or mark it as external in your bundler.
+- The cloud model ids in the catalogs are not checked against the providers with a key. `bun run verify-catalogs` does that check.
 - A background download has no time limit. If it still runs after `prep.budgetMs` (60 seconds by default), the `prep-slow` event fires once and the download goes on. A download that never ends leaves `control.status` at `'preparing'` for the life of the page, and the cloud keeps answering.
 - `prep: 'off'` turns off the background download only. If no model is ready at the start of a call, that call can still load a local model that is not in the cache.
-- The key `cerebras` adds no model, because the Cerebras catalog is empty.
+- The keys `github`, `hyperbolic` and `sambanova` add no model, because their catalogs are empty in this release.
 - `control.progress` only rises, and that hides the download of a transformers.js model. That engine counts a file from the moment the file starts. Its small files arrive first, so `control.progress` is near 1 after about a second and stays there until the model is ready. With WebLLM the fraction follows the download.
 - An abort does not stop a model download that is running. The call rejects at once, the download goes on, and the next call uses the model.
 - With a Worker from `localWorkers`, an engine serves one model per page. Every other model of that engine is refused with `LocalWorkerHeldError` until the page reloads.
@@ -296,7 +298,7 @@ A failed model goes into a cooldown and is skipped for a short time. An abort fr
 - A router and its `with()` children share one set of events. One finished download fires `upgrade` once for each of them.
 - Vision and tool-calling routing exist, but they are not the focus of this release. The quality numbers describe general text only.
 
-TODO(owner): say here whether transformers.js is experimental in this release. The decision is not made.
+transformers.js is experimental in this release. Its two models are below the default floor, so they do not serve while a cloud model is eligible. Its `control.progress` value is misleading, and it fetches its runtime from a CDN. The limits above have the details.
 
 ## Browser support
 

@@ -144,9 +144,9 @@ Consumers correct the defaults via `Config.quality` — strictly optional, fully
 
 The README lists them under "Known limits". The main ones:
 
-- With a cloud provider configured, a typical browser downloads no local model today. The default floor and the catalogs of today leave no download target, so the cloud answers every call.
-<!-- TODO(owner): packaging decision -->
-- `ai` and ten more packages must be installed, even to use one cloud provider: the five `@ai-sdk/*` packages, the three `@browser-ai/*` packages, `@mlc-ai/web-llm` and `@huggingface/transformers`. At load, the built package imports the provider packages, also the ones that the caller does not configure.
+- A device that reports 8 GB of memory, a browser that reports no memory, and Safari download no local model with the defaults. `webllm/Qwen3.5-2B-q4f16_1-MLC` is the smallest model above the default floor, and it needs 4324 MB (measured in Chrome 158 on one machine).
+- transformers.js is experimental in this release.
+- A browser bundle of an application fails to build if a local engine package is absent. Install the package, or mark it as external.
 - A background download has no time limit. A download that never ends leaves `control.status` at `'preparing'` for the life of the page. The `'prep-slow'` event is the one signal, and the cloud keeps answering.
 - An abort does not stop a model download that is running.
 - transformers.js fetches its ONNX runtime from the jsDelivr CDN at the first load. A page that cannot reach that host cannot use the engine.

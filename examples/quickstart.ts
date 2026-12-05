@@ -34,17 +34,14 @@ const { model, control } = aiRouter(
 const result = streamText({ model, prompt: 'Explain in two sentences what a router does.' });
 for await (const chunk of result.textStream) write(chunk);
 
-// What happens with a cloud key and the default floor of 0.5, today:
+// What happens with a cloud key and the default floor of 0.5:
 //
-// The cloud answers every call in a typical browser. Two local models pass
-// that floor today, and they need 8894 MB and 12579 MB of memory. The
-// router gives a page half of the device memory that the browser reports.
-// Chrome reports 8 GB at most, so a page in Chrome gets 4096 MB. Safari on
-// a Mac gets 1500 MB at most. So no local model is a download target,
-// nothing is downloaded, and no event reports that case.
-//
-// TODO(owner): replace the note above after the ladder decision. The list
-// of local models and the default floor are under review for this release.
+// The cloud answers first. In Chrome with WebGPU, on a device that reports
+// 16 GB of memory or more, the router then downloads
+// `webllm/Qwen3.5-2B-q4f16_1-MLC` (1032 MB) in the background, and later
+// calls are answered on the device. The model needs 4324 MB, and the router
+// gives a page half of the device memory that the browser reports. So a
+// device that reports 8 GB stays on the cloud, and so does Safari.
 //
 // What happens in a browser with WebGPU and the floor at 0, in order:
 //

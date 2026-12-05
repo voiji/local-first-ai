@@ -234,8 +234,7 @@ If your server renders "current model: claude-sonnet" and the client hydrates fr
 
 ### Provider packages and SSR bundlers
 
-<!-- TODO(owner): packaging decision -->
-Today you must install `ai` and ten more packages, even to use one cloud provider. They are the five `@ai-sdk/*` cloud packages, `@browser-ai/core`, `@browser-ai/web-llm`, `@browser-ai/transformers-js`, `@mlc-ai/web-llm` and `@huggingface/transformers`. At load, the built package imports the first nine. `@browser-ai/transformers-js` imports `@huggingface/transformers` at load. This is true on the server too, and for the providers that you do not configure. With one of the ten absent, the import of `ai-router` fails. The README has the install command.
+`npm install ai-router ai` is enough for the cloud. The five `@ai-sdk/*` cloud packages are dependencies of `ai-router`. The packages of the local engines are optional: `@browser-ai/core`, `@browser-ai/web-llm`, `@browser-ai/transformers-js`, `@mlc-ai/web-llm` and `@huggingface/transformers`. The router imports one at the first moment that it needs the engine, and never on a server. If the package is absent, the first call on that engine fails with `LocalEnginePackageError`. The README has the install commands.
 
 The local engines start only in a browser. If your server build has trouble with the browser packages, mark them external:
 
