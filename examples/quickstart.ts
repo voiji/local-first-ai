@@ -6,8 +6,10 @@
  * Under Bun or Node there is no browser, so the cloud answers every call.
  * The local path needs a browser page with WebGPU.
  *
- * In a browser, do not ship a real provider key. Pass a session token and
- * a `baseURL` of your own server. See pattern C in docs/DEPLOYMENT.md and
+ * This file passes a real provider key from the environment. That is for
+ * a local trial only. A browser page must not hold a real provider key:
+ * every visitor can read it. On a real page, pass a session token and the
+ * `baseURL` of your own server. See pattern C in docs/DEPLOYMENT.md and
  * examples/client-proxy.ts.
  */
 import { streamText } from 'ai';
@@ -20,30 +22,48 @@ import { env } from './env';
 
 // `probeBrowser()` reads the device: WebGPU, memory, and the models in the
 // browser cache. Without `availability`, the router uses no local model.
+//
+// `minLocalQuality: 0` turns the quality floor off, so that a browser page
+// shows the local path today. The cost: a small local model answers, and
+// its answers can be poor. Remove that line to get the default floor of
+// 0.5. The notes below say what happens in each case.
 const { model, control } = aiRouter(
-  { providers: { anthropic: env.ANTHROPIC_API_KEY, local: true } },
+  { providers: { anthropic: env.ANTHROPIC_API_KEY, local: true }, minLocalQuality: 0 },
   { availability: await probeBrowser() },
 );
 const result = streamText({ model, prompt: 'Explain in two sentences what a router does.' });
 for await (const chunk of result.textStream) write(chunk);
 
-// What happens in a browser, in order:
+// What happens with a cloud key and the default floor of 0.5, today:
+//
+// The cloud answers every call in a typical browser. Two local models pass
+// that floor today, and they need 8894 MB and 12579 MB of memory. The
+// router gives a page half of the device memory that the browser reports.
+// Chrome reports 8 GB at most, so a page in Chrome gets 4096 MB. Safari on
+// a Mac gets 1500 MB at most. So no local model is a download target,
+// nothing is downloaded, and no event reports that case.
+//
+// TODO(owner): replace the note above after the ladder decision. The list
+// of local models and the default floor are under review for this release.
+//
+// What happens in a browser with WebGPU and the floor at 0, in order:
 //
 // 1. The first call. No local model is in the cache, so the cloud model
 //    answers at once.
 // 2. The first answer ends. The router then starts to download one local
-//    model in the background: the best one that fits the device and that
-//    passes the quality floor (`minLocalQuality`). `control.status` reads
-//    'preparing' during the download.
-// 3. The download ends. The 'upgrade' event fires, and `control.current`
-//    names the local model. Later calls get their answer from the device.
-//    A stream that is in progress stays on the model that started it.
+//    model in the background: the best one that fits the device.
+//    `control.status` reads 'preparing' during the download.
+// 3. The download ends inside its time limit. The 'upgrade' event fires,
+//    and `control.current` names the local model. Later calls get their
+//    answer from the device. A stream that is in progress stays on the
+//    model that started it.
 // 4. The next visit to the page. `probeBrowser()` finds the model in the
 //    cache, and the first call gets its answer from the device.
 //
-// If the device fits no local model that passes the floor, nothing is
-// downloaded and the cloud answers every call. No event reports that case.
-// A device without WebGPU downloads nothing in the background.
+// Two cases differ. If Chrome has its built-in model, that model answers
+// every call, the first call included, and no 'upgrade' event fires. A
+// device without WebGPU downloads nothing in the background, and the cloud
+// answers every call.
 
 // ---------------------------------------------------------------------------
 // Part 2. What a real application adds.
@@ -54,7 +74,8 @@ for await (const chunk of result.textStream) write(chunk);
 //
 // If a local model below the quality floor serves, `belowFloor` is true.
 // That happens only with no cloud provider, with `privacy: 'local'`, or
-// with a pin. In this configuration it stays false.
+// with a pin. In this configuration it stays false. With the floor at 0,
+// no model is below the floor, so a small model gives no warning here.
 const showModel = (current: ControlCurrent): void => {
   const where = current.local ? 'on this device' : 'in the cloud';
   const warning = current.belowFloor ? ' (a small model: answers can be poor)' : '';
@@ -66,6 +87,7 @@ const stopShowModel = control.current.subscribe(showModel);
 // The moment the local model takes over.
 const stopUpgrade = control.on('upgrade', ({ from, to }) => console.log(`[upgrade] ${from} -> ${to}`));
 
+// TODO(prep-budget): the next note states the default budget.
 // A download has 60 seconds by default. If it takes longer, the router
 // stops waiting and stays on the cloud for this page, and no event fires.
 // To give a download more time, pass `prep: { budgetMs: 600_000 }` in the

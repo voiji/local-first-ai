@@ -4,6 +4,8 @@ One model for text generation that runs in the cloud first and on the device lat
 
 `ai-router` gives you a Vercel AI SDK `LanguageModelV4`. You pass it to `streamText` or `generateText` from `ai`. For each call, the router picks the best model that is available now. It picks from your cloud providers and from local browser models: WebLLM, transformers.js and the Chrome Prompt API.
 
+With a cloud provider configured and the defaults of today, a typical browser stays on the cloud for every call. See [What happens today](#what-happens-today).
+
 It needs `ai@^7` and Node 22 or later.
 
 ## Quickstart
@@ -17,7 +19,8 @@ npm install ai-router ai \
   @mlc-ai/web-llm @huggingface/transformers
 ```
 
-The package imports every provider package at load, so install them all. See [Known limits](#known-limits).
+<!-- TODO(owner): packaging decision -->
+Today you must install `ai` and all ten packages of this command, even to use one cloud provider. At load, the built package imports every provider package. See [Known limits](#known-limits).
 
 Make the router, call `streamText`, and print the stream:
 
@@ -37,23 +40,60 @@ for await (const chunk of result.textStream) write(chunk);
 
 `probeBrowser()` reads the device: WebGPU, memory, and the models in the browser cache. Without `availability`, the router uses no local model.
 
-In a browser page, this happens:
+### What happens today
+
+With this configuration, the cloud answers every call in a typical browser today. No local model is downloaded, and no event reports that. The reasons:
+
+- To replace the cloud, a local model needs a quality number that passes the quality floor, `minLocalQuality`. The default floor is 0.5.
+- Two local models pass the default floor today. `webllm/Phi-4-mini-instruct-q4f16_1-MLC` needs 8894 MB of memory. `webllm/Qwen2.5-7B-Instruct-q4f16_1-MLC` needs 12579 MB.
+- The router gives a page half of the device memory that the browser reports. Chrome reports 8 GB at most, so a page in Chrome gets 4096 MB. A desktop browser that reports no memory also gets 4096 MB. Safari on a Mac gets 1500 MB at most.
+- Every transformers.js model and the Chrome Prompt API model are below the default floor. With a cloud key, they do not serve.
+
+On a server there is no browser, so the cloud answers every call there too.
+
+TODO(owner): replace this section after the ladder decision. The list of local models and the default floor are under review for this release.
+
+### See the local path now
+
+To see the local path today, lower the floor:
+
+```ts
+const { model, control } = aiRouter(
+  { providers: { anthropic: key, local: true }, minLocalQuality: 0 },
+  { availability: await probeBrowser() },
+);
+```
+
+`minLocalQuality: 0` turns the floor off. A value between 0 and 0.5 lowers it. The cost: a small model answers, and its answers can be poor. `control.current` reports `belowFloor: false` for a model that passes the floor that you set, so your interface gets no warning from that field.
+
+In a browser page with WebGPU, this then happens:
 
 1. The first call. No local model is in the cache, so the cloud model answers at once.
-2. The first answer ends. The router starts to download one local model in the background. It picks the best model that fits the device and that passes the quality floor.
-3. The download ends. The `upgrade` event fires. Later answers come from the device.
+2. The first answer ends. The router starts to download one local model in the background. It picks the best model that fits the device and that passes the floor. With a memory budget of 4096 MB and the floor at 0, that model is a Llama 3.2 model with 1 billion parameters today.
+3. The download ends inside its time limit. The `upgrade` event fires. Later answers come from the device.
 4. The next visit. The model is in the cache, so the first answer comes from the device.
 
-If the device fits no local model that is good enough, nothing is downloaded and the cloud answers every call. On a server there is no browser, so the cloud answers every call there too.
+<!-- TODO(prep-budget): the next sentence states the default budget. -->
+A background download has 60 seconds by default. If it takes longer, the router stays on the cloud for this page, and no event reports it. `prep: { budgetMs }` sets another limit.
 
-A browser page must not hold a real provider key. Pass a session token and the `baseURL` of your own server. [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) shows how.
+Two cases differ:
+
+- If Chrome has its built-in model and the floor is 0.4 or lower, that model answers every call, the first call included. The router still downloads the other model, and no `upgrade` event fires.
+- A device without WebGPU downloads no model in the background. The cloud answers every call.
+
+### Keys
+
+The snippets pass a provider key to the router. Do that for a local trial only. A browser page must not hold a real provider key. Pass a session token and the `baseURL` of your own server. [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) shows how.
+
+### What a real application adds
 
 A real application adds two things: it shows which model serves, and it handles a failed call.
 
 ```ts
 import { RouterError } from 'ai-router';
 
-// Which model serves now. `belowFloor` is true when a weak local model serves.
+// Which model serves now. `belowFloor` is true when a local model below the
+// floor serves. That happens only with no eligible cloud model, or with a pin.
 const show = () => {
   const { id, local, belowFloor } = control.current.get();
   console.log(id, local ? 'on this device' : 'in the cloud', belowFloor ? '(a small model)' : '');
@@ -71,7 +111,7 @@ const answer = streamText({
 });
 ```
 
-[`examples/quickstart.ts`](examples/quickstart.ts) is the full program. `bun run ci` type-checks it.
+[`examples/quickstart.ts`](examples/quickstart.ts) is the full program. It sets `minLocalQuality: 0`, so that a browser page shows the local path. `bun run ci` type-checks it.
 
 ## How it chooses
 
@@ -96,7 +136,11 @@ Inside one group, the model with the higher quality number comes first. If two m
 
 A local model that is not downloaded ranks last, so the cloud serves while the download runs. When the model is in the cache, it ranks above the cloud, and later calls go to the device. One stream stays on one model: the router does not change the model in the middle of an answer.
 
-By default, the first call ends and then the download starts. `prep: 'concurrent'` starts it with the first call. `prep: 'off'` stops all downloads. `control.warm()` starts the download at once.
+The router downloads a download target only: a local model that fits the device and that passes the floor. With a cloud provider configured and the defaults of today, a typical browser has none. See [What happens today](#what-happens-today).
+
+By default, the first call ends and then the download starts. `prep: 'concurrent'` starts it with the first call. `control.warm()` starts it at once.
+
+`prep: 'off'` turns off the background download. It does not stop every download. If no model is ready at the start of a call, the router can still load a local model that is not in the cache. The call then waits for that download. With `prep: 'off'`, `control.warm()` does nothing.
 
 ### The quality floor
 
@@ -133,9 +177,11 @@ const { model, control } = aiRouter(config, options);
 | `quality` | a map or a function | the catalogs | Your own quality numbers. |
 | `pin` | a model id | none | Calls this one model and skips selection. |
 | `costPreference` | `'quality'`, `'free'` | `'quality'` | `'free'` puts free models first inside a group. |
-| `localPreference` | `'latency'`, `'quality'` | automatic | Chooses between the built-in browser model and a cached model. |
+| `localPreference` | `'latency'`, `'quality'` | `'latency'` | `'latency'` puts the built-in browser model above a cached local model. `'quality'` puts both in one group, where the quality number decides. |
 
-`providers` takes a key for each cloud provider: `anthropic`, `openai`, `google`, `mistral`, `openrouter`, `groq`, `cerebras`, `github`, `nvidia`, `sambanova`, `hyperbolic`. A key is a string, or an object `{ apiKey, baseURL?, headers?, fetch? }`.
+`providers` takes a key for each cloud provider: `anthropic`, `openai`, `google`, `mistral`, `openrouter`, `groq`, `github`, `nvidia`, `sambanova`, `hyperbolic`. A key is a string, or an object `{ apiKey, baseURL?, headers?, fetch? }`.
+
+`providers` also accepts the key `cerebras`, and the Cerebras catalog holds no model today. So that key adds no candidate. A configuration with `cerebras` alone throws `EmptyCandidatePoolError`.
 
 `providers.local` turns on the local engines. `true` turns on all three. An object selects some: `{ webllm?, transformersJs?, promptApi? }`.
 
@@ -160,8 +206,8 @@ aiRouter({ providers, pin: 'anthropic/claude-sonnet-4-6' });
 | Field | What it does |
 |---|---|
 | `availability` | The device snapshot from `probeBrowser()`. Without it, the router uses no local model. |
-| `prep` | When the background download runs: `'sequential'` (default), `'concurrent'` or `'off'`. The object form `{ mode, budgetMs, respectsConnection }` also sets the time limit of a download. |
-| `localWorkers` | A Web Worker for each local engine, so that a model runs off the main thread. |
+| `prep` | When the background download runs: `'sequential'` (default) or `'concurrent'`. `'off'` turns the background download off. The object form `{ mode, budgetMs, respectsConnection }` also sets the time limit of a download. |
+| `localWorkers` | A Web Worker for WebLLM, for transformers.js, or for both, so that a model runs off the main thread. |
 | `crossTab` | `createBrowserCrossTab()` lets one tab download a model while the other tabs wait for it. |
 | `loadEngine` | Your own function to download and load a model, for example to report download progress. |
 
@@ -174,7 +220,7 @@ aiRouter({ providers, pin: 'anthropic/claude-sonnet-4-6' });
 | `progress` | Signal. A number from 0 to 1 during a download, `null` at other times. |
 | `candidates` | Signal. The models in order: `{ id, score, available }`. It answers the question "why this model?". |
 | `with(overrides)` | A second router with other values of `config`. It shares the health records of the first. |
-| `warm()` | Starts the background download at once. |
+| `warm()` | Starts the background download at once. With `prep: 'off'`, it does nothing. With no download target on the device, it does nothing too. |
 | `on(event, handler)` | Listens to an event. It returns a function that removes the listener. |
 
 A signal is a value that you can read and watch: `{ get(), subscribe(listener) }`. `subscribe` calls the listener on a change only, so read the first value with `get()`. It returns a function that removes the listener. In React, pass both to `useSyncExternalStore`. For Svelte, `ai-router/svelte` exports `svelteStore(signal)`.
@@ -192,14 +238,14 @@ The `examples/` directory has one file for each pattern.
 - `NoProvidersError`: no provider is configured.
 - `InvalidProviderConfigError`: a value has the wrong shape, a key is empty, or a key is a placeholder.
 - `MissingPinnedModelError`: no configured provider serves the pinned id.
-- `EmptyCandidatePoolError`: `privacy: 'local'` with no local engine turned on.
+- `EmptyCandidatePoolError`: two cases. The first is `privacy: 'local'` with no local engine turned on. The second is a configuration whose providers have no model in the catalogs. Today that is `cerebras` alone.
 
 ### Errors of a call
 
 A call fails with `RouterError` in two cases. Its `reason` says which.
 
 - `'all-exhausted'`: every candidate was tried and failed.
-- `'no-eligible-candidates'`: no candidate was left to try. Policy dropped every model, or every model is in a cooldown after a failure.
+- `'no-eligible-candidates'`: no candidate was left to try. Policy dropped every model, every model is in a cooldown after a failure, or the device can load none of the local models that remain.
 
 `RouterError` carries:
 
@@ -231,14 +277,19 @@ A failed model goes into a cooldown and is skipped for a short time. An abort fr
 
 ## Known limits
 
-- You must install every provider package. The package imports all of them at load, also the ones you do not configure. An import with a provider package absent fails.
+- With a cloud provider configured and the defaults of today, a typical browser downloads no local model and the cloud answers every call. See [What happens today](#what-happens-today).
+- You must install `ai` and ten more packages, even to use one cloud provider: the five `@ai-sdk/*` packages, the three `@browser-ai/*` packages, `@mlc-ai/web-llm` and `@huggingface/transformers`. At load, the built package imports the provider packages, also the ones you do not configure. An import with one of them absent fails.
+  <!-- TODO(owner): packaging decision -->
 - A background download has 60 seconds by default. If it takes longer, the router stays on the cloud for this page, and no event reports it. Set `prep: { budgetMs }` for large models. `control.warm()` starts the download again.
+  <!-- TODO(prep-budget): this item states the default budget. -->
+- `prep: 'off'` turns off the background download only. If no model is ready at the start of a call, that call can still load a local model that is not in the cache.
+- The key `cerebras` adds no model, because the Cerebras catalog is empty.
 - Download progress is coarse. By default `control.progress` reports 0 and then 1.
 - An abort does not stop a model download that is running. The call rejects at once, the download goes on, and the next call uses the model.
 - With a Worker from `localWorkers`, an engine serves one model per page. Every other model of that engine is refused with `LocalWorkerHeldError` until the page reloads.
-- A failed transformers.js load turns that engine off until the page reloads. Every later attempt on a transformers.js model is refused with `LocalEngineUnusableError`. The router then tries the next candidate of the call. If the other candidates of that call need a download, the call fails, and the next call is served.
+- A failed transformers.js load turns that engine off until the page reloads. Every later attempt on a transformers.js model is refused with `LocalEngineUnusableError`. The router then tries the next candidate of the call. A call takes its candidates once, at its start. If a model was ready then, the candidates are the ready models only, and a model that needs a download is not one of them. If every candidate fails, the call fails, and the next call is served.
 - transformers.js fetches its ONNX runtime from the jsDelivr CDN at the first load. A page that cannot reach that host cannot use the engine.
-- Calls on one local engine run one at a time. A second call waits for the first.
+- Calls on WebLLM run one at a time, and so do calls on transformers.js. A second call on the same engine waits for the first. The Chrome Prompt API has no such queue in the router.
 - `control.current` is computed without the needs of a single call. A call that needs tools or an image can be served by a different model than `current` names.
 - A device without WebGPU downloads no model in the background.
 - A pinned call has one candidate. If that model fails, the call fails.

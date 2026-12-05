@@ -18,6 +18,12 @@ const config = {
 };
 // Without this snapshot the router uses no local model, and no download
 // starts in any mode.
+//
+// A download also needs a download target: a local model that fits the
+// device and that passes the floor (`minLocalQuality`). With a cloud key
+// and the default floor, a typical browser has no target today, and no
+// download starts.
+// See "What happens today" in README.md.
 const availability = await probeBrowser();
 
 // Default (sequential) — prep starts AFTER the first generation settles.
@@ -38,6 +44,9 @@ const availability = await probeBrowser();
 }
 
 // Off — no background prep at all. control.warm() becomes a no-op.
+// This mode turns off the background download only. If no model is
+// ready at the start of a call, the router can still load a local model
+// that is not in the cache. The call then waits for that download.
 // Useful for cloud-only deployments or when consumer-side logic drives
 // model selection (e.g. user explicitly clicks "download" before use).
 {
@@ -48,6 +57,7 @@ const availability = await probeBrowser();
 
 // Object form: the mode, the time limit and the connection rule.
 //
+// TODO(prep-budget): the next note states the default budget.
 // budgetMs            The time one download can take. The default is 60
 //                     seconds. A download that takes longer brings no
 //                     upgrade on this page, and no event reports it. A

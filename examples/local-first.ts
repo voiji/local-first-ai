@@ -51,7 +51,9 @@ control.on('upgrade', ({ from, to }) => {
   console.log(`Upgraded ${from} -> ${to}`);
 });
 
-// With no local model in the cache, the cloud answers this call. The
-// call ends, and then the download of a local model starts.
+// With no local model in the cache, the cloud answers this call. If the
+// device has a download target, the call ends and then the download of a
+// local model starts. With a cloud key and the default floor
+// (`minLocalQuality`), a typical browser has no download target today.
 const first = await generateText({ model, prompt: 'Hello' });
 console.log(first.text);
