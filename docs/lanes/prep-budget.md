@@ -254,7 +254,7 @@ A review of the finished pass found that the owner test was too wide. Commit 98a
 
 - `bun test tests/`: 1355 pass, 0 fail. `bun run build`: success.
 - `bash scripts/e2e-full.sh` stamped 4ab210a with 5 passed, 0 failed, 8 skipped.
-- The leased Chrome spec, fresh profile: 2 passed in 22.8 s. No stray rejection: `prep-slow` at 2 049 ms (`elapsedMs` 2 001), progress 0.163 at 3 849 ms, 0.653 at 3 991 ms, 0.980 at 5 459 ms, `upgrade` at 6 887 ms. With a stray rejection at 38 ms: `prep-slow` at 2 032 ms, the same three fractions, `upgrade` at 7 062 ms, no `prep-error`. Each scenario made 1 cloud request.
+- The leased Chrome spec, fresh profile: 2 passed in 22.8 s. No stray rejection: `prep-slow` at 2 049 ms with `elapsedMs` 2 001. Progress was 0.163 at 3 849 ms, 0.653 at 3 991 ms and 0.980 at 5 459 ms. `upgrade` came at 6 887 ms. With a stray rejection at 38 ms: `prep-slow` at 2 032 ms, the same three fractions, `upgrade` at 7 062 ms, no `prep-error`. Each scenario made 1 cloud request.
 - `bun run gates` stops at `mutation-score`, stale, as before. Every row before it is ok or skip.
 - A filtered mutation run of `src/index.ts`: 492 mutants, 73 survived (baseline 83). Every mutant of the owner test was killed. One survivor is on a line of this pass: the body of the model builder in `defaultEngineLoader`. No unit test builds a real local model, and the Chrome spec covers that body.
 
