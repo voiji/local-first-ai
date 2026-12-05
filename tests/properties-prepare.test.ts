@@ -100,8 +100,20 @@ interface Slow {
   readonly elapsedMs: number;
 }
 
-/** A loader the test settles by hand. Rejects on abort, like a well-behaved engine. */
-function manualLoader(options: { rejectOnAbort?: boolean; budgetMs?: number } = {}): {
+/** A reason that the `ownsRejection` of a test can tell from every other reason. */
+class EngineError extends Error {}
+
+/**
+ * A loader the test settles by hand. Rejects on abort, like a well-behaved engine.
+ *
+ * `owns` is the `ownsRejection` of the deps. The default owns every rejection:
+ * many tests end a run by a rejection while its loader is still pending, and
+ * they are not about whose rejection it is. `null` gives deps with no
+ * `ownsRejection`, as `createPrepare` gets them from a caller that passes none.
+ */
+function manualLoader(
+  options: { rejectOnAbort?: boolean; budgetMs?: number; owns?: ((reason: unknown) => boolean) | null } = {},
+): {
   readonly deps: PrepareDeps;
   readonly calls: Call[];
   /** Every `onSlow` call, in order. */
@@ -122,7 +134,12 @@ function manualLoader(options: { rejectOnAbort?: boolean; budgetMs?: number } = 
       slow.push({ target, elapsedMs });
     },
   };
-  const deps: PrepareDeps = options.budgetMs === undefined ? base : { ...base, budgetMs: options.budgetMs };
+  const owns = options.owns === undefined ? () => true : options.owns;
+  const deps: PrepareDeps = {
+    ...base,
+    ...(options.budgetMs !== undefined && { budgetMs: options.budgetMs }),
+    ...(owns !== null && { ownsRejection: owns }),
+  };
   return { deps, calls, slow };
 }
 
@@ -203,6 +220,10 @@ describe('createPrepare: budget timer and listener lifecycle', () => {
           passBudget(env);
           expect(prep.status.get()).toEqual({ state: 'preparing', target: A, progress: 0 });
           expect(callAt(calls, 0).signal.aborted).toBe(false);
+          // The listener leaves when the budget passes, and is removed once.
+          expect(env.listeners.size).toBe(0);
+          expect(env.removed).toEqual([handler]);
+        } else if (live) {
           expect(env.listeners.size).toBe(1);
         }
         const slowBeforeTheEnd = slowFirst && live ? 1 : 0;
@@ -261,6 +282,7 @@ describe('createPrepare: budget timer and listener lifecycle', () => {
       loadEngine() {
         throw new Error('sync boom');
       },
+      ownsRejection: () => true,
     });
     prep.start(A);
     expect(prep.status.get()).toMatchObject({ state: 'downgraded', target: A, reason: 'error' });
@@ -272,17 +294,123 @@ describe('createPrepare: budget timer and listener lifecycle', () => {
 });
 
 describe('createPrepare: unhandled rejections', () => {
-  it('an unhandled rejection while preparing downgrades with the classified error', () => {
+  const ownsEngineErrors = (reason: unknown): boolean => reason instanceof EngineError;
+
+  it('an owned rejection while preparing downgrades with the classified error', () => {
     const env = installEnv();
-    const { deps } = manualLoader();
+    const { deps } = manualLoader({ owns: ownsEngineErrors });
     const prep = createPrepare(deps);
     prep.start(A);
-    const cause = new Error('escaped');
+    const cause = new EngineError('escaped');
     onlyHandler(env)({ reason: cause });
     const s = prep.status.get();
     expect(s).toMatchObject({ state: 'downgraded', target: A, reason: 'error' });
+    if (s.state === 'downgraded') expect(s.error?.cause).toBe(cause);
     expect(env.listeners.size).toBe(0);
     expect(env.timers.size).toBe(0);
+  });
+
+  // The defect this rule replaces: every unhandled rejection of the page ended
+  // the run. A load lasts minutes, and the page has other code.
+  it('a rejection that is not owned changes nothing, and the load later ends ready', async () => {
+    const reasons: unknown[] = [
+      new Error('unrelated'),
+      new TypeError('Failed to fetch'),
+      new DOMException('quota', 'QuotaExceededError'),
+      'a string',
+      undefined,
+      null,
+      { message: 'an object' },
+    ];
+    for (const reason of reasons) {
+      const env = installEnv();
+      const { deps, calls, slow } = manualLoader({ owns: ownsEngineErrors });
+      const prep = createPrepare(deps);
+      const seen: PrepareStatus[] = [];
+      prep.status.subscribe((s) => seen.push(s));
+      prep.start(A);
+      onlyHandler(env)({ reason });
+      expect(prep.status.get()).toEqual({ state: 'preparing', target: A, progress: 0 });
+      expect(callAt(calls, 0).signal.aborted).toBe(false);
+      // The run keeps its timer and its listener.
+      expect(env.timers.size).toBe(1);
+      expect(env.cleared).toEqual([]);
+      expect(env.listeners.size).toBe(1);
+      prep.start(B);
+      expect(calls.length).toBe(1);
+      callAt(calls, 0).resolve();
+      await flush();
+      expect(seen).toEqual([
+        { state: 'preparing', target: A, progress: 0 },
+        { state: 'ready', target: A },
+      ]);
+      expect(slow).toEqual([]);
+    }
+  });
+
+  it('with no ownsRejection no rejection ends a run, and no listener is attached', async () => {
+    const env = installEnv();
+    const { deps, calls } = manualLoader({ owns: null });
+    const prep = createPrepare(deps);
+    prep.start(A);
+    expect(env.added).toEqual([]);
+    callAt(calls, 0).resolve();
+    await flush();
+    expect(prep.status.get()).toEqual({ state: 'ready', target: A });
+    expect(env.removed).toEqual([]);
+  });
+
+  it('the answer of ownsRejection decides, for the same reason', () => {
+    for (const mine of [true, false]) {
+      const env = installEnv();
+      const asked: unknown[] = [];
+      const { deps } = manualLoader({
+        owns: (reason) => {
+          asked.push(reason);
+          return mine;
+        },
+      });
+      const prep = createPrepare(deps);
+      prep.start(A);
+      const reason = new Error('whose?');
+      onlyHandler(env)({ reason });
+      expect(asked).toEqual([reason]);
+      expect(prep.status.get().state).toBe(mine ? 'downgraded' : 'preparing');
+    }
+  });
+
+  // After the budget only the loader ends the run. The listener has left, so
+  // the platform has nothing to call: no rejection reaches the run, owned or not.
+  it('the listener leaves when the budget passes, and the load still ends ready', async () => {
+    const env = installEnv();
+    const { deps, calls } = manualLoader();
+    const prep = createPrepare(deps);
+    prep.start(A);
+    const handler = onlyHandler(env);
+    passBudget(env);
+    expect(env.listeners.size).toBe(0);
+    expect(env.removed).toEqual([handler]);
+    expect(prep.status.get()).toEqual({ state: 'preparing', target: A, progress: 0 });
+    callAt(calls, 0).resolve();
+    await flush();
+    expect(prep.status.get()).toEqual({ state: 'ready', target: A });
+    // The end of the run does not remove the listener a second time.
+    expect(env.removed).toEqual([handler]);
+  });
+
+  it('the listener leaves at the budget also when the run was aborted or has no onSlow', () => {
+    for (const variant of ['aborted', 'no-onSlow'] as const) {
+      const env = installEnv();
+      const { deps } = manualLoader({ rejectOnAbort: false });
+      const prep = createPrepare(
+        variant === 'no-onSlow' ? { loadEngine: deps.loadEngine, ownsRejection: () => true } : deps,
+      );
+      prep.start(A);
+      if (variant === 'aborted') prep.abort();
+      expect(env.listeners.size).toBe(1);
+      passBudget(env);
+      expect(env.listeners.size).toBe(0);
+    }
   });
 
   it('a stale listener for another target neither downgrades nor tears down the live run', () => {
@@ -488,17 +616,6 @@ describe('createPrepare: a run that outlasts its budget', () => {
     if (s.state === 'downgraded') expect(s.error?.cause).toBe(cause);
   });
 
-  it('an unhandled rejection after the budget still ends the run with the classified error', () => {
-    const env = installEnv();
-    const { deps } = manualLoader();
-    const prep = createPrepare(deps);
-    prep.start(A);
-    passBudget(env);
-    onlyHandler(env)({ reason: new Error('escaped') });
-    expect(prep.status.get()).toMatchObject({ state: 'downgraded', target: A, reason: 'error' });
-    expect(env.listeners.size).toBe(0);
-  });
-
   it('start() after the budget, for the same target or another, starts no second load', () => {
     const env = installEnv();
     const { deps, calls, slow } = manualLoader();
@@ -578,6 +695,89 @@ describe('createPrepare: a run that outlasts its budget', () => {
   });
 });
 
+describe('createPrepare: one loader at a time', () => {
+  // A run can end while its loader still runs. The next run must not start a
+  // load beside it.
+  for (const late of ['resolve', 'reject'] as const) {
+    it(`the loader of the next run waits until the earlier loader settles (${late})`, async () => {
+      const env = installEnv();
+      const { deps, calls } = manualLoader();
+      const prep = createPrepare(deps);
+      prep.start(A);
+      onlyHandler(env)({ reason: new Error('owned, while the loader runs') });
+      expect(prep.status.get()).toMatchObject({ state: 'downgraded', target: A, reason: 'error' });
+
+      prep.start(B);
+      expect(prep.status.get()).toEqual({ state: 'preparing', target: B, progress: 0 });
+      await flush();
+      expect(calls.map((c) => c.target)).toEqual([A]);
+
+      if (late === 'resolve') callAt(calls, 0).resolve();
+      else callAt(calls, 0).reject(new Error('late A'));
+      await flush();
+      expect(calls.map((c) => c.target)).toEqual([A, B]);
+      expect(callAt(calls, 1).signal.aborted).toBe(false);
+      expect(prep.status.get()).toEqual({ state: 'preparing', target: B, progress: 0 });
+
+      callAt(calls, 1).resolve();
+      await flush();
+      expect(prep.status.get()).toEqual({ state: 'ready', target: B });
+    });
+  }
+
+  it('a run that is aborted while it waits ends aborted at once, and its loader never runs', async () => {
+    const env = installEnv();
+    const { deps, calls } = manualLoader();
+    const prep = createPrepare(deps);
+    prep.start(A);
+    onlyHandler(env)({ reason: new Error('owned') });
+    prep.start(B);
+    prep.abort();
+    expect(prep.status.get()).toEqual({ state: 'downgraded', target: B, reason: 'aborted' });
+    expect(env.listeners.size).toBe(0);
+    expect(env.timers.size).toBe(0);
+    callAt(calls, 0).resolve();
+    await flush();
+    expect(calls.map((c) => c.target)).toEqual([A]);
+    expect(prep.status.get()).toEqual({ state: 'downgraded', target: B, reason: 'aborted' });
+
+    // The queue is free again: the next run loads at once.
+    prep.start(B);
+    expect(calls.map((c) => c.target)).toEqual([A, B]);
+  });
+
+  it('a waiting run that ended starts no loader, and the run after it gets the turn', async () => {
+    const env = installEnv();
+    const { deps, calls } = manualLoader();
+    const prep = createPrepare(deps);
+    prep.start(A);
+    onlyHandler(env)({ reason: new Error('owned, ends A') });
+    prep.start(B);
+    onlyHandler(env)({ reason: new Error('owned, ends B while it waits') });
+    expect(prep.status.get()).toMatchObject({ state: 'downgraded', target: B, reason: 'error' });
+    prep.start(A);
+    callAt(calls, 0).reject(new Error('late A'));
+    await flush();
+    expect(calls.map((c) => c.target)).toEqual([A, A]);
+    expect(prep.status.get()).toEqual({ state: 'preparing', target: A, progress: 0 });
+  });
+
+  it('a loader that threw at once holds no turn', () => {
+    installEnv();
+    const targets: ModelId[] = [];
+    const prep = createPrepare({
+      loadEngine(target) {
+        targets.push(target);
+        if (target === A) throw new Error('sync boom');
+        return new Promise<void>(() => {});
+      },
+    });
+    prep.start(A);
+    prep.start(B);
+    expect(targets).toEqual([A, B]);
+  });
+});
+
 describe('createPrepare: progress', () => {
   it('reports the last progress value for any sequence, then ready', async () => {
     await fc.assert(
@@ -611,7 +811,7 @@ describe('createPrepare: progress', () => {
     expect(prep.status.get()).toEqual({ state: 'ready', target: A });
   });
 
-  it('progress from an earlier run of the SAME target does not touch the new run', () => {
+  it('progress from an earlier run of the SAME target does not touch the new run', async () => {
     const env = installEnv();
     const { deps, calls } = manualLoader();
     const prep = createPrepare(deps);
@@ -619,6 +819,11 @@ describe('createPrepare: progress', () => {
     onlyHandler(env)({ reason: new Error('first run failed') });
     prep.start(A);
     callAt(calls, 0).onProgress(0.9);
+    expect(prep.status.get()).toEqual({ state: 'preparing', target: A, progress: 0 });
+    // The loader of the new run starts when the first loader has settled.
+    callAt(calls, 0).reject(new Error('late'));
+    await flush();
+    callAt(calls, 0).onProgress(0.95);
     expect(prep.status.get()).toEqual({ state: 'preparing', target: A, progress: 0 });
     callAt(calls, 1).onProgress(0.25);
     expect(prep.status.get()).toEqual({ state: 'preparing', target: A, progress: 0.25 });

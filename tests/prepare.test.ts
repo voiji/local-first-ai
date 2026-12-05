@@ -240,35 +240,55 @@ describe('createPrepare', () => {
     if (after.state === 'downgraded') expect(after.reason).toBe('all-exhausted');
   });
 
-  it('catches mid-prep unhandledrejection and fails the prep with classification', async () => {
-    // Guard: runtime must expose globalThis.addEventListener +
-    // dispatchEvent for this test to mean anything. dom-glue returns
-    // Result.err on runtimes that don't, and prep silently skips the
-    // listener — which would false-green this test as a pass without
-    // ever exercising the listener path.
+  // These two dispatch a real `unhandledrejection` event, so they exercise the
+  // listener that `createPrepare` attaches through dom-glue.
+  // Guard: the runtime must expose globalThis.addEventListener and
+  // dispatchEvent. Where it does not, dom-glue returns Result.err and the
+  // preparation attaches no listener, and the second test cannot pass.
+  class EngineError extends Error {}
+  const dispatchRejection = (reason: unknown): void => {
     expect(typeof globalThis.addEventListener).toBe('function');
     expect(typeof globalThis.dispatchEvent).toBe('function');
+    globalThis.dispatchEvent(Object.assign(new Event('unhandledrejection'), { reason }));
+  };
 
-    const deps: PrepareDeps = {
+  it('an unhandled rejection of other code does not end the preparation, and the load ends ready', async () => {
+    let finish: () => void = () => {};
+    const prep = createPrepare({
       budgetMs: 60_000,
-      loadEngine() {
-        // Never settles — let the listener be the only path to failure.
-        return new Promise<void>(() => {});
-      },
-    };
-    const prep = createPrepare(deps);
+      loadEngine: () =>
+        new Promise<void>((resolve) => {
+          finish = resolve;
+        }),
+      ownsRejection: (reason) => reason instanceof EngineError,
+    });
     prep.start(TARGET);
     await wait(5);
-    const ev = Object.assign(new Event('unhandledrejection'), {
-      reason: new Error('Response constructor: cannot create Response larger than 2 GB'),
+    dispatchRejection(new Error('analytics beacon failed'));
+    await wait(20);
+    expect(prep.status.get()).toEqual({ state: 'preparing', target: TARGET, progress: 0 });
+    finish();
+    await wait(5);
+    expect(prep.status.get()).toEqual({ state: 'ready', target: TARGET });
+  });
+
+  it('an owned unhandled rejection fails the preparation with its classification', async () => {
+    const prep = createPrepare({
+      budgetMs: 60_000,
+      // Never settles: the listener is the only path to a failure.
+      loadEngine: () => new Promise<void>(() => {}),
+      ownsRejection: (reason) => reason instanceof EngineError,
     });
-    globalThis.dispatchEvent(ev);
+    prep.start(TARGET);
+    await wait(5);
+    const cause = new EngineError('Response constructor: cannot create Response larger than 2 GB');
+    dispatchRejection(cause);
     await wait(20);
     const s = prep.status.get();
     expect(s.state).toBe('downgraded');
     if (s.state === 'downgraded') {
       expect(s.reason).toBe('error');
-      expect(s.error?.cause).toBeInstanceOf(Error);
+      expect(s.error?.cause).toBe(cause);
     }
   });
 });

@@ -1,4 +1,4 @@
-import type { LanguageModelV4 } from '@ai-sdk/provider';
+import { type LanguageModelV4, LoadSettingError } from '@ai-sdk/provider';
 import { ADAPTERS } from './adapters';
 import type { BuildContext, LanguageModelBuilder, LocalAdapterId } from './adapters/types';
 import { type AvailabilitySnapshot, canLoad, isAvailable, NO_AVAILABILITY } from './availability';
@@ -552,7 +552,30 @@ function buildPrepare(
     loadEngine: loader,
     ...(prepCfg.budgetMs !== undefined && { budgetMs: prepCfg.budgetMs }),
     onSlow: (target, elapsedMs) => events.emit('prep-slow', { target, elapsedMs }),
+    ownsRejection: isEngineLoadError,
   });
+}
+
+/**
+ * True for the error that both local provider packages throw when a load
+ * fails: a `LoadSettingError` of the AI SDK. It is the `ownsRejection` of the
+ * preparation: an unhandled rejection in the page ends a preparation only when
+ * its reason is this error, and only until the budget passes.
+ *
+ * `isInstance` and not `instanceof`: each provider package carries its own
+ * copy of the class, and the copies share one marker.
+ *
+ * This is not a sound test, and no sound test exists. The engines leave
+ * promises with no handler in a few places, and those reject with plain
+ * platform errors (a `DOMException` of the Cache API, a `TypeError`) that an
+ * analytics request also produces. So those are "not mine". And this error
+ * can come from another load in the page: a second router, or a direct use of
+ * a provider package. The preparation then ends while its own load still
+ * runs. It starts no load beside it (`createPrepare` runs one loader at a
+ * time), but the end of that load goes unnoticed.
+ */
+function isEngineLoadError(reason: unknown): boolean {
+  return LoadSettingError.isInstance(reason);
 }
 
 function defaultEngineLoader(

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'bun:test';
+import { LoadSettingError } from '@ai-sdk/provider';
 import * as v from 'valibot';
 import { aiRouter } from '../src';
 import { CatalogJsonSchema, toRegistryEntry } from '../src/adapters/catalog';
@@ -226,6 +227,112 @@ describe('a preparation that outlasts its budget', () => {
     await upgraded;
     await wait(BUDGET_MS * 4);
     expect(slow).toEqual([]);
+  });
+});
+
+/**
+ * A page has one `unhandledrejection` event for all of its code. These tests
+ * dispatch the real event while a load is pending. The router has the default
+ * budget of 60 seconds unless a test says otherwise, so the listener of the
+ * preparation is attached for the whole test.
+ */
+describe('an unhandled rejection in the page during a preparation', () => {
+  const dispatchRejection = (reason: unknown): void => {
+    globalThis.dispatchEvent(Object.assign(new Event('unhandledrejection'), { reason }));
+  };
+  const routerWith = (loadEngine: ReturnType<typeof manualLoader>['loadEngine'], budgetMs?: number) =>
+    aiRouter(
+      { providers: { anthropic: offlineAnthropic, local: true }, minLocalQuality: 0 },
+      { availability: fullDevice, loadEngine, ...(budgetMs !== undefined && { prep: { budgetMs } }) },
+    );
+  /** The error that both provider packages throw from their load step. */
+  const loadError = (): Error => new LoadSettingError({ message: 'Failed to initialize WebLLM engine: device lost' });
+
+  it('a rejection of other code changes nothing: no error, no second load, and the load later upgrades', async () => {
+    const loader = manualLoader();
+    const r = routerWith(loader.loadEngine);
+    const initialCurrent = r.control.current.get();
+    expect(prodPrepTargets.length).toBeGreaterThan(1);
+    const prepErrors: PrepErrorEvent[] = [];
+    const upgrades: UpgradeEvent[] = [];
+    r.control.on('prep-error', (e) => prepErrors.push(e));
+    r.control.on('upgrade', (e) => upgrades.push(e));
+    const statusTrace: ('ready' | 'preparing')[] = [];
+    r.control.status.subscribe((s) => statusTrace.push(s));
+    r.control.warm();
+    expect(loader.calls.map((c) => c.id)).toEqual([TARGET]);
+
+    dispatchRejection(new Error('unrelated'));
+    dispatchRejection(new TypeError('Failed to fetch'));
+    dispatchRejection(new DOMException('The quota has been exceeded.', 'QuotaExceededError'));
+    dispatchRejection('analytics beacon failed');
+    dispatchRejection(undefined);
+    await wait(30);
+
+    expect(prepErrors).toEqual([]);
+    expect(loader.calls.map((c) => c.id)).toEqual([TARGET]);
+    expect(firstCall(loader.calls).signal.aborted).toBe(false);
+    expect(r.control.status.get()).toBe('preparing');
+
+    const upgraded = untilEvent(r.control, 'upgrade');
+    firstCall(loader.calls).resolve();
+    await upgraded;
+    expect(upgrades).toEqual([{ from: initialCurrent.id, to: TARGET }]);
+    expect(r.control.current.get().id).toBe(TARGET);
+    expect(statusTrace).toEqual(['preparing', 'ready']);
+    expect(prepErrors).toEqual([]);
+    expect(loader.calls.length).toBe(1);
+  });
+
+  it('a load error of a local engine with no handler ends the run, and the next target waits for the first loader', async () => {
+    const reason = loadError();
+    const loader = manualLoader();
+    const r = routerWith(loader.loadEngine);
+    const prepErrors: PrepErrorEvent[] = [];
+    r.control.on('prep-error', (e) => prepErrors.push(e));
+    r.control.warm();
+
+    dispatchRejection(reason);
+    expect(prepErrors.length).toBe(1);
+    expect(prepErrors[0]?.id).toBe(TARGET);
+    expect(prepErrors[0]?.error.cause).toBe(reason);
+    expect(prepErrors[0]?.final).toBe(false);
+    // The first loader has not settled. No second load starts beside it.
+    await wait(30);
+    expect(loader.calls.map((c) => c.id)).toEqual([TARGET]);
+    expect(r.control.status.get()).toBe('preparing');
+
+    firstCall(loader.calls).reject(new Error('the load is over'));
+    await wait(5);
+    expect(loader.calls.map((c) => c.id)).toEqual([TARGET, prodPrepTargets[1]?.id ?? TARGET]);
+    expect(prepErrors.length).toBe(1);
+    const upgraded = untilEvent(r.control, 'upgrade');
+    loader.calls[1]?.resolve();
+    await upgraded;
+    expect(r.control.current.get().id).toBe(prodPrepTargets[1]?.id ?? TARGET);
+  });
+
+  it('after the budget no rejection ends the preparation, an engine error included', async () => {
+    const loader = manualLoader();
+    const r = routerWith(loader.loadEngine, 20);
+    const prepErrors: PrepErrorEvent[] = [];
+    r.control.on('prep-error', (e) => prepErrors.push(e));
+    const becameSlow = untilEvent(r.control, 'prep-slow');
+    r.control.warm();
+    await becameSlow;
+
+    dispatchRejection(loadError());
+    dispatchRejection(new Error('unrelated'));
+    await wait(30);
+    expect(prepErrors).toEqual([]);
+    expect(loader.calls.map((c) => c.id)).toEqual([TARGET]);
+    expect(r.control.status.get()).toBe('preparing');
+
+    const upgraded = untilEvent(r.control, 'upgrade');
+    firstCall(loader.calls).resolve();
+    await upgraded;
+    expect(r.control.current.get().id).toBe(TARGET);
+    expect(loader.calls.length).toBe(1);
   });
 });
 
