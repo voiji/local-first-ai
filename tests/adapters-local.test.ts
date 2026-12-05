@@ -140,6 +140,17 @@ describe('local adapters: base model lookup', () => {
     expect(webllmAdapter.catalog.some((e) => webllmAdapter.baseModelIdFor(e.id) !== null)).toBe(true);
   });
 
+  it('webllm knows the Qwen3.5 ids, and gives every catalog row the base model the row states', () => {
+    expect(webllmAdapter.baseModelIdFor(modelIdOrThrow('webllm/Qwen3.5-2B-q4f16_1-MLC'))).toBe('Qwen/Qwen3.5-2B');
+    expect(webllmCatalogJson.length).toBeGreaterThan(0);
+    for (const row of webllmCatalogJson) {
+      expect({ id: row.id, base: webllmAdapter.baseModelIdFor(modelIdOrThrow(row.id)) }).toEqual({
+        id: row.id,
+        base: row.baseModelId,
+      });
+    }
+  });
+
   it('transformers-js returns the baseModelId the catalog row states', () => {
     expect(transformersJsCatalogJson.length).toBeGreaterThan(0);
     for (const row of transformersJsCatalogJson) {

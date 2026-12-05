@@ -75,6 +75,36 @@ describe('archFromHfConfig', () => {
     expect(archFromHfConfig({ ...base, head_dim: 256 })?.headDim).toBe(256);
   });
 
+  it('reads a nested text_config when the top level states no architecture', () => {
+    // The shape of `Qwen/Qwen3.5-2B`: a text model and a vision encoder, each with its own block.
+    const qwen35 = {
+      model_type: 'qwen3_5',
+      text_config: {
+        model_type: 'qwen3_5_text',
+        hidden_size: 2048,
+        num_hidden_layers: 24,
+        num_attention_heads: 8,
+        num_key_value_heads: 2,
+        head_dim: 256,
+      },
+      vision_config: { hidden_size: 1024, num_hidden_layers: 12, num_attention_heads: 16 },
+    };
+    const arch = archFromHfConfig(qwen35);
+    expect(arch).toEqual({ numHiddenLayers: 24, numKeyValueHeads: 2, headDim: 256 });
+    if (arch === null) throw new Error('no architecture');
+    expect(kvBytesPerCtxToken(arch)).toBe(49152);
+  });
+
+  it('prefers the top level over a nested text_config, and never reads the vision block', () => {
+    const top = { hidden_size: 768, num_hidden_layers: 12, num_attention_heads: 12 };
+    const nested = { hidden_size: 2048, num_hidden_layers: 24, num_attention_heads: 8 };
+    expect(archFromHfConfig({ ...top, text_config: nested })?.numHiddenLayers).toBe(12);
+    expect(archFromHfConfig({ vision_config: nested })).toBeNull();
+    expect(archFromHfConfig({ text_config: { hidden_size: 2048 } })).toBeNull();
+    expect(archFromHfConfig({ text_config: 'x' })).toBeNull();
+    expect(archFromHfConfig({ text_config: { text_config: nested } })).toBeNull();
+  });
+
   it('gives null for anything that is not a model configuration', () => {
     for (const raw of [
       null,
