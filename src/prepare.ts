@@ -104,10 +104,12 @@ export function createPrepare(deps: PrepareDeps): Prepare {
     // The budget ends nothing. When it has passed and this run still loads,
     // the run is reported as slow, once, and goes on to `ready` or to a
     // failure like any other run. A timer of a run that is over reports nothing.
+    // Nor does the timer of a run that was aborted: the abort was reported
+    // already, and a loader that ignores it keeps the run in `preparing`.
     const budgetMs = deps.budgetMs ?? DEFAULT_BUDGET_MS;
     const startedAt = Date.now();
     timer = setTimeout(() => {
-      if (abortCtrl !== ctrl) return;
+      if (abortCtrl !== ctrl || ctrl.signal.aborted) return;
       // The wall clock can be set back while the timer waits. The timer
       // itself says that at least the budget has passed.
       deps.onSlow?.(target, Math.max(budgetMs, Date.now() - startedAt));

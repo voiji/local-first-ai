@@ -535,6 +535,24 @@ describe('createPrepare: a run that outlasts its budget', () => {
     expect(prep.status.get()).toEqual({ state: 'downgraded', target: A, reason: 'aborted' });
   });
 
+  // The connection gate aborts a run and reports it as deferred. A loader that
+  // ignores the abort keeps the run in `preparing`, and the budget timer stays
+  // armed. It must not report a run as slow after the run was aborted.
+  it('the budget reports nothing for an aborted run whose loader ignores the abort', async () => {
+    const env = installEnv();
+    const { deps, calls, slow } = manualLoader({ rejectOnAbort: false });
+    const prep = createPrepare(deps);
+    prep.start(A);
+    prep.abort();
+    expect(prep.status.get()).toEqual({ state: 'preparing', target: A, progress: 0 });
+    passBudget(env);
+    expect(slow).toEqual([]);
+    callAt(calls, 0).resolve();
+    await flush();
+    expect(prep.status.get()).toEqual({ state: 'downgraded', target: A, reason: 'aborted' });
+    expect(slow).toEqual([]);
+  });
+
   it('the budget of an earlier run does not report the next run as slow', () => {
     const env = installEnv();
     const { deps, slow } = manualLoader();
