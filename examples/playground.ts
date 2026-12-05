@@ -31,6 +31,8 @@ const { model, control } = aiRouter(
     privacy: 'any',
     costCeiling: 'high', // allow frontier
     localPreference: 'quality', // collapse tier 0+1, quality decides
+    costPreference: 'quality', // 'free' puts free models first inside a tier
+    minLocalQuality: 0.5, // the floor between local models and the cloud (the default)
     quality: {
       // Per-entry overrides. The defaults come from the hand-kept
       // catalogs. A consumer overrides them from their own evals.
@@ -54,7 +56,7 @@ control.on('capability-mismatch', console.warn);
 
 // Watch UI signals.
 control.status.subscribe((s) => console.log('status:', s));
-control.current.subscribe((c) => console.log('current:', c.id));
+control.current.subscribe((c) => console.log('current:', c.id, c.belowFloor ? '(below the floor)' : ''));
 control.progress.subscribe((p) => p !== null && console.log(`prep: ${(p * 100).toFixed(0)}%`));
 
 // Specialized child routers for different call shapes — share health,

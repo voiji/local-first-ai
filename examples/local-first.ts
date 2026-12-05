@@ -1,36 +1,37 @@
 /**
- * Local-first with cloud fallback. The router serves the first call from
- * the chosen cloud fallback while a higher-quality local engine downloads
- * in the background; subsequent calls swap to the local engine when ready.
+ * The availability snapshot, built by hand.
  *
- * Browser only — `probeDevice` reads `navigator.gpu`, `createCacheProbe`
- * reads IndexedDB.
+ * `probeBrowser()` builds this snapshot in one call, and
+ * examples/quickstart.ts uses it. Build the snapshot by hand only if you
+ * need control of one part, for example a shorter list of models to look
+ * for in the cache.
+ *
+ * Browser only: `probeDevice` reads `navigator.gpu`, and the cache probe
+ * reads the storage of the browser.
  */
-import { generateText } from 'ai';
 import { doesBrowserSupportBrowserAI } from '@browser-ai/core';
 import { doesBrowserSupportTransformersJS } from '@browser-ai/transformers-js';
+import { generateText } from 'ai';
 import {
   type AvailabilitySnapshot,
+  aiRouter,
+  allWebllmSuffixes,
   createCacheProbe,
+  type ModelId,
   modelIdOrThrow,
   probeDevice,
-  aiRouter,
 } from 'ai-router';
+import { env } from './env';
 
 const device = await probeDevice();
 const cache = createCacheProbe();
 
-// Walk the webllm catalog ids you're willing to use; `cachedModels` is
-// the set the router will consider "available now".
-const candidateIds = [
-  'webllm/Llama-3.2-1B-Instruct-q4f16_1-MLC',
-  'webllm/Llama-3.2-3B-Instruct-q4f16_1-MLC',
-  'webllm/Llama-3.1-8B-Instruct-q4f16_1-MLC-1k',
-];
-const cachedModels = new Set<ReturnType<typeof modelIdOrThrow>>();
-for (const id of candidateIds) {
-  const suffix = id.split('/')[1];
-  if (suffix !== undefined && (await cache.isCached(suffix))) cachedModels.add(modelIdOrThrow(id));
+// `allWebllmSuffixes()` lists every WebLLM model of the bundled catalog,
+// without the `webllm/` prefix. `cachedModels` holds the ids that are in
+// the cache now. The router can use those models without a download.
+const cachedModels = new Set<ModelId>();
+for (const suffix of allWebllmSuffixes()) {
+  if (await cache.isCached(suffix)) cachedModels.add(modelIdOrThrow(`webllm/${suffix}`));
 }
 
 const availability: AvailabilitySnapshot = {
@@ -41,15 +42,16 @@ const availability: AvailabilitySnapshot = {
 };
 
 const { model, control } = aiRouter(
-  { providers: { anthropic: 'sk-ant-...', local: true } },
+  { providers: { anthropic: env.ANTHROPIC_API_KEY, local: true } },
   { availability },
 );
 
-// Surface the upgrade for UI updates ("local model ready, future calls run on-device").
+// The local model is ready, and later calls run on the device.
 control.on('upgrade', ({ from, to }) => {
-  console.log(`Upgraded ${from} → ${to}`);
+  console.log(`Upgraded ${from} -> ${to}`);
 });
 
-// First call: cloud serves while the highest-quality uncached webllm prepares.
+// With no local model in the cache, the cloud answers this call. The
+// download of a local model starts when the call ends.
 const first = await generateText({ model, prompt: 'Hello' });
 console.log(first.text);

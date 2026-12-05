@@ -1,11 +1,14 @@
 /**
- * Pinned model — bypass selection entirely. Useful for tests and
- * debugging: deterministic routing to a known candidate, even if it's
- * unhealthy or below the costCeiling threshold.
+ * A pinned model: the router skips selection and calls one model. Use it
+ * in tests and when you debug. The pin bypasses `costCeiling` and the
+ * `minLocalQuality` floor, and the model is called even when its last
+ * call failed.
  *
- * `pin` against an unknown id throws MissingPinnedModelError at
- * construction time. Failures from the pinned candidate still update
- * health (visible to siblings via `with()`).
+ * A pinned call has one candidate and does not fail over. If the model
+ * fails, the call fails with `RouterError`.
+ *
+ * If no configured provider serves the id, `aiRouter()` throws
+ * `MissingPinnedModelError`.
  */
 import { generateText } from 'ai';
 import { aiRouter } from 'ai-router';

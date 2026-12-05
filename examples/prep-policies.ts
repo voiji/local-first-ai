@@ -10,27 +10,30 @@
  * knobs (budgetMs, respectsConnection).
  */
 import { generateText } from 'ai';
-import { aiRouter } from 'ai-router';
+import { aiRouter, probeBrowser } from 'ai-router';
 import { env } from './env';
 
 const config = {
   providers: { anthropic: env.ANTHROPIC_API_KEY, local: true },
 };
+// Without this snapshot the router uses no local model, and no download
+// starts in any mode.
+const availability = await probeBrowser();
 
 // Default (sequential) — prep starts AFTER the first generation settles.
 // Most consumers want this; the active call gets the full pipe.
 {
-  const { model } = aiRouter(config);
+  const { model } = aiRouter(config, { availability });
   await generateText({ model, prompt: 'hi' });
 }
 
-// Concurrent — pre-1.x behavior. Race prep with the active call. Use
-// when bandwidth + RAM headroom are NOT a constraint and you want the
-// fastest possible upgrade.
+// Concurrent: the download starts with the first call. Use it when
+// bandwidth and memory are not a limit and you want the upgrade early.
 {
-  const { model, control } = aiRouter(config, { prep: 'concurrent' });
+  const { model, control } = aiRouter(config, { availability, prep: 'concurrent' });
   const promise = generateText({ model, prompt: 'hi' });
-  console.log('prep status while call runs:', control.status.get()); // 'preparing'
+  // 'preparing' if the device fits a local model that is not in the cache.
+  console.log('prep status while call runs:', control.status.get());
   await promise;
 }
 
@@ -38,18 +41,22 @@ const config = {
 // Useful for cloud-only deployments or when consumer-side logic drives
 // model selection (e.g. user explicitly clicks "download" before use).
 {
-  const { model, control } = aiRouter(config, { prep: 'off' });
+  const { model, control } = aiRouter(config, { availability, prep: 'off' });
   await generateText({ model, prompt: 'hi' });
   control.warm(); // no-op
 }
 
-// Object form — explicit budget + connection-aware gate.
+// Object form: the mode, the time limit and the connection rule.
 //
-// budgetMs           — wall-clock cap per prep attempt (default 60s).
-// respectsConnection — skip prep on slow connections (default true).
+// budgetMs            The time one download can take. The default is 60
+//                     seconds. A download that takes longer brings no
+//                     upgrade on this page, and no event reports it. A
+//                     model of a few gigabytes needs a higher value.
+// respectsConnection  Skip the download on a slow connection (default true).
 {
   const { model } = aiRouter(config, {
-    prep: { mode: 'sequential', budgetMs: 30_000, respectsConnection: true },
+    availability,
+    prep: { mode: 'sequential', budgetMs: 600_000, respectsConnection: true },
   });
   await generateText({ model, prompt: 'hi' });
 }
