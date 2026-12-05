@@ -4,16 +4,16 @@ import { type ModelId, modelId } from '../src/types/branded';
 
 describe('modelId smart constructor', () => {
   it('accepts canonical provider/model id', () => {
-    const r = modelId('anthropic/claude-sonnet-4-6');
+    const r = modelId('anthropic/claude-sonnet-5-5');
     expect(r.isOk()).toBe(true);
     if (r.isOk()) {
       const id: ModelId = r.value;
-      expect(id).toBe('anthropic/claude-sonnet-4-6' as ModelId);
+      expect(id).toBe('anthropic/claude-sonnet-5-5' as ModelId);
     }
   });
 
   it("accepts ids with '.' and '_' in the model part", () => {
-    expect(modelId('openai/gpt-4.1').isOk()).toBe(true);
+    expect(modelId('openai/gpt-6.2-sol').isOk()).toBe(true);
     expect(modelId('webllm/Llama-3_2-1B').isOk()).toBe(true);
   });
 

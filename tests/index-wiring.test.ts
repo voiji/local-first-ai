@@ -155,9 +155,12 @@ describe('after a health cooldown ran out', () => {
   it('a child that started on the second-best model moves up on the next health change, and says so', async () => {
     setSystemTime(new Date(t0));
     const endpoint = anthropicEndpoint();
+    // The catalog holds two models on the best step with one number. The
+    // override gives the scenario one best model, so a move back up is an upgrade.
     const r = aiRouter({
       providers: { anthropic: { apiKey: 'sk-test', fetch: endpoint.fetch } },
       costCeiling: 'high',
+      quality: { 'anthropic/claude-fable-5-2': 0.95 },
     });
     const [best, second, third] = r.control.candidates.get().map((c) => c.id);
     if (best === undefined || second === undefined || third === undefined) {

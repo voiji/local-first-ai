@@ -10,8 +10,9 @@ const catalog: readonly RegistryEntry[] = [
     local: true,
     quality: 0.4,
     // No published score covers Gemini Nano; the number is written by hand.
+    // It sits below the default floor (`DEFAULT_MIN_LOCAL_QUALITY`) on purpose.
     qualitySource: 'estimated',
-    qualityRef: 'estimated: built-in Gemini Nano, no published score',
+    qualityRef: 'estimated: Gemini Nano in Chrome, no version, no published score',
     // Browser-built-in engines aren't in OpenRouter either; capability
     // fields declared at adapter level rather than aggregator-sourced.
     capabilitySource: 'provider',

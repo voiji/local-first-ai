@@ -122,7 +122,7 @@ describe('OpenRouter failover scenario', () => {
 
   it('cascades through every OpenRouter entry to a paid fallback when all 429', async () => {
     const ranked = rankedCatalog();
-    const paidId = modelIdOrThrow('anthropic/claude-sonnet-4-6');
+    const paidId = modelIdOrThrow('anthropic/claude-sonnet-5-5');
     // Synthetic paid entry — quality below every OpenRouter entry so
     // it sits last in ranked order. Reached only after full cascade.
     const lowestFreeQuality = Math.min(...ranked.map((e) => e.quality));

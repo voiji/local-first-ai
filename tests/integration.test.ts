@@ -81,7 +81,7 @@ describe('end-to-end router failover with a real anthropic provider', () => {
   };
 
   const realAnthropicEntry: RegistryEntry = {
-    id: modelIdOrThrow('anthropic/claude-sonnet-4-6'),
+    id: modelIdOrThrow('anthropic/claude-sonnet-5-5'),
     provider: 'anthropic',
     local: false,
     quality: 0.9,

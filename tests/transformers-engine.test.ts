@@ -507,7 +507,7 @@ describe('transformers-js: a Worker from the caller runs one model', () => {
   // model loaded on the Worker, a call on the first model ran the second and
   // returned its text with no error (seen in Chrome, see the lane report).
   const SMALL = 'onnx-community/SmolLM2-360M-Instruct-ONNX';
-  const NEXT = 'onnx-community/Llama-3.2-1B-Instruct-ONNX';
+  const NEXT = 'onnx-community/Qwen2.5-1.5B-Instruct';
   const fakeWorker = (): Worker => ({ postMessage: () => {}, terminate: () => {} }) as unknown as Worker;
   const entryOf = (suffix: string): RegistryEntry => {
     const found = transformersJsAdapter.catalog.find((e) => e.id === `transformers-js/${suffix}`);
@@ -879,16 +879,15 @@ describe('transformers-js: each entry names its build per device', () => {
     expect(
       transformersJsCatalogJson.map((row) => row.id).filter((id) => id.includes('Phi-4-mini-instruct-ONNX-GQA')),
     ).toEqual([]);
-    expect(transformersJsAdapter.catalog).toHaveLength(3);
+    expect(transformersJsAdapter.catalog).toHaveLength(2);
   });
 
   it('every catalog entry names, per device kind, the build that gave right answers in Chrome', () => {
     // Each pair is the first build that passed the three questions of fact in
     // Chrome on that device kind (see "The dtype search" in the lane report).
-    // `q4f16` gives wrong text on a GPU for two of the three models.
+    // `q4f16` gives wrong text on a GPU for both models.
     expect(transformersJsCatalogJson.map((row) => [row.id, row.dtype])).toEqual([
       ['transformers-js/onnx-community/SmolLM2-360M-Instruct-ONNX', { webgpu: 'q4', wasm: 'uint8' }],
-      ['transformers-js/onnx-community/Llama-3.2-1B-Instruct-ONNX', { webgpu: 'q4f16', wasm: 'q4f16' }],
       ['transformers-js/onnx-community/Qwen2.5-1.5B-Instruct', { webgpu: 'uint8', wasm: 'q8' }],
     ]);
   });
@@ -897,7 +896,7 @@ describe('transformers-js: each entry names its build per device', () => {
     // The rule of `scripts/local-memory-rule.ts`, applied to the bytes of the
     // larger build: sizeMB = round(bytes / 2^20), vramMB = round(sizeMB * 1.1),
     // peakMemoryMB = sizeMB + round(sizeMB * 1.8) + round(kvBytesPerCtxToken * 4096 / 2^20) + 200.
-    const largerBuildBytes = [386_495_938, 1_089_755_422, 1_578_954_395];
+    const largerBuildBytes = [386_495_938, 1_578_954_395];
     expect(transformersJsCatalogJson.map((row) => [row.sizeMB, row.vramMB, row.peakMemoryMB])).toEqual(
       transformersJsCatalogJson.map((row, i) => {
         const sizeMB = Math.round((largerBuildBytes[i] ?? 0) / 1024 / 1024);
@@ -907,7 +906,6 @@ describe('transformers-js: each entry names its build per device', () => {
     );
     expect(transformersJsCatalogJson.map((row) => [row.vramMB, row.peakMemoryMB])).toEqual([
       [406, 1393],
-      [1143, 3237],
       [1657, 4529],
     ]);
   });

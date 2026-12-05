@@ -50,14 +50,14 @@ describe('aiRouter()', () => {
     const r = aiRouter({ providers: { anthropic: offlineAnthropic } });
     const cs = r.control.candidates.get();
     for (const c of cs) {
-      expect(c.id).not.toBe('anthropic/claude-opus-4-7');
+      expect(c.id).not.toBe('anthropic/claude-fable-5-2');
     }
   });
 
   it('current names the highest-ranked currently-available candidate', () => {
     const r = aiRouter({ providers: { anthropic: offlineAnthropic }, costCeiling: 'high' });
     const cur = r.control.current.get();
-    expect(cur.id).toBe('anthropic/claude-opus-4-7');
+    expect(cur.id).toBe('anthropic/claude-fable-5-2');
     expect(cur.provider).toBe('anthropic');
     expect(cur.local).toBe(false);
   });

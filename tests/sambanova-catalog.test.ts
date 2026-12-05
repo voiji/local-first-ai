@@ -2,21 +2,12 @@ import { describe, expect, it } from 'bun:test';
 import { sambanovaAdapter } from '../src/adapters/sambanova';
 
 describe('SambaNova adapter', () => {
-  it('catalog: every entry is free, cloud, non-frontier, with quality in (0, 1)', () => {
-    expect(sambanovaAdapter.catalog.length).toBeGreaterThan(0);
-    for (const entry of sambanovaAdapter.catalog) {
-      expect(entry.provider).toBe('sambanova');
-      expect(entry.local).toBe(false);
-      expect(['free', 'low', 'medium', 'high']).toContain(entry.costTier);
-      expect(entry.frontier).toBe(false);
-      expect(entry.quality).toBeGreaterThan(0);
-      expect(entry.quality).toBeLessThan(1);
-    }
-  });
-
-  it('catalog: every id is namespaced under sambanova/', () => {
-    for (const entry of sambanovaAdapter.catalog) {
-      expect(entry.id).toMatch(/^sambanova\//);
-    }
+  // The ladder holds no row for this host: nobody verified a model id of it
+  // (`docs/LADDER.md`). The adapter stays, so a row can come back by a catalog
+  // edit alone. `tests/ladder.test.ts` pins what a router does with it.
+  it('catalog: holds no row', () => {
+    expect(sambanovaAdapter.id).toBe('sambanova');
+    expect(sambanovaAdapter.kind).toBe('cloud');
+    expect(sambanovaAdapter.catalog).toEqual([]);
   });
 });

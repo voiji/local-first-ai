@@ -207,7 +207,7 @@ describe('each family prints the prebuilt builds that the ladder lacks', () => {
       .map((r) => r.model_id)
       .filter((id) => quantizations.has(mlcQuantizationOf(id)) && isGeneralTextBuild(id));
     const reports = buildsTheCatalogLacks(webllmRows, WEBLLM_ID_PREFIX, comparable);
-    expect(reports.map((r) => r.family)).toEqual(['SmolLM2', 'Llama-3.2', 'Qwen2.5', 'Phi-4']);
+    expect(reports.map((r) => r.family)).toEqual(['SmolLM2', 'Qwen3.5', 'Phi-4']);
     expect(reports.flatMap((r) => r.held).length).toBe(webllmRows.length);
     for (const r of reports) {
       for (const name of r.lacks) {
@@ -215,9 +215,11 @@ describe('each family prints the prebuilt builds that the ladder lacks', () => {
         expect(r.held).not.toContain(name);
       }
     }
-    // The installed list has larger SmolLM2 and Llama-3.2 builds than the catalog holds.
+    // The installed list has a larger SmolLM2 build than the catalog holds.
     expect(reports[0]?.lacks).toContain('SmolLM2-1.7B-Instruct-q4f16_1-MLC');
-    expect(reports[1]?.lacks).toContain('Llama-3.2-3B-Instruct-q4f16_1-MLC');
+    // The catalog holds every Qwen3.5 build of the installed list: one per step.
+    expect(reports[1]?.held.length).toBe(4);
+    expect(reports[1]?.lacks).toEqual([]);
   });
 });
 

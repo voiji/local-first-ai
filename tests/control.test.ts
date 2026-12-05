@@ -12,14 +12,14 @@ describe('control.with(overrides)', () => {
     const child = r.control.with({ costCeiling: 'high' });
     const childCurrent = child.control.current.get();
     expect(parentCurrent.id).not.toBe(childCurrent.id);
-    expect(parentCurrent.id).toBe('anthropic/claude-sonnet-4-6');
-    expect(childCurrent.id).toBe('anthropic/claude-opus-4-7');
+    expect(parentCurrent.id).toBe('anthropic/claude-sonnet-5-5');
+    expect(childCurrent.id).toBe('anthropic/claude-fable-5-2');
   });
 
   it("with({ costCeiling: 'standard' }) on a high-costCeiling parent narrows the child", () => {
     const r = aiRouter({ providers: { anthropic: 'sk-test' }, costCeiling: 'high' });
     const child = r.control.with({ costCeiling: 'standard' });
-    expect(child.control.current.get().id).toBe('anthropic/claude-sonnet-4-6');
+    expect(child.control.current.get().id).toBe('anthropic/claude-sonnet-5-5');
   });
 
   it('child shares the parent registry — same candidates pool, different filter', () => {
@@ -34,8 +34,8 @@ describe('control.with(overrides)', () => {
 
   it('with({ pin }) targets a known model id', () => {
     const r = aiRouter({ providers: { anthropic: 'sk-test' } });
-    const child = r.control.with({ pin: 'anthropic/claude-sonnet-4-6' });
-    expect(child.control.current.get().id).toBe('anthropic/claude-sonnet-4-6');
+    const child = r.control.with({ pin: 'anthropic/claude-sonnet-5-5' });
+    expect(child.control.current.get().id).toBe('anthropic/claude-sonnet-5-5');
   });
 
   it('with({ pin: unknown-id }) throws MissingPinnedModelError', () => {

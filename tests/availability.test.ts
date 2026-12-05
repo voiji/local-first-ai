@@ -12,7 +12,7 @@ import type { RegistryEntry } from '../src/registry';
 import { modelIdOrThrow } from '../src/types/branded';
 
 const cloudEntry: RegistryEntry = {
-  id: modelIdOrThrow('anthropic/claude-sonnet-4-6'),
+  id: modelIdOrThrow('anthropic/claude-sonnet-5-5'),
   provider: 'anthropic',
   local: false,
   quality: 0.78,

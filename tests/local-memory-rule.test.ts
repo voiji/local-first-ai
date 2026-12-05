@@ -20,20 +20,47 @@ import webllmCatalogJson from '../src/adapters/webllm-catalog.json';
  * The memory rule against its oracle: the catalog numbers that exist today.
  * The transformers.js rows were computed by hand with this rule from the byte
  * counts below (`docs/lanes/load-fallback.md`, section R1). The WebLLM rows
- * came from the same rule and MLC's stated GPU memory. So the rule, given the
- * same inputs, must give the catalog's numbers exactly.
+ * take three of their four numbers from the same rule and MLC's stated GPU
+ * memory. So the rule, given the same inputs, must give those numbers exactly.
+ *
+ * The fourth WebLLM number, `sizeMB`, is the size of the weights repository as
+ * a person read it (`docs/lanes/ladder-proposal.md`, section 1.3). The rule
+ * states 85% of the GPU memory instead, which is far more for every row. The
+ * catalog check prints that difference. `peakMemoryMB` still follows the
+ * rule's own size, so it errs on the high side.
  */
 
 const transformersJsRows = v.parse(CatalogJsonSchema, transformersJsCatalogJson);
 const webllmRows = v.parse(CatalogJsonSchema, webllmCatalogJson);
 
-/** The fields of each model's `config.json` that the rule reads, as Hugging Face publishes them. */
-const HF_CONFIGS: Readonly<Record<string, Record<string, number>>> = {
+const QWEN35_SMALL = { num_hidden_layers: 24, num_attention_heads: 8, num_key_value_heads: 2, head_dim: 256 };
+const QWEN35_LARGE = { num_hidden_layers: 32, num_attention_heads: 16, num_key_value_heads: 4, head_dim: 256 };
+
+/**
+ * The fields of each model's `config.json` that the rule reads, as Hugging Face
+ * publishes them. The Qwen3.5 models state them under `text_config`. Three
+ * models are in no catalog today and stay here as examples of the rule.
+ */
+const HF_CONFIGS: Readonly<Record<string, Record<string, number> | { text_config: Record<string, number> }>> = {
   'SmolLM2-360M': { hidden_size: 960, num_hidden_layers: 32, num_attention_heads: 15, num_key_value_heads: 5 },
   'Llama-3.2-1B': { hidden_size: 2048, num_hidden_layers: 16, num_attention_heads: 32, num_key_value_heads: 8 },
   'Qwen2.5-1.5B': { hidden_size: 1536, num_hidden_layers: 28, num_attention_heads: 12, num_key_value_heads: 2 },
   'Phi-4-mini': { hidden_size: 3072, num_hidden_layers: 32, num_attention_heads: 24, num_key_value_heads: 8 },
   'Qwen2.5-7B': { hidden_size: 3584, num_hidden_layers: 28, num_attention_heads: 28, num_key_value_heads: 4 },
+  'Qwen3.5-0.8B': { text_config: { ...QWEN35_SMALL, hidden_size: 1024 } },
+  'Qwen3.5-2B': { text_config: { ...QWEN35_SMALL, hidden_size: 2048 } },
+  'Qwen3.5-4B': { text_config: { ...QWEN35_LARGE, hidden_size: 2560 } },
+  'Qwen3.5-9B': { text_config: { ...QWEN35_LARGE, hidden_size: 4096 } },
+};
+
+/** The size of each WebLLM weights repository in MB, read on 2026-12-04. */
+const WEBLLM_DOWNLOAD_MB: Readonly<Record<string, number>> = {
+  'SmolLM2-360M': 198,
+  'Qwen3.5-0.8B': 427,
+  'Qwen3.5-2B': 1032,
+  'Qwen3.5-4B': 2280,
+  'Phi-4-mini': 2079,
+  'Qwen3.5-9B': 4827,
 };
 
 function archOf(model: string): ModelArch {
@@ -161,7 +188,7 @@ describe('transformersJsMemory reproduces the catalog', () => {
   });
 
   it('every transformers.js row of the catalog, all four fields, exactly', () => {
-    expect(transformersJsRows.length).toBe(3);
+    expect(transformersJsRows.length).toBe(2);
     for (const row of transformersJsRows) {
       const model = modelOf(row.id);
       const rule = transformersJsMemory(BUILD_BYTES[model] ?? [], archOf(model));
@@ -196,25 +223,41 @@ describe('webllmMemory reproduces the catalog', () => {
     return record.vram_required_MB;
   };
 
-  it('every WebLLM row of the catalog, from the GPU memory MLC states for its build', () => {
-    expect(webllmRows.length).toBe(5);
-    let withPeak = 0;
+  it('every WebLLM row of the catalog: GPU memory, peak memory and cache bytes follow the rule exactly', () => {
+    expect(webllmRows.length).toBe(6);
     for (const row of webllmRows) {
-      // The catalog holds no peak fields for a row whose configuration was gated.
-      const arch = row.peakMemoryMB === undefined ? null : archOf(modelOf(row.id));
-      if (arch !== null) withPeak++;
-      const rule = webllmMemory(vramOf(row.id), arch);
-      // Strict: without a configuration the rule gives no peak fields, as the catalog row has none.
-      expect([row.id, rule.sizeMB, rule.vramMB, rule.peakMemoryMB, rule.kvBytesPerCtxToken]).toStrictEqual([
+      const rule = webllmMemory(vramOf(row.id), archOf(modelOf(row.id)));
+      expect([row.id, rule.vramMB, rule.peakMemoryMB, rule.kvBytesPerCtxToken]).toStrictEqual([
         row.id,
-        row.sizeMB,
         row.vramMB,
         row.peakMemoryMB,
         row.kvBytesPerCtxToken,
       ]);
-      expect('peakMemoryMB' in rule).toBe(arch !== null);
+      expect(typeof row.peakMemoryMB).toBe('number');
     }
-    expect(withPeak).toBe(4);
+  });
+
+  it('the peak memory of each WebLLM row, as the rule gives it', () => {
+    expect(webllmRows.map((row) => [modelOf(row.id), row.vramMB, row.peakMemoryMB, row.kvBytesPerCtxToken])).toEqual([
+      ['SmolLM2-360M', 376, 1256, 40960],
+      ['Qwen3.5-0.8B', 1629, 4270, 49152],
+      ['Qwen3.5-2B', 2245, 5737, 49152],
+      ['Qwen3.5-4B', 3868, 9918, 131072],
+      ['Phi-4-mini', 3438, 8894, 131072],
+      ['Qwen3.5-9B', 6433, 16022, 131072],
+    ]);
+  });
+
+  it('sizeMB of each WebLLM row is the size of its repository, which is below the size the rule states', () => {
+    for (const row of webllmRows) {
+      const model = modelOf(row.id);
+      const rule = webllmMemory(vramOf(row.id), null);
+      expect({ id: row.id, sizeMB: row.sizeMB }).toEqual({ id: row.id, sizeMB: WEBLLM_DOWNLOAD_MB[model] });
+      expect({ id: row.id, belowTheRule: (row.sizeMB ?? Number.NaN) < rule.sizeMB }).toEqual({
+        id: row.id,
+        belowTheRule: true,
+      });
+    }
   });
 
   it('the download size is 85% of the stated GPU memory, and the GPU memory is rounded', () => {

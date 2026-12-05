@@ -1,54 +1,54 @@
 [
   {
-    "id": "openai/gpt-5",
-    "quality": 0.409,
-    "qualitySource": "estimated",
-    "qualityRef": "estimated: carried over from the retired benchmark blend",
-    "contextWindow": 400000,
+    "id": "openai/gpt-6.2-astra",
+    "step": "best",
+    "quality": 0.9,
+    "qualitySource": "tier",
+    "contextWindow": 1050000,
     "tools": true,
     "vision": true,
     "costTier": "high",
     "frontier": true,
-    "typicalFirstTokenMs": 1042,
-    "capabilitySource": "openrouter"
+    "typicalFirstTokenMs": 1400,
+    "capabilitySource": "provider"
   },
   {
-    "id": "openai/gpt-5-mini",
-    "quality": 0.412,
-    "qualitySource": "estimated",
-    "qualityRef": "estimated: carried over from the retired benchmark blend",
-    "contextWindow": 400000,
-    "tools": true,
-    "vision": true,
-    "costTier": "low",
-    "frontier": false,
-    "typicalFirstTokenMs": 1000,
-    "capabilitySource": "openrouter"
-  },
-  {
-    "id": "openai/gpt-4.1",
-    "quality": 0.263,
-    "qualitySource": "estimated",
-    "qualityRef": "estimated: carried over from the retired benchmark blend",
-    "contextWindow": 1047576,
+    "id": "openai/gpt-6.2-sol",
+    "step": "standard",
+    "quality": 0.7,
+    "qualitySource": "tier",
+    "contextWindow": 1050000,
     "tools": true,
     "vision": true,
     "costTier": "medium",
     "frontier": false,
-    "typicalFirstTokenMs": 603,
-    "capabilitySource": "openrouter"
+    "typicalFirstTokenMs": 1000,
+    "capabilitySource": "provider"
   },
   {
-    "id": "openai/gpt-4.1-mini",
-    "quality": 0.229,
-    "qualitySource": "estimated",
-    "qualityRef": "estimated: carried over from the retired benchmark blend",
-    "contextWindow": 1047576,
+    "id": "openai/gpt-6.1-terra",
+    "step": "cheap",
+    "quality": 0.5,
+    "qualitySource": "tier",
+    "contextWindow": 1050000,
+    "tools": true,
+    "vision": true,
+    "costTier": "medium",
+    "frontier": false,
+    "typicalFirstTokenMs": 600,
+    "capabilitySource": "provider"
+  },
+  {
+    "id": "openai/gpt-6-luna",
+    "step": "cheap",
+    "quality": 0.5,
+    "qualitySource": "tier",
+    "contextWindow": 1050000,
     "tools": true,
     "vision": true,
     "costTier": "low",
     "frontier": false,
-    "typicalFirstTokenMs": 561,
-    "capabilitySource": "openrouter"
+    "typicalFirstTokenMs": 600,
+    "capabilitySource": "provider"
   }
 ]

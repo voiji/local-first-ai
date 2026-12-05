@@ -1,15 +1,1 @@
-[
-  {
-    "id": "hyperbolic/meta-llama/Llama-3.3-70B-Instruct",
-    "quality": 0.145,
-    "qualitySource": "estimated",
-    "qualityRef": "estimated: carried over from the retired benchmark blend",
-    "contextWindow": 131072,
-    "tools": true,
-    "vision": false,
-    "costTier": "low",
-    "frontier": false,
-    "typicalFirstTokenMs": 603,
-    "capabilitySource": "openrouter"
-  }
-]
+[]

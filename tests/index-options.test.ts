@@ -203,7 +203,9 @@ describe('the connection decides whether a model is prepared in the background',
       {
         providers: { anthropic: { apiKey: 'sk-test', fetch: endpoint.fetch }, local: { webllm: true } },
         costCeiling: 'high',
-        quality: (e: RegistryEntry): number | null => (e.local ? 0.8 : null),
+        // Two anthropic models share the best step. The 0.95 gives the scenario one best model.
+        quality: (e: RegistryEntry): number | null =>
+          e.local ? 0.8 : e.id === 'anthropic/claude-fable-5-2' ? 0.95 : null,
       },
       { availability: roomyDevice, loadEngine: loader.loadEngine },
     );

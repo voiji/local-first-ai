@@ -1,9 +1,9 @@
 [
   {
     "id": "groq/openai/gpt-oss-120b",
-    "quality": 0.333,
-    "qualitySource": "estimated",
-    "qualityRef": "estimated: carried over from the retired benchmark blend",
+    "step": "standard",
+    "quality": 0.7,
+    "qualitySource": "tier",
     "contextWindow": 131072,
     "tools": true,
     "vision": false,
@@ -14,9 +14,9 @@
   },
   {
     "id": "groq/llama-3.3-70b-versatile",
-    "quality": 0.145,
-    "qualitySource": "estimated",
-    "qualityRef": "estimated: carried over from the retired benchmark blend",
+    "step": "cheap",
+    "quality": 0.5,
+    "qualitySource": "tier",
     "contextWindow": 131072,
     "tools": true,
     "vision": false,
@@ -26,16 +26,29 @@
     "capabilitySource": "openrouter"
   },
   {
-    "id": "groq/qwen/qwen3-32b",
-    "quality": 0,
-    "qualitySource": "estimated",
-    "qualityRef": "estimated: carried over from the retired benchmark blend",
+    "id": "groq/openai/gpt-oss-20b",
+    "step": "cheap",
+    "quality": 0.5,
+    "qualitySource": "tier",
     "contextWindow": 131072,
     "tools": true,
     "vision": false,
-    "costTier": "free",
+    "costTier": "low",
     "frontier": false,
-    "typicalFirstTokenMs": 1000,
+    "typicalFirstTokenMs": 530,
+    "capabilitySource": "openrouter"
+  },
+  {
+    "id": "groq/llama-3.1-8b-instant",
+    "step": "cheap",
+    "quality": 0.5,
+    "qualitySource": "tier",
+    "contextWindow": 131072,
+    "tools": true,
+    "vision": false,
+    "costTier": "low",
+    "frontier": false,
+    "typicalFirstTokenMs": 530,
     "capabilitySource": "openrouter"
   }
 ]
