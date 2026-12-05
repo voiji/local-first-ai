@@ -33,3 +33,16 @@
 
 - The numbers come from reading web-llm 0.2.83. They are not checked in a real Firefox.
 - No mutation baseline entry for the new code.
+
+## Review
+
+An independent reviewer read the three commits. It found no bug that blocks the merge. These points were fixed on the lane after the review:
+
+- The error named the GPU limit when policy dropped every WebLLM model for the call, for example an image call. The note is now added only when a WebLLM model was a candidate for the call. A test covers an image call.
+- `WebllmGpuBlock`, `WebllmGpuLimit` and `WEBLLM_GPU_REQUIREMENTS` are exported from the package root.
+- The README and the CHANGELOG no longer say that a pinned WebLLM model gets the note. A pinned model is still tried, and the engine's own error reports the limit.
+- One test asserted parts of the message. It now asserts the whole message.
+
+Left undone, and on the board: the probe does not read the `shader-f16` adapter feature. Every WebLLM row is a `q4f16` build, and the engine throws without that feature.
+
+Not done: the array `WEBLLM_GPU_LIMITS` repeats the keys of `WEBLLM_GPU_REQUIREMENTS`. No real Firefox ran this branch.

@@ -201,9 +201,9 @@ describe('the router with a blocked adapter', () => {
     }).toThrow(RouterError);
     expect(caught instanceof RouterError && caught.reason).toBe('no-eligible-candidates');
     const message = caught instanceof Error ? caught.message : '';
-    expect(message).toContain('maxStorageBuffersPerShaderStage');
-    expect(message).toContain('10');
-    expect(message).toContain('9');
+    expect(message).toBe(
+      'ai-router: no-eligible-candidates (0 attempts); WebLLM models not offered because the GPU adapter reports maxStorageBuffersPerShaderStage 9, below the 10 that WebLLM needs',
+    );
     expect(resolved).toEqual([]);
   });
 
@@ -235,6 +235,31 @@ describe('the router with a blocked adapter', () => {
     }
     expect(message).toContain('all-exhausted (1 attempts)');
     expect(message).toContain('maxStorageBuffersPerShaderStage');
+  });
+
+  it('a call that no WebLLM model can serve does not blame the adapter', async () => {
+    // Every WebLLM row lacks vision, so policy drops it for an image call. The adapter is not the cause.
+    const d = deps([small, cloud], {
+      resolveModel: () => fakeModel(() => Promise.reject(new Error('the cloud is down'))),
+    });
+    const imageCall: LanguageModelV4CallOptions = {
+      prompt: [
+        {
+          role: 'user',
+          content: [
+            { type: 'file', mediaType: 'image/png', data: { type: 'data', data: new Uint8Array([137, 80, 78, 71]) } },
+          ],
+        },
+      ],
+    };
+    let message = 'not thrown';
+    try {
+      await createRouter(d).doGenerate(imageCall);
+    } catch (err) {
+      message = err instanceof Error ? err.message : '';
+    }
+    expect(message).toContain('ai-router: ');
+    expect(message).not.toContain('GPU adapter');
   });
 
   it('a router with no WebLLM model in its registry does not mention the limit', async () => {
