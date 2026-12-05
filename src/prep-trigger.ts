@@ -1,4 +1,5 @@
 import type { LanguageModelV4, LanguageModelV4StreamPart } from '@ai-sdk/provider';
+import { watchLoadProgress } from './adapters/serial-model';
 import type { EventEmitter } from './events';
 import type { Prepare, PrepareDeps } from './prepare';
 import type { RegistryEntry } from './registry';
@@ -11,6 +12,14 @@ import type { ModelId } from './types/branded';
  * cap the model writes a whole answer, which delays `ready` and holds the
  * queue of the engine.
  *
+ * Progress: 0 at the start and 1 when the generation has ended. Between the
+ * two, the download fractions that the adapter reports for the model
+ * (`watchLoadProgress`). A fraction is passed on only when it is above the
+ * last one and below 1. So the sequence only rises, and a value that is no
+ * fraction (below 0, above 1, not a number) is dropped. A 1 from the provider
+ * is dropped too: transformers.js reports 1 when its first small file is
+ * there, long before the weights. Here 1 means that the model is ready.
+ *
  * `modelFor` builds the model of a target. A throw from it is a rejection of
  * the load.
  *
@@ -21,11 +30,22 @@ export function warmUpLoader(modelFor: (target: ModelId) => LanguageModelV4): Pr
   return async (target, signal, onProgress) => {
     const model = modelFor(target);
     onProgress(0);
-    await model.doGenerate({
-      prompt: [{ role: 'user', content: [{ type: 'text', text: '.' }] }],
-      maxOutputTokens: 1,
-      abortSignal: signal,
+    let last = 0;
+    const stop = watchLoadProgress(model, (fraction) => {
+      // Written so that NaN fails the first test.
+      if (!(fraction > last) || fraction >= 1) return;
+      last = fraction;
+      onProgress(fraction);
     });
+    try {
+      await model.doGenerate({
+        prompt: [{ role: 'user', content: [{ type: 'text', text: '.' }] }],
+        maxOutputTokens: 1,
+        abortSignal: signal,
+      });
+    } finally {
+      stop();
+    }
     onProgress(1);
   };
 }

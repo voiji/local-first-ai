@@ -198,11 +198,10 @@ export interface AiRouterOptions {
    * aborts when the connection turns constrained during the load, and
    * never because of `prep.budgetMs`.
    *
-   * Default: triggers a tiny doGenerate() against the webllm client to
-   * force WebLLM's lazy init. Progress reports 0 then 1 (no granular
-   * download progress without provider-side initProgressCallback).
-   * Consumers wanting real progress should provide their own loader
-   * that wires through @mlc-ai/web-llm's MLCEngineConfig.
+   * Default: one generation of one output token on the local model. The
+   * adapter loads the model before it. Progress reports 0, then the
+   * download fractions of the provider as they rise, then 1 when the
+   * model is ready.
    */
   readonly loadEngine?: PrepareDeps['loadEngine'];
 

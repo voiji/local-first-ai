@@ -13,6 +13,7 @@ import {
   type LoadableModel,
   type LoadRules,
   loadFirst,
+  reportLoadProgress,
   type WorkerTenant,
 } from './serial-model';
 import catalogJson from './transformers-js-catalog.json';
@@ -225,7 +226,11 @@ export function createTransformersJsAdapter(
     const hit = models.get(key);
     if (hit !== undefined && hit.worker === settings.worker) return hit.model;
     const inner = createModel(suffix, settings);
-    const model = loadFirst(inner, inner, queue, rulesFor(settings.worker, tenant));
+    // The download fractions of the load go to whoever watches this model
+    // (`watchLoadProgress`): the default loader of a preparation does.
+    const model: LanguageModelV4 = loadFirst(inner, inner, queue, rulesFor(settings.worker, tenant), (fraction) =>
+      reportLoadProgress(model, fraction),
+    );
     models.set(key, { worker: settings.worker, model });
     return model;
   };
