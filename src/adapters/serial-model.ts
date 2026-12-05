@@ -1,5 +1,130 @@
 import type { LanguageModelV4, LanguageModelV4CallOptions } from '@ai-sdk/provider';
-import { LocalWorkerHeldError } from '../errors';
+import { LocalEnginePackageError, LocalWorkerHeldError } from '../errors';
+
+/**
+ * The package of a local engine, imported at most once for the page.
+ * Made by `createEnginePackage`.
+ */
+export interface EnginePackage<M> {
+  /**
+   * The module, for a call that needs the engine. Rejects with
+   * `LocalEnginePackageError` when the import failed, and from then on
+   * `refused` answers `true`.
+   */
+  load(): Promise<M>;
+  /**
+   * The module, or `null` when the import failed. For a probe (is the engine
+   * supported, is a model in the cache): it never rejects, and it refuses
+   * nothing, so a probe alone never takes the engine out of the candidates.
+   */
+  peek(): Promise<M | null>;
+  /**
+   * Throws `LocalEnginePackageError` when the import is known to have failed.
+   * Does nothing while the import has not been tried or has not settled.
+   */
+  assertImported(): void;
+  /** True once a call was refused because the import failed. */
+  refused(): boolean;
+}
+
+/**
+ * The local engine packages are optional peers of this library. An adapter
+ * imports its package through this, at the moment the engine is first needed,
+ * so the library loads with none of them installed.
+ *
+ * The rules:
+ *   1. `importer` runs at most once, whoever asks first and whatever the
+ *      outcome. A failed import is not tried again: a package that is absent
+ *      stays absent for the page.
+ *   2. What is kept is a promise that never rejects, so an import that fails
+ *      with nobody waiting is not an unhandled rejection.
+ *   3. A failure is loud once and quiet after. The first call that needs the
+ *      engine rejects with `LocalEnginePackageError`, which the router records
+ *      as an attempt (and a preparation reports as its error). From that call
+ *      on `refused` is true, the adapter answers `canLoadEntry` with `false`,
+ *      and the engine is out of the candidates. A probe that met the failure
+ *      first does not count: nobody would have seen an error.
+ *
+ * `importer` is a parameter so that a test can pass one that rejects. The
+ * adapters pass the real `import()`.
+ */
+export function createEnginePackage<M>(
+  engine: string,
+  packageName: string,
+  importer: () => Promise<M>,
+): EnginePackage<M> {
+  type Outcome =
+    | { readonly ok: true; readonly module: M }
+    | { readonly ok: false; readonly error: LocalEnginePackageError };
+  let pending: Promise<Outcome> | null = null;
+  let known: Outcome | null = null;
+  let refused = false;
+
+  const settle = (): Promise<Outcome> => {
+    pending ??= begin(importer)
+      .then(
+        (module): Outcome => ({ ok: true, module }),
+        (cause: unknown): Outcome => ({ ok: false, error: new LocalEnginePackageError(engine, packageName, cause) }),
+      )
+      .then((outcome) => {
+        known = outcome;
+        return outcome;
+      });
+    return pending;
+  };
+
+  const refuse = (error: LocalEnginePackageError): LocalEnginePackageError => {
+    refused = true;
+    return error;
+  };
+
+  return {
+    async load() {
+      const outcome = await settle();
+      if (outcome.ok) return outcome.module;
+      throw refuse(outcome.error);
+    },
+    async peek() {
+      const outcome = await settle();
+      return outcome.ok ? outcome.module : null;
+    },
+    assertImported() {
+      if (known !== null && !known.ok) throw refuse(known.error);
+    },
+    refused: () => refused,
+  };
+}
+
+/**
+ * A provider model that is built when it is first asked something. `described`
+ * holds what a `LanguageModelV4` must say at once, with no package loaded.
+ * `build` imports the engine package and makes the provider model. It runs
+ * once: every method waits for the same model. When `build` rejects, every
+ * method rejects with that reason.
+ */
+export function lazyModel(
+  described: Pick<LanguageModelV4, 'provider' | 'modelId' | 'supportedUrls'>,
+  build: () => Promise<LoadableModel>,
+): LoadableModel {
+  let built: Promise<LoadableModel> | null = null;
+  // The promise is made inside a method that awaits it, so its rejection
+  // always has a handler.
+  const model = (): Promise<LoadableModel> => {
+    built ??= begin(build);
+    return built;
+  };
+  return {
+    specificationVersion: 'v4',
+    provider: described.provider,
+    modelId: described.modelId,
+    supportedUrls: described.supportedUrls,
+    availability: async () => (await model()).availability(),
+    createSessionWithProgress: async (onDownloadProgress) =>
+      (await model()).createSessionWithProgress(onDownloadProgress),
+    doGenerate: async (options) => (await model()).doGenerate(options),
+    doStream: async (options) => (await model()).doStream(options),
+  };
+}
 
 /**
  * Calls on one shared local model run one at a time.

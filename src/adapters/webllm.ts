@@ -1,6 +1,6 @@
 import type { LanguageModelV4, LanguageModelV4CallOptions } from '@ai-sdk/provider';
-import { createWebLLM, type WebLLMProvider, type WebLLMSettings } from '@browser-ai/web-llm';
-import { type AppConfig, prebuiltAppConfig } from '@mlc-ai/web-llm';
+import type { WebLLMProvider, WebLLMSettings } from '@browser-ai/web-llm';
+import type { AppConfig } from '@mlc-ai/web-llm';
 import * as v from 'valibot';
 import type { AvailabilitySnapshot } from '../availability';
 import { getGPU } from '../dom-glue';
@@ -11,8 +11,10 @@ import type { ModelId } from '../types/branded';
 import { CatalogJsonSchema, toRegistryEntry } from './catalog';
 import {
   createCallQueue,
+  createEnginePackage,
   createWorkerOwners,
   type LoadableModel,
+  lazyModel,
   loadFirst,
   reportLoadProgress,
   type WorkerTenant,
@@ -33,14 +35,23 @@ import catalogJson from './webllm-catalog.json';
  * Returns `undefined` when nothing needs configuring — the wrapper
  * uses its built-in defaults.
  *
+ * `model` names the MLC model and carries MLC's prebuilt list. The list is
+ * a value of `@mlc-ai/web-llm`, which the adapter imports when the engine is
+ * first needed, so the caller hands it in.
+ *
  * Exported pure for unit testing.
  */
-export function buildWebllmSettings(ctx: BuildContext, mlcSuffix?: string): WebLLMSettings | undefined {
+export function buildWebllmSettings(
+  ctx: BuildContext,
+  model?: { readonly mlcSuffix: string; readonly prebuilt: AppConfig },
+): WebLLMSettings | undefined {
   const worker = ctx.workers?.webllm;
   let appConfig: AppConfig | undefined;
-  if (mlcSuffix !== undefined) {
-    const contextWindow = CTX_BY_MLC_ID.get(mlcSuffix);
-    if (contextWindow !== undefined) appConfig = buildAppConfigWithContextOverride(mlcSuffix, contextWindow);
+  if (model !== undefined) {
+    const contextWindow = CTX_BY_MLC_ID.get(model.mlcSuffix);
+    if (contextWindow !== undefined) {
+      appConfig = buildAppConfigWithContextOverride(model.prebuilt, model.mlcSuffix, contextWindow);
+    }
   }
   if (worker === undefined && appConfig === undefined) return undefined;
   return {
@@ -58,11 +69,11 @@ export function buildWebllmSettings(ctx: BuildContext, mlcSuffix?: string): WebL
  * truncation, paired with the matching `contextWindow` in
  * `webllm-catalog.json`.
  */
-function buildAppConfigWithContextOverride(mlcId: string, contextWindow: number): AppConfig {
-  const model_list = prebuiltAppConfig.model_list.map((r) =>
+function buildAppConfigWithContextOverride(prebuilt: AppConfig, mlcId: string, contextWindow: number): AppConfig {
+  const model_list = prebuilt.model_list.map((r) =>
     r.model_id === mlcId ? { ...r, overrides: { ...r.overrides, context_window_size: contextWindow } } : r,
   );
-  return { ...prebuiltAppConfig, model_list };
+  return { ...prebuilt, model_list };
 }
 
 /**
@@ -241,21 +252,45 @@ function thenBeforeEnd<T>(source: ReadableStream<T>, beforeEnd: () => Promise<vo
   });
 }
 
-let cached: WebLLMProvider | null = null;
+const ENGINE = 'webllm';
 
-function getProvider(): WebLLMProvider {
-  if (cached) return cached;
-  cached = createWebLLM();
-  return cached;
+/** What the adapter reads from `@browser-ai/web-llm`, the provider package. */
+export type WebllmProviderPackage = Pick<typeof import('@browser-ai/web-llm'), 'createWebLLM'>;
+
+/** What the adapter reads from `@mlc-ai/web-llm`, the engine package. */
+export type MlcPackage = Pick<typeof import('@mlc-ai/web-llm'), 'prebuiltAppConfig' | 'hasModelInCache'>;
+
+/**
+ * How the adapter gets its two packages. Both are optional peers of this
+ * library. The default is the real `import()` of each. A test passes its own,
+ * for a package that is absent.
+ */
+export interface WebllmPackages {
+  readonly provider: () => Promise<WebllmProviderPackage>;
+  readonly mlc: () => Promise<MlcPackage>;
 }
 
-const ENGINE = 'webllm';
+const IMPORT_PACKAGES: WebllmPackages = {
+  provider: () => import('@browser-ai/web-llm'),
+  mlc: () => import('@mlc-ai/web-llm'),
+};
 
 /**
  * The WebLLM adapter, with its own page state: the model instances, the call
  * queue and the Worker holds. The library uses ONE, `webllmAdapter`. A test
- * passes `createModel` to get a fresh adapter around a fake provider model; that
- * is the only reason to call this more than once.
+ * passes `createModel` to get a fresh adapter around a fake provider model, or
+ * `packages` to get one whose packages are absent. Those are the only reasons
+ * to call this more than once.
+ *
+ * ## The packages load when the engine is first needed
+ *
+ * `@browser-ai/web-llm` and `@mlc-ai/web-llm` are optional peers. Nothing here
+ * imports them when this module loads. The model the adapter hands out is a
+ * `lazyModel`: its first call imports both, in the call's own turn. When an
+ * import fails, that call rejects with `LocalEnginePackageError`, every later
+ * call rejects with it at once, and from that call on no entry of this engine
+ * reads as available (see `createEnginePackage`). A test that passes
+ * `createModel` never reaches the packages.
  *
  * ## The load step
  *
@@ -276,9 +311,36 @@ const ENGINE = 'webllm';
  * is asked with no Worker and an attempt must agree with it.
  */
 export function createWebllmAdapter(
-  createModel: (suffix: string, settings: WebLLMSettings | undefined) => LoadableModel = (suffix, settings) =>
-    settings === undefined ? getProvider().languageModel(suffix) : getProvider().languageModel(suffix, settings),
+  createModel?: (suffix: string, ctx: BuildContext) => LoadableModel,
+  packages: WebllmPackages = IMPORT_PACKAGES,
 ): LocalAdapter {
+  const providerPackage = createEnginePackage(ENGINE, '@browser-ai/web-llm', packages.provider);
+  const mlcPackage = createEnginePackage(ENGINE, '@mlc-ai/web-llm', packages.mlc);
+
+  /** One provider for the adapter, made when the first model is built. */
+  let provider: WebLLMProvider | null = null;
+
+  /**
+   * The provider model, built from the two packages when it is first asked
+   * something. Until then it says what the provider model says (`provider` and
+   * `supportedUrls` are constants of the provider's model class).
+   */
+  const importedModel = (suffix: string, ctx: BuildContext): LoadableModel =>
+    lazyModel({ provider: 'web-llm', modelId: suffix, supportedUrls: {} }, async () => {
+      const { createWebLLM } = await providerPackage.load();
+      const { prebuiltAppConfig } = await mlcPackage.load();
+      provider ??= createWebLLM();
+      const settings = buildWebllmSettings(ctx, { mlcSuffix: suffix, prebuilt: prebuiltAppConfig });
+      return settings === undefined ? provider.languageModel(suffix) : provider.languageModel(suffix, settings);
+    });
+  const modelOf = createModel ?? importedModel;
+
+  /** Throws when a package of the engine is known to have failed its import. */
+  const assertPackages = (): void => {
+    providerPackage.assertImported();
+    mlcPackage.assertImported();
+  };
+  const packagesRefused = (): boolean => providerPackage.refused() || mlcPackage.refused();
   /**
    * One model instance per MLC model id, for the life of the page.
    * `provider.languageModel()` returns a new instance on every call, and each
@@ -311,13 +373,14 @@ export function createWebllmAdapter(
     const worker = ctx.workers?.webllm;
     const hit = models.get(suffix);
     if (hit !== undefined && hit.worker === worker) return hit.model;
-    const inner = createModel(suffix, buildWebllmSettings(ctx, suffix));
+    const inner = modelOf(suffix, ctx);
     const calls = clearedAfterInterrupt(inner);
     const id = `${ENGINE}/${suffix}`;
     // One build per model, so the catalog id is the key. `canLoad` reads the same key.
     const tenant: WorkerTenant = { key: id, id };
-    // What this engine adds to the load step: a call is refused while the Worker
-    // is held by another model, and a failed load gives the Worker back.
+    // What this engine adds to the load step: a call is refused when a package
+    // of the engine failed its import or while the Worker is held by another
+    // model, and a failed load gives the Worker back.
     // The download fractions of the load go to whoever watches this model
     // (`watchLoadProgress`): the default loader of a preparation does.
     const model: LanguageModelV4 = loadFirst(
@@ -325,7 +388,10 @@ export function createWebllmAdapter(
       calls,
       queue,
       {
-        refuse: () => owners.assertFree(tenant),
+        refuse: () => {
+          assertPackages();
+          owners.assertFree(tenant);
+        },
         claim: () => owners.claim(worker, tenant),
         loadFailed: () => owners.release(worker, tenant),
       },
@@ -336,7 +402,7 @@ export function createWebllmAdapter(
   };
 
   const canLoad = (entry: RegistryEntry, av: AvailabilitySnapshot): boolean => {
-    if (owners.blocks(entry.id)) return false;
+    if (packagesRefused() || owners.blocks(entry.id)) return false;
     if (!av.device.hasGPU) return false;
     if (entry.vramMB !== null && av.device.gpuMaxBuffer < entry.vramMB * 1024 * 1024) return false;
     return fitsMemoryBudget(entry, av);
@@ -350,8 +416,11 @@ export function createWebllmAdapter(
     isSupported: () => getGPU().isOk(),
     async isCached(modelId): Promise<boolean> {
       if (typeof indexedDB === 'undefined') return false;
+      // With no engine package nothing of this engine is in the cache. The
+      // import is not tried again for the next model (`createEnginePackage`).
+      const mod = await mlcPackage.peek();
+      if (mod === null) return false;
       try {
-        const mod = await import('@mlc-ai/web-llm');
         const suffix = modelId.includes('/') ? modelId.slice(modelId.indexOf('/') + 1) : modelId;
         return await mod.hasModelInCache(suffix);
       } catch {

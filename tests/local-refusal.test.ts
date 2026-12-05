@@ -14,7 +14,13 @@ import type {
   LanguageModelV4GenerateResult,
   LanguageModelV4StreamPart,
 } from '@ai-sdk/provider';
-import { isLocalRefusal, LocalEngineUnusableError, LocalWorkerHeldError, RouterError } from '../src/errors';
+import {
+  isLocalRefusal,
+  LocalEnginePackageError,
+  LocalEngineUnusableError,
+  LocalWorkerHeldError,
+  RouterError,
+} from '../src/errors';
 import { type AttemptEvent, createEvents } from '../src/events';
 import { createHealth, type SerializedHealth } from '../src/health';
 import type { Registry, RegistryEntry } from '../src/registry';
@@ -117,10 +123,15 @@ function routerWith(reason: unknown, next: LanguageModelV4) {
 const refusals: readonly (readonly [string, () => Error])[] = [
   ['LocalWorkerHeldError', () => new LocalWorkerHeldError('webllm', 'webllm/holder', 'webllm/refused')],
   ['LocalEngineUnusableError', () => new LocalEngineUnusableError('transformers-js', new Error('the first failure'))],
+  // An engine whose package failed its import. It is a `LocalEngineUnusableError`.
+  [
+    'LocalEnginePackageError',
+    () => new LocalEnginePackageError('webllm', '@mlc-ai/web-llm', new Error("Cannot find package '@mlc-ai/web-llm'")),
+  ],
 ];
 
 describe('the one rule for "this error is a refusal"', () => {
-  it('holds for the two errors that say "not in this page", and for nothing else', () => {
+  it('holds for the errors that say "not in this page", and for nothing else', () => {
     for (const [, make] of refusals) expect(isLocalRefusal(make())).toBe(true);
     expect(isLocalRefusal(new Error('the load failed'))).toBe(false);
     expect(isLocalRefusal(new RouterError([], 'no-eligible-candidates'))).toBe(false);

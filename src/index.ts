@@ -47,6 +47,7 @@ export {
   FailedFinishError,
   type FloorHold,
   InvalidProviderConfigError,
+  LocalEnginePackageError,
   LocalEngineUnusableError,
   LocalWorkerHeldError,
   MissingPinnedModelError,
