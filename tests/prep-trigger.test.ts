@@ -279,6 +279,8 @@ describe('warmUpLoader: the default loader of a preparation', () => {
     // that delays `ready` and holds the queue of the engine.
     expect(generates[0]?.maxOutputTokens).toBe(1);
     expect(generates[0]?.abortSignal).toBe(signal);
+    // A prompt that every local model accepts: one user turn with one character.
+    expect(generates[0]?.prompt).toEqual([{ role: 'user', content: [{ type: 'text', text: '.' }] }]);
   });
 
   it('reports 0 before the generation and 1 after it', async () => {

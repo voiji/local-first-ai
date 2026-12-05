@@ -762,6 +762,24 @@ describe('createPrepare: one loader at a time', () => {
     expect(prep.status.get()).toEqual({ state: 'preparing', target: A, progress: 0 });
   });
 
+  it('a waiting run that ended starts no loader when its turn comes', async () => {
+    const env = installEnv();
+    const { deps, calls } = manualLoader();
+    const prep = createPrepare(deps);
+    prep.start(A);
+    onlyHandler(env)({ reason: new Error('owned, ends A') });
+    prep.start(B);
+    onlyHandler(env)({ reason: new Error('owned, ends B while it waits') });
+    const ended = prep.status.get();
+    callAt(calls, 0).resolve();
+    await flush();
+    expect(calls.map((c) => c.target)).toEqual([A]);
+    expect(prep.status.get()).toBe(ended);
+    // No loader runs, so the next run loads at once.
+    prep.start(B);
+    expect(calls.map((c) => c.target)).toEqual([A, B]);
+  });
+
   it('a loader that threw at once holds no turn', () => {
     installEnv();
     const targets: ModelId[] = [];

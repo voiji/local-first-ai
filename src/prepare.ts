@@ -169,10 +169,8 @@ export function createPrepare(deps: PrepareDeps): Prepare {
         return;
       }
       loading = true;
-      let over = false;
+      // Called once per loader: at its sync throw, or when its promise settles.
       const loaderOver = (): void => {
-        if (over) return;
-        over = true;
         loading = false;
         const next = waiting;
         waiting = null;
@@ -196,8 +194,8 @@ export function createPrepare(deps: PrepareDeps): Prepare {
       }
 
       chain
+        .finally(loaderOver)
         .then(() => {
-          loaderOver();
           if (abortCtrl !== ctrl) return;
           const wasAborted = signal.aborted;
           cleanup();
@@ -207,10 +205,7 @@ export function createPrepare(deps: PrepareDeps): Prepare {
           }
           status.set({ state: 'ready', target });
         })
-        .catch((err) => {
-          loaderOver();
-          fail(target, ctrl, err);
-        });
+        .catch((err) => fail(target, ctrl, err));
     };
 
     if (loading) waiting = launch;
