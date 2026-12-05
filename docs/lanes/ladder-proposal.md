@@ -304,7 +304,7 @@ Every provider with entries holds at least one entry that is not in the best ste
 3. What the WebLLM adapter does with a catalog id that the installed package lacks. A caller on 0.2.79 hits this with five of the eight rows unless the peer range changes.
 4. The three Qwen3.5 scores below 9B. They are vendor numbers with no independent run.
 5. Base or instruct variant for the TIGER-Lab rows of Qwen2.5-1.5B and SmolLM2-360M.
-6. `peakMemoryMB` and `kvBytesPerCtxToken` for the new rows. I did not compute them. The rule lives in `scripts/refresh-local-catalogs.ts`. Task T14 deletes that script before task T16 applies this table. The rule needs a new home first.
+6. `peakMemoryMB` and `kvBytesPerCtxToken` for the new rows. I did not compute them. The rule lived in `scripts/refresh-local-catalogs.ts`, which task T14 deleted before task T16 applies this table. The rule needs a new home first.
 7. The `lfm1.0` license text.
 8. Every GitHub Models id and every Hyperbolic id.
 9. Tools on SambaNova. Context and tools on NVIDIA. Vision on `mistral-large-4-0` and `ministral-8b-latest`. Function calling on the Google page (taken from OpenRouter).
