@@ -56,6 +56,8 @@ The library does not use it. `loadFirst` in `src/adapters/serial-model.ts` calls
 
 What this lane did: a test shows that fractions from a `loadEngine` of the caller reach `control.progress` unchanged, before the budget and after it. `docs/DESIGN.md` now says what the default loader reports.
 
+The second pass changed this. The adapters now pass the fractions on. See "Second pass", point 4.
+
 ## Tests
 
 `bun test tests/`: 1312 pass, 0 fail, 73 files. At 3b0badd, measured: 1297 pass.
@@ -141,16 +143,124 @@ The load took 320 seconds, more than five times the default budget, with no help
 
 **VERIFY-DONE: the fix in real Chrome. Four leased runs of `playwright/tests/prep-slow.pwtest.ts` on 2026-12-05, Google Chrome headless, a new profile each. (1) Before the fix, bundle from 3b0badd: 1 failed, status `ready` at 2 149 ms with no event, the model cached by 14 210 ms, no `upgrade`, the later call at 44 328 ms answered by the cloud, 2 cloud requests. (2) After the fix, the tree of 7b87ba1 before its commit and the spec before its two switches, budget 2 000: 1 passed, `prep-slow` at 2 024 ms, `upgrade` at 7 043 ms. (3) After the fix, the tree of 7b87ba1 and the spec as committed, default budget, one request held for 75 s: 1 passed, `prep-slow` at 60 021 ms, `upgrade` at 392 056 ms. (4) The committed tree 07f5936, the spec at its defaults: 1 passed, `prep-slow` at 2 017 ms, `upgrade` at 319 572 ms. In runs 2 to 4 the later call was answered by the local model and the cloud endpoint got 1 request. In each run 7 weight files were requested once each, from one model repository.
 
+## Second pass
+
+A review found defects in the first pass. This pass corrects them. Base: 8bcc090, the merge of `main` into the lane. Tier: tracer.
+
+### 1. A rejection of other code no longer ends a load (e832cc7, f204b55)
+
+The defect: `src/prepare.ts` listened to every unhandled rejection in the page and ended the run on each one. A load lasts minutes. A request of other code that rejected in that time gave `prep-error` and a health mark. The rotation then started the next target beside the first load. The end of the first load changed nothing.
+
+The question was: can a test of the reason say "this rejection is a failure of this load"? The answer is no. The facts:
+
+- Commit 61685ed added the listener for a cache write that transformers.js did not wait for. In `@huggingface/transformers` 4.2.0 the browser path waits for its cache writes or catches them. A failed write now rejects the load itself.
+- `@mlc-ai/web-llm` 0.2.83 leaves promises with no handler in a few places (`device.lost.then(...)`). Their reasons are plain platform errors.
+- A plain platform error (a `DOMException` of the Cache API, a `TypeError`) carries no mark of the engine. A failed analytics request gives the same error.
+- The one error with a mark is `LoadSettingError`. Both provider packages throw it from their load step. But they throw it into the promise that the loader waits for, so the loader sees it without a listener.
+
+So the rule is the fallback of the task:
+
+- `createPrepare` takes `ownsRejection(reason)`. If it answers true, the rejection ends the run. If it answers false, nothing changes. With no `ownsRejection`, no rejection ends a run.
+- `src/index.ts` passes `isEngineLoadError`: true for a `LoadSettingError`, false for every other reason.
+- The listener leaves at the moment the budget passes. After that only the result of the loader ends the run.
+- One loader at a time. If a run ends while its loader still runs, the loader of the next run starts after that loader settles. A run that is aborted during that wait ends at once, and its loader never starts.
+
+The window that remains: from the start of a run to the end of the budget (60 seconds by default), a `LoadSettingError` with no handler ends the run. That error can come from another load in the page: a second router, or a direct use of a provider package. The run then ends while its own load still runs. The target gets a health mark. No second download starts beside the load: the next target waits. But the end of the first load goes unnoticed, and the next target then downloads. After the budget the window is closed.
+
+What is no longer caught: a failure that an engine leaves in a detached promise with a plain platform error. If the loader then never settles, `control.status` stays at `'preparing'`. That is row 2 below.
+
+### 2. No `prep-slow` after an abort (9f48fd2)
+
+The budget timer now also requires that the signal of the run is not aborted. The test uses a loader that ignores the abort.
+
+### 3. The warm-up generation stops at one token (a2915fa)
+
+The default loader asked for a generation with no cap. It now passes `maxOutputTokens: 1`. The loader moved to `src/prep-trigger.ts` as `warmUpLoader(modelFor)`, so that a test can give it a fake model. `src/index.ts` keeps the lookup of the entry and of its client.
+
+### 4. Real progress (6cb5e78)
+
+- `LoadableModel.createSessionWithProgress` takes the progress callback of the provider. `loadFirst` takes an optional progress callback and passes it on.
+- The seam: the default loader gets a `LanguageModelV4` from the adapter, and the call options have no place for a callback. An adapter hands out one instance per model, so a callback given at build time reaches the first caller only. So `src/adapters/serial-model.ts` keeps the watchers by model: `watchLoadProgress(model, listener)` and `reportLoadProgress(model, fraction)`. Each adapter passes `reportLoadProgress` for its model to `loadFirst`. No public type changed. `src/adapters/types.ts` is unchanged.
+- `warmUpLoader` watches the model during its generation. If a fraction is above the last one and below 1, the loader passes it on. Every other value is dropped. It reports 1 itself, after the generation.
+
+A limit, seen in Chrome (see below): with transformers.js the fraction is near 1 after one second and stays there. That is row 5 below.
+
+### 5. The Chrome spec (49fe3a8)
+
+- The lower bound of the slow signal was behind `//` on a comment line. It is asserted now, and so is `elapsedMs >= BUDGET_MS`.
+- New assertions: `control.progress` takes a value strictly between 0 and 1, its values only rise, and the weight requests are 7.
+- New scenario: right after the first call, the page leaves `Promise.reject(new Error('unrelated'))` with no handler. The page's own listener must see it after `preparing` and before `prep-slow`. The run must end in `upgrade` with no `prep-error` and 7 weight requests.
+- In the scenario with no stray rejection, the page must see no unhandled rejection at all.
+
+### 6. Documents (e229604, 950f3fd)
+
+Each sentence under a `TODO(prep-budget)` line is rewritten, and the six marker lines are gone. `prep-slow` is in the event table of `README.md` and in the `Control` block of `docs/DESIGN.md`. `examples/quickstart.ts` shows the download fraction and the slow signal. `CHANGELOG.md` and `docs/DESIGN.md` now give the condition of `upgrade`: the prepared model outranks the model that serves. "63 s to 482 s" is replaced by the runs of this report.
+
+### Tests of the second pass
+
+`bun test tests/`: 1352 pass, 0 fail, 74 files. At 8bcc090: 1320 pass.
+
+Tests that asserted the defect, and what replaced them:
+
+- `tests/properties-prepare.test.ts`: "an unhandled rejection after the budget still ends the run" is removed. Five tests are new. A rejection that is not owned changes nothing and the load ends `ready`, for seven kinds of reason. With no `ownsRejection` no listener is attached. The answer of `ownsRejection` decides. The listener leaves at the budget. It also leaves there for an aborted run and for a run with no `onSlow`.
+- `tests/prepare.test.ts`: "catches mid-prep unhandledrejection" used a plain `Error`. It is now two tests with the real event: a rejection of other code changes nothing, and an owned rejection fails the run.
+- The cleanup property in `tests/properties-prepare.test.ts` expected one listener after the budget. It now expects none, removed once.
+- About twelve tests used a rejection only as a way to end a run. Their assertions are unchanged. The helper `manualLoader` now owns every rejection by default.
+- "progress from an earlier run of the SAME target" gained two steps: the first loader settles before the second one starts.
+
+More new tests:
+
+- one loader at a time: six
+- the slow report after an abort: one
+- `warmUpLoader`: eleven, one of them a property
+- `loadFirst` and `watchLoadProgress` with a fake model that reports fractions: six, for both adapters
+- router tests in `tests/progressive.test.ts` that dispatch the real event: three
+
+With `src/prepare.ts` of a2915fa and the new tests: 10 tests of `tests/properties-prepare.test.ts` fail.
+
+### Chrome, second pass
+
+Spec: `playwright/tests/prep-slow.pwtest.ts`, as committed in 49fe3a8. Tree: f204b55, the last commit of this pass that changes `src/`. Google Chrome headless (`channel: 'chrome'`), Apple M1 Pro, under the e2e lease, `LOCAL_MODEL=1`, budget 2 000, a new empty profile for each scenario. Target `webllm/SmolLM2-360M-Instruct-q4f16_1-MLC`. Times are milliseconds since the router was built. The model host was fast in these runs.
+
+| What | No stray rejection | With the stray rejection |
+|---|---|---|
+| first call, answered by the cloud | 8 to 33 | 4 to 16 |
+| status `preparing` | 33 | 15 |
+| the page sees `Error: unrelated` with no handler | none | 19 |
+| `prep-slow`, once | 2 033, `elapsedMs` 2000 | 2 016, `elapsedMs` 2001 |
+| first value of `control.progress` above 0 | 0.163 at 3 786 | 0.163 at 3 423 |
+| a middle value | 0.653 at 3 883 | 0.653 at 3 520 |
+| last value below 1 | 0.980 at 5 456 | 0.980 at 4 872 |
+| `upgrade` to the local model, status `ready` | 6 874 | 6 237 |
+| later call, answered by the local model | 8 065, in 172 ms | 8 060, in 210 ms |
+| `prep-error` events | 0 | 0 |
+| cloud requests in the whole run | 1 | 1 |
+| weight files and weight requests | 7 and 7 | 7 and 7 |
+
+`control.progress` took 8 values in each run: 0, six values between 0 and 1, and 1.
+
+An earlier run of the same spec at the tree of 6cb5e78 gave the same result: 2 passed, `upgrade` at 6 477 ms and at 6 314 ms.
+
+The same spec with `src/prepare.ts` and `src/index.ts` of a2915fa (the old rule): the scenario with the stray rejection failed. `prep-error` fired at 14 ms with `final=true`. The status went back to `ready` at 14 ms. No `prep-slow` and no `upgrade` came. The model was in the browser cache at 10 068 ms. The later call at 40 201 ms was answered by the cloud, and the cloud got 2 requests.
+
+**VERIFY-DONE: the second pass in real Chrome, 2026-12-05. Leased runs of `playwright/tests/prep-slow.pwtest.ts`. (1) Tree of f204b55: 2 passed. No stray rejection: `prep-slow` at 2 033 ms, progress 0.163, 0.653, 0.980, `upgrade` at 6 874 ms. With the stray rejection at 19 ms: `prep-slow` at 2 016 ms, progress 0.163, 0.653, 0.980, `upgrade` at 6 237 ms, 0 `prep-error`. In both, the local model answered the later call, the cloud got 1 request, and 7 weight files were requested once each. (2) The old rule: 1 passed, 1 failed. The stray rejection gave `prep-error` at 14 ms, no `upgrade`, and 2 cloud requests.
+
+**VERIFY-DONE: the progress of a transformers.js load in real Chrome, 2026-12-05. One leased run of a script that is not in the repository. Tree of e229604, target `transformers-js/onnx-community/SmolLM2-360M-Instruct-ONNX`, budget 2 000, a new empty profile, started with `control.warm()`. `prep-slow` at 2 003 ms, `upgrade` at 9 616 ms, no `prep-error`, no unhandled rejection. `control.progress` took 41 values. It read 0.273 at 957 ms and 0.99997 at 960 ms, and kept that value until 1 at 9 616 ms. So the path works, and the number does not show the download.
+
+### Outside the allowlist, second pass
+
+Nothing outside the allowlist was changed.
+
+- `src/adapters/types.ts` was not needed.
+- `src/dom-glue/` is unchanged. The comment of `addUnhandledRejectionListener` still says what the listener is for.
+- The documentation hook reports the style hits that `docs/DESIGN.md`, `CHANGELOG.md` and `docs/DEPLOYMENT.md` had before this pass: 135, 28 and 43. This pass added none, and they were left.
+
 ## Outside the allowlist
 
 - `tests/properties-prepare.test.ts` was changed. The allowlist names `tests/prepare*.test.ts`, which this file does not match. It holds the injected timers that the task points to. Two of its tests asserted the old behavior, so no honest fix leaves it green. A copy of its setup in a new file is a test clone.
 - `tests/index-options.test.ts` matches `tests/index-*.test.ts` and gained the moved test.
 
-Not changed, and out of date after this lane:
-
-- `README.md`, the comment after `on(event, handler)` in the `Control` block: the event list lacks `'prep-slow'`. The line is not about the budget.
-- `docs/DESIGN.md`, the `Control` block: no `on(event: 'prep-slow', ...)` line. The block is outside the preparation section.
-- `examples/prep-policies.ts`: the comment on `budgetMs` says "wall-clock cap per prep attempt (default 60s)".
+Three places were out of date after the first pass: the event list of `README.md`, the `Control` block of `docs/DESIGN.md`, and the comment on `budgetMs` in `examples/prep-policies.ts`. The second pass corrected all three.
 
 The documentation hook of this machine reports style hits on lines of `docs/DESIGN.md` and `CHANGELOG.md` that this lane did not write. They were left.
 
@@ -164,13 +274,13 @@ The documentation hook of this machine reports style hits on lines of `docs/DESI
 
 ## Board changes owed
 
-New rows, one per defect that this lane found and did not fix. Default on silence for each: the behavior stays.
+The second pass corrected four rows of the first list, and they are gone: the progress of the default loader, the listener for every unhandled rejection, the comment in `examples/prep-policies.ts`, and the event lists without `'prep-slow'`.
 
-1. With the default loader `control.progress` reads 0 for the whole download and 1 at its end. Both providers offer real fractions (`createSessionWithProgress(onDownloadProgress)`), and `loadFirst` in `src/adapters/serial-model.ts` calls it with no argument. With loads of 63 s to 482 s, an interface has no number to show. Cost: medium. Condition: `gone:src/adapters/serial-model.ts|await inner\.createSessionWithProgress\(\)`.
-2. `prepare.abort()` cannot stop a load either. When the connection turns constrained during a download, `prep-deferred` fires with reason `network` and the status becomes `downgraded`, and the download goes on. The interface says the download was skipped while it still uses the link. When it ends, nothing notices, as with the budget before this lane. Cost: medium. Condition: human (the fix is a decision: keep the run and say so, or accept the orphan).
-3. The `unhandledrejection` listener of `src/prepare.ts` is attached for the whole run. It ends the run as `error` for any unhandled rejection in the page, also one that has nothing to do with the load. The target gets a health mark and the next target starts while the first load still runs: behind it in the queue for the same engine, beside it for another engine. The first load then belongs to a run that is over. Its end is ignored, and the model reaches the cache with nothing to notice it. That is the defect of this lane again, by another door. Before this lane a run lasted at most 60 s. Now the door is open for as long as the load. Cost: medium to high. Condition: human (the listener cannot tell whose rejection it sees).
-4. A load that never settles leaves `control.status` at `'preparing'` for the life of the page, and `control.warm()` does nothing then. `prep-slow` is the one signal. Before this lane the status went back to `'ready'` after the budget. Cost: low, the cloud keeps serving. Condition: human.
-5. `examples/prep-policies.ts` describes `budgetMs` as a cap. Cost: low. Condition: `gone:examples/prep-policies.ts|wall-clock cap`.
-6. The event lists in `README.md` and in the `Control` block of `docs/DESIGN.md` lack `'prep-slow'`. Cost: low. Condition: human (the fix adds text and removes none, so no pattern goes away).
-7. `EventMap` in `src/events.ts` and `ControlEventMap` in `src/index.ts` are the same map, written twice. A new event must be added to both. `tsgo` reports nothing for an event that one of them lacks. Cost: low. Condition: `gone:src/index.ts|export type ControlEventMap = \{`.
-8. The mutation baseline is stale for `src/events.ts`, `src/index.ts` and `src/prepare.ts`, and the gate set fails on it. Owed on the main branch after the merge: `bun run mutation` on the clean tree, then `node scripts/check-mutation.mjs --write`. Cost: a push is refused until then. Condition: human (the stale row of the gate goes away with the new baseline, and no file pattern says so).
+The rows that remain, and two new ones. Each is a defect that this lane found and did not correct. Default on silence for each: the behavior stays.
+
+1. `prepare.abort()` cannot stop a load. If the connection turns constrained during a download, `prep-deferred` fires with reason `network` and the status becomes `downgraded`, and the download goes on. The interface says the download was skipped while it still uses the link. The end of the download goes unnoticed. Cost: medium. Condition: human (the correction is a decision: keep the run and say so, or accept the orphan).
+2. A load that never settles leaves `control.status` at `'preparing'` for the life of the page, and `control.warm()` does nothing then. `prep-slow` is the one signal. Since the second pass this also covers a failure that an engine leaves in a detached promise with a plain platform error. Cost: low, the cloud keeps serving. Condition: human.
+3. `EventMap` in `src/events.ts` and `ControlEventMap` in `src/index.ts` are the same map, written twice. A new event must be added to both. `tsgo` reports nothing for an event that one of them lacks. Cost: low. Condition: `gone:src/index.ts|export type ControlEventMap = \{`.
+4. The mutation baseline is stale for `src/adapters/serial-model.ts`, `src/events.ts`, `src/index.ts`, `src/prep-trigger.ts` and `src/prepare.ts`, and the gate set fails on it. Owed on the main branch after the merge: `bun run mutation` on the clean tree, then `node scripts/check-mutation.mjs --write`. Cost: a push is refused until then. Condition: human (the stale row of the gate goes away with the new baseline, and no file pattern says so).
+5. New. With transformers.js, `control.progress` reads near 1 after about one second and stays there until the model is ready. Seen in Chrome: 0.99997 at 960 ms of a load of 9 616 ms. The engine counts a file from the moment the file starts, and `warmUpLoader` passes on only a fraction that rises. An interface shows "100%" for the whole download. Options: count bytes in the adapter with the raw progress events of the provider and the size from the catalog, or let the fraction fall. Cost: medium. Condition: human (the choice between the two is a product decision).
+6. New. A `LoadSettingError` with no handler ends a preparation that is inside its budget. The error can come from another load in the page, and it ends the preparation all the same. The target gets a health mark and the end of its load goes unnoticed. No second download starts beside it. Cost: low, the case needs a second user of the provider packages in the page. Condition: human (no test of the reason can tell the two loads apart).
