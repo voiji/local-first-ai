@@ -11,8 +11,18 @@ import { AnyNumberSchema } from '../schemas';
 
 const NonEmptyStringSchema = v.pipe(v.string(), v.minLength(1));
 
+/**
+ * The adapter limits the router reads. `maxBufferSize` is always read. The
+ * rest are optional: a browser that does not implement a getter leaves it
+ * absent, and the probe reads an absent or throwing limit as unknown.
+ */
 interface MinimalGPUAdapter {
-  limits: { maxBufferSize: number };
+  limits: {
+    maxBufferSize: number;
+    maxStorageBuffersPerShaderStage?: number;
+    maxComputeWorkgroupStorageSize?: number;
+    maxStorageBufferBindingSize?: number;
+  };
 }
 
 interface MinimalGPU {

@@ -410,6 +410,8 @@ export function createWebllmAdapter(
   const canLoad = (entry: RegistryEntry, av: AvailabilitySnapshot): boolean => {
     if (packagesRefused() || owners.blocks(entry.id)) return false;
     if (!av.device.hasGPU) return false;
+    // An adapter below the limits of the WebLLM runtime cannot start it for any model.
+    if (av.device.webllmGpuBlocked !== undefined) return false;
     if (entry.vramMB !== null && av.device.gpuMaxBuffer < entry.vramMB * 1024 * 1024) return false;
     return fitsMemoryBudget(entry, av);
   };
