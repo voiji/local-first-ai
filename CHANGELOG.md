@@ -21,6 +21,8 @@ github · nvidia · sambanova · hyperbolic · mistral
 - Chrome Built-in Prompt API via `@browser-ai/core` — Gemini Nano (Chrome) / Phi Silica (Edge).
 - transformers.js via `@browser-ai/transformers-js` — WebGPU or WASM fallback.
 
+The device probe reads the WebGPU adapter limits that WebLLM needs. An adapter below one of them, as in Firefox with 9 storage buffers for each shader stage, offers no WebLLM model. Background preparation starts no download for it. A failed call then names the limit, the value that WebLLM needs and the value of the adapter.
+
 **Routing**
 
 - Capability-aware: tools, vision, JSON, longContext inferred from each call. The prompt length counts system text, `text` parts and `file` parts that carry inline text. A long document sent as an inline text file sets `longContext` and raises the request-size estimate, as the same text in a `text` part does.
