@@ -112,7 +112,7 @@ CMDS=(
 	"node scripts/check-baseline-commits.mjs"
 	"node scripts/check-temp-dirs.mjs"
 	"node scripts/check-mutation.mjs"
-	"bun run typecheck"
+	"bun run typecheck && bun run typecheck:examples"
 	"bun run test"
 	"bun run build"
 )
