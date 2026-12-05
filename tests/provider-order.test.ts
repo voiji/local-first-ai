@@ -151,9 +151,17 @@ describe('two providers on one step rank in the order of the configuration', () 
   });
 
   it('without a tie the score decides, not the order of the providers', () => {
+    // The best step of every provider holds one number, so the catalogs alone
+    // tie. One override breaks the tie.
+    const top = 'openai/gpt-6.2-astra';
     const best = (order: readonly CloudKey[]): string | undefined =>
-      aiRouter({ providers: configOf(order).providers, costCeiling: 'high' }).control.candidates.get()[0]?.id;
-    expect(best(['openai', 'anthropic'])).toBe(best(['anthropic', 'openai']));
+      aiRouter({
+        providers: configOf(order).providers,
+        costCeiling: 'high',
+        quality: { [top]: 0.95 },
+      }).control.candidates.get()[0]?.id;
+    expect(best(['openai', 'anthropic'])).toBe(top);
+    expect(best(['anthropic', 'openai'])).toBe(top);
   });
 
   it('a child router keeps the order of its root', () => {

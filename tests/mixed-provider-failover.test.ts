@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'bun:test';
 import type { LanguageModelV4, LanguageModelV4CallOptions, LanguageModelV4GenerateResult } from '@ai-sdk/provider';
 import { APICallError } from '@ai-sdk/provider';
+import { cerebrasAdapter } from '../src/adapters/cerebras';
 import { groqAdapter } from '../src/adapters/groq';
-import { hyperbolicAdapter } from '../src/adapters/hyperbolic';
 import { openrouterAdapter } from '../src/adapters/openrouter';
 import { RouterError } from '../src/errors';
 import { createHealth } from '../src/health';
@@ -18,7 +18,7 @@ import { type ModelId, modelIdOrThrow } from '../src/types/branded';
  * if all free entries exhaust.
  *
  * Uses REAL adapter catalogs (groqAdapter, openrouterAdapter,
- * hyperbolicAdapter) so the test catches catalog drift: if a regen
+ * cerebrasAdapter) so the test catches catalog drift: if a regen
  * removes or renames the entries this test exercises, the test
  * breaks loudly rather than silently passing on stale data.
  */
@@ -89,11 +89,11 @@ describe('mixed-provider failover cascade', () => {
     // Take ONE entry per provider from real catalogs. Tier 2 ranking
     // is quality-desc; the cascade follows that order regardless of
     // which provider each entry belongs to.
-    const entries = [
-      firstEntry(groqAdapter.catalog),
-      firstEntry(openrouterAdapter.catalog),
-      firstEntry(hyperbolicAdapter.catalog),
-    ];
+    // The hosts hold two step values, so two entries tie. The weakest entry
+    // is listed first: if the cascade followed the list, it would start there.
+    const weakest = cerebrasAdapter.catalog.find((e) => e.quality < firstEntry(groqAdapter.catalog).quality);
+    if (weakest === undefined) throw new Error('cerebras holds no entry below the best of groq');
+    const entries = [weakest, firstEntry(groqAdapter.catalog), firstEntry(openrouterAdapter.catalog)];
     const ranked = [...entries].sort((a, b) => b.quality - a.quality);
     const [top, mid, bottom] = ranked;
     if (top === undefined || mid === undefined || bottom === undefined) throw new Error('ranked has 3 entries');
@@ -144,11 +144,11 @@ describe('mixed-provider failover cascade', () => {
     const freeEntries = [
       firstEntry(groqAdapter.catalog),
       firstEntry(openrouterAdapter.catalog),
-      firstEntry(hyperbolicAdapter.catalog),
+      firstEntry(cerebrasAdapter.catalog),
     ];
     const lowestFreeQuality = Math.min(...freeEntries.map((e) => e.quality));
 
-    const paidId = modelIdOrThrow('anthropic/claude-sonnet-4-6');
+    const paidId = modelIdOrThrow('anthropic/claude-sonnet-5-5');
     const paidEntry: RegistryEntry = {
       id: paidId,
       provider: 'anthropic',
@@ -201,7 +201,7 @@ describe('mixed-provider failover cascade', () => {
     const freeEntries = [
       firstEntry(groqAdapter.catalog),
       firstEntry(openrouterAdapter.catalog),
-      firstEntry(hyperbolicAdapter.catalog),
+      firstEntry(cerebrasAdapter.catalog),
     ];
     const models = new Map<ModelId, LanguageModelV4>();
     for (const e of freeEntries) {

@@ -184,7 +184,7 @@ describe('rank', () => {
       local: true,
       slowOnCpu: true,
     });
-    const uncachedSlow = entry('transformers-js/onnx-community/Llama-3.2-1B-Instruct', 0.7, {
+    const uncachedSlow = entry('transformers-js/onnx-community/Qwen2.5-1.5B-Instruct', 0.7, {
       provider: 'transformers-js',
       local: true,
       slowOnCpu: true,
@@ -204,7 +204,7 @@ describe('rank', () => {
     // scoped to entries that opt in. Future engines that work both ways
     // (e.g. mediapipe-genai) opt in via slowOnCpu: true on their CPU-only
     // entries.
-    const cachedFast = entry('webllm/Qwen2.5-1.5B-Instruct-q4f16_1-MLC', 0.6, {
+    const cachedFast = entry('webllm/Qwen3.5-0.8B-q4f16_1-MLC', 0.6, {
       provider: 'webllm',
       local: true,
     });

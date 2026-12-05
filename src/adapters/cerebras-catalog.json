@@ -1,1 +1,28 @@
-[]
+[
+  {
+    "id": "cerebras/qwen-3.8-27b",
+    "step": "standard",
+    "quality": 0.7,
+    "qualitySource": "tier",
+    "contextWindow": 65536,
+    "tools": true,
+    "vision": true,
+    "costTier": "free",
+    "frontier": false,
+    "typicalFirstTokenMs": 500,
+    "capabilitySource": "provider"
+  },
+  {
+    "id": "cerebras/gpt-oss-120b",
+    "step": "cheap",
+    "quality": 0.5,
+    "qualitySource": "tier",
+    "contextWindow": 65536,
+    "tools": true,
+    "vision": false,
+    "costTier": "free",
+    "frontier": false,
+    "typicalFirstTokenMs": 500,
+    "capabilitySource": "provider"
+  }
+]

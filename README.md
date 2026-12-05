@@ -42,11 +42,11 @@ for await (const chunk of result.textStream) write(chunk);
 
 ### What happens today
 
-With this configuration, the cloud answers every call in a typical browser today. No local model is downloaded, and no event reports that. The reasons:
+With this configuration, the cloud answers first. In a Chrome browser with WebGPU on a device that reports 16 GB of memory or more, the router then downloads `webllm/Qwen3.5-2B-q4f16_1-MLC` (1032 MB) in the background, and later calls are answered on the device. On other devices the cloud answers every call. The conditions:
 
 - To replace the cloud, a local model needs a quality number that passes the quality floor, `minLocalQuality`. The default floor is 0.5.
-- Two local models pass the default floor today. `webllm/Phi-4-mini-instruct-q4f16_1-MLC` needs 8894 MB of memory. `webllm/Qwen2.5-7B-Instruct-q4f16_1-MLC` needs 12579 MB.
-- The router gives a page half of the device memory that the browser reports. Chrome reports 8 GB at most, so a page in Chrome gets 4096 MB. A desktop browser that reports no memory also gets 4096 MB. Safari on a Mac gets 1500 MB at most.
+- Four local models pass the default floor today. `webllm/Qwen3.5-2B-q4f16_1-MLC` needs the least memory: 4324 MB, measured in Chrome 158 on one machine.
+- The router gives a page half of the device memory that the browser reports. A device that reports 16 GB gets 8192 MB, and the model fits. A device that reports 8 GB gets 4096 MB, and so does a desktop browser that reports no memory. The model does not fit there. Safari on a Mac gets 1500 MB at most.
 - Every transformers.js model and the Chrome Prompt API model are below the default floor. With a cloud key, they do not serve.
 
 On a server there is no browser, so the cloud answers every call there too.
@@ -184,20 +184,20 @@ const { model, control } = aiRouter(config, options);
 
 `providers.local` turns on the local engines. `true` turns on all three. An object selects some: `{ webllm?, transformersJs?, promptApi? }`.
 
-A model id has the form `provider/model`, for example `'anthropic/claude-sonnet-4-6'`.
+A model id has the form `provider/model`, for example `'anthropic/claude-sonnet-5-5'`.
 
 ```ts
 // Local models only. No prompt leaves the browser.
 aiRouter({ providers: { local: true }, privacy: 'local' }, { availability });
 
 // Your own quality numbers, as a map. Other models keep the catalog number.
-aiRouter({ providers, quality: { 'anthropic/claude-sonnet-4-6': 0.97, 'openai/gpt-4.1': 0.65 } });
+aiRouter({ providers, quality: { 'anthropic/claude-sonnet-5-5': 0.97, 'openai/gpt-6.2-sol': 0.65 } });
 
 // Your own quality numbers, as a function. Return null to keep the catalog number.
 aiRouter({ providers, quality: (entry, ctx) => (ctx.required.tools && entry.provider === 'anthropic' ? 0.95 : null) });
 
 // One model, for a test. A pinned call has one candidate and does not fail over.
-aiRouter({ providers, pin: 'anthropic/claude-sonnet-4-6' });
+aiRouter({ providers, pin: 'anthropic/claude-sonnet-5-5' });
 ```
 
 ### `options`

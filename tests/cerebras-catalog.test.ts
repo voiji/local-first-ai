@@ -2,10 +2,8 @@ import { describe, expect, it } from 'bun:test';
 import { cerebrasAdapter } from '../src/adapters/cerebras';
 
 describe('Cerebras adapter', () => {
-  // Catalog can be empty (operator chose to ship 0 entries while
-  // cerebras's lineup turns over). When non-empty, every entry must
-  // still meet the same structural rules as other cloud adapters.
-  it('catalog: well-formed when non-empty, namespaced under cerebras/', () => {
+  it('catalog: two rows, well-formed, namespaced under cerebras/', () => {
+    expect(cerebrasAdapter.catalog.length).toBe(2);
     for (const entry of cerebrasAdapter.catalog) {
       expect(entry.id).toMatch(/^cerebras\//);
       expect(entry.provider).toBe('cerebras');

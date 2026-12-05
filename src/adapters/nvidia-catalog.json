@@ -1,15 +1,28 @@
 [
   {
-    "id": "nvidia/meta/llama-3.3-70b-instruct",
-    "quality": 0.145,
-    "qualitySource": "estimated",
-    "qualityRef": "estimated: carried over from the retired benchmark blend",
-    "contextWindow": 131072,
+    "id": "nvidia/nvidia/nemotron-3-ultra-550b-a55b",
+    "step": "standard",
+    "quality": 0.7,
+    "qualitySource": "tier",
+    "contextWindow": 262144,
     "tools": true,
     "vision": false,
     "costTier": "low",
     "frontier": false,
-    "typicalFirstTokenMs": 603,
+    "typicalFirstTokenMs": 600,
+    "capabilitySource": "openrouter"
+  },
+  {
+    "id": "nvidia/nvidia/nemotron-3.5-lightning-30b-a3b",
+    "step": "cheap",
+    "quality": 0.5,
+    "qualitySource": "tier",
+    "contextWindow": 262144,
+    "tools": true,
+    "vision": false,
+    "costTier": "low",
+    "frontier": false,
+    "typicalFirstTokenMs": 600,
     "capabilitySource": "openrouter"
   }
 ]

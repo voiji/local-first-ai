@@ -134,10 +134,10 @@ describe('resolveConfig with quality', () => {
   it('accepts object form and normalizes to function', () => {
     const resolved = resolveConfig({
       providers: { anthropic: 'sk-test' },
-      quality: { 'anthropic/claude-sonnet-4-6': 0.95 },
+      quality: { 'anthropic/claude-sonnet-5-5': 0.95 },
     });
     expect(typeof resolved.quality).toBe('function');
-    const haiku = resolved.registry.byId.get(modelIdOrThrow('anthropic/claude-sonnet-4-6'));
+    const haiku = resolved.registry.byId.get(modelIdOrThrow('anthropic/claude-sonnet-5-5'));
     expect(haiku).toBeDefined();
     if (haiku) {
       const score = resolved.quality?.(haiku, { required: NO_CAPS, availability: NO_AVAILABILITY });

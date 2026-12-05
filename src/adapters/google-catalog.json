@@ -1,9 +1,22 @@
 [
   {
-    "id": "google/gemini-2.5-pro",
-    "quality": 0.346,
-    "qualitySource": "estimated",
-    "qualityRef": "estimated: carried over from the retired benchmark blend",
+    "id": "google/gemini-4-carbon",
+    "step": "best",
+    "quality": 0.9,
+    "qualitySource": "tier",
+    "contextWindow": 1048576,
+    "tools": true,
+    "vision": true,
+    "costTier": "high",
+    "frontier": true,
+    "typicalFirstTokenMs": 1400,
+    "capabilitySource": "openrouter"
+  },
+  {
+    "id": "google/gemini-4-hydrogen",
+    "step": "standard",
+    "quality": 0.7,
+    "qualitySource": "tier",
     "contextWindow": 1048576,
     "tools": true,
     "vision": true,
@@ -13,16 +26,29 @@
     "capabilitySource": "openrouter"
   },
   {
-    "id": "google/gemini-2.5-flash",
-    "quality": 0.206,
-    "qualitySource": "estimated",
-    "qualityRef": "estimated: carried over from the retired benchmark blend",
+    "id": "google/gemini-3.8-flash",
+    "step": "cheap",
+    "quality": 0.5,
+    "qualitySource": "tier",
     "contextWindow": 1048576,
     "tools": true,
     "vision": true,
     "costTier": "low",
     "frontier": false,
-    "typicalFirstTokenMs": 596,
+    "typicalFirstTokenMs": 600,
+    "capabilitySource": "openrouter"
+  },
+  {
+    "id": "google/gemini-3.5-flash-lite",
+    "step": "cheap",
+    "quality": 0.5,
+    "qualitySource": "tier",
+    "contextWindow": 1048576,
+    "tools": true,
+    "vision": true,
+    "costTier": "low",
+    "frontier": false,
+    "typicalFirstTokenMs": 600,
     "capabilitySource": "openrouter"
   }
 ]

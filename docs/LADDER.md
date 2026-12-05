@@ -24,21 +24,75 @@ The catalog schema (`src/adapters/catalog.ts`) refuses a row with no `qualitySou
 
 ## The ladder today
 
-TODO(owner): put the approved ladder table here. The decision that fills it is the review of the ladder: which models sit on each size step and each price step, and the quality number of each.
+The owner approved this ladder. It was applied to the catalogs on 2026-12-05. The proposal with every source link is `docs/lanes/ladder-proposal.md`.
 
-Until then, the catalogs hold these rows:
+### Local rows
 
-- 25 cloud rows for 10 providers. The Cerebras catalog is empty.
-- 8 local rows: 5 for WebLLM and 3 for transformers.js.
-- 1 built-in row, `prompt-api/text`, with quality 0.4.
+The quality of a local row is its MMLU-Pro overall accuracy, rounded to two decimals. Every local row is `published`.
 
-Every row is `estimated` today. Each `qualityRef` says that the number is carried over from the retired benchmark data. No row is `published` or `tier`.
+| Step | Engine | Row | Family | Quality | `qualityRef` |
+|---|---|---|---|---|---|
+| 0.4B | WebLLM | `webllm/SmolLM2-360M-Instruct-q4f16_1-MLC` | SmolLM2 | 0.11 | MMLU-Pro 0.114, TIGER-Lab 2026-03 |
+| 0.4B | transformers.js | `transformers-js/onnx-community/SmolLM2-360M-Instruct-ONNX` | SmolLM2 | 0.11 | MMLU-Pro 0.114, TIGER-Lab 2026-03 |
+| 1B | WebLLM | `webllm/Qwen3.5-0.8B-q4f16_1-MLC` | Qwen3.5 | 0.30 | MMLU-Pro 0.297, vendor card 2026-03 |
+| 1B | transformers.js | `transformers-js/onnx-community/Qwen2.5-1.5B-Instruct` | Qwen2.5 | 0.32 | MMLU-Pro 0.321, vendor via TIGER-Lab 2026-03 |
+| 2B | WebLLM | `webllm/Qwen3.5-2B-q4f16_1-MLC` | Qwen3.5 | 0.55 | MMLU-Pro 0.553, vendor card 2026-03 |
+| 4B | WebLLM | `webllm/Qwen3.5-4B-q4f16_1-MLC` | Qwen3.5 | 0.79 | MMLU-Pro 0.791, vendor card 2026-03 |
+| 4B | WebLLM | `webllm/Phi-4-mini-instruct-q4f16_1-MLC` | Phi-4 | 0.53 | MMLU-Pro 0.528, vendor via TIGER-Lab 2026-03 |
+| 8B | WebLLM | `webllm/Qwen3.5-9B-q4f16_1-MLC` | Qwen3.5 | 0.83 | MMLU-Pro 0.825, vendor card 2026-03 |
+
+What these numbers are and are not:
+
+- The four Qwen3.5 scores are vendor numbers. The Qwen team measured them. Only the 9B model has an independent run, on a different benchmark.
+- Every score describes the full-precision base model. Nobody measured the 4-bit browser builds.
+- `Qwen2.5-1.5B` has 1.54B parameters and carries the 1B tag. Its score (0.32) is far below the 2B score.
+- Phi-4-mini is a second choice on the 4B step. Qwen3.5-2B scores higher and needs less memory, so the router prefers it.
+- The Qwen3.5 rows need `@mlc-ai/web-llm` 0.2.83 or later. Older versions do not hold these builds.
+- No transformers.js row reaches the 2B step. A device without WebGPU stays on the cloud by default.
+
+The built-in row is `prompt-api/text`, with quality 0.4 and `qualitySource: 'estimated'`. Gemini Nano in Chrome has no version and no published score. The number sits below the default floor on purpose. If you want the built-in model to serve beside a cloud provider, set `minLocalQuality: 0.4`.
+
+### Cloud rows
+
+Every cloud row is a `tier` row. Its number is the value of its price step.
+
+| Step | Quality | `frontier` |
+|---|---|---|
+| best | 0.9 | `true` |
+| standard | 0.7 | `false` |
+| cheap | 0.5 | `false` |
+
+A provider that makes its own models holds all three steps:
+
+| Provider | best | standard | cheap |
+|---|---|---|---|
+| anthropic | `claude-fable-5-2`, `claude-opus-5-5` | `claude-sonnet-5-5` | `claude-haiku-5-5` |
+| openai | `gpt-6.2-astra` | `gpt-6.2-sol` | `gpt-6.1-terra`, `gpt-6-luna` |
+| google | `gemini-4-carbon` | `gemini-4-hydrogen` | `gemini-3.8-flash`, `gemini-3.5-flash-lite` |
+| mistral | `mistral-large-4-0` | `mistral-small-latest` | `ministral-8b-latest` |
+
+A host serves open-weight models. A host holds no `frontier` row. Its best model enters as standard, and the rest as cheap:
+
+| Host | standard | cheap |
+|---|---|---|
+| groq | `openai/gpt-oss-120b` | `llama-3.3-70b-versatile`, `openai/gpt-oss-20b`, `llama-3.1-8b-instant` |
+| cerebras | `qwen-3.8-27b` | `gpt-oss-120b` |
+| nvidia | `nvidia/nemotron-3-ultra-550b-a55b` | `nvidia/nemotron-3.5-lightning-30b-a3b` |
+| openrouter | `nvidia/nemotron-3-ultra-550b-a55b:free` | `nvidia/nemotron-3.5-super-vl:free`, `google/gemma-4-31b-it:free` |
+
+So each provider with rows has a row that the default `costCeiling: 'standard'` accepts.
+
+The catalogs of `github`, `hyperbolic` and `sambanova` are empty. Nobody verified a model id of these hosts. The adapters stay. If one of them is the only configured provider, `aiRouter()` throws `EmptyCandidatePoolError` and names it. If it is configured beside a provider with rows, it adds no candidate.
+
+**The cloud ids are UNVERIFIED until `bun run verify-catalogs` runs with provider keys.** The proposal read the model pages of OpenAI, Google, Mistral, Groq and NVIDIA through a summarizing fetch, not as raw data. The ids in those catalogs are the ids that fetch returned. The Anthropic page, the Cerebras endpoint and the OpenRouter list were read as raw data. Two capabilities were not verified and are written as absent: `vision` is `false` for `mistral-large-4-0` and for `ministral-8b-latest`. The Cerebras rows state the context of the free tier, 65536.
+
+Two best models of one provider tie at 0.9. With `costCeiling: 'high'`, the catalog order decides between `claude-fable-5-2` and `claude-opus-5-5`.
 
 ## The floor and the ladder
 
-The floor is the option `minLocalQuality`: a number from 0 to 1 that separates local models from the cloud. The default is 0.5 today, in `DEFAULT_MIN_LOCAL_QUALITY` (`src/pipeline/constants.ts`).
+The floor is the option `minLocalQuality`: a number from 0 to 1 that separates local models from the cloud. The owner set the default to 0.5, in `DEFAULT_MIN_LOCAL_QUALITY` (`src/pipeline/constants.ts`).
 
-TODO(owner): set the final value of the default floor. The decision that fills it is the approved ladder, because the floor is a position on the ladder.
+The floor is a position on the ladder. It sits between the 1B step and the 2B step. A test (`tests/ladder.test.ts`) fails if a 2B row is below the default floor or a 1B row is at or above it.
 
 The rule of the floor:
 
@@ -49,16 +103,47 @@ The rule of the floor:
 
 So a quality number near the floor decides more than a rank. It decides whether a device with a cloud provider uses that model at all.
 
-With the rows of today and the default floor, two local rows pass:
+With the default floor, four local rows pass:
 
-| Row | Quality | `peakMemoryMB` |
-|---|---|---|
-| `webllm/Phi-4-mini-instruct-q4f16_1-MLC` | 0.503 | 8894 |
-| `webllm/Qwen2.5-7B-Instruct-q4f16_1-MLC` | 0.602 | 12579 |
+| Row | Quality | `sizeMB` | `vramMB` | `peakMemoryMB` | `contextWindow` |
+|---|---|---|---|---|---|
+| `webllm/Qwen3.5-2B-q4f16_1-MLC` | 0.55 | 1032 | 2245 | 4324 (measured) | 8192 |
+| `webllm/Phi-4-mini-instruct-q4f16_1-MLC` | 0.53 | 2079 | 3438 | 8894 | 16384 |
+| `webllm/Qwen3.5-4B-q4f16_1-MLC` | 0.79 | 2280 | 3868 | 9534 | 16384 |
+| `webllm/Qwen3.5-9B-q4f16_1-MLC` | 0.83 | 4827 | 6433 | 15638 | 16384 |
 
-Every other local row is below the floor: the three other WebLLM rows, every transformers.js row and the built-in row.
+Every other local row is below the floor: the two other WebLLM rows, both transformers.js rows and the built-in row.
 
-The memory gate (`src/memory-budget.ts`) gives a page half of the device memory that the probe reports. A device that reports 16 GB or less has a budget of 8192 MB or less. Neither row fits that budget. So with a cloud provider and the default floor, such a device downloads no local model and stays on the cloud. When you set the floor or the memory numbers of the rows above it, keep this limit in mind.
+### Which device gets a local model above the floor
+
+The memory gate (`src/memory-budget.ts`) gives a page half of the device memory that the probe reports. Chrome 158 on a Mac with 32 GB reported 32 GB, so the page there got 16384 MB. A desktop browser that reports no memory is taken as 8 GB and gets 4096 MB. Safari on a Mac gets 1500 MB at most.
+
+`webllm/Qwen3.5-2B-q4f16_1-MLC` is the smallest row at or above the floor. Its `peakMemoryMB` is 4324, and it is measured. So:
+
+- A device that reports 16 GB or more (a budget of 8192 MB or more) downloads this model in the background and then answers on the device.
+- A device that reports 8 GB, a browser that reports no memory, and Safari stay on the cloud. Board row `ai-router-8gu` records this.
+
+The measurement, on 2026-12-05:
+
+- Machine and browser: Apple M1 Pro, Google Chrome 158, headless, WebGPU, no Worker, a context window of 8192.
+- Method: the sum of the memory footprint (`footprint` on macOS) of every process of that browser, sampled every 1.5 seconds. This sum includes the GPU process. The number is the highest sample minus the browser before the load (262 MB).
+- With a prompt of 2837 tokens, two runs: 3968 MB and 4011 MB.
+- With a prompt of 6037 tokens, one run: 4324 MB. The row holds this number.
+- At the highest sample of a short run, the GPU process held about 2880 MB and the page process about 1240 MB.
+
+The measurement is from one machine. A GPU of another vendor can need a different amount. The memory grows with the length of the prompt by more than the key-value cache (the memory that holds the context) explains: about 310 MB for 3200 more tokens.
+
+The Qwen3.5 models are hybrids. Only every fourth layer keeps a key-value cache, as `layer_types` in the `config.json` of each model says. The memory rule counts those layers only. That gives 12288 bytes per token for the 0.8B and 2B rows and 32768 for the 4B and 9B rows.
+
+The extrapolated numbers err on the high side. The rule gives 5593 MB for the 2B row. One run loaded `webllm/Qwen3.5-9B-q4f16_1-MLC` beside the 2B model at a window of 16384, and that added about 6700 MB. The rule gives 15638 MB. The rows of Phi-4-mini, Qwen3.5-4B and Qwen3.5-9B keep the extrapolated numbers until a person measures them. With those numbers, the two 4B rows need a device that reports 32 GB, and the 9B row loads on no device.
+
+### Thinking text
+
+The Qwen3.5 builds think by default: they write their thoughts into the answer as text, inside `<think>` tags. Seen in Chrome 158: with an answer budget of 120 tokens, the answer ended inside the thoughts.
+
+The WebLLM adapter turns thinking off for these builds and removes the empty `<think>` block that MLC then puts at the start of the answer (`src/adapters/webllm-thinking.ts`). If you want the thoughts, pass an `extra_body` for `web-llm` in `providerOptions`. The adapter then changes nothing.
+
+Nobody knows in which mode the vendor measured MMLU-Pro. So the quality numbers of the Qwen3.5 rows can be too high for the mode that the adapter uses.
 
 ## How to add or change a model
 
@@ -73,13 +158,13 @@ If you remove a row, search `examples/`, `README.md`, `CHANGELOG.md` and `docs/`
 
 Every row:
 
-- `id`: the provider name, a slash, and the model name of the provider. Example: `webllm/Qwen2.5-7B-Instruct-q4f16_1-MLC`.
+- `id`: the provider name, a slash, and the model name of the provider. Example: `webllm/Qwen3.5-2B-q4f16_1-MLC`.
 - `quality`, `qualitySource`, `qualityRef`: see above.
 - `contextWindow`, `tools`, `vision`: what the model can do. The router reads them to drop a model that cannot serve a call.
 - `costTier`: `free`, `low`, `medium` or `high`, from the published prices of the provider. A local row is `free`.
-- `frontier`: `true` for a model that `costCeiling: 'standard'` excludes.
+- `frontier`: `true` for a model that `costCeiling: 'standard'` excludes. Only the best step of a provider that makes its own models is `frontier`.
 - `typicalFirstTokenMs`: an approximate time to the first token.
-- `step` and `family` (optional): the step of the row on the ladder and its model family. They stay in the catalog and do not reach the router.
+- `step` and `family`: the step of the row on the ladder and its model family. A local row has a size step (`0.4B`, `1B`, `2B`, `4B`, `8B`) and a family. A cloud row has a price step (`best`, `standard`, `cheap`). They stay in the catalog and do not reach the router.
 
 A local row also has:
 
@@ -95,6 +180,8 @@ The memory rule is in one file, `scripts/local-memory-rule.ts`. It computes the 
 
 Do not compute the numbers by hand. Run `bun run verify-local-catalogs`. It prints the numbers that the rule expects beside the numbers of the catalog, and flags a difference above 2%. Copy the expected numbers into the row.
 
+One field of a WebLLM row is an exception: `sizeMB`. It holds the size of the weights repository on Hugging Face, which is the download a user pays for. The rule expects 85% of the GPU memory instead, which is far more for every row of today. `vramMB`, `peakMemoryMB` and `kvBytesPerCtxToken` of a WebLLM row follow the rule.
+
 If a transformers.js row has two builds, write the memory numbers of the larger build.
 
 ## How to check the catalogs
@@ -109,7 +196,9 @@ Both scripts print what they find and write no file.
 
 `verify-local-catalogs` checks that each build exists and that each `dtype` file exists. For each family in a local catalog, it also prints the prebuilt builds that the catalog lacks. When you look for a newer model, read that list.
 
-The memory check needs the `config.json` of the base model. A gated repository answers 401 or 403 without a token, and the row then counts as not checked. The last line of the output states how many rows the memory check ran for. If the check ran for every row, the last line reads "Every check passed". With an unchecked row the script exits with code 3. `bun run verify-local-catalogs --allow-unchecked` accepts unchecked rows and exits with code 0. One row is unchecked today: the Llama 3.2 row of the WebLLM catalog, whose base repository is gated.
+The memory check needs the `config.json` of the base model. A gated repository answers 401 or 403 without a token, and the row then counts as not checked. The last line of the output states how many rows the memory check ran for. With an unchecked row and no failed check, the script exits with code 3. `bun run verify-local-catalogs --allow-unchecked` accepts unchecked rows. No row is unchecked today.
+
+The script exits with code 1 today. It flags `sizeMB` of all six WebLLM rows, for the reason given in the section on the memory numbers. Every other check passes. The flag stays until the size constant of the rule is corrected.
 
 `verify-catalogs` needs the provider keys in the environment, so it is a manual step before a release.
 

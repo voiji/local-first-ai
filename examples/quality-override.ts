@@ -20,9 +20,9 @@ const { model: byScores } = aiRouter({
   providers: { anthropic: env.ANTHROPIC_API_KEY, openai: env.OPENAI_API_KEY },
   quality: {
     // Your evals say Sonnet 4.6 punches above its weight for extraction.
-    'anthropic/claude-sonnet-4-6': 0.97,
+    'anthropic/claude-sonnet-5-5': 0.97,
     // GPT-4.1 underperforms on your domain; bump it down.
-    'openai/gpt-4.1': 0.65,
+    'openai/gpt-6.2-sol': 0.65,
   },
 });
 

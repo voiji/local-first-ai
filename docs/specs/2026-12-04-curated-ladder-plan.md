@@ -13,7 +13,8 @@ Spec: `docs/specs/2026-12-04-curated-ladder-design.md`. Status: approved by the 
 | T10, T11 | done. Merged (93a67ed). The error text names the floor (df81b92). |
 | Gates | passed at 4c9e49a. Mutation baseline 205 of 2478. Sweep 5 passed, 0 failed, 6 skipped. |
 | T12 to T15 | in progress on `lane/catalogs`. |
-| T16, T17 | not started. T16 waits for the owner. |
+| T16 | applied on `lane/ladder` on 2026-12-05, after the owner's decisions. Report: `docs/lanes/ladder.md`. Two verifications are owed there: one load of Qwen3.5-2B in real Chrome, and its measured peak memory with the fit test. |
+| T17 | not started. |
 
 ## Plan header: surprises from the seam-scan
 

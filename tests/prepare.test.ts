@@ -2,7 +2,7 @@ import { describe, expect, it } from 'bun:test';
 import { createPrepare, type PrepareDeps, type PrepareStatus } from '../src/prepare';
 import { type ModelId, modelIdOrThrow } from '../src/types/branded';
 
-const TARGET = modelIdOrThrow('webllm/Llama-3.2-1B-Instruct-q4f16_1-MLC');
+const TARGET = modelIdOrThrow('webllm/Qwen3.5-0.8B-q4f16_1-MLC');
 
 const wait = (ms: number) => new Promise<void>((res) => setTimeout(res, ms));
 

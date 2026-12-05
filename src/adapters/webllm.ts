@@ -22,6 +22,7 @@ import {
 } from './serial-model';
 import type { BuildContext, LanguageModelBuilder, LocalAdapter } from './types';
 import catalogJson from './webllm-catalog.json';
+import { thinksByDefault, withoutThinking } from './webllm-thinking';
 
 /**
  * Per-call settings for webllm. Three potential fields:
@@ -120,7 +121,7 @@ function mlcToBaseModelId(mlcSuffix: string): string | null {
   const stripped = mlcSuffix.replace(/-q\df\d+_\d+-MLC(-\w+)?$/, '');
   if (/^Llama-3/.test(stripped)) return `meta-llama/${stripped}`;
   if (/^Mistral-/.test(stripped) || /^Ministral-/.test(stripped)) return `mistralai/${stripped}`;
-  if (/^Qwen2(\.5|-)/.test(stripped) || /^Qwen3-/.test(stripped)) return `Qwen/${stripped}`;
+  if (/^Qwen2(\.5|-)/.test(stripped) || /^Qwen3(\.5)?-/.test(stripped)) return `Qwen/${stripped}`;
   if (/^Phi-/.test(stripped)) return `microsoft/${stripped}`;
   if (/^gemma-2/.test(stripped) || /^gemma3-/.test(stripped)) return `google/${stripped}`;
   if (/^SmolLM2/.test(stripped)) return `HuggingFaceTB/${stripped}`;
@@ -377,7 +378,9 @@ export function createWebllmAdapter(
     const hit = models.get(suffix);
     if (hit !== undefined && hit.worker === worker) return hit.model;
     const inner = modelOf(suffix, ctx);
-    const calls = clearedAfterInterrupt(inner);
+    const cleared = clearedAfterInterrupt(inner);
+    // A model that thinks by default answers with no thoughts in its text.
+    const calls = thinksByDefault(suffix) ? withoutThinking(cleared) : cleared;
     const id = `${ENGINE}/${suffix}`;
     // One build per model, so the catalog id is the key. `canLoad` reads the same key.
     const tenant: WorkerTenant = { key: id, id };

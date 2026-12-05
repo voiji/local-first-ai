@@ -25,7 +25,7 @@ describe('real provider error shape (smoke check)', () => {
       apiKey: 'test',
       fetch: (() => Promise.resolve(status503())) as unknown as typeof fetch,
     });
-    const model = client('claude-sonnet-4-6');
+    const model = client('claude-sonnet-5-5');
     let captured: unknown;
     try {
       await model.doGenerate(callOptions());
@@ -45,7 +45,7 @@ describe('real provider error shape (smoke check)', () => {
       fetch: (() =>
         Promise.resolve(new Response('', { status: 429, statusText: 'Too Many Requests' }))) as unknown as typeof fetch,
     });
-    const model = client('gpt-4.1-mini');
+    const model = client('gpt-6-luna');
     let captured: unknown;
     try {
       await model.doGenerate(callOptions());
@@ -81,7 +81,7 @@ describe('end-to-end router failover with a real anthropic provider', () => {
   };
 
   const realAnthropicEntry: RegistryEntry = {
-    id: modelIdOrThrow('anthropic/claude-sonnet-4-6'),
+    id: modelIdOrThrow('anthropic/claude-sonnet-5-5'),
     provider: 'anthropic',
     local: false,
     quality: 0.9,
@@ -128,7 +128,7 @@ describe('end-to-end router failover with a real anthropic provider', () => {
       apiKey: 'test',
       fetch: (() => Promise.resolve(status503())) as unknown as typeof fetch,
     });
-    const realAnthropicModel = realAnthropic('claude-sonnet-4-6');
+    const realAnthropicModel = realAnthropic('claude-sonnet-5-5');
     const models = new Map<ModelId, LanguageModelV4>([
       [realAnthropicEntry.id, realAnthropicModel],
       [fakeFallbackEntry.id, fakeSuccessModel],
@@ -158,7 +158,7 @@ describe('end-to-end router failover with a real anthropic provider', () => {
       apiKey: 'test',
       fetch: (() => Promise.resolve(status503())) as unknown as typeof fetch,
     });
-    const models = new Map<ModelId, LanguageModelV4>([[realAnthropicEntry.id, realAnthropic('claude-sonnet-4-6')]]);
+    const models = new Map<ModelId, LanguageModelV4>([[realAnthropicEntry.id, realAnthropic('claude-sonnet-5-5')]]);
     const router = createRouter({
       registry: buildRegistry([realAnthropicEntry]),
       health: createHealth(),

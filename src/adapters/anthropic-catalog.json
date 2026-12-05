@@ -1,54 +1,54 @@
 [
   {
-    "id": "anthropic/claude-opus-4-7",
-    "quality": 0.518,
-    "qualitySource": "estimated",
-    "qualityRef": "estimated: carried over from the retired benchmark blend",
+    "id": "anthropic/claude-fable-5-2",
+    "step": "best",
+    "quality": 0.9,
+    "qualitySource": "tier",
     "contextWindow": 1000000,
     "tools": true,
     "vision": true,
     "costTier": "high",
     "frontier": true,
-    "typicalFirstTokenMs": 1384,
-    "capabilitySource": "openrouter"
+    "typicalFirstTokenMs": 1400,
+    "capabilitySource": "provider"
   },
   {
-    "id": "anthropic/claude-sonnet-4-6",
-    "quality": 0.444,
-    "qualitySource": "estimated",
-    "qualityRef": "estimated: carried over from the retired benchmark blend",
+    "id": "anthropic/claude-opus-5-5",
+    "step": "best",
+    "quality": 0.9,
+    "qualitySource": "tier",
     "contextWindow": 1000000,
     "tools": true,
     "vision": true,
-    "costTier": "medium",
-    "frontier": false,
-    "typicalFirstTokenMs": 1128,
-    "capabilitySource": "openrouter"
+    "costTier": "high",
+    "frontier": true,
+    "typicalFirstTokenMs": 1400,
+    "capabilitySource": "provider"
   },
   {
-    "id": "anthropic/claude-sonnet-4-5-20250929",
-    "quality": 0,
-    "qualitySource": "estimated",
-    "qualityRef": "estimated: carried over from the retired benchmark blend",
+    "id": "anthropic/claude-sonnet-5-5",
+    "step": "standard",
+    "quality": 0.7,
+    "qualitySource": "tier",
     "contextWindow": 1000000,
     "tools": true,
     "vision": true,
     "costTier": "medium",
     "frontier": false,
     "typicalFirstTokenMs": 1000,
-    "capabilitySource": "openrouter"
+    "capabilitySource": "provider"
   },
   {
-    "id": "anthropic/claude-haiku-4-5-20251001",
-    "quality": 0.31,
-    "qualitySource": "estimated",
-    "qualityRef": "estimated: carried over from the retired benchmark blend",
-    "contextWindow": 200000,
+    "id": "anthropic/claude-haiku-5-5",
+    "step": "cheap",
+    "quality": 0.5,
+    "qualitySource": "tier",
+    "contextWindow": 1000000,
     "tools": true,
     "vision": true,
-    "costTier": "medium",
+    "costTier": "low",
     "frontier": false,
-    "typicalFirstTokenMs": 737,
-    "capabilitySource": "openrouter"
+    "typicalFirstTokenMs": 600,
+    "capabilitySource": "provider"
   }
 ]

@@ -508,7 +508,7 @@ describe('webllm: a Worker from the caller runs one model', () => {
   // a call on the first model never ended, and every later WebLLM call waited
   // behind it (seen in Chrome, see the lane report).
   const SMALL = 'SmolLM2-360M-Instruct-q4f16_1-MLC';
-  const NEXT = 'Llama-3.2-1B-Instruct-q4f16_1-MLC';
+  const NEXT = 'Qwen3.5-0.8B-q4f16_1-MLC';
   const fakeWorker = (): Worker => ({ postMessage: () => {}, terminate: () => {} }) as unknown as Worker;
 
   const gpu: AvailabilitySnapshot = {

@@ -118,9 +118,9 @@ describe('resolveConfig', () => {
   it('accepts pin to a model in the configured registry', () => {
     const r = resolveConfig({
       providers: { anthropic: 'sk-test' },
-      pin: 'anthropic/claude-sonnet-4-6',
+      pin: 'anthropic/claude-sonnet-5-5',
     });
-    expect(r.pin).toBe('anthropic/claude-sonnet-4-6');
+    expect(r.pin).toBe('anthropic/claude-sonnet-5-5');
   });
 
   it('defaults: privacy=any, costCeiling=default', () => {

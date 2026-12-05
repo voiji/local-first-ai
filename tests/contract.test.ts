@@ -168,8 +168,8 @@ describe('DESIGN.md§44 — pin via canonical provider/model id', () => {
   it('pin against an existing entry shows up as control.current', () => {
     const r = aiRouter({
       providers: { anthropic: 'sk-test' },
-      pin: 'anthropic/claude-sonnet-4-6',
+      pin: 'anthropic/claude-sonnet-5-5',
     });
-    expect(r.control.current.get().id).toBe('anthropic/claude-sonnet-4-6');
+    expect(r.control.current.get().id).toBe('anthropic/claude-sonnet-5-5');
   });
 });

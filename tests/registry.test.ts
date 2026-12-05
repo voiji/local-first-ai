@@ -47,13 +47,14 @@ describe('buildRegistry', () => {
     }
   });
 
-  it('exactly one anthropic entry is frontier (Opus 4.7)', () => {
+  it('two anthropic entries are frontier (Fable 5.2 and Opus 5.5)', () => {
     const r = buildRegistry(['anthropic']);
     const frontier = (r.byProvider.get('anthropic') ?? []).filter((e) => e.frontier);
-    expect(frontier.length).toBe(1);
+    const ids: string[] = frontier.map((e) => e.id);
+    expect(ids).toEqual(['anthropic/claude-fable-5-2', 'anthropic/claude-opus-5-5']);
   });
 
-  it('exactly one openai entry is frontier (GPT-5)', () => {
+  it('exactly one openai entry is frontier (GPT-6.2 Astra)', () => {
     const r = buildRegistry(['openai']);
     const frontier = (r.byProvider.get('openai') ?? []).filter((e) => e.frontier);
     expect(frontier.length).toBe(1);

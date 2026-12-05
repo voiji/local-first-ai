@@ -16,7 +16,7 @@ import { env } from './env';
 
 const { model } = aiRouter({
   providers: { anthropic: env.ANTHROPIC_API_KEY },
-  pin: 'anthropic/claude-sonnet-4-6',
+  pin: 'anthropic/claude-sonnet-5-5',
 });
 
 const { text } = await generateText({ model, prompt: 'Hello' });

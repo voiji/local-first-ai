@@ -44,31 +44,31 @@ describe('pin precedence', () => {
   it("pin wins over costCeiling — pinning a frontier entry works under costCeiling: 'standard'", () => {
     const r = aiRouter({
       providers: { anthropic: 'sk-ant-test' },
-      pin: 'anthropic/claude-opus-4-7',
+      pin: 'anthropic/claude-fable-5-2',
       costCeiling: 'standard',
     });
-    expect(r.control.current.get().id).toBe('anthropic/claude-opus-4-7');
+    expect(r.control.current.get().id).toBe('anthropic/claude-fable-5-2');
   });
 
   it('pin wins over localPreference', () => {
     const r = aiRouter(
       {
         providers: { anthropic: 'sk-ant-test', local: true },
-        pin: 'anthropic/claude-sonnet-4-6',
+        pin: 'anthropic/claude-sonnet-5-5',
         localPreference: 'quality',
       },
       { availability: cached('webllm/Phi-4-mini-instruct-q4f16_1-MLC') },
     );
-    expect(r.control.current.get().id).toBe('anthropic/claude-sonnet-4-6');
+    expect(r.control.current.get().id).toBe('anthropic/claude-sonnet-5-5');
   });
 
   it('pin wins over a quality function that returns 0 for the pinned entry', () => {
     const r = aiRouter({
       providers: { anthropic: 'sk-ant-test' },
-      pin: 'anthropic/claude-sonnet-4-6',
-      quality: (entry) => (entry.id === 'anthropic/claude-sonnet-4-6' ? 0 : 1),
+      pin: 'anthropic/claude-sonnet-5-5',
+      quality: (entry) => (entry.id === 'anthropic/claude-sonnet-5-5' ? 0 : 1),
     });
-    expect(r.control.current.get().id).toBe('anthropic/claude-sonnet-4-6');
+    expect(r.control.current.get().id).toBe('anthropic/claude-sonnet-5-5');
   });
 
   it("pin with privacy: 'local' on a cloud id throws — privacy filter still applies to availability", () => {
@@ -79,7 +79,7 @@ describe('pin precedence', () => {
       aiRouter({
         providers: { local: true },
         privacy: 'local',
-        pin: 'anthropic/claude-sonnet-4-6',
+        pin: 'anthropic/claude-sonnet-5-5',
       }),
     ).toThrow(MissingPinnedModelError);
   });
@@ -114,7 +114,7 @@ describe('localPreference interactions', () => {
     expect(r.control.current.get().provider).toBe('webllm');
     // Frontier filter is independent — no Opus / GPT-5 in the candidate pool.
     const candidateIds = r.control.candidates.get().map((c) => c.id);
-    expect(candidateIds).not.toContain('anthropic/claude-opus-4-7');
+    expect(candidateIds).not.toContain('anthropic/claude-fable-5-2');
   });
 
   it("auto default + no built-in available — falls back to 'latency' behavior", () => {
@@ -175,7 +175,7 @@ describe('privacy × costCeiling', () => {
       costCeiling: 'standard',
     });
     const candidateIds = r.control.candidates.get().map((c) => c.id);
-    expect(candidateIds).not.toContain('anthropic/claude-opus-4-7');
+    expect(candidateIds).not.toContain('anthropic/claude-fable-5-2');
     expect(candidateIds.some((id) => id.startsWith('anthropic/'))).toBe(true);
   });
 });
@@ -278,8 +278,8 @@ describe('with() derivations', () => {
       costCeiling: 'high',
     });
     const child = root.control.with({ costCeiling: 'standard' });
-    const rootHasFrontier = root.control.candidates.get().some((c) => c.id === 'anthropic/claude-opus-4-7');
-    const childHasFrontier = child.control.candidates.get().some((c) => c.id === 'anthropic/claude-opus-4-7');
+    const rootHasFrontier = root.control.candidates.get().some((c) => c.id === 'anthropic/claude-fable-5-2');
+    const childHasFrontier = child.control.candidates.get().some((c) => c.id === 'anthropic/claude-fable-5-2');
     expect(rootHasFrontier).toBe(true);
     expect(childHasFrontier).toBe(false);
   });
@@ -289,9 +289,9 @@ describe('with() derivations', () => {
     // Pin to a frontier id the parent would filter out (costCeiling default
     // 'standard' excludes frontier=true). Child bypasses via pin; parent stays
     // on whatever the standard-tier pool picks.
-    const child = root.control.with({ pin: 'anthropic/claude-opus-4-7' });
-    expect(child.control.current.get().id).toBe('anthropic/claude-opus-4-7');
-    expect(root.control.current.get().id).not.toBe('anthropic/claude-opus-4-7');
+    const child = root.control.with({ pin: 'anthropic/claude-fable-5-2' });
+    expect(child.control.current.get().id).toBe('anthropic/claude-fable-5-2');
+    expect(root.control.current.get().id).not.toBe('anthropic/claude-fable-5-2');
   });
 
   it('multiple with() derivations from same parent — siblings independent', () => {
@@ -301,8 +301,8 @@ describe('with() derivations', () => {
     });
     const a = root.control.with({ costCeiling: 'standard' });
     const b = root.control.with({ costCeiling: 'high' });
-    const aHasFrontier = a.control.candidates.get().some((c) => c.id === 'anthropic/claude-opus-4-7');
-    const bHasFrontier = b.control.candidates.get().some((c) => c.id === 'anthropic/claude-opus-4-7');
+    const aHasFrontier = a.control.candidates.get().some((c) => c.id === 'anthropic/claude-fable-5-2');
+    const bHasFrontier = b.control.candidates.get().some((c) => c.id === 'anthropic/claude-fable-5-2');
     expect(aHasFrontier).toBe(false);
     expect(bHasFrontier).toBe(true);
   });
@@ -359,7 +359,7 @@ describe('candidates signal × policy', () => {
     });
     // No frontier in the ranked candidates.
     for (const c of r.control.candidates.get()) {
-      expect(c.id).not.toBe('anthropic/claude-opus-4-7');
+      expect(c.id).not.toBe('anthropic/claude-fable-5-2');
     }
   });
 

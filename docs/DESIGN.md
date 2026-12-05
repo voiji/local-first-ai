@@ -426,7 +426,7 @@ const { model } = aiRouter({
 ```ts
 const { model } = aiRouter({
   providers: { anthropic: env.ANTHROPIC_KEY },
-  pin:       'anthropic/claude-sonnet-4-6',
+  pin:       'anthropic/claude-sonnet-5-5',
 });
 ```
 
