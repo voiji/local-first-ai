@@ -67,7 +67,7 @@ The memory gate (`src/memory-budget.ts`) gives a page half of the device memory 
 3. Run the checks of the next section.
 4. Before a release, load each new local model in a browser, with and without WebGPU. A model that passes every script can still fail to load.
 
-If you remove a row, search `examples/` and `README.md` for its id. If an example or the README names an id that no catalog holds, a test (`tests/examples-model-ids.test.ts`) fails.
+If you remove a row, search `examples/`, `README.md`, `CHANGELOG.md` and `docs/` for its id. A test (`tests/examples-model-ids.test.ts`) reads the examples, the README, and the code blocks of `CHANGELOG.md`, `docs/DESIGN.md`, `docs/DEPLOYMENT.md` and this page. If one of them names an id that no catalog holds, the test fails.
 
 ### The fields of a row
 
