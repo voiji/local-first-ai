@@ -73,7 +73,7 @@ In a browser page with WebGPU, this then happens:
 3. The download ends. The `upgrade` event fires. Later answers come from the device.
 4. The next visit. The model is in the cache, so the first answer comes from the device.
 
-A background download has no time limit, and a first download can take minutes. `control.progress` shows the download as a fraction from 0 to 1. If the download still runs after 60 seconds, the `prep-slow` event fires once and the download goes on. `prep: { budgetMs }` sets another time for that event.
+A background download has no time limit, and a first download can take minutes. `control.progress` shows the download as a fraction from 0 to 1. With a model of the transformers.js engine, the fraction reads near 1 from the first second. If the download still runs after 60 seconds, the `prep-slow` event fires once and the download goes on. `prep: { budgetMs }` sets another time for that event.
 
 Two cases differ:
 

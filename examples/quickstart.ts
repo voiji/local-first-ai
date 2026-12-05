@@ -89,6 +89,8 @@ const stopUpgrade = control.on('upgrade', ({ from, to }) => console.log(`[upgrad
 
 // Show the download. `control.progress` is `null` while no download runs.
 // During a download it is a fraction from 0 to 1, and it only rises.
+// With a model of the transformers.js engine it reads near 100% from the
+// first second, and the model of this example is such a model.
 const stopProgress = control.progress.subscribe((fraction) => {
   if (fraction !== null) console.log(`[download] ${Math.round(fraction * 100)}%`);
 });
