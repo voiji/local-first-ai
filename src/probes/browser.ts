@@ -32,44 +32,49 @@ export interface ProbeBrowserOpts {
   readonly webllmCandidates?: readonly string[];
 
   /**
-   * Detector for the Chrome Built-in Prompt API. Defaults to a dynamic
-   * import of `@browser-ai/core`'s `doesBrowserSupportBrowserAI()`. Tests
-   * inject a synchronous boolean.
+   * Detector for the Chrome Built-in Prompt API. Defaults to `isSupported`
+   * of the Prompt API adapter, which reads the `LanguageModel` global of the
+   * browser. Tests inject a synchronous boolean.
    */
   readonly detectPromptApi?: () => boolean | Promise<boolean>;
 
   /**
-   * Detector for transformers.js. Defaults to a dynamic import of
-   * `@browser-ai/transformers-js`'s `doesBrowserSupportTransformersJS()`.
+   * Detector for transformers.js. Defaults to `isSupported` of the
+   * transformers.js adapter. It asks the engine package when the package is
+   * there, and reads the browser when the import of the package failed.
    */
   readonly detectTransformersJs?: () => boolean | Promise<boolean>;
 }
 
-const defaultDetectPromptApi = async (): Promise<boolean> => {
-  if (typeof navigator === 'undefined') return false;
-  try {
-    const mod = await import('@browser-ai/core');
-    return mod.doesBrowserSupportBrowserAI();
-  } catch {
-    return false;
-  }
-};
-
-const defaultDetectTransformersJs = async (): Promise<boolean> => {
-  if (typeof navigator === 'undefined') return false;
-  try {
-    const mod = await import('@browser-ai/transformers-js');
-    return mod.doesBrowserSupportTransformersJS();
-  } catch {
-    return false;
-  }
-};
+/**
+ * The part of a local adapter that the probe reads: which models it
+ * serves, whether one of them is in the browser's storage, and whether
+ * the browser can run its engine. An adapter with no `isSupported` reads
+ * as not supported.
+ */
+export type CacheProbedAdapter = Pick<LocalAdapter, 'id' | 'builtIn' | 'catalog' | 'isCached'> &
+  Partial<Pick<LocalAdapter, 'isSupported'>>;
 
 /**
- * The part of a local adapter that the cache probe reads: which models
- * it serves and whether one of them is in the browser's storage.
+ * Whether the browser can run the engine with this adapter id, as the
+ * adapter itself answers. This file imports no engine package: the
+ * adapter holds the one import of its package for the page, and this
+ * question goes through it. An adapter that throws or rejects has not
+ * said "supported". An engine with no adapter in the list cannot serve.
+ *
+ * A package whose import failed is not a "no" here. The adapter then
+ * answers from the browser alone, so the engine stays a candidate and
+ * its first call reports the package by name.
  */
-export type CacheProbedAdapter = Pick<LocalAdapter, 'id' | 'builtIn' | 'catalog' | 'isCached'>;
+async function supportedBy(adapters: readonly CacheProbedAdapter[], id: string): Promise<boolean> {
+  const adapter = adapters.find((a) => a.id === id);
+  if (adapter?.isSupported === undefined) return false;
+  try {
+    return await adapter.isSupported();
+  } catch {
+    return false;
+  }
+}
 
 /**
  * What `probeBrowser` depends on beyond its options. The default is the
@@ -140,8 +145,8 @@ export async function probeBrowser(
   if (typeof navigator === 'undefined') return NO_AVAILABILITY;
 
   const probes = deps.localAdapters.flatMap((adapter) => idsToProbe(adapter, opts).map((id) => ({ adapter, id })));
-  const detectPromptApi = opts.detectPromptApi ?? defaultDetectPromptApi;
-  const detectTransformersJs = opts.detectTransformersJs ?? defaultDetectTransformersJs;
+  const detectPromptApi = opts.detectPromptApi ?? (() => supportedBy(deps.localAdapters, 'prompt-api'));
+  const detectTransformersJs = opts.detectTransformersJs ?? (() => supportedBy(deps.localAdapters, 'transformers-js'));
 
   const [device, cacheChecks, promptApi, transformersJs] = await Promise.all([
     probeDevice(),

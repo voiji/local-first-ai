@@ -169,3 +169,36 @@ describe('allWebllmSuffixes', () => {
     expect(nonLlama).toBe(true);
   });
 });
+
+describe('probeBrowser with its default detectors', () => {
+  it('with no detector from the caller, each engine is asked through its own adapter', async () => {
+    const asked: string[] = [];
+    const supported = (real: CacheProbedAdapter, answer: boolean): CacheProbedAdapter => ({
+      id: real.id,
+      builtIn: real.builtIn,
+      catalog: [],
+      isCached: () => Promise.resolve(false),
+      isSupported: () => {
+        asked.push(real.id);
+        return answer;
+      },
+    });
+
+    const av = await probeBrowser(
+      {},
+      { localAdapters: [supported(transformersJsAdapter, true), supported(promptApiAdapter, false)] },
+    );
+    expect([av.transformersJs, av.promptApi]).toEqual([true, false]);
+
+    const other = await probeBrowser(
+      {},
+      { localAdapters: [supported(transformersJsAdapter, false), supported(promptApiAdapter, true)] },
+    );
+    expect([other.transformersJs, other.promptApi]).toEqual([false, true]);
+    expect(asked.sort()).toEqual(['prompt-api', 'prompt-api', 'transformers-js', 'transformers-js']);
+
+    // An adapter that is not in the list cannot serve, so its engine reads as not supported.
+    const none = await probeBrowser({}, { localAdapters: [] });
+    expect([none.transformersJs, none.promptApi]).toEqual([false, false]);
+  });
+});

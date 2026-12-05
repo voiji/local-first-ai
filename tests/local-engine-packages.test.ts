@@ -15,7 +15,7 @@
  */
 
 import { describe, expect, it } from 'bun:test';
-import type { LanguageModelV4CallOptions, LanguageModelV4GenerateResult } from '@ai-sdk/provider';
+import type { LanguageModelV4, LanguageModelV4CallOptions, LanguageModelV4GenerateResult } from '@ai-sdk/provider';
 import { createBrowserAI } from '@browser-ai/core';
 import { createTransformersJS } from '@browser-ai/transformers-js';
 import { createWebLLM } from '@browser-ai/web-llm';
@@ -26,6 +26,12 @@ import type { LocalAdapter } from '../src/adapters/types';
 import { createWebllmAdapter, webllmAdapter } from '../src/adapters/webllm';
 import type { AvailabilitySnapshot } from '../src/availability';
 import { isLocalRefusal, LocalEnginePackageError, LocalEngineUnusableError } from '../src/errors';
+import { type AttemptEvent, createEvents } from '../src/events';
+import { createHealth, type SerializedHealth } from '../src/health';
+import { probeBrowser } from '../src/probes/browser';
+import type { Registry, RegistryEntry } from '../src/registry';
+import { createRouter } from '../src/router';
+import { entry as cloudEntry } from './helpers/registry-entry';
 
 const call = (): LanguageModelV4CallOptions => ({
   prompt: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }],
@@ -361,31 +367,63 @@ for (const testCase of absentCases) {
   });
 }
 
+/** Runs `body` in a page that has the global of the Prompt API, and takes it away after. */
+async function withPromptApiGlobal<T>(body: () => Promise<T>): Promise<T> {
+  Object.defineProperty(globalThis, 'LanguageModel', { configurable: true, value: {} });
+  try {
+    return await body();
+  } finally {
+    Reflect.deleteProperty(globalThis, 'LanguageModel');
+  }
+}
+
+describe('webllm names the package that is absent', () => {
+  it('with both packages absent it names `@mlc-ai/web-llm`, and the provider package is not imported', async () => {
+    // `@browser-ai/web-llm` imports `@mlc-ai/web-llm` itself. So in an install
+    // that lacks only the engine package, the import of both fails.
+    const mlc = absent<never>('@mlc-ai/web-llm');
+    const provider = absent<never>('@mlc-ai/web-llm');
+    const adapter = createWebllmAdapter(undefined, { provider: provider.importer, mlc: mlc.importer });
+
+    const reason = await rejection(
+      adapter.createProvider().languageModel('some-model', { hasGPU: true }).doGenerate(call()),
+    );
+
+    expect(reason).toBeInstanceOf(LocalEnginePackageError);
+    if (!(reason instanceof LocalEnginePackageError)) return;
+    expect(reason.packageName).toBe('@mlc-ai/web-llm');
+    expect(reason.cause).toBe(mlc.cause);
+    expect(mlc.runs()).toBe(1);
+    expect(provider.runs()).toBe(0);
+  });
+});
+
 describe('a probe of an engine whose package is absent', () => {
-  it('transformers-js: `isSupported` answers false, imports once, and refuses nothing', async () => {
+  it('transformers-js: `isSupported` reads the browser, imports once, and refuses nothing', async () => {
     const missing = absent<never>('@browser-ai/transformers-js');
     const adapter = createTransformersJsAdapter(undefined, missing.importer);
     const entry = adapter.catalog[0];
     if (entry === undefined) throw new Error('the catalog is empty');
 
-    expect(await adapter.isSupported()).toBe(false);
-    expect(await adapter.isSupported()).toBe(false);
+    // A failed import is not an answer about the browser. bun has a
+    // `navigator` and WebAssembly, which is what the engine needs.
+    expect(await adapter.isSupported()).toBe(true);
+    expect(await adapter.isSupported()).toBe(true);
 
-    // bun has a `navigator`, so the probe reached the import.
     expect(missing.runs()).toBe(1);
     expect(adapter.canLoadEntry(entry, capable)).toBe(true);
   });
 
-  it('prompt-api: `isSupported` answers false, imports once, and refuses nothing', async () => {
+  it('prompt-api: `isSupported` reads the global of the browser and imports nothing', async () => {
     const missing = absent<never>('@browser-ai/core');
     const adapter = createPromptApiAdapter(missing.importer);
     const entry = adapter.catalog[0];
     if (entry === undefined) throw new Error('the catalog is empty');
 
     expect(await adapter.isSupported()).toBe(false);
-    expect(await adapter.isSupported()).toBe(false);
+    expect(await withPromptApiGlobal(() => Promise.resolve(adapter.isSupported()))).toBe(true);
 
-    expect(missing.runs()).toBe(1);
+    expect(missing.runs()).toBe(0);
     expect(adapter.canLoadEntry(entry, capable)).toBe(true);
   });
 
@@ -403,6 +441,96 @@ describe('a probe of an engine whose package is absent', () => {
     expect(adapter.canLoadEntry(entry, capable)).toBe(false);
     expect(await adapter.isSupported()).toBe(false);
   });
+});
+
+/**
+ * The whole path, for each engine: `probeBrowser()` with its default
+ * detectors, over adapters whose packages are absent, then a router with the
+ * snapshot that the probe gave.
+ *
+ * bun has no WebGPU, so the device of the snapshot is replaced for WebLLM.
+ * Everything else in the snapshot is what the probe answered.
+ */
+describe('with the default probe, an absent package reaches the caller as a named error', () => {
+  const served: LanguageModelV4GenerateResult = {
+    content: [{ type: 'text', text: 'from the cloud' }],
+    finishReason: { unified: 'stop', raw: undefined },
+    usage: {
+      inputTokens: { total: 1, noCache: 1, cacheRead: undefined, cacheWrite: undefined },
+      outputTokens: { total: 1, text: 1, reasoning: undefined },
+    },
+    warnings: [],
+  };
+  const cloudModel: LanguageModelV4 = {
+    specificationVersion: 'v4',
+    provider: 'fake',
+    modelId: 'cloud',
+    supportedUrls: {},
+    doGenerate: () => Promise.resolve(served),
+    doStream: () => Promise.reject(new Error('not used')),
+  };
+
+  for (const testCase of absentCases) {
+    it(`${testCase.title}`, async () => {
+      const { adapter, runs } = testCase.make();
+      const local = adapter.catalog[0];
+      if (local === undefined) throw new Error('the catalog is empty');
+
+      const probed = await withPromptApiGlobal(() => probeBrowser({}, { localAdapters: [adapter] }));
+      const availability: AvailabilitySnapshot = { ...probed, device: capable.device };
+
+      // The probe did not take the engine out: it is still a candidate.
+      if (testCase.engine === 'transformers-js') expect(probed.transformersJs).toBe(true);
+      if (testCase.engine === 'prompt-api') expect(probed.promptApi).toBe(true);
+      expect(adapter.canLoadEntry(local, availability)).toBe(true);
+
+      // The local model ranks first, and one cloud model stands behind it.
+      const first: RegistryEntry = { ...local, quality: 1 };
+      const cloud = cloudEntry('anthropic/next', { quality: 0.5 });
+      const registry: Registry = {
+        byId: new Map([first, cloud].map((e) => [e.id, e])),
+        byProvider: new Map([
+          [first.provider, [first]],
+          ['anthropic', [cloud]],
+        ]),
+      };
+      const written: SerializedHealth[] = [];
+      const health = createHealth({ storage: { read: () => null, write: (state) => written.push(state) } });
+      const events = createEvents();
+      const attempts: AttemptEvent[] = [];
+      events.on('attempt', (e) => attempts.push(e));
+      const suffix = local.id.slice(adapter.id.length + 1);
+      const router = createRouter({
+        registry,
+        health,
+        events,
+        availability: { ...availability, cachedModels: new Set([first.id]) },
+        config: { privacy: 'any', costCeiling: 'high', minLocalQuality: 0 },
+        resolveModel: (e) =>
+          e.id === first.id ? adapter.createProvider().languageModel(suffix, { hasGPU: true }) : cloudModel,
+        now: () => 0,
+      });
+
+      expect(await router.doGenerate(call())).toEqual(served);
+
+      // The caller's event surface carries the named error, once.
+      expect(attempts.map((e) => [e.id, e.ok])).toEqual([
+        [first.id, false],
+        [cloud.id, true],
+      ]);
+      const reported = attempts[0];
+      if (reported === undefined || reported.ok) throw new Error('the first attempt did not fail');
+      expect(reported.error).toBeInstanceOf(LocalEnginePackageError);
+      if (reported.error instanceof LocalEnginePackageError) {
+        expect(reported.error.packageName).toBe(testCase.packageName);
+      }
+      // No health was marked, and the engine is out of the candidates.
+      expect(written).toEqual([]);
+      expect(adapter.canLoadEntry(local, availability)).toBe(false);
+      // The probe and the call ran one import between them, or none before the call.
+      expect(runs()).toBe(1);
+    });
+  }
 });
 
 /**

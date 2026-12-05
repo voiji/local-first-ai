@@ -327,8 +327,11 @@ export function createWebllmAdapter(
    */
   const importedModel = (suffix: string, ctx: BuildContext): LoadableModel =>
     lazyModel({ provider: 'web-llm', modelId: suffix, supportedUrls: {} }, async () => {
-      const { createWebLLM } = await providerPackage.load();
+      // The engine package first. The provider package imports it too, so in
+      // an install that lacks only the engine package both imports fail, and
+      // the error must name the one that is absent.
       const { prebuiltAppConfig } = await mlcPackage.load();
+      const { createWebLLM } = await providerPackage.load();
       provider ??= createWebLLM();
       const settings = buildWebllmSettings(ctx, { mlcSuffix: suffix, prebuilt: prebuiltAppConfig });
       return settings === undefined ? provider.languageModel(suffix) : provider.languageModel(suffix, settings);

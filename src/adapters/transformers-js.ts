@@ -2,6 +2,7 @@ import type { LanguageModelV4 } from '@ai-sdk/provider';
 import type { TransformersJSProvider } from '@browser-ai/transformers-js';
 import * as v from 'valibot';
 import type { AvailabilitySnapshot } from '../availability';
+import { getGPU } from '../dom-glue';
 import { isAbort, LocalEngineUnusableError } from '../errors';
 import { fitsMemoryBudget } from '../memory-budget';
 import type { RegistryEntry } from '../registry';
@@ -293,7 +294,11 @@ export function createTransformersJsAdapter(
       if (broken !== null || enginePackage.refused()) return false;
       if (typeof navigator === 'undefined') return false;
       const mod = await enginePackage.peek();
-      if (mod === null) return false;
+      // A failed import is not an answer about the browser. The engine needs
+      // WebGPU or WebAssembly, and both can be read with no package. So the
+      // engine stays a candidate, and its first call reports the package by
+      // name (`createEnginePackage`).
+      if (mod === null) return getGPU().isOk() || typeof WebAssembly !== 'undefined';
       try {
         return mod.doesBrowserSupportTransformersJS();
       } catch {

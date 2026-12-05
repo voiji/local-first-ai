@@ -30,10 +30,7 @@ const catalog: readonly RegistryEntry[] = [
 const ENGINE = 'prompt-api';
 
 /** What the adapter reads from `@browser-ai/core`, the provider package. */
-export type PromptApiPackage = Pick<
-  typeof import('@browser-ai/core'),
-  'createBrowserAI' | 'doesBrowserSupportBrowserAI'
->;
+export type PromptApiPackage = Pick<typeof import('@browser-ai/core'), 'createBrowserAI'>;
 
 /**
  * The real import of the provider package. The model itself ships with the
@@ -111,16 +108,16 @@ export function createPromptApiAdapter(importer: () => Promise<PromptApiPackage>
     kind: 'local',
     catalog,
     builtIn: true,
-    async isSupported(): Promise<boolean> {
+    /**
+     * The browser has the Prompt API when it has the `LanguageModel` global.
+     * That is the whole test of the provider package too, so it is read here
+     * with no package. An absent package is then not mistaken for a browser
+     * without the API: the entry stays a candidate, and its first call
+     * reports the package by name (`createEnginePackage`).
+     */
+    isSupported(): boolean {
       if (enginePackage.refused()) return false;
-      if (typeof navigator === 'undefined') return false;
-      const mod = await enginePackage.peek();
-      if (mod === null) return false;
-      try {
-        return mod.doesBrowserSupportBrowserAI();
-      } catch {
-        return false;
-      }
+      return typeof navigator !== 'undefined' && 'LanguageModel' in globalThis;
     },
     /**
      * Built-in engines have no per-model cache concept — Chrome ships the
