@@ -5,6 +5,7 @@ import { type AvailabilitySnapshot, canLoad, isAvailable, NO_AVAILABILITY } from
 import { LOCAL_ADAPTER_TO_KEY, parseConfig, type ResolvedConfig, resolveConfig } from './config';
 import { type CrossTab, withCrossTab } from './cross-tab';
 import { addConnectionChangeListener, getNavigatorConnection } from './dom-glue';
+import { isLocalRefusal, LocalEngineUnusableError } from './errors';
 import {
   type AttemptEvent,
   type CapabilityMismatchEvent,
@@ -47,6 +48,7 @@ export {
   FailedFinishError,
   type FloorHold,
   InvalidProviderConfigError,
+  LocalEnginePackageError,
   LocalEngineUnusableError,
   LocalWorkerHeldError,
   MissingPinnedModelError,
@@ -458,7 +460,16 @@ export function aiRouter(input: Config, opts: AiRouterOptions = {}): { model: La
       if (s.state !== 'downgraded' || s.reason !== 'error' || s.error === undefined) return;
       const failedId = s.target;
       tried.add(failedId);
-      health.mark(failedId, s.error.kind, Date.now());
+      // The same rule as the router (`failedAttempt`): a refusal says the
+      // model cannot run in this page, not that it is broken, so it marks no
+      // health. An engine that is unusable refuses every one of its models,
+      // so its other targets are not started: one event reports the engine.
+      if (!isLocalRefusal(s.error.cause)) {
+        health.mark(failedId, s.error.kind, Date.now());
+      } else if (s.error.cause instanceof LocalEngineUnusableError) {
+        const engine = prepTargets.find((e) => e.id === failedId)?.provider;
+        for (const e of prepTargets) if (e.provider === engine) tried.add(e.id);
+      }
       const now = Date.now();
       const next = prepTargets.find((e) => !tried.has(e.id) && health.isHealthy(e.id, now));
       events.emitPrepError({ id: failedId, error: s.error, final: next === undefined });

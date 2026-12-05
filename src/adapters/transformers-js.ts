@@ -1,7 +1,8 @@
 import type { LanguageModelV4 } from '@ai-sdk/provider';
-import { createTransformersJS, type TransformersJSProvider } from '@browser-ai/transformers-js';
+import type { TransformersJSProvider } from '@browser-ai/transformers-js';
 import * as v from 'valibot';
 import type { AvailabilitySnapshot } from '../availability';
+import { getGPU } from '../dom-glue';
 import { isAbort, LocalEngineUnusableError } from '../errors';
 import { fitsMemoryBudget } from '../memory-budget';
 import type { RegistryEntry } from '../registry';
@@ -9,9 +10,11 @@ import type { ModelId } from '../types/branded';
 import { type CatalogJsonEntry, CatalogJsonSchema, toRegistryEntry } from './catalog';
 import {
   createCallQueue,
+  createEnginePackage,
   createWorkerOwners,
   type LoadableModel,
   type LoadRules,
+  lazyModel,
   loadFirst,
   reportLoadProgress,
   type WorkerTenant,
@@ -55,14 +58,6 @@ const DTYPE_BY_SUFFIX: ReadonlyMap<string, DtypePair> = new Map(
     )
     .filter((p): p is [string, DtypePair] => p !== null),
 );
-
-let cached: TransformersJSProvider | null = null;
-
-function getProvider(): TransformersJSProvider {
-  if (cached) return cached;
-  cached = createTransformersJS();
-  return cached;
-}
 
 /**
  * Pick the ONNX runtime device. transformers.js 3.x removed `'cpu'` as
@@ -108,6 +103,20 @@ export type { LoadableModel };
 
 const ENGINE = 'transformers-js';
 
+/** What the adapter reads from `@browser-ai/transformers-js`, the provider package. */
+export type TransformersJsPackage = Pick<
+  typeof import('@browser-ai/transformers-js'),
+  'createTransformersJS' | 'doesBrowserSupportTransformersJS'
+>;
+
+/**
+ * The real import of the provider package, which is an optional peer of this
+ * library. The provider package imports `@huggingface/transformers` itself, so
+ * this import also fails when that one is absent, and the `cause` of the
+ * error names the package that was not found.
+ */
+const importPackage = (): Promise<TransformersJsPackage> => import('@browser-ai/transformers-js');
+
 /**
  * A model as a tenant of the Worker, from its catalog id and the device it loads
  * on. Two builds of one model are two loads, so the device is part of the key.
@@ -121,7 +130,18 @@ function tenantOf(id: string, device: TransformersSettings['device']): WorkerTen
  * The transformers.js adapter, with its own page state: the model instances and
  * the "engine is unusable" mark. The library uses ONE, `transformersJsAdapter`.
  * A test passes `createModel` to get a fresh adapter around a fake provider
- * model; that is the only reason to call this more than once.
+ * model, or `importer` to get one whose package is absent. Those are the only
+ * reasons to call this more than once.
+ *
+ * ## The package loads when the engine is first needed
+ *
+ * `@browser-ai/transformers-js` is an optional peer. Nothing here imports it
+ * when this module loads. The model the adapter hands out is a `lazyModel`:
+ * its first call imports the package, in the call's own turn. When the import
+ * fails, that call rejects with `LocalEnginePackageError`, every later call
+ * rejects with it at once, and from that call on no entry of this engine
+ * reads as available (see `createEnginePackage`). A test that passes
+ * `createModel` never reaches the package.
  *
  * ## The engine goes unusable after a failed load
  *
@@ -156,9 +176,27 @@ function tenantOf(id: string, device: TransformersSettings['device']): WorkerTen
  * Worker and an attempt must agree with it.
  */
 export function createTransformersJsAdapter(
-  createModel: (suffix: string, settings: TransformersSettings) => LoadableModel = (suffix, settings) =>
-    getProvider().languageModel(suffix, settings),
+  createModel?: (suffix: string, settings: TransformersSettings) => LoadableModel,
+  importer: () => Promise<TransformersJsPackage> = importPackage,
 ): LocalAdapter {
+  const enginePackage = createEnginePackage(ENGINE, '@browser-ai/transformers-js', importer);
+
+  /** One provider for the adapter, made when the first model is built. */
+  let provider: TransformersJSProvider | null = null;
+
+  /**
+   * The provider model, built from the package when it is first asked
+   * something. Until then it says what the provider model says (`provider` and
+   * `supportedUrls` are constants of the provider's model class).
+   */
+  const importedModel = (suffix: string, settings: TransformersSettings): LoadableModel =>
+    lazyModel({ provider: 'transformers-js', modelId: suffix, supportedUrls: {} }, async () => {
+      const { createTransformersJS } = await enginePackage.load();
+      provider ??= createTransformersJS();
+      return provider.languageModel(suffix, settings);
+    });
+  const modelOf = createModel ?? importedModel;
+
   /** The first load failure, once there is one. `null` while the engine is usable. */
   let broken: { readonly cause: unknown } | null = null;
 
@@ -183,9 +221,9 @@ export function createTransformersJsAdapter(
   const owners = createWorkerOwners(ENGINE);
 
   /**
-   * What this engine adds to the load step (`loadFirst`): a call is refused while
-   * the engine is unusable or the Worker is held by another model, and a failed
-   * load marks the engine.
+   * What this engine adds to the load step (`loadFirst`): a call is refused when
+   * the package failed its import, while the engine is unusable or while the
+   * Worker is held by another model, and a failed load marks the engine.
    *
    * The mark follows the load's own failure, not the caller's signal. An abort
    * alone never marks. A load that fails after its caller has left marks all the
@@ -193,6 +231,7 @@ export function createTransformersJsAdapter(
    */
   const rulesFor = (worker: Worker | undefined, tenant: WorkerTenant): LoadRules => ({
     refuse: () => {
+      enginePackage.assertImported();
       assertUsable();
       owners.assertFree(tenant);
     },
@@ -225,7 +264,7 @@ export function createTransformersJsAdapter(
     const key = tenant.key;
     const hit = models.get(key);
     if (hit !== undefined && hit.worker === settings.worker) return hit.model;
-    const inner = createModel(suffix, settings);
+    const inner = modelOf(suffix, settings);
     // The download fractions of the load go to whoever watches this model
     // (`watchLoadProgress`): the default loader of a preparation does.
     const model: LanguageModelV4 = loadFirst(inner, inner, queue, rulesFor(settings.worker, tenant), (fraction) =>
@@ -241,6 +280,7 @@ export function createTransformersJsAdapter(
    */
   const canLoad = (entry: RegistryEntry, av: AvailabilitySnapshot): boolean =>
     broken === null &&
+    !enginePackage.refused() &&
     !owners.blocks(tenantOf(entry.id, pickTransformersDevice(av.device.hasGPU)).key) &&
     av.transformersJs === true &&
     fitsMemoryBudget(entry, av);
@@ -251,10 +291,15 @@ export function createTransformersJsAdapter(
     catalog,
     builtIn: false,
     async isSupported(): Promise<boolean> {
-      if (broken !== null) return false;
+      if (broken !== null || enginePackage.refused()) return false;
       if (typeof navigator === 'undefined') return false;
+      const mod = await enginePackage.peek();
+      // A failed import is not an answer about the browser. The engine needs
+      // WebGPU or WebAssembly, and both can be read with no package. So the
+      // engine stays a candidate, and its first call reports the package by
+      // name (`createEnginePackage`).
+      if (mod === null) return getGPU().isOk() || typeof WebAssembly !== 'undefined';
       try {
-        const mod = await import('@browser-ai/transformers-js');
         return mod.doesBrowserSupportTransformersJS();
       } catch {
         return false;
