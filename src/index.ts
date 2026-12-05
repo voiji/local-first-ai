@@ -12,6 +12,7 @@ import {
   type EventEmitter,
   type PrepDeferredEvent,
   type PrepErrorEvent,
+  type PrepSlowEvent,
   type UpgradeEvent,
 } from './events';
 import { createHealth, createSessionHealthStorage, type Health } from './health';
@@ -58,6 +59,7 @@ export type {
   EventEmitter,
   PrepDeferredEvent,
   PrepErrorEvent,
+  PrepSlowEvent,
   UpgradeEvent,
 } from './events';
 export type { RequiredCapabilities } from './pipeline/capability';
@@ -122,6 +124,7 @@ export type ControlEventMap = {
   attempt: AttemptEvent;
   'prep-error': PrepErrorEvent;
   'prep-deferred': PrepDeferredEvent;
+  'prep-slow': PrepSlowEvent;
   'capability-mismatch': CapabilityMismatchEvent;
 };
 
@@ -157,13 +160,20 @@ export interface Control {
    *                     is delivered a microtask after `aiRouter()` returns:
    *                     subscribe in the same tick to receive it. Events are
    *                     not replayed to a later subscriber.
+   *   `'prep-slow'`     fires once per preparation, when the load still runs
+   *                     after `prep.budgetMs` (target + elapsed ms). The load
+   *                     goes on. `'upgrade'` follows when it ends, at any time.
    */
   on<E extends keyof ControlEventMap>(event: E, handler: (e: ControlEventMap[E]) => void): () => void;
 }
 
 export interface PrepConfig {
   readonly mode?: 'sequential' | 'concurrent' | 'off';
-  /** Wall-clock cap on a single prep attempt. Default 60_000 per DESIGN.md§132. */
+  /**
+   * Time after which a preparation that still loads fires `'prep-slow'`.
+   * Default 60_000. It stops nothing: the load goes on, and the model
+   * serves when the load ends.
+   */
   readonly budgetMs?: number;
   /** Auto-skip prep on slow connections (default true). */
   readonly respectsConnection?: boolean;
@@ -184,7 +194,9 @@ export interface AiRouterOptions {
   /**
    * Engine loader for progressive enhancement. Called when the router
    * decides to prepare an uncached webllm target on first call. Receives
-   * target id, abort signal, and a 0..1 progress callback.
+   * target id, abort signal, and a 0..1 progress callback. The signal
+   * aborts when the connection turns constrained during the load, and
+   * never because of `prep.budgetMs`.
    *
    * Default: triggers a tiny doGenerate() against the webllm client to
    * force WebLLM's lazy init. Progress reports 0 then 1 (no granular
@@ -218,9 +230,10 @@ export interface AiRouterOptions {
    *
    *   Object form (power-user / test escape hatch):
    *     `{ mode?, budgetMs?, respectsConnection? }`
-   *       budgetMs — wall-clock cap on a single prep attempt. Default
-   *         60_000 per DESIGN.md§132. Mostly for tests; production
-   *         consumers rarely need it.
+   *       budgetMs — time after which a preparation that still loads
+   *         fires `'prep-slow'`. Default 60_000. It stops nothing: a
+   *         load cannot be stopped, so it goes on and the model serves
+   *         when it ends.
    *       respectsConnection — auto-skip prep when the browser reports
    *         `effectiveType` of `'2g'`/`'slow-2g'`/`'3g'` or
    *         `saveData === true`. Default `true`. Treats prep as
@@ -412,7 +425,7 @@ export function aiRouter(input: Config, opts: AiRouterOptions = {}): { model: La
   }
   const prepare =
     prepMode !== 'off' && prepTarget !== undefined
-      ? buildPrepare(builders, resolved.registry.byId, opts, prepBuildCtx, prepCfg)
+      ? buildPrepare(builders, resolved.registry.byId, opts, prepBuildCtx, prepCfg, events)
       : undefined;
 
   if (prepare && respectsConnection && prepTarget !== undefined) {
@@ -531,12 +544,14 @@ function buildPrepare(
   opts: AiRouterOptions,
   buildCtx: BuildContext,
   prepCfg: ResolvedPrep,
+  events: EventEmitter,
 ): Prepare {
   const baseLoader: PrepareDeps['loadEngine'] = opts.loadEngine ?? defaultEngineLoader(builders, byId, buildCtx);
   const loader: PrepareDeps['loadEngine'] = opts.crossTab ? withCrossTab(opts.crossTab, baseLoader) : baseLoader;
   return createPrepare({
     loadEngine: loader,
     ...(prepCfg.budgetMs !== undefined && { budgetMs: prepCfg.budgetMs }),
+    onSlow: (target, elapsedMs) => events.emit('prep-slow', { target, elapsedMs }),
   });
 }
 

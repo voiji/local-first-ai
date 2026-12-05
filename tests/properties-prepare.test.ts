@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it, setSystemTime } from 'bun:test';
 import * as fc from 'fast-check';
 import { createPrepare, type PrepareDeps, type PrepareStatus } from '../src/prepare';
 import { type ModelId, modelIdOrThrow } from '../src/types/branded';
@@ -83,6 +83,7 @@ afterEach(() => {
     else Reflect.deleteProperty(globalThis, name);
   }
   saved.clear();
+  setSystemTime();
 });
 
 interface Call {
@@ -93,12 +94,21 @@ interface Call {
   readonly reject: (err: unknown) => void;
 }
 
+/** One `onSlow` call. */
+interface Slow {
+  readonly target: ModelId;
+  readonly elapsedMs: number;
+}
+
 /** A loader the test settles by hand. Rejects on abort, like a well-behaved engine. */
 function manualLoader(options: { rejectOnAbort?: boolean; budgetMs?: number } = {}): {
   readonly deps: PrepareDeps;
   readonly calls: Call[];
+  /** Every `onSlow` call, in order. */
+  readonly slow: Slow[];
 } {
   const calls: Call[] = [];
+  const slow: Slow[] = [];
   const base: PrepareDeps = {
     loadEngine(target, signal, onProgress) {
       return new Promise<void>((resolve, reject) => {
@@ -108,9 +118,19 @@ function manualLoader(options: { rejectOnAbort?: boolean; budgetMs?: number } = 
         }
       });
     },
+    onSlow(target, elapsedMs) {
+      slow.push({ target, elapsedMs });
+    },
   };
   const deps: PrepareDeps = options.budgetMs === undefined ? base : { ...base, budgetMs: options.budgetMs };
-  return { deps, calls };
+  return { deps, calls, slow };
+}
+
+/** Fire the budget timer of the live run, as the clock does when the budget has passed. */
+function passBudget(env: Env): void {
+  const [timer] = [...env.timers.values()];
+  if (timer === undefined) throw new Error('no budget timer is pending');
+  timer.fn();
 }
 
 /** Drain the microtask queue so settled promise chains have run. Waits on no clock. */
@@ -151,20 +171,22 @@ describe('createPrepare: budget timer and listener lifecycle', () => {
     expect([...env.timers.values()].map((t) => t.ms)).toEqual([60_000]);
   });
 
+  // `slowFirst`: the budget passes before the run ends. It ends the run no more
+  // than progress does, so every outcome is the same with it and without it.
   it('whatever ends a run clears its timer, detaches its listener and ignores a late timer fire', () => {
-    const outcomes = ['resolve', 'reject', 'abort', 'budget', 'sync-throw'] as const;
+    const outcomes = ['resolve', 'reject', 'abort', 'sync-throw'] as const;
     const expected = {
       resolve: { state: 'ready', target: A },
       reject: { state: 'downgraded', target: A, reason: 'error' },
       abort: { state: 'downgraded', target: A, reason: 'aborted' },
-      budget: { state: 'downgraded', target: A, reason: 'budget' },
       'sync-throw': { state: 'downgraded', target: A, reason: 'error' },
     } as const;
     return fc.assert(
-      fc.asyncProperty(fc.constantFrom(...outcomes), async (outcome) => {
+      fc.asyncProperty(fc.constantFrom(...outcomes), fc.boolean(), async (outcome, slowFirst) => {
         const env = installEnv();
-        const { deps, calls } = manualLoader();
+        const { deps, calls, slow } = manualLoader();
         const loader: PrepareDeps = {
+          ...deps,
           loadEngine(target, signal, onProgress) {
             if (outcome === 'sync-throw') throw new Error('boom');
             return deps.loadEngine(target, signal, onProgress);
@@ -176,10 +198,19 @@ describe('createPrepare: budget timer and listener lifecycle', () => {
         const handler = nth(env.added, 0);
         if (outcome !== 'sync-throw') expect(env.cleared).toEqual([]);
 
+        const live = outcome !== 'sync-throw';
+        if (slowFirst && live) {
+          passBudget(env);
+          expect(prep.status.get()).toEqual({ state: 'preparing', target: A, progress: 0 });
+          expect(callAt(calls, 0).signal.aborted).toBe(false);
+          expect(env.listeners.size).toBe(1);
+        }
+        const slowBeforeTheEnd = slowFirst && live ? 1 : 0;
+        expect(slow.length).toBe(slowBeforeTheEnd);
+
         if (outcome === 'resolve') callAt(calls, 0).resolve();
         if (outcome === 'reject') callAt(calls, 0).reject(new Error('load failed'));
         if (outcome === 'abort') prep.abort();
-        if (outcome === 'budget') [...env.timers.values()][0]?.fn();
         const staleTimer = [...env.timers.values()].map((t) => t.fn);
         await flush();
 
@@ -188,13 +219,15 @@ describe('createPrepare: budget timer and listener lifecycle', () => {
         expect(env.removed).toEqual([handler]);
         expect(env.listeners.size).toBe(0);
 
-        // A timer that fires after the run ended must neither throw nor change the status.
+        // A timer that fires after the run ended must neither throw, nor change
+        // the status, nor report a run that is over as slow.
         const before = prep.status.get();
         for (const fn of staleTimer) fn();
         const lateBudget = [...env.timers.values()];
         for (const t of lateBudget) t.fn();
         await flush();
         expect(prep.status.get()).toBe(before);
+        expect(slow.length).toBe(slowBeforeTheEnd);
       }),
     );
   });
@@ -362,17 +395,6 @@ describe('createPrepare: late results of a finished run', () => {
     expect(prep.status.get()).toEqual({ state: 'downgraded', target: A, reason: 'aborted' });
   });
 
-  it("a loader that ignores the budget abort and resolves still ends 'budget'", async () => {
-    const env = installEnv();
-    const { deps, calls } = manualLoader({ rejectOnAbort: false });
-    const prep = createPrepare(deps);
-    prep.start(A);
-    [...env.timers.values()][0]?.fn();
-    callAt(calls, 0).resolve();
-    await flush();
-    expect(prep.status.get()).toEqual({ state: 'downgraded', target: A, reason: 'budget' });
-  });
-
   // A's loader settles after run B started. A's late result must not touch B: B keeps
   // its budget timer, its rejection listener and its abort controller.
   for (const late of ['reject', 'resolve'] as const) {
@@ -401,6 +423,141 @@ describe('createPrepare: late results of a finished run', () => {
       expect(prep.status.get()).toEqual({ state: 'downgraded', target: B, reason: 'aborted' });
     });
   }
+});
+
+describe('createPrepare: a run that outlasts its budget', () => {
+  it('reports the run as slow once, with the target and at least the budget as the elapsed time', () => {
+    fc.assert(
+      fc.property(fc.integer({ min: 1, max: 1_000_000 }), (budgetMs) => {
+        const env = installEnv();
+        const { deps, calls, slow } = manualLoader({ budgetMs });
+        const prep = createPrepare(deps);
+        prep.start(A);
+        expect(slow).toEqual([]);
+        passBudget(env);
+        expect(slow.length).toBe(1);
+        expect(slow[0]?.target).toBe(A);
+        expect(slow[0]?.elapsedMs).toBeGreaterThanOrEqual(budgetMs);
+        // The load goes on: it was not aborted and the status has not moved.
+        expect(callAt(calls, 0).signal.aborted).toBe(false);
+        expect(prep.status.get()).toEqual({ state: 'preparing', target: A, progress: 0 });
+      }),
+    );
+  });
+
+  it('the elapsed time is the measured time when the timer fires late', () => {
+    const env = installEnv();
+    setSystemTime(new Date(1_800_000_000_000));
+    const { deps, slow } = manualLoader({ budgetMs: 1_000 });
+    createPrepare(deps).start(A);
+    setSystemTime(new Date(1_800_000_000_000 + 7_500));
+    passBudget(env);
+    expect(slow).toEqual([{ target: A, elapsedMs: 7_500 }]);
+  });
+
+  it('a load that finishes after the budget ends ready', async () => {
+    const env = installEnv();
+    const { deps, calls, slow } = manualLoader();
+    const prep = createPrepare(deps);
+    const seen: PrepareStatus[] = [];
+    prep.status.subscribe((s) => seen.push(s));
+    prep.start(A);
+    passBudget(env);
+    callAt(calls, 0).resolve();
+    await flush();
+    expect(prep.status.get()).toEqual({ state: 'ready', target: A });
+    // The budget is no status of its own: preparing, then ready.
+    expect(seen).toEqual([
+      { state: 'preparing', target: A, progress: 0 },
+      { state: 'ready', target: A },
+    ]);
+    expect(slow.length).toBe(1);
+  });
+
+  it('a load that fails after the budget ends with the classified error', async () => {
+    const env = installEnv();
+    const { deps, calls } = manualLoader();
+    const prep = createPrepare(deps);
+    prep.start(A);
+    passBudget(env);
+    const cause = new Error('out of memory');
+    callAt(calls, 0).reject(cause);
+    await flush();
+    const s = prep.status.get();
+    expect(s).toMatchObject({ state: 'downgraded', target: A, reason: 'error' });
+    if (s.state === 'downgraded') expect(s.error?.cause).toBe(cause);
+  });
+
+  it('an unhandled rejection after the budget still ends the run with the classified error', () => {
+    const env = installEnv();
+    const { deps } = manualLoader();
+    const prep = createPrepare(deps);
+    prep.start(A);
+    passBudget(env);
+    onlyHandler(env)({ reason: new Error('escaped') });
+    expect(prep.status.get()).toMatchObject({ state: 'downgraded', target: A, reason: 'error' });
+    expect(env.listeners.size).toBe(0);
+  });
+
+  it('start() after the budget, for the same target or another, starts no second load', () => {
+    const env = installEnv();
+    const { deps, calls, slow } = manualLoader();
+    const prep = createPrepare(deps);
+    prep.start(A);
+    passBudget(env);
+    prep.start(A);
+    prep.start(B);
+    expect(calls.length).toBe(1);
+    expect(env.scheduled.length).toBe(1);
+    expect(slow.length).toBe(1);
+    expect(prep.status.get()).toEqual({ state: 'preparing', target: A, progress: 0 });
+  });
+
+  it('progress after the budget still reaches the status', () => {
+    const env = installEnv();
+    const { deps, calls } = manualLoader();
+    const prep = createPrepare(deps);
+    prep.start(A);
+    passBudget(env);
+    callAt(calls, 0).onProgress(0.75);
+    expect(prep.status.get()).toEqual({ state: 'preparing', target: A, progress: 0.75 });
+  });
+
+  it("abort() after the budget still ends the run 'aborted'", async () => {
+    const env = installEnv();
+    const { deps, calls } = manualLoader();
+    const prep = createPrepare(deps);
+    prep.start(A);
+    passBudget(env);
+    prep.abort();
+    await flush();
+    expect(callAt(calls, 0).signal.aborted).toBe(true);
+    expect(prep.status.get()).toEqual({ state: 'downgraded', target: A, reason: 'aborted' });
+  });
+
+  it('the budget of an earlier run does not report the next run as slow', () => {
+    const env = installEnv();
+    const { deps, slow } = manualLoader();
+    const prep = createPrepare(deps);
+    prep.start(A);
+    const firstTimer = [...env.timers.values()][0];
+    onlyHandler(env)({ reason: new Error('first run failed') });
+    prep.start(B);
+    firstTimer?.fn();
+    expect(slow).toEqual([]);
+    expect(prep.status.get()).toEqual({ state: 'preparing', target: B, progress: 0 });
+  });
+
+  it('works with no onSlow: the budget passes and the run goes on', async () => {
+    const env = installEnv();
+    const { deps, calls } = manualLoader();
+    const prep = createPrepare({ loadEngine: deps.loadEngine });
+    prep.start(A);
+    expect(() => passBudget(env)).not.toThrow();
+    callAt(calls, 0).resolve();
+    await flush();
+    expect(prep.status.get()).toEqual({ state: 'ready', target: A });
+  });
 });
 
 describe('createPrepare: progress', () => {

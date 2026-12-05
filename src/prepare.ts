@@ -3,7 +3,7 @@ import { type ClassifiedError, classifyError } from './errors';
 import { createSignal, type Signal } from './signal';
 import type { ModelId } from './types/branded';
 
-export type DowngradeReason = 'budget' | 'aborted' | 'error' | 'all-exhausted';
+export type DowngradeReason = 'aborted' | 'error' | 'all-exhausted';
 
 export type PrepareStatus =
   | { readonly state: 'idle' }
@@ -16,8 +16,8 @@ export type PrepareStatus =
       /**
        * Set when `reason === 'error'` (the loader rejected or a sync
        * throw escaped). Carries the classification used by the rotation
-       * driver to call `health.mark()`. Absent for `budget` / `aborted`
-       * / `all-exhausted` — those are operational, not error states.
+       * driver to call `health.mark()`. Absent for `aborted` /
+       * `all-exhausted` — those are operational, not error states.
        */
       readonly error?: ClassifiedError;
     };
@@ -26,11 +26,22 @@ export interface PrepareDeps {
   /**
    * Engine load function. Receives target model id, an abort signal,
    * and an onProgress callback (0..1). Resolves on success; rejects on
-   * abort or load error.
+   * abort or load error. The signal aborts on `abort()` only. The budget
+   * never aborts it.
    */
   loadEngine(target: ModelId, signal: AbortSignal, onProgress: (p: number) => void): Promise<void>;
-  /** Wall-clock budget in ms before forcing 'downgraded'. Default 60_000. */
+  /**
+   * Time in ms after which a run that still loads is reported through
+   * `onSlow`. Default 60_000. The run is not stopped: a load cannot be
+   * stopped, so a run that gave up here would leave a download that goes
+   * on with nobody to notice its end.
+   */
   readonly budgetMs?: number;
+  /**
+   * Called at most once per run, when the run still loads after `budgetMs`.
+   * `elapsedMs` is the time since `start`, never less than `budgetMs`.
+   */
+  onSlow?(target: ModelId, elapsedMs: number): void;
 }
 
 export interface Prepare {
@@ -51,7 +62,6 @@ export function createPrepare(deps: PrepareDeps): Prepare {
   const status = createSignal<PrepareStatus>({ state: 'idle' });
   let abortCtrl: AbortController | null = null;
   let timer: ReturnType<typeof setTimeout> | null = null;
-  let abortReason: DowngradeReason | null = null;
   let rejectionUnsub: (() => void) | null = null;
 
   const cleanup = (): void => {
@@ -64,7 +74,6 @@ export function createPrepare(deps: PrepareDeps): Prepare {
       rejectionUnsub = null;
     }
     abortCtrl = null;
-    abortReason = null;
   };
 
   // `ctrl` is the identity of one run. The timer, the listener and `abortCtrl`
@@ -76,11 +85,10 @@ export function createPrepare(deps: PrepareDeps): Prepare {
   // status change. So one identity check replaces every state-and-target check.
   const fail = (target: ModelId, ctrl: AbortController, err: unknown): void => {
     if (abortCtrl !== ctrl) return;
-    const reason = abortReason;
     const wasAborted = ctrl.signal.aborted;
     cleanup();
     if (wasAborted) {
-      status.set({ state: 'downgraded', target, reason: reason ?? 'aborted' });
+      status.set({ state: 'downgraded', target, reason: 'aborted' });
       return;
     }
     const classified = classifyError(err);
@@ -91,13 +99,18 @@ export function createPrepare(deps: PrepareDeps): Prepare {
     if (status.get().state === 'preparing') return;
     const ctrl = new AbortController();
     abortCtrl = ctrl;
-    abortReason = null;
     status.set({ state: 'preparing', target, progress: 0 });
 
+    // The budget ends nothing. When it has passed and this run still loads,
+    // the run is reported as slow, once, and goes on to `ready` or to a
+    // failure like any other run. A timer of a run that is over reports nothing.
     const budgetMs = deps.budgetMs ?? DEFAULT_BUDGET_MS;
+    const startedAt = Date.now();
     timer = setTimeout(() => {
-      abortReason = 'budget';
-      ctrl.abort();
+      if (abortCtrl !== ctrl) return;
+      // The wall clock can be set back while the timer waits. The timer
+      // itself says that at least the budget has passed.
+      deps.onSlow?.(target, Math.max(budgetMs, Date.now() - startedAt));
     }, budgetMs);
 
     const signal = ctrl.signal;
@@ -126,11 +139,10 @@ export function createPrepare(deps: PrepareDeps): Prepare {
     chain
       .then(() => {
         if (abortCtrl !== ctrl) return;
-        const reason = abortReason;
         const wasAborted = signal.aborted;
         cleanup();
         if (wasAborted) {
-          status.set({ state: 'downgraded', target, reason: reason ?? 'aborted' });
+          status.set({ state: 'downgraded', target, reason: 'aborted' });
           return;
         }
         status.set({ state: 'ready', target });
@@ -146,7 +158,6 @@ export function createPrepare(deps: PrepareDeps): Prepare {
 
   const abort = (): void => {
     if (abortCtrl === null) return;
-    abortReason = 'aborted';
     abortCtrl.abort();
   };
 

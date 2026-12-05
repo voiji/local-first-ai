@@ -61,16 +61,70 @@ describe('createPrepare', () => {
     expect(progresses).toContain(1);
   });
 
-  it("transitions to 'downgraded' with reason 'budget' when load exceeds budget", async () => {
-    const prep = createPrepare(hangingDeps(30));
+  it("a load that outlasts the budget stays 'preparing', is reported as slow once, and ends 'ready'", async () => {
+    const slow: { target: ModelId; elapsedMs: number }[] = [];
+    let signalSeen: AbortSignal | undefined;
+    let finish: () => void = () => {};
+    const prep = createPrepare({
+      budgetMs: 30,
+      loadEngine: (_target, signal) => {
+        signalSeen = signal;
+        return new Promise<void>((resolve) => {
+          finish = resolve;
+        });
+      },
+      onSlow: (target, elapsedMs) => slow.push({ target, elapsedMs }),
+    });
+    const seen = collectStatuses(prep);
     prep.start(TARGET);
-    await wait(80);
+    await wait(120);
+
+    // Four budgets later: one report, and the run still loads.
+    expect(slow.length).toBe(1);
+    expect(slow[0]?.target).toBe(TARGET);
+    expect(slow[0]?.elapsedMs).toBeGreaterThanOrEqual(30);
+    expect(signalSeen?.aborted).toBe(false);
+    expect(prep.status.get()).toEqual({ state: 'preparing', target: TARGET, progress: 0 });
+
+    finish();
+    await wait(20);
+    expect(prep.status.get()).toEqual({ state: 'ready', target: TARGET });
+    expect(seen).toEqual([
+      { state: 'idle' },
+      { state: 'preparing', target: TARGET, progress: 0 },
+      { state: 'ready', target: TARGET },
+    ]);
+    expect(slow.length).toBe(1);
+  });
+
+  it("a load that fails after the budget ends 'downgraded' with reason 'error'", async () => {
+    let fail: (err: unknown) => void = () => {};
+    const prep = createPrepare({
+      budgetMs: 10,
+      loadEngine: () =>
+        new Promise<void>((_resolve, reject) => {
+          fail = reject;
+        }),
+    });
+    prep.start(TARGET);
+    await wait(40);
+    fail(new Error('out of memory'));
+    await wait(20);
     const s = prep.status.get();
     expect(s.state).toBe('downgraded');
     if (s.state === 'downgraded') {
-      expect(s.target).toBe(TARGET);
-      expect(s.reason).toBe('budget');
+      expect(s.reason).toBe('error');
+      expect(s.error?.cause).toBeInstanceOf(Error);
     }
+  });
+
+  it('a load that ends inside the budget is never reported as slow', async () => {
+    const slow: ModelId[] = [];
+    const prep = createPrepare({ ...successDeps({ budgetMs: 30 }), onSlow: (target) => slow.push(target) });
+    prep.start(TARGET);
+    await wait(100);
+    expect(prep.status.get()).toEqual({ state: 'ready', target: TARGET });
+    expect(slow).toEqual([]);
   });
 
   it("transitions to 'downgraded' with reason 'aborted' when abort() is called", async () => {
