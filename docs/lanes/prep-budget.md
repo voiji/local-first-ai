@@ -270,7 +270,13 @@ The documentation hook of this machine reports style hits on lines of `docs/DESI
 
 - `e2e-freshness`: ok. `bash scripts/e2e-full.sh` stamped 07f5936 with 5 passed, 0 failed, 7 skipped.
 - Filtered mutation runs of the three changed files at 926efbc, which write no stamp. `src/prepare.ts`: 83 mutants, 1 survived (baseline 3). `src/index.ts`: 491 mutants, 83 survived (baseline 83). `src/events.ts`: 27 mutants, 0 survived (baseline 0). No timeouts. No file rose.
-- The baseline file `scripts/mutation-baseline.json` is outside this lane's allowlist. Its update is owed on the main branch: see the last row below.
+- The baseline file `scripts/mutation-baseline.json` is outside this lane's allowlist. Its update is owed on the main branch: see row 4 below.
+
+Second pass. `bun run gates` at dad4222 stops at the same row, `mutation-score`: FAIL, stale. Five files in the mutation scope changed since bb2261b: `src/adapters/serial-model.ts`, `src/events.ts`, `src/index.ts`, `src/prep-trigger.ts` and `src/prepare.ts`. The 20 rows before it: 16 ok, 4 skip. No row after it ran.
+
+- `e2e-freshness`: ok. `bash scripts/e2e-full.sh` stamped dad4222 with 5 passed, 0 failed, 8 skipped.
+- Filtered mutation runs at f204b55, which write no stamp. `src/prepare.ts`: 112 mutants, 1 survived (baseline 3). `src/prep-trigger.ts`: 84 mutants, 2 survived (baseline 2). `src/adapters/serial-model.ts`: 190 mutants, 22 survived, 1 timeout (baseline 22). `src/index.ts`: 482 mutants, 71 survived (baseline 83). No file rose.
+- The first filtered runs of this pass left survivors in the new code: 4 in `src/prepare.ts` and 9 in `src/prep-trigger.ts`. Commit f204b55 has the two tests and the one simpler function that removed them.
 
 ## Board changes owed
 
