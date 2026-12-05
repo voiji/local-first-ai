@@ -10,22 +10,20 @@ import catalogJson from './openrouter-catalog.json';
  * routes carry `:free` suffix and share an OpenRouter-managed daily
  * quota; 429s mean "this free route exhausted today."
  *
- * Catalog GENERATED via:
- *   openrouter-include.json (editorial) + OpenRouter /api/v1/models
- *   (context_length, supported_parameters[], modalities, pricing)
- *   → openrouter-catalog.json
- *
- * Refresh: `bun run refresh-catalogs --provider openrouter` (listing
- * is public, no auth required).
+ * The catalog (openrouter-catalog.json) is kept by hand. No script writes it.
+ * `bun run verify-catalogs -- --provider openrouter`
+ * checks that the model names still exist at the provider. The
+ * listing is public, so the check needs no key.
  *
  * --------------------------------------------------------------------
  * HONEST QUALITY SCORING — implications for routing behaviour
  * --------------------------------------------------------------------
  *
- * Quality numbers reflect public-benchmark capability, NOT editorial
- * preference for free tier. When the consumer configures BOTH
- * OpenRouter and Anthropic/OpenAI, paid frontier models outrank
- * every free entry here. Router tries paid first, fails over to
+ * Quality numbers are carried over from the retired benchmark data.
+ * They do NOT follow an editorial preference for free tier. When the
+ * consumer configures BOTH OpenRouter and Anthropic/OpenAI, paid
+ * frontier models outrank every free entry here. Router tries paid
+ * first, fails over to
  * free only on paid errors — opposite of "free-first" routing.
  *
  * For free-first behaviour express preference at the config layer:

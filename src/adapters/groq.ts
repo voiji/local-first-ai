@@ -9,14 +9,12 @@ import { createOpenAICompatibleAdapter } from './openai-compatible';
  * Custom silicon ~5× throughput vs GPU stacks (~280 tok/s on 70B,
  * ~750 tok/s on 8B). Free tier per-account daily quota.
  *
- * Catalog GENERATED via:
- *   groq-include.json (editorial: ids + facts) + Groq /openai/v1/models
- *   (context_window + active flag) → groq-catalog.json
+ * The catalog (groq-catalog.json) is kept by hand. No script writes it.
+ * `GROQ_API_KEY=... bun run verify-catalogs -- --provider groq`
+ * checks that the model names still exist at the provider.
  *
- * Groq's /models exposes only contextWindow + active; tools/vision/
- * costTier come from include.json overrides.
- *
- * Refresh: `GROQ_API_KEY=... bun run refresh-catalogs --provider groq`
+ * Groq's /models exposes only contextWindow + active, so the check
+ * cannot see tools, vision or costTier. Those are written by hand.
  *
  * Same honest-quality-scoring caveat as openrouter.ts.
  */

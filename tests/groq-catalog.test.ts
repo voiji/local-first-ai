@@ -9,8 +9,8 @@ describe('Groq adapter', () => {
       expect(entry.local).toBe(false);
       expect(['free', 'low', 'medium', 'high']).toContain(entry.costTier);
       expect(entry.frontier).toBe(false);
-      // Quality in [0, 1] inclusive — 0 is the documented sentinel for
-      // 'unknown' qualitySource (no benchmark covered the entry).
+      // Quality in [0, 1] inclusive. One row holds 0: no benchmark covered
+      // it when the catalogs were machine-written, and the number was kept.
       expect(entry.quality).toBeGreaterThanOrEqual(0);
       expect(entry.quality).toBeLessThanOrEqual(1);
     }

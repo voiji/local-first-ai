@@ -1,7 +1,0 @@
-[
-  {
-    "id": "meta/llama-3.3-70b-instruct",
-    "aaSlug": "llama-3-3-instruct-70b",
-    "baseModelId": "meta-llama/Llama-3.3-70B-Instruct"
-  }
-]

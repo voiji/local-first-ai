@@ -108,11 +108,11 @@ describe('control.current fallback prefers loadable over ranked[0]', () => {
     );
     // Production rule: rank by quality desc, filter to canLoad +
     // memory-fits. Derive expected from current catalog instead of
-    // hard-coding a webllm slug that may shift between refreshes.
+    // hard-coding a webllm slug that a catalog edit can change.
     const expected = [...webllmCatalogJson]
       .sort((a, b) => b.quality - a.quality)
       .find((e) => e.vramMB <= 2000 && (e.peakMemoryMB === undefined || e.peakMemoryMB <= 8192));
-    if (expected === undefined) throw new Error('no webllm entry fits the test fixture — refresh-local-catalogs');
+    if (expected === undefined) throw new Error('no webllm entry fits the test fixture — edit the catalog by hand');
     expect(r.control.current.get().id).toBe(expected.id);
   });
 
@@ -131,11 +131,11 @@ describe('control.current fallback prefers loadable over ranked[0]', () => {
       },
     );
     // ranked[0] is the highest-quality local entry from either runtime
-    // (webllm + transformers-js). Whichever the current refresh produces
-    // as top by quality should win — tied to benchmarks.json, not to a
+    // (webllm + transformers-js). Whichever entry the catalogs hold as
+    // top by quality should win — tied to the catalog numbers, not to a
     // specific runtime.
     const topLocal = [...webllmCatalogJson, ...transformersJsCatalogJson].sort((a, b) => b.quality - a.quality)[0];
-    if (topLocal === undefined) throw new Error('local catalogs empty — refresh-local-catalogs');
+    if (topLocal === undefined) throw new Error('local catalogs empty — edit the catalog by hand');
     expect(r.control.current.get().id).toBe(topLocal.id);
   });
 });

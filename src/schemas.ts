@@ -98,20 +98,26 @@ const _checkLocalProviderConfig: IsEqual<
 const LocalSchema = v.union([v.boolean(), LocalProviderConfigSchema]);
 
 /**
+ * One `quality` score: a number from 0 to 1, both included. `NaN` and the
+ * infinities are not scores. The object form of `quality` is parsed with it
+ * at construction. The function form returns its value later, so
+ * `resolveScore` in `src/quality.ts` parses each result with it.
+ */
+export const QualityScoreSchema = v.pipe(v.number(), v.minValue(0), v.maxValue(1));
+
+/**
  * Object form of `quality`: a per-model score override map. Keys must
  * be non-empty strings (canonical `provider/model-id`); values must be
  * numbers in [0, 1]. Out-of-range values fail validation at construction.
  */
-const QualityScoresSchema = v.record(
-  v.pipe(v.string(), v.minLength(1)),
-  v.pipe(v.number(), v.minValue(0), v.maxValue(1)),
-);
+const QualityScoresSchema = v.record(v.pipe(v.string(), v.minLength(1)), QualityScoreSchema);
 
 /**
  * Function form of `quality`. Valibot can't structurally validate
- * function arity or return shape, so we accept any function and trust
- * the TypeScript types at the call site. Runtime errors from the
- * function propagate as call failures (see DESIGN.md§Behavior§Ranking).
+ * function arity or return shape, so we accept any function here. Each
+ * result is parsed when the function runs: `resolveScore` in
+ * `src/quality.ts` applies `QualityScoreSchema` to it. Runtime errors from
+ * the function propagate as call failures (see DESIGN.md§Behavior§Ranking).
  */
 export const QualityFnSchema = v.custom<QualityFn>(
   (input) => v.is(v.function(), input),
@@ -157,7 +163,7 @@ export interface Config {
    * Within-tier cost preference for ranking.
    *
    *   'quality' (default): rank by quality only — the library's
-   *     benchmark-derived defaults (or your `quality` override) decide.
+   *     catalog defaults (or your `quality` override) decide.
    *
    *   'free': free-tier (`costTier: 'free'`) candidates sort above paid
    *     ones within the same tier. Enables free-tier-first hopping
@@ -167,12 +173,31 @@ export interface Config {
    *     and paid bands.
    *
    * Tier ordering (built-in / cached-local / cloud / uncached-local) is
-   * structural and unaffected by this knob — a cached local model still
-   * beats a free cloud model.
+   * structural and unaffected by this knob — a cached local model that
+   * passes the `minLocalQuality` floor still beats a free cloud model.
    */
   costPreference?: 'quality' | 'free';
   pin?: string;
   quality?: QualityConfig;
+  /**
+   * The floor between local models and the cloud: a number from 0 to 1,
+   * both included. A local model whose score is below the floor does not
+   * serve while a cloud model is eligible by policy, and is not downloaded
+   * in the background. The score is the catalog quality, or your `quality`
+   * override where one applies. A score equal to the floor passes.
+   *
+   * The floor reads policy, not health. While the cloud is down a local
+   * model below the floor still does not serve, and the call fails.
+   *
+   * With no eligible cloud model (no cloud provider, or `privacy: 'local'`)
+   * the floor drops nothing. The best local model that fits serves, and
+   * `control.current` reports `belowFloor: true` when its score is below
+   * the floor. A pinned model bypasses the floor and reports the same flag.
+   *
+   * Default: `0.5`, exported from the package as
+   * `DEFAULT_MIN_LOCAL_QUALITY`. `0` turns the floor off.
+   */
+  minLocalQuality?: number;
 }
 
 const ConfigSchemaImpl = v.object({
@@ -196,6 +221,7 @@ const ConfigSchemaImpl = v.object({
   costPreference: v.exactOptional(v.picklist(['quality', 'free'])),
   pin: v.exactOptional(v.string()),
   quality: v.exactOptional(QualityConfigSchema),
+  minLocalQuality: v.exactOptional(v.pipe(v.number(), v.minValue(0), v.maxValue(1))),
 });
 export const ConfigSchema: v.GenericSchema<Config> = ConfigSchemaImpl;
 const _checkConfig: IsEqual<v.InferOutput<typeof ConfigSchemaImpl>, Config> = true;

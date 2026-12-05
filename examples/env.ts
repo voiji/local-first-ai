@@ -3,12 +3,12 @@
  * `Bun.env.<KEY>` (falls back to `process.env` on Node).
  *
  * The example files import from this module so they type-check without
- * any specific runtime's globals. Empty strings are placeholders —
- * resolveConfig rejects them via the PLACEHOLDER_KEYS guard, so an
- * unset key fails loud at construction rather than at the first 401.
+ * any specific runtime's globals. An unset key reads as an empty string.
+ * The configuration schema refuses an empty key, so `aiRouter()` throws
+ * `InvalidProviderConfigError` at construction, before any call.
  *
  * Mirrors the env vars consumed by `scripts/provider-probes.ts` so the
- * same shell exports drive both the examples and the refresh scripts.
+ * same shell exports drive both the examples and `bun run verify-catalogs`.
  *
  * Note: in browser contexts, do NOT load this file from a client bundle
  * with real keys — see docs/DEPLOYMENT.md Pattern C for the session-
@@ -38,7 +38,4 @@ export const env = {
   // requires a token. Optional here; omit the provider entirely if not used.
   OPENROUTER_API_KEY: read('OPENROUTER_API_KEY'),
   GITHUB_TOKEN: read('GITHUB_TOKEN'),
-  // Artificial Analysis — only used by `bun run refresh-benchmarks`,
-  // not by the routing path. Free tier at artificialanalysis.ai.
-  AA_API_KEY: read('AA_API_KEY'),
 };

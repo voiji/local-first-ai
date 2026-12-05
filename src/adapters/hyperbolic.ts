@@ -9,11 +9,9 @@ import { createOpenAICompatibleAdapter } from './openai-compatible';
  * https://api.hyperbolic.xyz/v1. Free monthly quota. Hosts the
  * largest open model in the ai-router catalog (Llama-3.1-405B).
  *
- * Catalog GENERATED via:
- *   hyperbolic-include.json (editorial: full facts) + Hyperbolic
- *   /v1/models (id existence only) → hyperbolic-catalog.json
- *
- * Refresh: `HYPERBOLIC_API_KEY=... bun run refresh-catalogs --provider hyperbolic`
+ * The catalog (hyperbolic-catalog.json) is kept by hand. No script writes it.
+ * `HYPERBOLIC_API_KEY=... bun run verify-catalogs -- --provider hyperbolic`
+ * checks that the model names still exist at the provider.
  */
 const catalog: readonly RegistryEntry[] = v
   .parse(CatalogJsonSchema, catalogJson)

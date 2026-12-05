@@ -1,374 +1,340 @@
 # ai-router
 
-Structural routing for LLM calls. Returns a Vercel AI SDK `LanguageModelV4` that drops into `generateText` / `streamText` (including structured `output`) unchanged — but picks the candidate per call from your configured providers based on the call's actual shape (tools, vision, schema, prompt length) and your policy (`privacy`, `costCeiling`).
+One model for text generation that runs in the cloud first and on the device later.
+
+`ai-router` gives you a Vercel AI SDK `LanguageModelV4`. You pass it to `streamText` or `generateText` from `ai`. For each call, the router picks the best model that is available now. It picks from your cloud providers and from local browser models: WebLLM, transformers.js and the Chrome Prompt API.
+
+With a cloud provider configured and the defaults of today, a typical browser stays on the cloud for every call. See [What happens today](#what-happens-today).
+
+It needs `ai@^7` and Node 22 or later.
 
 ## Quickstart
 
+Install the router, `ai`, and the provider packages:
+
 ```sh
-npm install ai-router ai
+npm install ai-router ai \
+  @ai-sdk/anthropic @ai-sdk/openai @ai-sdk/google @ai-sdk/mistral @ai-sdk/openai-compatible \
+  @browser-ai/core @browser-ai/web-llm @browser-ai/transformers-js \
+  @mlc-ai/web-llm @huggingface/transformers
 ```
 
-**Cloud — one provider, zero ceremony:**
+<!-- TODO(owner): packaging decision -->
+Today you must install `ai` and all ten packages of this command, even to use one cloud provider. At load, the built package imports every provider package. See [Known limits](#known-limits).
+
+Make the router, call `streamText`, and print the stream:
 
 ```ts
-import { generateText } from 'ai';
-import { aiRouter } from 'ai-router';
-
-const { model } = aiRouter({ providers: { anthropic: env.ANTHROPIC_KEY } });
-const { text } = await generateText({ model, prompt: 'Hello' });
-```
-
-**Local-first browser inference with cloud fallback:**
-
-```ts
+import { streamText } from 'ai';
 import { aiRouter, probeBrowser } from 'ai-router';
 
 const { model, control } = aiRouter(
-  { providers: { anthropic: env.ANTHROPIC_KEY, local: true } },
+  { providers: { anthropic: key, local: true } },
   { availability: await probeBrowser() },
 );
-control.on('upgrade', ({ from, to }) => console.log(`switched ${from} → ${to}`));
+const result = streamText({ model, prompt: 'Explain in two sentences what a router does.' });
+for await (const chunk of result.textStream) write(chunk);
 ```
 
-**Frontier-class cloud — multi-provider, opt into expensive tier:**
+`write` is your own function. It prints the text, or it appends the text to the page.
+
+`probeBrowser()` reads the device: WebGPU, memory, and the models in the browser cache. Without `availability`, the router uses no local model.
+
+### What happens today
+
+With this configuration, the cloud answers every call in a typical browser today. No local model is downloaded, and no event reports that. The reasons:
+
+- To replace the cloud, a local model needs a quality number that passes the quality floor, `minLocalQuality`. The default floor is 0.5.
+- Two local models pass the default floor today. `webllm/Phi-4-mini-instruct-q4f16_1-MLC` needs 8894 MB of memory. `webllm/Qwen2.5-7B-Instruct-q4f16_1-MLC` needs 12579 MB.
+- The router gives a page half of the device memory that the browser reports. Chrome reports 8 GB at most, so a page in Chrome gets 4096 MB. A desktop browser that reports no memory also gets 4096 MB. Safari on a Mac gets 1500 MB at most.
+- Every transformers.js model and the Chrome Prompt API model are below the default floor. With a cloud key, they do not serve.
+
+On a server there is no browser, so the cloud answers every call there too.
+
+TODO(owner): replace this section after the ladder decision. The list of local models and the default floor are under review for this release.
+
+### See the local path now
+
+To see the local path today, lower the floor:
 
 ```ts
-const { model } = aiRouter({
-  providers: { anthropic: env.ANTHROPIC_KEY, openai: env.OPENAI_KEY },
-  costCeiling: 'high',
+const { model, control } = aiRouter(
+  { providers: { anthropic: key, local: true }, minLocalQuality: 0 },
+  { availability: await probeBrowser() },
+);
+```
+
+`minLocalQuality: 0` turns the floor off. A value between 0 and 0.5 lowers it. The cost: a small model answers, and its answers can be poor. `control.current` reports `belowFloor: false` for a model that passes the floor that you set, so your interface gets no warning from that field.
+
+In a browser page with WebGPU, this then happens:
+
+1. The first call. No local model is in the cache, so the cloud model answers at once.
+2. The first answer ends. The router starts to download one local model in the background. It picks the best model that fits the device and that passes the floor. With a memory budget of 4096 MB and the floor at 0, that model is a Llama 3.2 model with 1 billion parameters today.
+3. The download ends. The `upgrade` event fires. Later answers come from the device.
+4. The next visit. The model is in the cache, so the first answer comes from the device.
+
+A background download has no time limit, and a first download can take minutes. `control.progress` shows the download as a fraction from 0 to 1. With a model of the transformers.js engine, the fraction reads near 1 from the first second. If the download still runs after 60 seconds, the `prep-slow` event fires once and the download goes on. `prep: { budgetMs }` sets another time for that event.
+
+Two cases differ:
+
+- If Chrome has its built-in model and the floor is 0.4 or lower, that model answers every call, the first call included. The router still downloads the other model, and no `upgrade` event fires.
+- A device without WebGPU downloads no model in the background. The cloud answers every call.
+
+### Keys
+
+The snippets pass a provider key to the router. Do that for a local trial only. A browser page must not hold a real provider key. Pass a session token and the `baseURL` of your own server. [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) shows how.
+
+### What a real application adds
+
+A real application adds two things: it shows which model serves, and it handles a failed call.
+
+```ts
+import { RouterError } from 'ai-router';
+
+// Which model serves now. `belowFloor` is true when a local model below the
+// floor serves. That happens only with no eligible cloud model, or with a pin.
+const show = () => {
+  const { id, local, belowFloor } = control.current.get();
+  console.log(id, local ? 'on this device' : 'in the cloud', belowFloor ? '(a small model)' : '');
+};
+show();
+control.current.subscribe(show);
+
+// `streamText` gives a failed call to `onError`. The loop ends with no text.
+const answer = streamText({
+  model,
+  prompt: 'Hello',
+  onError: ({ error }) => {
+    if (error instanceof RouterError) console.error(error.message, error.detail);
+  },
 });
 ```
 
-**Privacy-first — no cloud at all:**
+[`examples/quickstart.ts`](examples/quickstart.ts) is the full program. It sets `minLocalQuality: 0`, so that a browser page shows the local path. `bun run ci` type-checks it.
+
+## How it chooses
+
+For each call, the router does four things in order.
+
+1. It reads what the call needs. A call with tools, an image, a JSON output or a long prompt needs a model that supports it. The router drops the models that do not.
+2. It applies your policy. `privacy: 'local'` drops every cloud model. `costCeiling: 'standard'` drops the most expensive models. The quality floor drops weak local models.
+3. It puts the models that remain in order. See the list below.
+4. It calls the first model that is healthy. If that model fails before it sends any output, the router calls the next one.
+
+The order of step 3:
+
+1. The model that the browser ships (the Chrome Prompt API).
+2. A local model that is in the cache.
+3. A cloud model.
+4. A local model that is slow on this device, because the device has no GPU.
+5. A local model that is not downloaded yet.
+
+Inside one group, the model with the higher quality number comes first. If two models have the same rank, the order of the providers in your configuration decides. Name your preferred provider first.
+
+### Cloud first, local in the background
+
+A local model that is not downloaded ranks last, so the cloud serves while the download runs. When the model is in the cache, it ranks above the cloud, and later calls go to the device. One stream stays on one model: the router does not change the model in the middle of an answer.
+
+The router downloads a download target only: a local model that fits the device and that passes the floor. With a cloud provider configured and the defaults of today, a typical browser has none. See [What happens today](#what-happens-today).
+
+By default, the first call ends and then the download starts. `prep: 'concurrent'` starts it with the first call. `control.warm()` starts it at once.
+
+`prep: 'off'` turns off the background download. It does not stop every download. If no model is ready at the start of a call, the router can still load a local model that is not in the cache. The call then waits for that download. With `prep: 'off'`, `control.warm()` does nothing.
+
+### The quality floor
+
+A small local model in the cache is fast and free, and its answers can be poor. The floor sets how good a local model must be to replace the cloud.
+
+`minLocalQuality` is a number from 0 to 1. The default is 0.5 today.
+
+- If a cloud provider is eligible, a local model below the floor does not serve. The router does not download it.
+- The floor reads your policy, not the health of the cloud. If the cloud is down, a weak local model still does not serve. The call fails, and the error names `minLocalQuality`.
+- If no cloud provider is eligible (you configured none, or you set `privacy: 'local'`), the floor does not apply. The best local model that fits the device serves. `control.current` reports `belowFloor: true`, so your interface can warn the user.
+- `minLocalQuality: 0` turns the floor off.
+- A pinned model bypasses the floor.
+
+### Quality numbers
+
+Each model has one quality number from 0 to 1. The numbers come from catalogs that are kept by hand. Each number states its source: a published score, an estimate, or a price step. [`docs/LADDER.md`](docs/LADDER.md) explains the catalogs.
+
+If your own tests disagree with a number, pass the `quality` option. The catalogs are a starting point and not a measurement of your workload.
+
+## Configuration
 
 ```ts
-const { model } = aiRouter({ providers: { local: true }, privacy: 'local' });
+const { model, control } = aiRouter(config, options);
 ```
 
-Per-call inputs (vision content, tool defs, prompt length) drive capability filtering automatically. No manual model selection per call.
+### `config`
 
-**Deploying for real?** See [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) for server-only / client-local / proxy patterns + how to keep API keys off the browser.
+| Field | Values | Default | What it does |
+|---|---|---|---|
+| `providers` | see below | required | The cloud providers and local engines to use. |
+| `privacy` | `'any'`, `'local'` | `'any'` | `'local'` uses local models only. |
+| `costCeiling` | `'standard'`, `'high'` | `'standard'` | `'high'` admits the most expensive cloud models. |
+| `minLocalQuality` | 0 to 1 | 0.5 | The quality floor between local models and the cloud. |
+| `quality` | a map or a function | the catalogs | Your own quality numbers. |
+| `pin` | a model id | none | Calls this one model and skips selection. |
+| `costPreference` | `'quality'`, `'free'` | `'quality'` | `'free'` puts free models first inside a group. |
+| `localPreference` | `'latency'`, `'quality'` | `'latency'` | `'latency'` puts the built-in browser model above a cached local model. `'quality'` puts both in one group, where the quality number decides. |
 
-## What "smart" means here
+`providers` takes a key for each cloud provider: `anthropic`, `openai`, `google`, `mistral`, `openrouter`, `groq`, `github`, `nvidia`, `sambanova`, `hyperbolic`. A key is a string, or an object `{ apiKey, baseURL?, headers?, fetch? }`.
 
-Structural, not magical per-prompt prediction:
+`providers` also accepts the key `cerebras`, and the Cerebras catalog holds no model today. So that key adds no candidate. A configuration with `cerebras` alone throws `EmptyCandidatePoolError`.
 
-- **Capability-aware** — reads each call's shape (tools, schema, vision content, length) and excludes models that can't serve it.
-- **Policy-aware** — `privacy: 'local'` and `costCeiling: 'high'` are first-class filters with deterministic semantics.
-- **Tier-aware** — built-in browser engines > cached local + GPU > cloud > slow local > uncached local. Structural; not benchmark-derived.
-- **Failover-aware** — one provider outage is rediscovered once, not per-call. Health state is shared across child routers.
-- **Streaming-coherent** — one assistant message comes from one model. No mid-stream provider swaps.
-- **Quality-overrideable** — within-tier ranking uses benchmark-derived defaults that consumers can replace.
+`providers.local` turns on the local engines. `true` turns on all three. An object selects some: `{ webllm?, transformersJs?, promptApi? }`.
 
-The library is **deliberately not**:
+A model id has the form `provider/model`, for example `'anthropic/claude-sonnet-4-6'`.
 
-- A per-prompt quality predictor (use [NotDiamond](https://www.notdiamond.ai), [RouteLLM](https://github.com/lm-sys/RouteLLM), or `openrouter/auto` — they compose with this library's structural pipeline via the `quality` function form).
-- A custom router trainer (consumer concern; this library provides the override hook).
-- A claim that any default ranking matches your workload (it won't; that's what `quality` / `pin` are for).
+```ts
+// Local models only. No prompt leaves the browser.
+aiRouter({ providers: { local: true }, privacy: 'local' }, { availability });
 
-## Mental model of a call
+// Your own quality numbers, as a map. Other models keep the catalog number.
+aiRouter({ providers, quality: { 'anthropic/claude-sonnet-4-6': 0.97, 'openai/gpt-4.1': 0.65 } });
 
-```
-your code: generateText({ model, prompt })
-    │
-    ▼
-ai-router router (one LanguageModelV4 wrapping many candidates)
-    │
-    ▼
-1. infer capabilities      tools? vision? json? long context?
-2. eligibility filter      privacy + costCeiling + capability bits     (structural)
-3. tier-aware ranking      cached-local > cloud > uncached-local    (structural)
-4. within-tier quality     editorial defaults + consumer `quality`  (editorial)
-5. health filter           skip candidates marked unhealthy
-    │
-    ▼
-walk candidates in order, call doGenerate / doStream
-    │
-    ├── success    → return content (a stream commits at its first output chunk)
-    ├── 503/network → mark unhealthy, advance to next candidate
-    ├── 401/auth   → mark permanently unhealthy, advance
-    └── all fail   → throw RouterError(attempts)
+// Your own quality numbers, as a function. Return null to keep the catalog number.
+aiRouter({ providers, quality: (entry, ctx) => (ctx.required.tools && entry.provider === 'anthropic' ? 0.95 : null) });
+
+// One model, for a test. A pinned call has one candidate and does not fail over.
+aiRouter({ providers, pin: 'anthropic/claude-sonnet-4-6' });
 ```
 
-Steps 1–3 and 5 are structural — the library owns them. Step 4 is editorial — the library ships defaults; consumers override via `quality`.
+### `options`
 
-## Why did it pick X?
+| Field | What it does |
+|---|---|
+| `availability` | The device snapshot from `probeBrowser()`. Without it, the router uses no local model. |
+| `prep` | When the background download runs: `'sequential'` (default) or `'concurrent'`. `'off'` turns the background download off. The object form `{ mode, budgetMs, respectsConnection }` also sets the time after which a download that still runs fires `prep-slow`. |
+| `localWorkers` | A Web Worker for WebLLM, for transformers.js, or for both, so that a model runs off the main thread. |
+| `crossTab` | `createBrowserCrossTab()` lets one tab download a model while the other tabs wait for it. |
+| `loadEngine` | Your own function to download and load a model, for example to report download progress. |
 
-`control.candidates` exposes the ranked candidate pool with an `available` bit reflecting current capability + policy + health state.
+### `control`
 
-```tsx
-import { useSyncExternalStore } from 'react';
+| Member | What it is |
+|---|---|
+| `current` | Signal. The model that serves now: `{ id, provider, local, degraded, belowFloor }`. |
+| `status` | Signal. `'preparing'` during a background download, `'ready'` at other times. |
+| `progress` | Signal. A number from 0 to 1 during a download, `null` at other times. |
+| `candidates` | Signal. The models in order: `{ id, score, available }`. It answers the question "why this model?". |
+| `with(overrides)` | A second router with other values of `config`. It shares the health records of the first. |
+| `warm()` | Starts the background download at once. With `prep: 'off'`, it does nothing. With no download target on the device, it does nothing too. |
+| `on(event, handler)` | Listens to an event. It returns a function that removes the listener. |
 
-function ModelPicker({ control }) {
-  const candidates = useSyncExternalStore(control.candidates.subscribe, control.candidates.get);
-  return (
-    <ul>
-      {candidates.map((c) => (
-        <li key={c.id}>
-          {c.id} — score {c.score.toFixed(2)} — {c.available ? 'available' : 'skipped'}
-        </li>
-      ))}
-    </ul>
-  );
-}
-```
+A signal is a value that you can read and watch: `{ get(), subscribe(listener) }`. `subscribe` calls the listener on a change only, so read the first value with `get()`. It returns a function that removes the listener. In React, pass both to `useSyncExternalStore`. For Svelte, `ai-router/svelte` exports `svelteStore(signal)`.
 
-Combined with `control.current`, this answers "why did the router pick X?" without exposing internals.
+If you need several routers with different values of `config`, make one router and call `control.with()`. The routers then share health records, so one provider failure is found once and not once per router.
+
+The `examples/` directory has one file for each pattern.
+
+## Errors and events
+
+### Errors at construction
+
+`aiRouter()` throws at once on a wrong configuration:
+
+- `NoProvidersError`: no provider is configured.
+- `InvalidProviderConfigError`: a value has the wrong shape, a key is empty, or a key is a placeholder.
+- `MissingPinnedModelError`: no configured provider serves the pinned id.
+- `EmptyCandidatePoolError`: two cases. The first is `privacy: 'local'` with no local engine turned on. The second is a configuration whose providers have no model in the catalogs. Today that is `cerebras` alone.
+
+### Errors of a call
+
+A call fails with `RouterError` in two cases. Its `reason` says which.
+
+- `'all-exhausted'`: every candidate was tried and failed.
+- `'no-eligible-candidates'`: no candidate was left to try. Policy dropped every model, every model is in a cooldown after a failure, or the device can load none of the local models that remain.
+
+`RouterError` carries:
+
+- `message`: the reason and the number of attempts. If the floor held local models back, the message ends with their count and the floor. Example: `ai-router: no-eligible-candidates (0 attempts); 2 local models held back by minLocalQuality 0.5`.
+- `detail`: one line for each attempt, `<model id>: <cause>`, in the order tried. If nothing was tried, it is empty. Log it together with `message`.
+- `attempts`: the full record of each attempt, with the original error and its class.
+- `heldBack`: the numbers `{ count, minLocalQuality }`. It is set only for a call where the floor held local models back.
+
+Two errors of local engines show up as the cause of an attempt:
+
+- `LocalEngineUnusableError`: the engine is off until the page reloads.
+- `LocalWorkerHeldError`: the Worker of the engine already runs another model.
+
+With `streamText`, a failed call does not throw out of the `for await` loop. `ai` passes the error to the `onError` option. With `generateText`, the call rejects with the error.
+
+A failed model goes into a cooldown and is skipped for a short time. An abort from your `abortSignal` is not a failure: the router marks no health and tries no other model.
+
+### Events
+
+| Event | When it fires | Payload |
+|---|---|---|
+| `upgrade` | A downloaded local model takes over. | `{ from, to }` |
+| `attempt` | Each attempt of a call, failed or not. | `{ id, ok, error? }` |
+| `prep-slow` | A background download still runs after `prep.budgetMs` (60 seconds by default). It fires once for each download, and the download goes on. | `{ target, elapsedMs }` |
+| `prep-error` | A background download failed. | `{ id, error, final }` |
+| `prep-deferred` | A download waits for the first call, or a slow connection stopped it. | `{ target, reason }` |
+| `capability-mismatch` | Just before a call fails because policy or the needs of the call dropped models. | `{ caps, droppedReasons }` |
+
+`droppedReasons` maps each dropped model to its reason: `privacy`, `frontier`, `tools`, `json`, `vision`, `longContext` or `localFloor`.
+
+## Known limits
+
+- With a cloud provider configured and the defaults of today, a typical browser downloads no local model and the cloud answers every call. See [What happens today](#what-happens-today).
+- You must install `ai` and ten more packages, even to use one cloud provider: the five `@ai-sdk/*` packages, the three `@browser-ai/*` packages, `@mlc-ai/web-llm` and `@huggingface/transformers`. At load, the built package imports the provider packages, also the ones you do not configure. An import with one of them absent fails.
+  <!-- TODO(owner): packaging decision -->
+- A background download has no time limit. If it still runs after `prep.budgetMs` (60 seconds by default), the `prep-slow` event fires once and the download goes on. A download that never ends leaves `control.status` at `'preparing'` for the life of the page, and the cloud keeps answering.
+- `prep: 'off'` turns off the background download only. If no model is ready at the start of a call, that call can still load a local model that is not in the cache.
+- The key `cerebras` adds no model, because the Cerebras catalog is empty.
+- `control.progress` only rises, and that hides the download of a transformers.js model. That engine counts a file from the moment the file starts. Its small files arrive first, so `control.progress` is near 1 after about a second and stays there until the model is ready. With WebLLM the fraction follows the download.
+- An abort does not stop a model download that is running. The call rejects at once, the download goes on, and the next call uses the model.
+- With a Worker from `localWorkers`, an engine serves one model per page. Every other model of that engine is refused with `LocalWorkerHeldError` until the page reloads.
+- A failed transformers.js load turns that engine off until the page reloads. Every later attempt on a transformers.js model is refused with `LocalEngineUnusableError`. The router then tries the next candidate of the call. A call takes its candidates once, at its start. If a model was ready then, the candidates are the ready models only, and a model that needs a download is not one of them. If every candidate fails, the call fails, and the next call is served.
+- transformers.js fetches its ONNX runtime from the jsDelivr CDN at the first load. A page that cannot reach that host cannot use the engine.
+- Calls on WebLLM run one at a time, and so do calls on transformers.js. A second call on the same engine waits for the first. The Chrome Prompt API has no such queue in the router.
+- `control.current` is computed without the needs of a single call. A call that needs tools or an image can be served by a different model than `current` names.
+- A device without WebGPU downloads no model in the background.
+- A pinned call has one candidate. If that model fails, the call fails.
+- `control.with({ providers })` does not change the providers. The router ignores that field and reports nothing.
+- A router and its `with()` children share one set of events. One finished download fires `upgrade` once for each of them.
+- Vision and tool-calling routing exist, but they are not the focus of this release. The quality numbers describe general text only.
+
+TODO(owner): say here whether transformers.js is experimental in this release. The decision is not made.
 
 ## Browser support
 
-| Engine             | Where it runs       | Requires                                      |
-| ------------------ | ------------------- | --------------------------------------------- |
-| `@ai-sdk/anthropic`| Cloud (HTTP)        | Anthropic API key                             |
-| `@ai-sdk/openai`   | Cloud (HTTP)        | OpenAI API key                                |
-| `@browser-ai/web-llm` | Browser (WebGPU) | Chrome/Edge with WebGPU; ~1-5 GB VRAM         |
-| `@browser-ai/core` | Browser (Chrome AI)  | Chrome 138+ with Built-in AI flags; Gemini Nano downloaded |
-| `@browser-ai/transformers-js` | Browser (WASM/WebGPU) | Modern browser; WebGPU optional, WASM fallback |
-
-Local engines are optional peer dependencies. Cloud-only consumers don't pay their bundle cost.
-
-## Recipes
-
-### Cloud-only
-
-```ts
-import { generateText } from 'ai';
-import { aiRouter } from 'ai-router';
-
-const { model } = aiRouter({ providers: { anthropic: env.ANTHROPIC_KEY } });
-const { text } = await generateText({ model, prompt: 'Hello' });
-```
-
-### Local-first with cloud fallback
-
-```ts
-import { aiRouter, probeDevice, createCacheProbe, modelIdOrThrow } from 'ai-router';
-import { doesBrowserSupportBrowserAI } from '@browser-ai/core';
-import { doesBrowserSupportTransformersJS } from '@browser-ai/transformers-js';
-
-const device = await probeDevice();
-const cache = createCacheProbe();
-const cached = new Set([
-  ...(await cache.isCached('Llama-3.2-1B-Instruct-q4f16_1-MLC') ? [modelIdOrThrow('webllm/Llama-3.2-1B-Instruct-q4f16_1-MLC')] : []),
-]);
-
-const { model, control } = aiRouter(
-  {
-    providers: { anthropic: env.ANTHROPIC_KEY, local: true },
-  },
-  {
-    availability: {
-      device,
-      cachedModels: cached,
-      promptApi: doesBrowserSupportBrowserAI(),
-      transformersJs: doesBrowserSupportTransformersJS(),
-    },
-  },
-);
-
-control.on('upgrade', ({ from, to }) => {
-  console.log(`Upgraded from ${from} to ${to}`);
-});
-```
-
-### Privacy-first (no cloud)
-
-```ts
-const { model } = aiRouter({
-  providers: { local: true },
-  privacy: 'local',
-});
-```
-
-### Frontier-class cloud (`costCeiling: 'high'`)
-
-```ts
-const { model } = aiRouter({
-  providers: { anthropic: env.ANTHROPIC_KEY, openai: env.OPENAI_KEY },
-  costCeiling: 'high',
-});
-```
-
-### Free-tier hopping (`costPreference: 'free'`)
-
-Configure several providers that ship entries with `costTier: 'free'`. The router prefers free-tier candidates within each tier; when one provider 429s, the router marks it unhealthy (honoring `Retry-After` for daily-quota cooldowns up to 24h) and falls over to the next free candidate on the same call.
-
-```ts
-const { model } = aiRouter({
-  providers: {
-    groq:       env.GROQ_KEY,        // 2/3 entries are free
-    github:     env.GITHUB_TOKEN,    // all 3 entries are free
-    openrouter: env.OPENROUTER_KEY,  // `:free` routes — separate per-route quota
-    mistral:    env.MISTRAL_KEY,     // 2/3 entries are free
-    anthropic:  env.ANTHROPIC_KEY,   // paid backstop (still respects costCeiling)
-  },
-  costPreference: 'free',
-});
-```
-
-Quality still decides within the free band (highest-quality free candidate first). The paid backstop only gets tried after every free candidate exhausts. Tier ordering is structural — a cached local model still beats free cloud.
-
-**Caveat**: `costTier` is derived from each provider's published pricing (AA blended cost / OpenRouter pricing). A provider whose service has a free *daily quota* but publishes non-zero retail prices (e.g. Cerebras, SambaNova, Hyperbolic) won't register as `costTier: 'free'` here, and `costPreference: 'free'` won't bias toward them. Check `src/adapters/<provider>-catalog.json` to see which entries currently ship as free.
-
-### Pinned for tests
-
-```ts
-const { model } = aiRouter({
-  providers: { anthropic: env.ANTHROPIC_KEY },
-  pin: 'anthropic/claude-haiku-4-5',
-});
-```
-
-### Quality override — object form
-
-```ts
-const { model } = aiRouter({
-  providers: { anthropic: env.ANTHROPIC_KEY, openai: env.OPENAI_KEY },
-  quality: {
-    'anthropic/claude-sonnet-4-6': 0.97,  // your eval bumps Sonnet
-    'openai/gpt-4.1':              0.65,  // your eval drops GPT-4.1
-  },
-});
-```
-
-### Quality override — function form (decision tree)
-
-```ts
-const { model } = aiRouter({
-  providers: { anthropic: env.ANTHROPIC_KEY, openai: env.OPENAI_KEY },
-  quality: (entry, ctx) => {
-    if (ctx.required.tools) return entry.provider === 'anthropic' ? 0.95 : 0.7;
-    if (ctx.required.json)  return entry.provider === 'openai'    ? 0.95 : 0.75;
-    return null;  // bare call — let library defaults rank
-  },
-});
-```
-
-### Specialized routers sharing health
-
-```ts
-const root = aiRouter({
-  providers: { anthropic: env.ANTHROPIC_KEY, local: true },
-});
-
-const chat = root.control.with({ costCeiling: 'standard' });
-const code = root.control.with({ costCeiling: 'high' });
-
-// One Anthropic outage marks the candidate unhealthy in BOTH children;
-// the second call doesn't have to rediscover the failure.
-await generateText({ model: chat.model, prompt: '...' });
-await generateText({ model: code.model, prompt: '...' });
-```
-
-## Override paths
-
-Three surfaces, layered:
-
-| Field | Layer | When to use |
+| Engine | Package | Needs |
 |---|---|---|
-| `pin: ModelId` | hard override (bypasses eligibility + ranking) | "I know exactly which model" — tests, debugging, single-model deployments |
-| `quality` | soft override (within-tier ranking only) | "I have data on which model is better" — eval-data routing, decision trees |
-| `control.candidates` (read-only) | observability | UI / debug — what would the router pick, and why |
+| WebLLM | `@browser-ai/web-llm` | A browser with WebGPU, and enough GPU memory for the model. |
+| transformers.js | `@browser-ai/transformers-js` | A modern browser. With WebGPU it runs on the GPU, and without WebGPU it runs on WASM. |
+| Chrome Prompt API | `@browser-ai/core` | Chrome with the built-in model (Gemini Nano) downloaded. |
 
-Precedence: `pin > quality > defaults`. If `pin` is present and valid, ranking doesn't run. `quality` adjusts within-tier scores; the library still owns eligibility, tier ordering, health, and failover.
+## Not in this release
 
-Quality defaults are **benchmark-derived** — Artificial Analysis Intelligence Index when available, HF Open LLM Leaderboard v2 otherwise. Models no benchmark covers land as `qualitySource: 'unknown'` with `quality: 0` (still reachable via `pin`, but ranked dead-last). The library never assigns hand-typed quality numbers — if you want different rankings for your workload, run your own evals and pass them via `quality`.
-
-The `quality` field accepts either form:
-
-```ts
-// Object form: declarative lookup. Unlisted ids use library defaults.
-aiRouter({ providers, quality: { 'anthropic/claude-sonnet-4-6': 0.95 } });
-
-// Function form: arbitrary logic. Receives entry + call context.
-aiRouter({
-  providers,
-  quality: (entry, ctx) => ctx.required.tools ? myToolsScore(entry) : null,
-});
-```
-
-See `examples/quality-override.ts` for a runnable decision-tree example.
-
-## Public API surface
-
-```ts
-function aiRouter(config: Config, options?: AiRouterOptions): {
-  model: LanguageModelV4;
-  control: Control;
-};
-
-interface Config {
-  providers: {
-    anthropic?:  string | { apiKey: string; baseURL?: string };
-    openai?:     string | { apiKey: string; baseURL?: string };
-    local?:      boolean | { webllm?: boolean; transformersJs?: boolean; promptApi?: boolean };
-    // ... other providers; see DESIGN.md
-  };
-  privacy?:         'local' | 'any';            // default: 'any'
-  costCeiling?:     'standard' | 'high';        // default: 'standard'
-  localPreference?: 'latency' | 'quality';      // default: auto — quality wins when cached webllm outranks built-in
-  costPreference?:  'quality' | 'free';         // default: 'quality'; 'free' biases within-tier ranking toward costTier='free' candidates
-  pin?:             ModelId;                    // hard override; bypasses eligibility + ranking
-  quality?:                                     // soft override; replaces within-tier score
-    | Record<ModelId, number>
-    | ((entry: RegistryEntry, ctx: RankContext) => number | null);
-}
-
-interface AiRouterOptions {
-  availability?: AvailabilitySnapshot;          // probeBrowser() result; defaults to no-local
-  loadEngine?:   PrepareDeps['loadEngine'];     // custom loader (test/escape hatch)
-  crossTab?:     CrossTab;                      // tab coordination primitive
-  localWorkers?: Partial<Record<LocalAdapterId, Worker>>;
-  prep?:                                        // background download policy + options
-    | 'sequential' | 'concurrent' | 'off'
-    | { mode?: 'sequential' | 'concurrent' | 'off'; budgetMs?: number; respectsConnection?: boolean };
-}
-
-interface RankContext {
-  required:     RequiredCapabilities;  // { tools, vision, json, longContext }
-  availability: AvailabilitySnapshot;
-}
-
-interface Control {
-  status:     Signal<'ready' | 'preparing'>;
-  current:    Signal<{ id, provider, local, degraded }>;
-  progress:   Signal<number | null>;
-  candidates: Signal<Array<{ id, score, available }>>;
-  with(overrides: Partial<Config>): { model, control };
-  warm(): void;
-  on(event, handler): () => void;  // 'upgrade' | 'attempt' | 'prep-error' | 'prep-deferred' | 'capability-mismatch'
-}
-```
-
-See `docs/DESIGN.md` for the full spec and `examples/` for runnable code per recipe.
-
-## Out of scope for v1
-
-The library deliberately doesn't ship these. Each is real but lives elsewhere or waits for evidence:
-
-- **Per-capability quality scoring** (separate scores for tools / vision / json / longContext). Investigated via `scripts/per-capability-shift.ts`; real signal on local models but no uniform cloud data yet. Deferred until public per-benchmark data covers cloud providers. The `quality` function form covers per-capability needs for consumers with their own evals today.
-- **Cache-aware effective-cost gating.** Within a router instance, ai-router is already cache-friendly by construction (sticky selection per instance). Effective-cost-with-caching as a first-class filter is a different product; defer until consumer demand surfaces.
-- **Predictive per-prompt routing.** Embedding-based or classifier-based per-prompt model selection. Use [NotDiamond](https://www.notdiamond.ai), [RouteLLM](https://github.com/lm-sys/RouteLLM), or `openrouter/auto` — they compose with this library via the `quality` function form.
-- **Arena ELO live wiring.** The blend formula references Arena but the dataset source has moved repeatedly. Currently stubbed in the refresh script with explicit logging; reactivates when LMSYS publishes a stable contract.
-- **`extra/` self-hosted candidates.** Bring-your-own inference endpoints (vLLM, TGI, OpenAI-compatible servers) added to the routing pool. Needs a canonical-id convention; defers until enterprise consumer demand surfaces.
-
-See `docs/DESIGN.md#out-of-scope` for further deferrals (operational dollar caps, quota tracking, `allow`/`deny` glob filters, lifecycle granularity).
+- A prediction of the best model from the text of the prompt. Tools such as NotDiamond and RouteLLM do that. You can connect one through the function form of `quality`.
+- A separate quality number for each capability (tools, vision, JSON).
+- A limit on cost in money, and the tracking of provider quotas.
+- Your own self-hosted model as a candidate.
 
 ## Stability
 
-The following are part of the v1 contract; break only at major versions:
+These parts change only in a major version:
 
-- `Config` shape (provider keys, `privacy`, `costCeiling`, `costPreference`, `pin`, `quality`).
-- `Control` shape (signals + events + `with()`).
-- `candidates` entry shape (`{ id, score, available }`); `score` in [0, 1], reflects the score the router actually used (post-`quality` override).
-- The canonical `provider/model-id` format (branded `ModelId`).
-- `RankContext` (`{ required, availability }`) and `RequiredCapabilities` (`{ tools, vision, json, longContext }`) when used as inputs to a consumer-supplied `quality` function.
-- `RegistryEntry` shape exported via `ai-router/registry`, including the `qualitySource` enum (`'aa' | 'hf-blend' | 'editorial'`).
-- `Signal<T>` contract (immutable snapshots; `subscribe` fires on change only).
-- `RouterError.attempts` and `ErrorClass` enum values.
-- Streaming commit semantics: a stream commits to one model at its first output chunk (text, reasoning, tool input, file or tool call), or at a normal finish.
+- The shape of `config`: the provider keys, `privacy`, `costCeiling`, `costPreference`, `pin`, `quality` and `minLocalQuality`.
+- The shape of `control`: the signals, the events and `with()`.
+- The shape of a `candidates` entry: `{ id, score, available }`. `score` is from 0 to 1, and it is the score that the router used.
+- The model id format `provider/model`.
+- `RankContext` (`{ required, availability }`) and `RequiredCapabilities` (`{ tools, vision, json, longContext }`), as the input of a `quality` function.
+- The shape of `RegistryEntry` from `ai-router/registry`, and the values of `qualitySource`.
+- The `Signal` contract: `get()` returns a new object after a change, and `subscribe` fires on a change only.
+- `RouterError.attempts`, and the values of `ErrorClass`.
+- The streaming rule: a stream commits to one model at its first output chunk.
 
-Quality data is an **editorial baseline** — the bundled registry updates freely with new models and refined scores. The raw multi-source `benchmarks.json` shape is internal; consumers override per-entry quality via the `quality` config field, not by editing registry files.
+The catalogs are not part of this contract. Models and quality numbers change in any version.
+
+## More
+
+- [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md): where the provider keys live, and what a browser page needs.
+- [`docs/DESIGN.md`](docs/DESIGN.md): the design and its reasons.
+- [`docs/LADDER.md`](docs/LADDER.md): the catalogs and the quality numbers.
+- [`CHANGELOG.md`](CHANGELOG.md): what is in each release.
 
 ## License
 

@@ -107,7 +107,7 @@ describe('RegistryEntry type — compile-time shape check', () => {
       provider: 'anthropic',
       local: false,
       quality: 0.5,
-      qualitySource: 'editorial',
+      qualitySource: 'estimated',
       capabilitySource: 'provider',
       capabilities: { tools: true, vision: false, audio: false, json: true, contextWindow: 100_000 },
       costTier: 'low',

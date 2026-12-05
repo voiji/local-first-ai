@@ -9,7 +9,7 @@ import {
 } from './errors';
 import { normalizeQuality, type QualityFn } from './quality';
 import { buildRegistry, type Registry } from './registry';
-import { ConfigSchema, type LocalProviderConfig, type ProviderApiConfig } from './schemas';
+import { type Config, ConfigSchema, type LocalProviderConfig, type ProviderApiConfig } from './schemas';
 
 function normalizeLocal(input: boolean | LocalProviderConfig | undefined): ResolvedLocalConfig {
   if (input === undefined || input === false) {
@@ -81,6 +81,11 @@ export interface ResolvedConfig {
    * library reads `entry.quality` at the ranking step.
    */
   quality?: QualityFn;
+  /**
+   * The caller's floor between local models and the cloud, as written.
+   * `undefined` means the default, which `src/pipeline/policy.ts` applies.
+   */
+  minLocalQuality?: number;
 }
 
 /**
@@ -111,6 +116,48 @@ const PLACEHOLDER_KEYS: ReadonlySet<string> = new Set([
 ]);
 
 /**
+ * The keys of `providers` in the order the caller wrote them. Read from the
+ * raw input, because the schema's parse returns its keys in schema order.
+ * Empty when the input has no `providers` object: the schema then refuses it.
+ */
+function writtenProviderOrder(input: unknown): readonly string[] {
+  const shape = v.safeParse(v.looseObject({ providers: v.looseObject({}) }), input);
+  return shape.success ? Object.keys(shape.output.providers) : [];
+}
+
+/**
+ * The same providers with their keys in the given order. A key that `order`
+ * does not name keeps its place after the named ones.
+ */
+function providersInOrder(providers: Config['providers'], order: readonly string[]): Config['providers'] {
+  const out: Config['providers'] = {};
+  for (const key of [...order, ...Object.keys(providers)]) {
+    if (key === 'local') {
+      if (providers.local !== undefined) out.local = providers.local;
+      continue;
+    }
+    const name = CLOUD_PROVIDERS.find((n) => n === key);
+    if (name === undefined) continue;
+    const value = providers[name];
+    if (value !== undefined) out[name] = value;
+  }
+  return out;
+}
+
+/**
+ * Parses a configuration and keeps the caller's order of the providers. This
+ * is the only place the configuration is parsed: `resolveConfig` and the
+ * snapshot that `aiRouter()` keeps both go through it, so the order survives
+ * into every child router.
+ */
+export function parseConfig(input: unknown): v.SafeParseResult<typeof ConfigSchema> {
+  const parsed = v.safeParse(ConfigSchema, input);
+  if (!parsed.success) return parsed;
+  const providers = providersInOrder(parsed.output.providers, writtenProviderOrder(input));
+  return { ...parsed, output: { ...parsed.output, providers } };
+}
+
+/**
  * Boundary: parses raw user config via Valibot, then asserts the
  * cross-field invariants the schema can't express on its own
  * (privacy:local needs local provider; pin must exist in registry).
@@ -120,9 +167,14 @@ const PLACEHOLDER_KEYS: ReadonlySet<string> = new Set([
  * `input` is `unknown` because this is the trust boundary: a JavaScript caller
  * can pass anything, and the schema is what decides. A caller in TypeScript
  * still gets `Config` checked at the public entry points that call this.
+ *
+ * The cloud providers keep the order the caller wrote them in, and the
+ * registry follows it. The local engines come after them in a fixed order,
+ * wherever the caller wrote `local`: a local entry and a cloud entry never
+ * share a tier, so their order decides nothing.
  */
 export function resolveConfig(input: unknown): ResolvedConfig {
-  const parsed = v.safeParse(ConfigSchema, input);
+  const parsed = parseConfig(input);
   if (!parsed.success) {
     const issue = parsed.issues[0];
     const path = issue?.path?.map((p) => p.key).join('.') ?? '<root>';
@@ -135,7 +187,9 @@ export function resolveConfig(input: unknown): ResolvedConfig {
   const enabled: string[] = [];
   const providers: ResolvedConfig['providers'] = { local };
 
-  for (const name of CLOUD_PROVIDERS) {
+  for (const key of Object.keys(cfg.providers)) {
+    const name = CLOUD_PROVIDERS.find((n) => n === key);
+    if (name === undefined) continue;
     const value = cfg.providers[name];
     if (value === undefined) continue;
     const apiConfig: ProviderApiConfig = v.is(v.string(), value) ? { apiKey: value } : value;
@@ -150,8 +204,8 @@ export function resolveConfig(input: unknown): ResolvedConfig {
   }
 
   if (local.webllm) enabled.push('webllm');
-  if (local.promptApi) enabled.push('prompt-api');
   if (local.transformersJs) enabled.push('transformers-js');
+  if (local.promptApi) enabled.push('prompt-api');
 
   if (enabled.length === 0) {
     throw new NoProvidersError();
@@ -187,5 +241,6 @@ export function resolveConfig(input: unknown): ResolvedConfig {
     ...base,
     ...(cfg.pin !== undefined && { pin: cfg.pin }),
     ...(quality !== undefined && { quality }),
+    ...(cfg.minLocalQuality !== undefined && { minLocalQuality: cfg.minLocalQuality }),
   };
 }

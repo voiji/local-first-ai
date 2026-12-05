@@ -111,10 +111,9 @@ interface UnhandledRejectionTarget {
  * function on success; `'unavailable'` on runtimes without the global
  * EventTarget surface (some Node versions, edge runtimes).
  *
- * Used by the prep loop to catch fire-and-forget rejections from
- * provider adapters whose internal async work escapes the awaited
- * promise chain (e.g. transformers.js + Firefox Cache API). The
- * listener does not call `event.preventDefault()` — the rejection
+ * Used by the prep loop, which asks its `ownsRejection` whether a
+ * rejection is a load error of a local engine. Any other rejection
+ * in the page changes nothing there. The listener does not call `event.preventDefault()` — the rejection
  * still surfaces to other handlers and the dev console.
  */
 /**

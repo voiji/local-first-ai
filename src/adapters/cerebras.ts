@@ -9,14 +9,13 @@ import { createOpenAICompatibleAdapter } from './openai-compatible';
  * variants. ~2000 tok/s on Llama-3.3-70B (fastest open-model
  * throughput in production). Free per-account daily quota.
  *
- * Catalog GENERATED via:
- *   cerebras-include.json (editorial: full facts) + Cerebras
- *   /v1/models (id existence only) → cerebras-catalog.json
+ * The catalog (cerebras-catalog.json) is kept by hand. No script writes it.
+ * `CEREBRAS_API_KEY=... bun run verify-catalogs -- --provider cerebras`
+ * checks that the model names still exist at the provider.
  *
- * Cerebras's /models is auth-required and exposes only ids; include
- * carries contextWindow / tools / vision / costTier.
- *
- * Refresh: `CEREBRAS_API_KEY=... bun run refresh-catalogs --provider cerebras`
+ * Cerebras's /models is auth-required and exposes only ids, so the
+ * check cannot see contextWindow, tools, vision or costTier. Those are
+ * written by hand. The catalog holds no row today.
  */
 const catalog: readonly RegistryEntry[] = v
   .parse(CatalogJsonSchema, catalogJson)

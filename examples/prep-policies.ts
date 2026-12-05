@@ -10,46 +10,62 @@
  * knobs (budgetMs, respectsConnection).
  */
 import { generateText } from 'ai';
-import { aiRouter } from 'ai-router';
+import { aiRouter, probeBrowser } from 'ai-router';
 import { env } from './env';
 
 const config = {
   providers: { anthropic: env.ANTHROPIC_API_KEY, local: true },
 };
+// Without this snapshot the router uses no local model, and no download
+// starts in any mode.
+//
+// A download also needs a download target: a local model that fits the
+// device and that passes the floor (`minLocalQuality`). With a cloud key
+// and the default floor, a typical browser has no target today, and no
+// download starts.
+// See "What happens today" in README.md.
+const availability = await probeBrowser();
 
 // Default (sequential) — prep starts AFTER the first generation settles.
 // Most consumers want this; the active call gets the full pipe.
 {
-  const { model } = aiRouter(config);
+  const { model } = aiRouter(config, { availability });
   await generateText({ model, prompt: 'hi' });
 }
 
-// Concurrent — pre-1.x behavior. Race prep with the active call. Use
-// when bandwidth + RAM headroom are NOT a constraint and you want the
-// fastest possible upgrade.
+// Concurrent: the download starts with the first call. If bandwidth and
+// memory are not a limit and you want the upgrade early, use this mode.
 {
-  const { model, control } = aiRouter(config, { prep: 'concurrent' });
+  const { model, control } = aiRouter(config, { availability, prep: 'concurrent' });
   const promise = generateText({ model, prompt: 'hi' });
-  console.log('prep status while call runs:', control.status.get()); // 'preparing'
+  // If the device fits a local model that is not in the cache: 'preparing'.
+  console.log('prep status while call runs:', control.status.get());
   await promise;
 }
 
 // Off — no background prep at all. control.warm() becomes a no-op.
+// This mode turns off the background download only. If no model is
+// ready at the start of a call, the router can still load a local model
+// that is not in the cache. The call then waits for that download.
 // Useful for cloud-only deployments or when consumer-side logic drives
 // model selection (e.g. user explicitly clicks "download" before use).
 {
-  const { model, control } = aiRouter(config, { prep: 'off' });
+  const { model, control } = aiRouter(config, { availability, prep: 'off' });
   await generateText({ model, prompt: 'hi' });
   control.warm(); // no-op
 }
 
-// Object form — explicit budget + connection-aware gate.
+// Object form: the mode, the time of the slow signal and the connection rule.
 //
-// budgetMs           — wall-clock cap per prep attempt (default 60s).
-// respectsConnection — skip prep on slow connections (default true).
+// budgetMs            The time after which a download that still runs
+//                     fires the 'prep-slow' event, once. The default is 60
+//                     seconds. The download has no time limit: it goes on,
+//                     and 'upgrade' fires when it ends.
+// respectsConnection  Skip the download on a slow connection (default true).
 {
   const { model } = aiRouter(config, {
-    prep: { mode: 'sequential', budgetMs: 30_000, respectsConnection: true },
+    availability,
+    prep: { mode: 'sequential', budgetMs: 600_000, respectsConnection: true },
   });
   await generateText({ model, prompt: 'hi' });
 }

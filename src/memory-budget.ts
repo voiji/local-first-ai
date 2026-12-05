@@ -21,8 +21,8 @@ const MEMORY_HEADROOM = 0.5;
 
 /**
  * Routing-time baseline context window for peakMemoryMB derivation.
- * Mirrors `ROUTING_EFFECTIVE_CTX` in scripts/refresh-local-catalogs.ts —
- * a refresh-time constant baked into every catalog entry's peakMemoryMB.
+ * `scripts/local-memory-rule.ts` imports it: the peakMemoryMB of every
+ * catalog entry assumes this many tokens of context.
  * Per-call gating extends from this baseline using kvBytesPerCtxToken.
  */
 export const BASELINE_CTX_TOKENS = 4096;
@@ -61,8 +61,8 @@ export function fitsMemoryBudget(entry: RegistryEntry, av: MemoryAvailability): 
  * prebuiltAppConfig doesn't expose architecture fields (num_layers,
  * num_kv_heads, head_dim). webllm routes under baseline-only gating —
  * a long-context request that would OOM on webllm is undetected here.
- * Closing the gap requires fetching each MLC model's HF config.json
- * at refresh time.
+ * Closing the gap requires each MLC model's HF config.json, which
+ * the catalog check reads and the catalog does not hold.
  */
 export function fitsMemoryBudgetAtCtx(entry: RegistryEntry, av: MemoryAvailability, ctxTokens: number): boolean {
   if (entry.peakMemoryMB === undefined) return true;

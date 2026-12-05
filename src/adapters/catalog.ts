@@ -1,5 +1,5 @@
 import * as v from 'valibot';
-import type { RegistryEntry } from '../registry';
+import type { QualitySource, RegistryEntry } from '../registry';
 import { modelIdOrThrow, type ProviderName } from '../types/branded';
 
 /**
@@ -9,31 +9,43 @@ import { modelIdOrThrow, type ProviderName } from '../types/branded';
  *
  * Field provenance:
  *
- *   Deterministic / provider-listing-derived where available:
+ *   Read from the provider's model listing where it has them:
  *     - contextWindow, tools, vision, costTier
- *   Editorial (provider never publishes these):
- *     - quality, frontier, typicalFirstTokenMs
+ *   Written by hand (no provider publishes these):
+ *     - quality, qualitySource, qualityRef, frontier, typicalFirstTokenMs
  *   Constant for all cloud:
  *     - local=false, audio=false, json=true, sizeMB/vramMB=null,
  *       builtIn=false
  *
- * `frontier`, `qualitySource`, `builtIn` apply Valibot defaults during
- * parse — they become required (not optional) on the parsed output.
+ * `frontier`, `builtIn` and `capabilitySource` apply Valibot defaults during
+ * parse. `qualitySource` has no default: every row states it.
  */
 export interface CatalogJsonEntry {
   id: string;
   quality: number;
+  /** Where `quality` comes from. Required: a row with no source is refused. */
+  qualitySource: QualitySource;
   /**
-   * Schema applies default 'editorial' at parse time. Stays optional in
-   * the TS type to match Valibot's `~standard.types.output` view;
-   * `toRegistryEntry` reapplies the default.
+   * The evidence behind `quality`, in a few words. A `published` or an
+   * `estimated` row carries one. A `tier` row needs none.
    */
-  qualitySource?: 'aa' | 'hf-blend' | 'editorial' | 'unknown';
+  qualityRef?: string;
+  /**
+   * The row's step on the ladder: a size step for a local row, a price step
+   * for a cloud row. Catalog only. It does not go onto `RegistryEntry`.
+   */
+  step?: CatalogStep;
+  /** The model family, for example `Qwen2.5`. Catalog only, like `step`. */
+  family?: string;
   contextWindow: number;
   tools: boolean;
   vision: boolean;
   costTier: 'free' | 'low' | 'medium' | 'high';
-  /** Schema applies default false at parse time; see note on qualitySource. */
+  /**
+   * Schema applies default false at parse time. Stays optional in the TS
+   * type to match Valibot's `~standard.types.output` view; `toRegistryEntry`
+   * reapplies the default.
+   */
   frontier?: boolean;
   typicalFirstTokenMs: number;
   /**
@@ -46,7 +58,7 @@ export interface CatalogJsonEntry {
   peakMemoryConfidence?: 'measured' | 'extrapolated';
   kvBytesPerCtxToken?: number;
   slowOnCpu?: boolean;
-  /** Schema applies default false at parse time; see note on qualitySource. */
+  /** Schema applies default false at parse time; see note on frontier. */
   builtIn?: boolean;
   /**
    * HuggingFace base model id (creator/name) — present on local-engine
@@ -60,12 +72,36 @@ export interface CatalogJsonEntry {
    * apply (no aggregator covers them) — schema defaults to 'provider'.
    */
   capabilitySource?: 'provider' | 'openrouter';
+  /**
+   * The ONNX build transformers.js loads, per device kind. Read by the
+   * transformers-js adapter only; it does not go onto `RegistryEntry`. An entry
+   * without it sends no dtype, and transformers.js then picks its own default
+   * for the device (q8 on wasm, fp32 on webgpu).
+   */
+  dtype?: { readonly webgpu: TransformersDtype; readonly wasm: TransformersDtype };
 }
+
+/**
+ * The names transformers.js gives its ONNX builds. `auto` is left out on
+ * purpose: this field exists to NAME a build, and `auto` names none.
+ */
+const TransformersDtypeSchema = v.picklist(['fp32', 'fp16', 'q8', 'int8', 'uint8', 'q4', 'bnb4', 'q4f16']);
+export type TransformersDtype = v.InferOutput<typeof TransformersDtypeSchema>;
+
+/**
+ * The steps a catalog row can sit on. A local row uses a size step, a cloud
+ * row a price step.
+ */
+const CatalogStepSchema = v.picklist(['0.4B', '1B', '2B', '4B', '8B', 'best', 'standard', 'cheap']);
+export type CatalogStep = v.InferOutput<typeof CatalogStepSchema>;
 
 const CatalogJsonEntrySchemaImpl = v.object({
   id: v.string(),
   quality: v.pipe(v.number(), v.minValue(0), v.maxValue(1)),
-  qualitySource: v.exactOptional(v.picklist(['aa', 'hf-blend', 'editorial', 'unknown']), 'editorial'),
+  qualitySource: v.picklist(['published', 'estimated', 'tier']),
+  qualityRef: v.exactOptional(v.string()),
+  step: v.exactOptional(CatalogStepSchema),
+  family: v.exactOptional(v.string()),
   contextWindow: v.number(),
   tools: v.boolean(),
   vision: v.boolean(),
@@ -81,6 +117,7 @@ const CatalogJsonEntrySchemaImpl = v.object({
   builtIn: v.exactOptional(v.boolean(), false),
   baseModelId: v.exactOptional(v.string()),
   capabilitySource: v.exactOptional(v.picklist(['provider', 'openrouter']), 'provider'),
+  dtype: v.exactOptional(v.object({ webgpu: TransformersDtypeSchema, wasm: TransformersDtypeSchema })),
 });
 // No bidirectional IsEqual here: `v.exactOptional(x, default)` makes
 // `~standard.types.output` report the field as optional, while
@@ -104,7 +141,8 @@ export function toRegistryEntry(c: CatalogJsonEntry, provider: ProviderName): Re
     provider,
     local,
     quality: c.quality,
-    qualitySource: c.qualitySource ?? 'editorial',
+    qualitySource: c.qualitySource,
+    ...(c.qualityRef !== undefined && { qualityRef: c.qualityRef }),
     capabilitySource: c.capabilitySource ?? 'provider',
     capabilities: {
       tools: c.tools,

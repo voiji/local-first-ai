@@ -33,17 +33,51 @@ export interface AttemptRecord {
   durationMs: number;
 }
 
+/**
+ * The local models that the `minLocalQuality` floor held back for one failed
+ * call: how many, and the floor that applied. The count is a count of policy:
+ * every local entry that the floor dropped, whether or not this device can load
+ * it. So a lower floor lets at most that many models into the call.
+ */
+export interface FloorHold {
+  readonly count: number;
+  readonly minLocalQuality: number;
+}
+
 export class RouterError extends Error {
+  /**
+   * Why each candidate failed: one line per attempt, `<candidate>: <cause>`, in
+   * the order tried. Empty when no candidate was attempted. `message` carries
+   * the reason and the count, and the floor when it held a model back (see the
+   * constructor). It names no candidate, so a caller that logs `message` alone
+   * should log this too. The full errors are in `attempts`; the last one is `cause`.
+   */
+  public readonly detail: string;
+
+  /**
+   * `heldBack` is set when the `minLocalQuality` floor kept at least one local
+   * model out of the call. The message then ends with that count and the floor,
+   * after the reason and the attempt count, so a caller that logs `message`
+   * alone learns which setting to change.
+   */
   constructor(
     public attempts: AttemptRecord[],
     public reason: 'all-exhausted' | 'no-eligible-candidates',
+    public readonly heldBack?: FloorHold,
   ) {
     const lastError = attempts.length > 0 ? attempts[attempts.length - 1]?.error : undefined;
+    const floorNote =
+      heldBack === undefined
+        ? ''
+        : `; ${heldBack.count} local ${heldBack.count === 1 ? 'model' : 'models'} held back by minLocalQuality ${heldBack.minLocalQuality}`;
     super(
-      `ai-router: ${reason} (${attempts.length} attempts)`,
+      `ai-router: ${reason} (${attempts.length} attempts)${floorNote}`,
       lastError !== undefined ? { cause: lastError } : undefined,
     );
     this.name = 'RouterError';
+    this.detail = attempts
+      .map((a) => `${a.candidate}: ${a.error instanceof Error ? a.error.message : String(a.error)}`)
+      .join('\n');
   }
 }
 
@@ -73,6 +107,64 @@ export class EmptyCandidatePoolError extends Error {
     super(`ai-router: candidate pool is empty after filtering — ${reason}`);
     this.name = 'EmptyCandidatePoolError';
   }
+}
+
+/**
+ * A local engine that cannot serve again until the page reloads. The adapter of
+ * that engine throws it for every call after the failure that broke the engine,
+ * without asking the provider, so nothing is downloaded and failover moves to the
+ * next candidate at once. `engine` is the adapter id. `cause` is the first failure.
+ */
+export class LocalEngineUnusableError extends Error {
+  constructor(
+    public readonly engine: string,
+    cause: unknown,
+  ) {
+    super(`ai-router: local engine '${engine}' is unusable until the page reloads`, { cause });
+    this.name = 'LocalEngineUnusableError';
+  }
+}
+
+/**
+ * A model that cannot load because the Worker of its engine is held by another
+ * model. A caller can give one Worker per local engine (`localWorkers`), and one
+ * Worker runs ONE model: a second model on it broke the first (a call that never
+ * ended on WebLLM, the other model's text on transformers.js). So the first model
+ * whose load starts on a Worker holds it until the page reloads, and every other
+ * model of that engine rejects with this error at once, without a load or a
+ * download, so failover moves to the next candidate. `engine` is the adapter id,
+ * `heldBy` is the id of the model that holds the Worker, `model` is the id of the
+ * model that was refused.
+ *
+ * The hold is for the page, not for one Worker. On a page with two routers, a
+ * router with no Worker, or with a second Worker for the same engine, gets this
+ * error too for every model but the holder. The availability check is asked with
+ * no Worker, so it answers for the page, and an attempt follows the same rule.
+ */
+export class LocalWorkerHeldError extends Error {
+  constructor(
+    public readonly engine: string,
+    public readonly heldBy: string,
+    public readonly model: string,
+  ) {
+    super(
+      `ai-router: the '${engine}' Worker is held by model '${heldBy}' until the page reloads, so '${model}' cannot load on it`,
+    );
+    this.name = 'LocalWorkerHeldError';
+  }
+}
+
+/**
+ * The one rule for "this failure is a refusal". The two errors above say that a
+ * model cannot run in this page. They do not say that the model is broken. A
+ * page reload frees the Worker and the engine, and health is stored in
+ * `sessionStorage`, which survives a reload. So the router records the attempt
+ * and marks no health for a refusal, on `doGenerate` and on `doStream`. The
+ * adapter that threw the error answers `canLoadEntry` with `false` from then on,
+ * which is what keeps the model out of the next call.
+ */
+export function isLocalRefusal(err: unknown): boolean {
+  return err instanceof LocalWorkerHeldError || err instanceof LocalEngineUnusableError;
 }
 
 /**

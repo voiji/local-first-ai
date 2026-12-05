@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'bun:test';
-import { allWebllmSuffixes, probeBrowser } from '../src/probes/browser';
+import { promptApiAdapter, transformersJsAdapter, webllmAdapter } from '../src/adapters';
+import { allWebllmSuffixes, type CacheProbedAdapter, probeBrowser } from '../src/probes/browser';
+import { type ModelId, modelIdOrThrow } from '../src/types/branded';
 
 describe('probeBrowser', () => {
   it('with no option, reports no GPU, no cached model and no local engine outside a browser', async () => {
@@ -41,10 +43,105 @@ describe('probeBrowser', () => {
       detectPromptApi: () => false,
       detectTransformersJs: () => false,
     });
-    // probeBrowser has no seam for the cache probe, and Bun has no
-    // IndexedDB, so no candidate is ever reported as cached here. The
-    // test asserts that a custom list does not make the call reject.
+    // With the default adapters and no IndexedDB in Bun, no candidate is
+    // reported as cached. The test asserts that a custom list does not make
+    // the call reject. 'the cache answers of the local adapters' below
+    // checks which ids a custom list asks about.
     expect(av.cachedModels.size).toBe(0);
+  });
+});
+
+describe('probeBrowser: the cache answers of the local adapters', () => {
+  const noEngines = { detectPromptApi: () => false, detectTransformersJs: () => false };
+  const transformersIds = transformersJsAdapter.catalog.map((e) => e.id);
+  const webllmIds = webllmAdapter.catalog.map((e) => e.id);
+  const cachedTransformers = transformersIds[0];
+  const cachedWebllm = webllmIds[1];
+  if (cachedTransformers === undefined || cachedWebllm === undefined || transformersIds.length < 2) {
+    throw new Error('the local catalogs are too small for this fixture');
+  }
+
+  /** An adapter with the real catalog whose cache answer the test decides. It records what it was asked. */
+  function fake(
+    real: CacheProbedAdapter,
+    isCached: (id: ModelId) => Promise<boolean>,
+  ): { readonly adapter: CacheProbedAdapter; readonly asked: ModelId[] } {
+    const asked: ModelId[] = [];
+    return {
+      asked,
+      adapter: {
+        id: real.id,
+        builtIn: real.builtIn,
+        catalog: real.catalog,
+        isCached: (id) => {
+          asked.push(id);
+          return isCached(id);
+        },
+      },
+    };
+  }
+
+  it('a model that its adapter reports as cached is in cachedModels, whichever adapter it is', async () => {
+    const webllm = fake(webllmAdapter, async (id) => id === cachedWebllm);
+    const transformers = fake(transformersJsAdapter, async (id) => id === cachedTransformers);
+
+    const av = await probeBrowser(noEngines, { localAdapters: [webllm.adapter, transformers.adapter] });
+
+    expect([...av.cachedModels].sort()).toEqual([cachedTransformers, cachedWebllm].sort());
+    // Every catalog entry of every adapter was asked about, once.
+    expect(webllm.asked).toEqual(webllmIds);
+    expect(transformers.asked).toEqual(transformersIds);
+  });
+
+  it('an adapter whose isCached rejects reports nothing as cached and leaves the other adapters alone', async () => {
+    const webllm = fake(webllmAdapter, async (id) => id === cachedWebllm);
+    const transformers = fake(transformersJsAdapter, () => Promise.reject(new Error('Cache API refused')));
+
+    const av = await probeBrowser(noEngines, { localAdapters: [transformers.adapter, webllm.adapter] });
+
+    expect([...av.cachedModels]).toEqual([cachedWebllm]);
+    expect(transformers.asked).toEqual(transformersIds);
+  });
+
+  it('an adapter whose isCached throws for one model still reports its other cached models', async () => {
+    const transformers = fake(transformersJsAdapter, (id) => {
+      if (id === cachedTransformers) throw new Error('storage unavailable');
+      return Promise.resolve(true);
+    });
+
+    const av = await probeBrowser(noEngines, { localAdapters: [transformers.adapter] });
+
+    expect([...av.cachedModels]).toEqual(transformersIds.filter((id) => id !== cachedTransformers));
+  });
+
+  it('a built-in adapter is asked nothing, so its models never count as downloaded', async () => {
+    // The real prompt-api adapter answers `true` for any id.
+    const builtIn = fake(promptApiAdapter, (id) => promptApiAdapter.isCached(id));
+
+    const av = await probeBrowser(noEngines, { localAdapters: [builtIn.adapter] });
+
+    expect(builtIn.adapter.catalog.length).toBeGreaterThan(0);
+    expect(builtIn.asked).toEqual([]);
+    expect([...av.cachedModels]).toEqual([]);
+  });
+
+  it('webllmCandidates replaces the webllm catalog and leaves the other adapters on their own catalog', async () => {
+    const webllm = fake(webllmAdapter, async (id) => id === modelIdOrThrow('webllm/custom-model-b'));
+    const transformers = fake(transformersJsAdapter, async () => false);
+
+    const av = await probeBrowser(
+      { ...noEngines, webllmCandidates: ['custom-model-a', 'custom-model-b'] },
+      { localAdapters: [webllm.adapter, transformers.adapter] },
+    );
+
+    expect(webllm.asked).toEqual([modelIdOrThrow('webllm/custom-model-a'), modelIdOrThrow('webllm/custom-model-b')]);
+    expect(transformers.asked).toEqual(transformersIds);
+    expect([...av.cachedModels]).toEqual([modelIdOrThrow('webllm/custom-model-b')]);
+  });
+
+  it('the default adapters are the bundled local ones: a browser without storage reports nothing cached', async () => {
+    const av = await probeBrowser(noEngines);
+    expect([...av.cachedModels]).toEqual([]);
   });
 });
 

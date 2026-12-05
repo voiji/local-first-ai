@@ -2,12 +2,12 @@
 /**
  * Verify each cloud adapter's catalog against the provider's own
  * `/models` listing endpoint. Drift detector — fails if the catalog
- * disagrees with current upstream state. Re-run refresh-catalogs.ts
- * to regenerate.
+ * disagrees with current upstream state. The catalogs are kept by
+ * hand: a person reads the mismatches and edits the catalog file.
  *
  * Quality is NOT checked here — providers don't publish leaderboard
- * rankings via their listing endpoint. Quality is editorial via
- * include.json + benchmarks.json.
+ * rankings via their listing endpoint. `qualitySource` and `qualityRef`
+ * of each row say where its quality number comes from.
  *
  * Usage:
  *   bun run verify-catalogs
@@ -110,7 +110,9 @@ async function main(): Promise<void> {
   if (total === 0 && process.exitCode !== 2) {
     console.log('\nAll catalogs match upstream (or verification deferred to env-keyed providers).');
   } else if (total > 0) {
-    console.log(`\n${total} mismatch${total === 1 ? '' : 'es'} across catalogs — run refresh-catalogs to regenerate.`);
+    console.log(
+      `\n${total} mismatch${total === 1 ? '' : 'es'} across catalogs — edit the catalog files by hand to match.`,
+    );
     process.exitCode = 1;
   }
 }

@@ -174,6 +174,18 @@ describe('pickPrepTargets', () => {
     entry(id, { provider: 'webllm', local: true, sizeMB: 800, vramMB: 900, ...overrides });
   const byIdOf = (entries: readonly RegistryEntry[]): Map<ModelId, RegistryEntry> =>
     new Map(entries.map((e) => [e.id, e]));
+  // These properties are about the device gates. The floor is off, so the
+  // policy argument of pickPrepTargets drops nothing.
+  const prepTargets = (
+    byId: ReadonlyMap<ModelId, RegistryEntry>,
+    availability: AvailabilitySnapshot,
+  ): readonly RegistryEntry[] =>
+    pickPrepTargets(
+      byId,
+      availability,
+      { privacy: 'any', costCeiling: 'standard', minLocalQuality: 0 },
+      (e) => e.quality,
+    );
 
   it('a device without a GPU yields no targets, however good the entries are', () => {
     fc.assert(
@@ -182,14 +194,14 @@ describe('pickPrepTargets', () => {
         fc.array(fc.double({ min: 0, max: 1, noNaN: true }), { minLength: 1, maxLength: 5 }),
         (gpuMaxBuffer, qualities) => {
           const entries = qualities.map((q, i) => localEntry(`webllm/m${i}`, { quality: q }));
-          const out = pickPrepTargets(byIdOf(entries), availabilityOf({ hasGPU: false, gpuMaxBuffer, memoryGB: 64 }));
+          const out = prepTargets(byIdOf(entries), availabilityOf({ hasGPU: false, gpuMaxBuffer, memoryGB: 64 }));
           expect(out).toEqual([]);
         },
       ),
     );
     // And the same entries do qualify once a GPU is present.
     const entries = [localEntry('webllm/a'), localEntry('webllm/b')];
-    expect(pickPrepTargets(byIdOf(entries), availabilityOf(bigDevice))).toHaveLength(2);
+    expect(prepTargets(byIdOf(entries), availabilityOf(bigDevice))).toHaveLength(2);
   });
 
   it('keeps only local, non-built-in, uncached entries that fit the memory budget and the GPU buffer', () => {
@@ -204,13 +216,13 @@ describe('pickPrepTargets', () => {
     const tooBig = localEntry('webllm/too-big-for-ram', { quality: 0.96, peakMemoryMB: 40_000 });
     const tooWide = localEntry('webllm/too-big-for-gpu', { quality: 0.95, vramMB: 20_000 });
     const pool = [cloud, builtIn, cached, tooBig, tooWide, good];
-    const out = pickPrepTargets(byIdOf(pool), availabilityOf(bigDevice, [cached]));
+    const out = prepTargets(byIdOf(pool), availabilityOf(bigDevice, [cached]));
     expect(idsOf(out)).toEqual([good.id]);
   });
 
   it('a local built-in entry is never a target even when everything else qualifies', () => {
     const builtIn = localEntry('prompt-api/gemini-nano', { provider: 'prompt-api', builtIn: true });
-    expect(pickPrepTargets(byIdOf([builtIn]), availabilityOf(bigDevice))).toEqual([]);
+    expect(prepTargets(byIdOf([builtIn]), availabilityOf(bigDevice))).toEqual([]);
   });
 
   it('the GPU buffer boundary is inclusive: an entry fits at exactly vramMB MiB and not one byte less', () => {
@@ -218,7 +230,7 @@ describe('pickPrepTargets', () => {
       fc.property(fc.integer({ min: 1, max: 8000 }), fc.integer({ min: -3, max: 3 }), (vramMB, delta) => {
         const e = localEntry('webllm/edge', { vramMB });
         const device = { hasGPU: true, gpuMaxBuffer: vramMB * MIB + delta, memoryGB: 64 };
-        const chosen = pickPrepTargets(byIdOf([e]), availabilityOf(device)).length === 1;
+        const chosen = prepTargets(byIdOf([e]), availabilityOf(device)).length === 1;
         expect(chosen).toBe(delta >= 0);
       }),
     );
@@ -229,7 +241,7 @@ describe('pickPrepTargets', () => {
       fc.property(fc.integer({ min: 0, max: 1_000_000_000 }), (gpuMaxBuffer) => {
         const e = localEntry('webllm/no-vram', { vramMB: null });
         const device = { hasGPU: true, gpuMaxBuffer, memoryGB: 64 };
-        expect(idsOf(pickPrepTargets(byIdOf([e]), availabilityOf(device)))).toEqual([e.id]);
+        expect(idsOf(prepTargets(byIdOf([e]), availabilityOf(device)))).toEqual([e.id]);
       }),
     );
   });
@@ -238,7 +250,7 @@ describe('pickPrepTargets', () => {
     fc.assert(
       fc.property(fc.array(fc.double({ min: 0, max: 1, noNaN: true }), { minLength: 0, maxLength: 8 }), (qualities) => {
         const entries = qualities.map((q, i) => localEntry(`webllm/m${i}`, { quality: q }));
-        const out = pickPrepTargets(byIdOf(entries), availabilityOf(bigDevice));
+        const out = prepTargets(byIdOf(entries), availabilityOf(bigDevice));
         expect(out).toHaveLength(entries.length);
         expect(new Set(idsOf(out))).toEqual(new Set(idsOf(entries)));
         for (let i = 1; i < out.length; i++) {

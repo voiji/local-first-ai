@@ -10,6 +10,11 @@ export function rank(entries: readonly RegistryEntry[]): readonly RegistryEntry[
 /**
  * Tier-aware ranking. Within each tier, score desc (stable on ties).
  *
+ * Stable on ties is a contract, not an accident: entries of equal rank keep
+ * their input order. The input comes from the registry, which lists the
+ * providers in the order the caller's configuration names them. So when two
+ * providers hold entries on the same step, the provider named first wins.
+ *
  *   tier 0 — built-in (browser-shipped engine, zero startup cost):
  *            prompt-api when the browser supports it. Chrome owns the
  *            engine; no per-page WebGPU process, no VRAM overhead, no

@@ -10,14 +10,12 @@ import type { CloudAdapter, LanguageModelBuilder } from './types';
  * extended thinking, citations, computer-use tools, server-side
  * cache control — features the OpenAI-wire compat adapters strip.
  *
- * Catalog GENERATED via:
- *   anthropic-include.json (editorial) + Anthropic /v1/models (id-only)
- *   → anthropic-catalog.json
+ * The catalog (anthropic-catalog.json) is kept by hand. No script writes it.
+ * `ANTHROPIC_API_KEY=... bun run verify-catalogs -- --provider anthropic`
+ * checks that the model names still exist at the provider.
  *
  * Anthropic uses x-api-key + anthropic-version headers (not Bearer);
  * handled by the probe definition in scripts/provider-probes.ts.
- *
- * Refresh: `ANTHROPIC_API_KEY=... bun run refresh-catalogs --provider anthropic`
  *
  * claude-opus-4-7 marked `frontier: true` (excluded from
  * costCeiling: 'standard'; consumer opts into top-tier explicitly).

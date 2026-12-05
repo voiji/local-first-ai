@@ -6,10 +6,14 @@ Spec: `docs/specs/2026-12-04-curated-ladder-design.md`. Status: approved by the 
 
 | Task | State |
 |---|---|
-| T0 | not started |
-| T1 to T9 | not started |
-| T10 to T15 | not started |
-| T16, T17 | not started |
+| T0 | done. Spec and plan tracked (881633a). `load-fallback` merged (3128a1e) after four rounds in real Chrome. |
+| T1 to T5, T2b | done. Merged (c3763e4). |
+| T6 to T8 | done. Merged (3128a1e), with the call queue per engine, the WebLLM stop flag fix and the one-model-per-Worker rule. |
+| T9 | proposal written (`lane/ladder`, 6e91010). Waits for the owner. |
+| T10, T11 | done. Merged (93a67ed). The error text names the floor (df81b92). |
+| Gates | passed at 4c9e49a. Mutation baseline 205 of 2478. Sweep 5 passed, 0 failed, 6 skipped. |
+| T12 to T15 | in progress on `lane/catalogs`. |
+| T16, T17 | not started. T16 waits for the owner. |
 
 ## Plan header: surprises from the seam-scan
 

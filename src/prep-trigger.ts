@@ -1,7 +1,58 @@
 import type { LanguageModelV4, LanguageModelV4StreamPart } from '@ai-sdk/provider';
+import { watchLoadProgress } from './adapters/serial-model';
 import type { EventEmitter } from './events';
-import type { Prepare } from './prepare';
+import type { Prepare, PrepareDeps } from './prepare';
 import type { RegistryEntry } from './registry';
+import type { ModelId } from './types/branded';
+
+/**
+ * The default loader of a preparation. It runs one generation on the local
+ * model, and the adapter loads the model before that generation. The answer
+ * is thrown away, so the generation is capped at one output token: with no
+ * cap the model writes a whole answer, which delays `ready` and holds the
+ * queue of the engine.
+ *
+ * Progress: 0 at the start and 1 when the generation has ended. Between the
+ * two, the download fractions that the adapter reports for the model
+ * (`watchLoadProgress`). A fraction is passed on only when it is above the
+ * last one and below 1. So the sequence only rises, and a value that is no
+ * fraction (below 0, above 1, not a number) is dropped. A 1 from the provider
+ * is dropped too: here 1 means that the model is ready.
+ *
+ * A limit, seen in Chrome: transformers.js counts a file from the moment the
+ * file starts. Its small files are there first, so its fraction is near 1
+ * (0.99997) within a second, and falls when the weight file starts. This
+ * sequence only rises, so it then stays near 1 until the load ends.
+ *
+ * `modelFor` builds the model of a target. A throw from it is a rejection of
+ * the load.
+ *
+ * Internal module: `src/index.ts` gives it the models of the adapters, and a
+ * test gives it a fake model.
+ */
+export function warmUpLoader(modelFor: (target: ModelId) => LanguageModelV4): PrepareDeps['loadEngine'] {
+  return async (target, signal, onProgress) => {
+    const model = modelFor(target);
+    onProgress(0);
+    let last = 0;
+    const stop = watchLoadProgress(model, (fraction) => {
+      // Written so that NaN fails the first test.
+      if (!(fraction > last) || fraction >= 1) return;
+      last = fraction;
+      onProgress(fraction);
+    });
+    try {
+      await model.doGenerate({
+        prompt: [{ role: 'user', content: [{ type: 'text', text: '.' }] }],
+        maxOutputTokens: 1,
+        abortSignal: signal,
+      });
+    } finally {
+      stop();
+    }
+    onProgress(1);
+  };
+}
 
 /**
  * Wraps a base LanguageModelV4 so the first `doGenerate` / `doStream`

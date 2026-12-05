@@ -2,7 +2,8 @@
   {
     "id": "mistral/mistral-large-latest",
     "quality": 0.228,
-    "qualitySource": "aa",
+    "qualitySource": "estimated",
+    "qualityRef": "estimated: carried over from the retired benchmark blend",
     "contextWindow": 262144,
     "tools": true,
     "vision": true,
@@ -14,7 +15,8 @@
   {
     "id": "mistral/codestral-latest",
     "quality": 0.442,
-    "qualitySource": "hf-blend",
+    "qualitySource": "estimated",
+    "qualityRef": "estimated: carried over from the retired benchmark blend",
     "contextWindow": 256000,
     "tools": true,
     "vision": false,
@@ -26,7 +28,8 @@
   {
     "id": "mistral/mistral-small-latest",
     "quality": 0.186,
-    "qualitySource": "aa",
+    "qualitySource": "estimated",
+    "qualityRef": "estimated: carried over from the retired benchmark blend",
     "contextWindow": 262144,
     "tools": true,
     "vision": true,

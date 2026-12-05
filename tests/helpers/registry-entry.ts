@@ -17,7 +17,7 @@ export const entry = (id: string, overrides: Partial<RegistryEntry> = {}): Regis
   sizeMB: null,
   vramMB: null,
   builtIn: false,
-  qualitySource: 'editorial',
+  qualitySource: 'estimated',
   capabilitySource: 'provider',
   ...overrides,
 });

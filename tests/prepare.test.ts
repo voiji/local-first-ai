@@ -61,16 +61,70 @@ describe('createPrepare', () => {
     expect(progresses).toContain(1);
   });
 
-  it("transitions to 'downgraded' with reason 'budget' when load exceeds budget", async () => {
-    const prep = createPrepare(hangingDeps(30));
+  it("a load that outlasts the budget stays 'preparing', is reported as slow once, and ends 'ready'", async () => {
+    const slow: { target: ModelId; elapsedMs: number }[] = [];
+    let signalSeen: AbortSignal | undefined;
+    let finish: () => void = () => {};
+    const prep = createPrepare({
+      budgetMs: 30,
+      loadEngine: (_target, signal) => {
+        signalSeen = signal;
+        return new Promise<void>((resolve) => {
+          finish = resolve;
+        });
+      },
+      onSlow: (target, elapsedMs) => slow.push({ target, elapsedMs }),
+    });
+    const seen = collectStatuses(prep);
     prep.start(TARGET);
-    await wait(80);
+    await wait(120);
+
+    // Four budgets later: one report, and the run still loads.
+    expect(slow.length).toBe(1);
+    expect(slow[0]?.target).toBe(TARGET);
+    expect(slow[0]?.elapsedMs).toBeGreaterThanOrEqual(30);
+    expect(signalSeen?.aborted).toBe(false);
+    expect(prep.status.get()).toEqual({ state: 'preparing', target: TARGET, progress: 0 });
+
+    finish();
+    await wait(20);
+    expect(prep.status.get()).toEqual({ state: 'ready', target: TARGET });
+    expect(seen).toEqual([
+      { state: 'idle' },
+      { state: 'preparing', target: TARGET, progress: 0 },
+      { state: 'ready', target: TARGET },
+    ]);
+    expect(slow.length).toBe(1);
+  });
+
+  it("a load that fails after the budget ends 'downgraded' with reason 'error'", async () => {
+    let fail: (err: unknown) => void = () => {};
+    const prep = createPrepare({
+      budgetMs: 10,
+      loadEngine: () =>
+        new Promise<void>((_resolve, reject) => {
+          fail = reject;
+        }),
+    });
+    prep.start(TARGET);
+    await wait(40);
+    fail(new Error('out of memory'));
+    await wait(20);
     const s = prep.status.get();
     expect(s.state).toBe('downgraded');
     if (s.state === 'downgraded') {
-      expect(s.target).toBe(TARGET);
-      expect(s.reason).toBe('budget');
+      expect(s.reason).toBe('error');
+      expect(s.error?.cause).toBeInstanceOf(Error);
     }
+  });
+
+  it('a load that ends inside the budget is never reported as slow', async () => {
+    const slow: ModelId[] = [];
+    const prep = createPrepare({ ...successDeps({ budgetMs: 30 }), onSlow: (target) => slow.push(target) });
+    prep.start(TARGET);
+    await wait(100);
+    expect(prep.status.get()).toEqual({ state: 'ready', target: TARGET });
+    expect(slow).toEqual([]);
   });
 
   it("transitions to 'downgraded' with reason 'aborted' when abort() is called", async () => {
@@ -186,35 +240,55 @@ describe('createPrepare', () => {
     if (after.state === 'downgraded') expect(after.reason).toBe('all-exhausted');
   });
 
-  it('catches mid-prep unhandledrejection and fails the prep with classification', async () => {
-    // Guard: runtime must expose globalThis.addEventListener +
-    // dispatchEvent for this test to mean anything. dom-glue returns
-    // Result.err on runtimes that don't, and prep silently skips the
-    // listener — which would false-green this test as a pass without
-    // ever exercising the listener path.
+  // These two dispatch a real `unhandledrejection` event, so they exercise the
+  // listener that `createPrepare` attaches through dom-glue.
+  // Guard: the runtime must expose globalThis.addEventListener and
+  // dispatchEvent. Where it does not, dom-glue returns Result.err and the
+  // preparation attaches no listener, and the second test cannot pass.
+  class EngineError extends Error {}
+  const dispatchRejection = (reason: unknown): void => {
     expect(typeof globalThis.addEventListener).toBe('function');
     expect(typeof globalThis.dispatchEvent).toBe('function');
+    globalThis.dispatchEvent(Object.assign(new Event('unhandledrejection'), { reason }));
+  };
 
-    const deps: PrepareDeps = {
+  it('an unhandled rejection of other code does not end the preparation, and the load ends ready', async () => {
+    let finish: () => void = () => {};
+    const prep = createPrepare({
       budgetMs: 60_000,
-      loadEngine() {
-        // Never settles — let the listener be the only path to failure.
-        return new Promise<void>(() => {});
-      },
-    };
-    const prep = createPrepare(deps);
+      loadEngine: () =>
+        new Promise<void>((resolve) => {
+          finish = resolve;
+        }),
+      ownsRejection: (reason) => reason instanceof EngineError,
+    });
     prep.start(TARGET);
     await wait(5);
-    const ev = Object.assign(new Event('unhandledrejection'), {
-      reason: new Error('Response constructor: cannot create Response larger than 2 GB'),
+    dispatchRejection(new Error('analytics beacon failed'));
+    await wait(20);
+    expect(prep.status.get()).toEqual({ state: 'preparing', target: TARGET, progress: 0 });
+    finish();
+    await wait(5);
+    expect(prep.status.get()).toEqual({ state: 'ready', target: TARGET });
+  });
+
+  it('an owned unhandled rejection fails the preparation with its classification', async () => {
+    const prep = createPrepare({
+      budgetMs: 60_000,
+      // Never settles: the listener is the only path to a failure.
+      loadEngine: () => new Promise<void>(() => {}),
+      ownsRejection: (reason) => reason instanceof EngineError,
     });
-    globalThis.dispatchEvent(ev);
+    prep.start(TARGET);
+    await wait(5);
+    const cause = new EngineError('Response constructor: cannot create Response larger than 2 GB');
+    dispatchRejection(cause);
     await wait(20);
     const s = prep.status.get();
     expect(s.state).toBe('downgraded');
     if (s.state === 'downgraded') {
       expect(s.reason).toBe('error');
-      expect(s.error?.cause).toBeInstanceOf(Error);
+      expect(s.error?.cause).toBe(cause);
     }
   });
 });

@@ -25,7 +25,7 @@ const webllmEntry = (vramMB: number | null): RegistryEntry => ({
   provider: 'webllm',
   local: true,
   quality: 0.5,
-  qualitySource: 'editorial',
+  qualitySource: 'estimated',
   capabilitySource: 'provider',
   capabilities: { tools: false, vision: false, audio: false, json: true, contextWindow: 4096 },
   costTier: 'free',
@@ -73,7 +73,7 @@ describe('webllm adapter: can an entry load on this device', () => {
 
 describe('webllm adapter: engine settings', () => {
   const row = webllmCatalogJson[0];
-  if (row === undefined) throw new Error('webllm catalog empty — refresh-local-catalogs');
+  if (row === undefined) throw new Error('webllm catalog empty — edit the catalog by hand');
   const mlcId = row.id.slice('webllm/'.length);
 
   it('a catalog model gets an app config that sets the context window of that model only', () => {

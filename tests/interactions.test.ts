@@ -104,6 +104,9 @@ describe('localPreference interactions', () => {
         providers: { anthropic: 'sk-ant-test', local: true },
         localPreference: 'quality',
         costCeiling: 'standard',
+        // The floor is off so that the built-in model stays in the ranking.
+        // With it gone, the cached model wins under either preference.
+        minLocalQuality: 0,
       },
       { availability: cached('webllm/Phi-4-mini-instruct-q4f16_1-MLC') },
     );
@@ -126,8 +129,10 @@ describe('localPreference interactions', () => {
   });
 
   it("auto default + no cached non-built-in — sticks with 'latency'", () => {
+    // minLocalQuality: 0 because this test is about localPreference. The default
+    // floor keeps the built-in model out while a cloud model is eligible.
     const r = aiRouter(
-      { providers: { anthropic: 'sk-ant-test', local: true } },
+      { providers: { anthropic: 'sk-ant-test', local: true }, minLocalQuality: 0 },
       {
         availability: { ...GPU_NO_CACHE, promptApi: true }, // built-in available, nothing cached
       },

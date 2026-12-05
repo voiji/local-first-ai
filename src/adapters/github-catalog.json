@@ -2,7 +2,8 @@
   {
     "id": "github/openai/gpt-4o-mini",
     "quality": 0.126,
-    "qualitySource": "aa",
+    "qualitySource": "estimated",
+    "qualityRef": "estimated: carried over from the retired benchmark blend",
     "contextWindow": 131072,
     "tools": true,
     "vision": true,
@@ -14,7 +15,8 @@
   {
     "id": "github/meta/llama-3.3-70b-instruct",
     "quality": 0.145,
-    "qualitySource": "aa",
+    "qualitySource": "estimated",
+    "qualityRef": "estimated: carried over from the retired benchmark blend",
     "contextWindow": 128000,
     "tools": false,
     "vision": false,
@@ -26,7 +28,8 @@
   {
     "id": "github/microsoft/phi-4",
     "quality": 0.104,
-    "qualitySource": "aa",
+    "qualitySource": "estimated",
+    "qualityRef": "estimated: carried over from the retired benchmark blend",
     "contextWindow": 16384,
     "tools": false,
     "vision": false,

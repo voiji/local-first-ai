@@ -19,13 +19,14 @@ const { model, control } = aiRouter(
   },
 );
 
-// Each failover attempt. ok=true on success, ok=false with the
-// classified error on failure (auth / rate-limit / network / etc.).
+// One event for each attempt of a call. `ok` is true for the attempt that
+// served. A failed attempt carries the error that the provider threw.
 control.on('attempt', (e) => {
   if (e.ok) {
     console.log(`[attempt:ok] ${e.id}`);
   } else {
-    console.warn(`[attempt:fail] ${e.id} — ${(e.error as Error | undefined)?.message ?? 'unknown error'}`);
+    const cause = e.error instanceof Error ? e.error.message : String(e.error);
+    console.warn(`[attempt:fail] ${e.id}: ${cause}`);
   }
 });
 
@@ -51,8 +52,10 @@ control.on('prep-deferred', (e) => {
   console.log(`[prep-deferred] target=${e.target} reason=${e.reason}`);
 });
 
-// The call's capability requirements eliminated every candidate.
-// Diagnostic for "tried tools=true but no entries declared tools".
+// Fires just before a call fails, in two cases. One: policy or the needs
+// of the call left no candidate. Two: every candidate failed, and the
+// `minLocalQuality` floor held a local model back. `droppedReasons` gives
+// the reason for each dropped model.
 control.on('capability-mismatch', (e) => {
   console.warn('[capability-mismatch]', e.caps, e.droppedReasons);
 });

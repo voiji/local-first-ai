@@ -11,7 +11,6 @@
     "src/config.ts",
     "src/schemas.ts",
     "src/quality.ts",
-    "src/registry/quality.ts",
     "src/health.ts",
     "src/memory-budget.ts",
     "src/errors.ts",
@@ -40,6 +39,7 @@
     "src/adapters/sambanova.ts",
     "src/adapters/hyperbolic.ts",
     "src/adapters/prompt-api.ts",
+    "src/adapters/serial-model.ts",
     "src/probes/device.ts"
   ],
   "ignorePatterns": [

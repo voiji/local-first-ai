@@ -9,8 +9,9 @@ const catalog: readonly RegistryEntry[] = [
     provider: 'prompt-api',
     local: true,
     quality: 0.4,
-    // Gemini Nano isn't on AA or HF leaderboards; quality is hand-curated.
-    qualitySource: 'editorial',
+    // No published score covers Gemini Nano; the number is written by hand.
+    qualitySource: 'estimated',
+    qualityRef: 'estimated: built-in Gemini Nano, no published score',
     // Browser-built-in engines aren't in OpenRouter either; capability
     // fields declared at adapter level rather than aggregator-sourced.
     capabilitySource: 'provider',

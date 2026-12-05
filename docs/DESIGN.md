@@ -39,26 +39,44 @@ The library's contribution is the routing decision and the progressive-enhanceme
 ## The interface
 
 ```ts
-function aiRouter(config: Config): { model: LanguageModelV4; control: Control };
+function aiRouter(config: Config, options?: AiRouterOptions): { model: LanguageModelV4; control: Control };
 
 interface Config {
   // Required
   providers: {
-    anthropic?:  string | { apiKey: string; baseURL?: string };
-    openai?:     string | { apiKey: string; baseURL?: string };
-    google?:     string | { apiKey: string; baseURL?: string };
-    openrouter?: string | { apiKey: string; baseURL?: string };
+    // One key for each cloud provider: anthropic, openai, google, mistral, openrouter,
+    // groq, github, nvidia, sambanova, hyperbolic. The key `cerebras` is accepted too.
+    // Its catalog is empty today, so it adds no candidate.
+    anthropic?:  string | ProviderApiConfig;
+    openai?:     string | ProviderApiConfig;
     local?:      boolean | { webllm?: boolean; transformersJs?: boolean; promptApi?: boolean };
   };
 
   // Optional
   privacy?:         'local' | 'any';            // default: 'any'
   costCeiling?:     'standard' | 'high';        // default: 'standard'
-  localPreference?: 'latency' | 'quality';      // default: auto — quality wins when cached webllm outranks built-in
-  pin?:             ModelId;                    // canonical id; bypasses eligibility + ranking
+  localPreference?: 'latency' | 'quality';      // default: 'latency'
+  costPreference?:  'quality' | 'free';         // default: 'quality'
+  pin?:             string;                     // canonical id; bypasses eligibility + ranking
   quality?:                                     // within-tier quality override; see §Behavior§Ranking
-    | Record<ModelId, number>
+    | Record<string, number>
     | ((entry: RegistryEntry, ctx: RankContext) => number | null);
+  minLocalQuality?: number;                     // 0 to 1, default 0.5: the floor between local models and the cloud
+}
+
+interface ProviderApiConfig {
+  apiKey:   string;
+  baseURL?: string;
+  headers?: Record<string, string>;
+  fetch?:   typeof globalThis.fetch;
+}
+
+interface AiRouterOptions {
+  availability?: AvailabilitySnapshot;          // from probeBrowser(); without it no local model is used
+  prep?:         'sequential' | 'concurrent' | 'off' | PrepConfig;
+  localWorkers?: Partial<Record<LocalAdapterId, Worker>>;
+  crossTab?:     CrossTab;
+  loadEngine?:   PrepareDeps['loadEngine'];
 }
 
 interface RankContext {
@@ -75,7 +93,7 @@ interface RequiredCapabilities {
 
 interface Control {
   status:     Signal<'ready' | 'preparing'>;
-  current:    Signal<{ id: string; provider: string; local: boolean; degraded: boolean }>;
+  current:    Signal<{ id: string; provider: string; local: boolean; degraded: boolean; belowFloor: boolean }>;
   progress:   Signal<number | null>;          // 0..1 during preparation; null otherwise
   candidates: Signal<Array<{ id: string; score: number; available: boolean }>>;
 
@@ -84,9 +102,10 @@ interface Control {
 
   on(event: 'upgrade',             handler: (e: { from: string; to: string }) => void): () => void;
   on(event: 'attempt',             handler: (e: { id: string; ok: boolean; error?: unknown }) => void): () => void;
+  on(event: 'prep-slow',           handler: (e: { target: string; elapsedMs: number }) => void): () => void;
   on(event: 'prep-error',          handler: (e: { id: string; error: ClassifiedError; final: boolean }) => void): () => void;
-  on(event: 'prep-deferred',       handler: (e: { target: string; reason: string }) => void): () => void;
-  on(event: 'capability-mismatch', handler: (e: { caps: RequiredCapabilities; droppedReasons: Map<string, string> }) => void): () => void;
+  on(event: 'prep-deferred',       handler: (e: { target: string; reason: 'sequential' | 'network' | 'off' }) => void): () => void;
+  on(event: 'capability-mismatch', handler: (e: { caps: RequiredCapabilities; droppedReasons: ReadonlyMap<string, DropReason> }) => void): () => void;
 }
 
 interface Signal<T> {
@@ -95,7 +114,7 @@ interface Signal<T> {
 }
 ```
 
-That is the entire consumer-visible surface. Six config fields, four signals, five events, two methods.
+That is the consumer-visible surface. Eight config fields, five options, four signals, five events, two methods.
 
 ### Minimum invocation
 
@@ -113,14 +132,16 @@ const { text } = await generateText({ model, prompt: 'Hello' });
 
 The model is a `LanguageModelV4` — that's its whole job. Adding router-specific methods to it would mean every consumer who passes it to `generateText` sees an object with `subscribe`, `pin`, `on`, etc. that aren't part of the model contract. Splitting them keeps the model clean: `model` is what you pass to AI SDK functions, `control` is what you reach for when you need router-specific behavior.
 
-### Why these six config fields and not more
+### Why these config fields and not more
 
 - `providers` is consumer-supplied because the library can't know your API keys.
 - `privacy` is the one binary policy decision the library can't infer: does data leaving the device matter? It can't be derived from anything else.
 - `costCeiling` is the one quality decision the library can't infer: is "good enough" enough, or do you need top-tier? Most operational defaults follow from this.
-- `localPreference` is the latency-vs-quality knob for local-tier ranking. Default `'auto'` collapses tier 0 + tier 1 when a cached webllm entry outranks the built-in by quality — so paying the download cost for Phi-4 isn't silently overridden by a smaller built-in. Explicit `'latency'` / `'quality'` locks the choice.
+- `localPreference` sets the order of the built-in model and a cached local model. The default is `'latency'`: the built-in model is tier 0 and ranks above a cached local model. `'quality'` puts tier 0 and tier 1 in one group, and the quality number decides. `resolveConfig` in `src/config.ts` sets the default. `effectivePreference` in `src/pipeline/ranking.ts` also has an automatic branch for an omitted value. `aiRouter()` and `control.with()` never reach that branch, because `resolveConfig` always passes a value.
 - `pin` is the hard escape hatch — bypasses eligibility + ranking. For tests, debugging, and consumers who already know which model they want.
 - `quality` is the soft escape hatch — adjusts within-tier ranking only. For consumers with eval data, custom decision trees, or domain-specific routing logic. Strictly optional; library ships with editorial defaults.
+- `costPreference` puts free models first inside a tier. It lets a caller move between the free quotas of several providers.
+- `minLocalQuality` is the floor between local models and the cloud. Tier order puts a cached local model above every cloud model, whatever its quality. Without a floor, a device that fits only a very small model answers with it. The library cannot infer how weak is too weak for an application, so the caller can set it.
 
 Everything else — task type, capability requirements, latency budgets, cost caps, fallback strategies — either gets inferred from the call (capability inference, see below) or has a sensible internal default that consumers don't need to think about.
 
@@ -130,9 +151,9 @@ The three override surfaces sit at different layers and don't compete:
 
 | Field | Layer | Semantic |
 |---|---|---|
-| `pin` | hard override | bypass eligibility + policy + ranking; still subject to health + failover |
+| `pin` | hard override | bypass eligibility + policy + ranking; one candidate only: a pinned call that fails does not fail over |
 | `quality` | soft override | replace within-tier score; library still handles eligibility, tier order, health |
-| (defaults) | editorial | bundled per-entry quality + composite derivation rule |
+| (defaults) | editorial | bundled per-entry quality, kept by hand |
 
 Precedence: if `pin` is present and valid, ranking doesn't run — `quality` is irrelevant. Otherwise the pipeline runs with `quality` consulted at the ranking step, falling back to bundled defaults where the override returns null or doesn't list an id.
 
@@ -151,7 +172,7 @@ The minimum-viable surface would have only `status`/`current`/`progress` and no 
 
 ### Routing
 
-For each call, the router picks a candidate in three steps. The first call's choice is cached; subsequent calls reuse it unless the call shape changes capability requirements or a candidate's health state changes.
+For each call, the router picks its candidates in three steps. It runs the steps again for every call, so a change of health or of the cache shows on the next call.
 
 **Step 1: capability inference.** The router inspects the call's options and excludes candidates that can't satisfy them:
 - `tools: [...]` (non-empty) → tool-use-capable model required. `tools: []` and `tools: undefined` are equivalent (no tool requirement).
@@ -166,31 +187,45 @@ This is the move that lets `task` and `needs` disappear from the config. The cal
 **Step 2: policy filtering.**
 - `privacy: 'local'` excludes any candidate whose `provider` is not local.
 - `costCeiling: 'standard'` excludes frontier-class cloud models. Frontier requires explicit `costCeiling: 'high'`. This is the cost-protection default — consumers don't pay for top-tier models unless they ask.
-- `pin` short-circuits both filters and uses the named candidate directly.
+- `minLocalQuality` is the floor between local models and the cloud. It is a second pass over the set. If the first pass left at least one cloud candidate, the second pass drops each local candidate whose score is below the floor. The drop reason is `localFloor`.
+- `pin` short-circuits every filter, the floor included, and uses the named candidate directly.
+
+The rules of the floor:
+
+- The score is the resolved score: the caller's `quality` override where one applies, the catalog number where none does. A score equal to the floor passes.
+- The floor reads policy, not health. If the cloud is in a cooldown, a local candidate below the floor still does not serve. The call fails with `RouterError`, and the error names `minLocalQuality`.
+- If no cloud candidate is eligible, the floor drops nothing. This is the case with no cloud provider and with `privacy: 'local'`. The best local model that fits serves, and `control.current` reports `belowFloor: true`.
+- `minLocalQuality: 0` turns the floor off. The default is 0.5 today (`DEFAULT_MIN_LOCAL_QUALITY`).
+- The built-in browser model follows the same rule.
+- One function, `dropReasons` in `src/pipeline/policy.ts`, holds the rule. The call path, `control.current` and the choice of the model to download all read it.
 
 **Step 3: ranking.** Among survivors, prefer:
 
 1. browser built-in engines (Chrome's Prompt API / Gemini Nano) — the engine ships with the browser, no separate WebGPU process, no VRAM overhead
 2. cached local — a webllm/transformers-js model already downloaded
 3. fast cloud — hosted providers
-4. uncached local — webllm/transformers-js entries whose models aren't downloaded yet
+4. slow local: a cached model marked `slowOnCpu` on a device with no GPU
+5. uncached local: webllm and transformers-js entries whose models are not downloaded yet
 
 Within each tier, higher quality score wins. Tier ordering itself is **structural** (engine performance) and not consumer-overridable; within-tier ranking is **editorial** and overrideable via `quality`.
 
+If two candidates have the same rank, the order of the providers in the caller's config decides. `resolveConfig` reads the order of the keys of `providers` as the caller wrote them, `buildRegistry` follows it, and the sort is stable. So the provider that the caller names first comes first.
+
+A health check runs after the ranking. A candidate in a cooldown is skipped. If at least one ranked candidate can serve now, only the candidates that can serve now are tried. If none can, the router tries the local candidates that the device can load, and the first call then waits for a download.
+
 **Quality score derivation:**
 
-Default within-tier score is the catalog entry's `quality` field, sourced from **public benchmarks**, never from maintainer judgment:
+Default within-tier score is the catalog entry's `quality` field. The catalogs are kept by hand. No benchmark pipeline writes them. The list is short and curated, and every entry states where its number comes from (`docs/LADDER.md` has the full rules):
 
-- **AA Intelligence Index** when the model is covered by Artificial Analysis (cross-provider, frontier + popular open weights) — `qualitySource: 'aa'`.
-- **HF Open LLM Leaderboard v2 composite** when AA doesn't cover but HF does (open-weight instruction-tuned models) — `qualitySource: 'hf-blend'`.
-- **`qualitySource: 'unknown'`** with `quality: 0` when no benchmark resolves. Entry stays in the catalog (reachable via `pin`, overrideable via `Config.quality`), but ranks dead-last by default. The library does not assign hand-typed numbers to models it can't measure.
-- `qualitySource: 'editorial'` is reserved for the rare case where no benchmark can score the entry. Currently the only editorial entry is `prompt-api/text` (Chrome Built-in / Gemini Nano + Edge's Phi Silica are closed-weight, runtime-locked, and absent from AA / HF leaderboards).
+- `qualitySource: 'published'`: the number follows a published score. `qualityRef` names the score and its source.
+- `qualitySource: 'estimated'`: no published score backs the number. `qualityRef` says where the number comes from. Every cloud entry is one today: its number is carried over from the retired benchmark data. `prompt-api/text` is another (Chrome Built-in / Gemini Nano is closed-weight and has no published score).
+- `qualitySource: 'tier'`: the number is the value of the entry's price step. No entry uses it today. A test refuses the mark on an entry whose number is not a step value.
 
-**Other catalog fields derive from measured data where possible:**
+**Other catalog fields are written by hand too:**
 
-- `costTier`: include.json hosting fact → provider listing → AA price band (`< $0.50/M = free`, `< $2 = low`, `< $8 = medium`, `≥ $8 = high`). Include.json wins because hosting facts (e.g. GitHub Models is free to developers) override AA's generic pricing.
-- `frontier`: always derived from `costTier === 'high'`. Single uniform rule; no per-model hand-flagging. Tying frontier to cost rather than intelligence makes the "don't accidentally pay top-tier prices" guardrail concrete.
-- `typicalFirstTokenMs`: AA's `median_time_to_first_token_seconds × 1000` when present and `≤ 5_000` ms (caps reasoning-mode skew). Falls back to include literal, then default 1000.
+- `costTier`: from the provider's published pricing.
+- `frontier`: marks the entries that `costCeiling: 'standard'` excludes.
+- `typicalFirstTokenMs`: an approximate first-token latency.
 
 **Consumer override:**
 
@@ -208,9 +243,19 @@ Function-form errors propagate as call failures. If your function throws, the ca
 
 If a higher-quality local candidate exists but isn't yet downloaded, the router serves the first call from a fast fallback (cached local or cloud) while preparing the local target in the background. When the target finishes preparing, subsequent calls swap to it. In-flight calls finish on whatever they started with.
 
-`control.status` reads `'preparing'` during this period and `'ready'` otherwise. `control.progress` reports 0..1 across the preparation; `control.current` reports the candidate currently serving calls (the fallback during preparation, the target after swap). The `'upgrade'` event fires once when the swap happens.
+`control.status` reads `'preparing'` during this period and `'ready'` otherwise. `control.progress` reports 0..1 across the preparation. `control.current` reports the candidate currently serving calls (the fallback during preparation, the target after swap). The `'upgrade'` event fires once when the swap happens.
 
-The router uses internal defaults for preparation budgets: download is bounded by a 60-second wall-clock budget; if a target's download exceeds this, the upgrade aborts and the router stays on the fallback (a future call may retry). Network speed and device class influence which target is chosen but don't change the budget. Consumers don't tune these.
+With a cloud provider configured, a typical browser has no download target today, and the cloud serves every call. The cause is the catalogs and the default floor of today. With no cloud provider, the floor drops nothing, and the device has a target. Two local rows pass the floor of 0.5, and they need 8894 MB and 12579 MB. `classifyTabBudgetMB` in `src/probes/device.ts` gives a page half of the reported device memory, and Safari on a Mac gets 1500 MB at most. `docs/LADDER.md` has the numbers.
+
+The download target is the best local model that passes three tests. It is not in the cache. The device can load it. The policy of the root config keeps it. So a model below the `minLocalQuality` floor is not downloaded while a cloud candidate is eligible. A device with no GPU downloads nothing in the background.
+
+A preparation has a budget, `prep.budgetMs`, 60 seconds by default. The budget stops nothing. A load in a browser cannot be stopped. A preparation that gave up at the budget left a download that went on, and nothing noticed its end. So when the budget passes and the load still runs, the `'prep-slow'` event fires once, with the target and the elapsed milliseconds. `control.status` stays `'preparing'` and `control.current` stays on the fallback. When the load ends, at any time, the target is ready, exactly as for a fast load. If the target outranks the model that serves, `control.current` moves to it and `'upgrade'` fires. A load that fails ends the preparation with `'prep-error'`, before the budget or after it. No other preparation starts while a load runs: not the next target, and not a second `control.warm()`. A load that never ends leaves `control.status` at `'preparing'` for the life of the page, and the fallback keeps serving. Network speed and device class influence which target is chosen and do not change the budget.
+
+The default loader reports the download to `control.progress`. The first value is 0. The download fractions of the provider follow: `loadFirst` in `src/adapters/serial-model.ts` passes a progress callback to the load step of the provider, and `warmUpLoader` in `src/prep-trigger.ts` watches the model. The last value is 1, and it means that the model is ready. The values only rise. With WebLLM the values follow the download. With transformers.js they do not. That engine counts a file from the moment the file starts. Its small files are there first, and its fraction is then near 1. The fraction falls at the start of the weight file. `control.progress` only rises, so it stays near 1 until the model is ready. `docs/lanes/prep-budget.md` has the run that showed it. A caller's `loadEngine` reports its own fractions through its progress callback, and they reach `control.progress` unchanged.
+
+A page has one `unhandledrejection` event for all of its code, and a load lasts minutes. So a rejection with no handler ends a preparation in one case only: its reason is the load error of a local engine, and the budget is not over. The router knows that error by its class (`LoadSettingError`) and by the start of its message. Every other rejection changes nothing. After the budget, only the result of the load ends the preparation. No test of the reason can say that the rejection belongs to this load. So `createPrepare` in `src/prepare.ts` also runs one loader at a time: if a preparation ends while its loader still runs, the loader of the next target starts after that loader settles.
+
+If a download fails with an error, the `prep-error` event fires and the router tries the next target of the list.
 
 Cross-tab coordination: `navigator.locks` ensures only one tab actually downloads a given model when multiple tabs are open with the same router config. `BroadcastChannel` lets non-leader tabs observe progress and update their UI without doing the work themselves. Both degrade to single-instance behavior on Node and edge runtimes.
 
@@ -255,21 +300,26 @@ A candidate that fails — auth, network, rate-limit, capability mismatch, resou
 
 ```ts
 class RouterError extends Error {
-  attempts: Array<{ candidate: string; error: unknown; classification: ErrorClass }>;
+  reason:    'all-exhausted' | 'no-eligible-candidates';
+  attempts:  Array<{ candidate: string; error: unknown; classification: ClassifiedError; durationMs: number }>;
+  detail:    string;                                        // one line per attempt: `<candidate>: <cause>`
+  heldBack?: { count: number; minLocalQuality: number };    // set if the floor held local models back
 }
 
 type ErrorClass =
   | 'auth' | 'network' | 'rate-limit' | 'capability' | 'resource' | 'permission' | 'timeout' | 'other';
 ```
 
-The `attempts` array is the answer to "why did my router throw?" Each attempt records what was tried and how it failed.
+The `attempts` array is the answer to "why did my router throw?" Each attempt records what was tried and how it failed. `detail` is the same answer as text, one line per attempt. `message` holds the reason and the number of attempts. If the floor held at least one local model back, `message` ends with the count and the floor, and `heldBack` carries the two numbers.
+
+A pinned call has one candidate. If the pinned model fails, the call fails with `RouterError` and no other model is tried.
 
 Construction-time errors are caught at `aiRouter(...)` time, not deferred to first call:
 
 - `NoProvidersError` — `providers` is empty or no candidates can be derived.
 - `InvalidProviderConfigError` — a `providers` entry has the wrong shape (e.g., `{ anthropic: true }` when the cloud provider needs an API key).
 - `MissingPinnedModelError` — `pin` references a canonical id that no configured provider serves.
-- `EmptyCandidatePoolError` — `privacy: 'local'` with no local provider enabled.
+- `EmptyCandidatePoolError`: two cases. The first is `privacy: 'local'` with no local provider enabled. The second is a set of providers with no row in the catalogs. Today that is `cerebras` alone.
 
 Pushing these errors to construction time means consumers see them on the line that constructed the router, not as the first user-visible call's failure.
 
@@ -277,9 +327,20 @@ Health state persists to `sessionStorage` with a short TTL (a few minutes), so a
 
 ### Concurrency and abort
 
-Parallel calls don't queue — two `generateText({ model, ... })` calls in flight at the same time each independently consult the current candidate state and proceed. Local engines (WebLLM) serialize at the engine level, so parallel local calls effectively queue inside the engine; the router doesn't impose this but doesn't hide it either. Cloud calls run truly in parallel up to the provider's connection limits.
+The router does not queue calls. Two `generateText({ model, ... })` calls in flight at the same time each read the candidate state and proceed. Cloud calls run in parallel up to the provider's connection limits. Calls on a local engine follow the rules of the next section.
 
 `AbortSignal` from the AI SDK is forwarded to the chosen candidate. An error from a candidate is an abort when the caller's own `abortSignal` is aborted (whatever the error is, so `AbortSignal.timeout(...)` and any abort reason count), or when the error is named `AbortError` (a `DOMException` or a plain `Error`). An abort propagates the original error, marks no candidate health and tries no further candidate; the consumer asked to stop, that's not a candidate failure. Anything else is a candidate failure: a `DOMException` named `TimeoutError` while the caller's signal is not aborted is the provider's own timeout, so the router marks health and fails over. One function, `isAbort` in `src/errors.ts`, holds this rule.
+
+### Local engines
+
+A local engine is one of WebLLM, transformers.js and the Prompt API. Four rules apply to the first two.
+
+- Calls on one engine run one at a time, in arrival order. Both providers keep one stop state per model instance, so two calls at once let an abort of one call cut the other short. The adapter queues the calls (`serialModel` in `src/adapters/serial-model.ts`). A stream holds its turn until the provider's stream ends.
+- The adapter runs the load of a model before the first call on it. An abort during a load rejects the call at once. The load goes on, because the provider's load step takes no signal, and the next call uses the model.
+- After a failed transformers.js load, that engine is off until the page reloads. The session chain of `@huggingface/transformers` 4.2.0 does not recover from a failed session. Every later attempt on a transformers.js model rejects at once with `LocalEngineUnusableError`, and nothing is downloaded. Failover moves to the next candidate of the call. A call takes its candidate list once. If the other candidates of that call need a download, the call fails, and the next call is served.
+- With a Worker from `localWorkers`, an engine serves one model per page. The first model whose load starts on the Worker holds it until the page reloads. A call on another model of that engine rejects at once with `LocalWorkerHeldError`.
+
+The two errors are refusals: they say that a model cannot run in this page, not that it is broken. The router records the attempt and marks no health for a refusal.
 
 ---
 
@@ -327,12 +388,10 @@ const { text } = await generateText({ model, prompt: 'Hello' });
 ### Local-first with cloud fallback
 
 ```ts
-const { model, control } = aiRouter({
-  providers: {
-    anthropic: env.ANTHROPIC_KEY,
-    local:     true,
-  },
-});
+const { model, control } = aiRouter(
+  { providers: { anthropic: env.ANTHROPIC_KEY, local: true } },
+  { availability: await probeBrowser() },   // without it no local model is used
+);
 
 control.progress.subscribe((p) => {
   if (p !== null) showProgressBar(p);
@@ -367,7 +426,7 @@ const { model } = aiRouter({
 ```ts
 const { model } = aiRouter({
   providers: { anthropic: env.ANTHROPIC_KEY },
-  pin:       'anthropic/claude-haiku-4-5',
+  pin:       'anthropic/claude-sonnet-4-6',
 });
 ```
 
@@ -445,9 +504,9 @@ function ModelStatus({ control }) {
 
 Each item below is real but not load-bearing for the core value proposition. Each is implementable additively without breaking the current contract.
 
-- **Per-capability quality scoring.** A single quality score covers each model. Per-capability scoring (separate columns for tools / json / vision / longContext that the router picks based on inferred capabilities) was investigated via `scripts/per-capability-shift.ts`. The diagnostic shows real signal — 50% top-1 shift rate when the call requires tools, driven by BBH-vs-base divergence in the Llama 3.x family. Deferred because (1) public per-benchmark data is unavailable for cloud frontier models (where most routing decisions happen); (2) shipping per-capability with only the local end populated means most entries have an empty vector, decorative rather than load-bearing. The override path (`quality` function form) covers per-capability needs for consumers with their own eval data today.
+- **Per-capability quality scoring.** A single quality score covers each model. Per-capability scoring (separate columns for tools / json / vision / longContext that the router picks based on inferred capabilities) was investigated with a diagnostic script, which was removed with the benchmark pipeline. The diagnostic showed real signal — 50% top-1 shift rate when the call requires tools, driven by BBH-vs-base divergence in the Llama 3.x family. Deferred because (1) public per-benchmark data is unavailable for cloud frontier models (where most routing decisions happen); (2) shipping per-capability with only the local end populated means most entries have an empty vector, decorative rather than load-bearing. The override path (`quality` function form) covers per-capability needs for consumers with their own eval data today.
 - **Cache-aware cost gating.** Anthropic / OpenAI prompt caching changes effective per-call cost — list price overstates it for consumers with long stable system prompts. Within a router instance ai-router is already cache-friendly by construction (sticky selection per instance). First-class cache-aware effective-cost gating is likely a different product surface.
-- **Arena ELO live wiring.** The blend formula references Arena ELO but the dataset source has moved multiple times. The refresh script stubs Arena with explicit logging. Reactivates when LMSYS publishes a stable dataset URL or API contract.
+- **Arena ELO live wiring.** The retired benchmark pipeline held a stub for Arena ELO. The pipeline was removed, and nothing reads Arena data.
 - **Predictive per-prompt routing.** Embedding-based or classifier-based per-prompt model selection. Architecturally orthogonal to ai-router's call-shape routing — a consumer can compose them by setting `quality` to a NotDiamond-derived function.
 - **Operational caps.** Per-call dollar caps need token-estimation infrastructure ai-router doesn't ship. The current `costCeiling` already excludes frontier-class models, which is most cost protection.
 - **Quota tracking.** Proactive rate-limit awareness. The library handles 429s reactively; proactive tracking is a distributed state machine worth deferring until real deployment data shows the reactive path is causing user-visible failures.
@@ -463,7 +522,7 @@ The pattern: ship narrow, add when real consumer demand surfaces specific gaps.
 
 These are part of the stability contract; break only at major versions:
 
-- The `Config` shape (`providers` keys, `privacy`, `costCeiling`, `pin`, `quality`).
+- The `Config` shape (`providers` keys, `privacy`, `costCeiling`, `pin`, `quality`, `minLocalQuality`).
 - The `Control` shape (`status`, `current`, `progress`, `candidates` signals; `'upgrade'`, `'attempt'` events; `with()` method).
 - The shape of `candidates` entries (`{ id, score, available }`). `score` is in [0, 1] and reflects whichever score the router actually used (post-`quality` override). `available` is `false` if the candidate was filtered out by capability/policy or is currently unhealthy.
 - The canonical `provider/model-id` format (branded as `ModelId`) used by `pin` and event payloads.
@@ -473,6 +532,6 @@ These are part of the stability contract; break only at major versions:
 - `RankContext` shape (`{ required, availability }`) when used as input to a consumer-supplied `quality` function.
 - `RequiredCapabilities` enum keys (`tools`, `vision`, `json`, `longContext`). Adding a new boolean key in a minor version requires the field to default to `false` for old consumer functions.
 - `AvailabilitySnapshot` shape (re-exported from `ai-router` for `quality` function typing). Adding optional fields in minor versions is allowed; renames or required-field additions are major.
-- The `RegistryEntry` shape exported via `ai-router/registry` and supplied to `quality` function calls, including the `qualitySource` enum (`'aa' | 'hf-blend' | 'editorial' | 'unknown'`). Adding a new source value is a minor-version change; renaming or removing an existing value is major. `'unknown'` is the sentinel for entries no benchmark covers — quality is 0, ranking is dead-last unless the consumer overrides.
+- The `RegistryEntry` shape exported via `ai-router/registry` and supplied to `quality` function calls, including the `qualitySource` enum (`'published' | 'estimated' | 'tier'`). Adding a new source value is a minor-version change; renaming or removing an existing value is major.
 
-The bundled registry (`ai-router/registry`) updates freely with new models and refined scores. Catalog JSON shape is internal except for the fields exposed via `RegistryEntry`. The `benchmarks.json` raw-source store is internal — its shape may evolve without notice as new sources are added.
+The bundled registry (`ai-router/registry`) updates freely with new models and refined scores. Catalog JSON shape is internal except for the fields exposed via `RegistryEntry`.
