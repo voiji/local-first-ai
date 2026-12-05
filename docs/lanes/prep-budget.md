@@ -147,7 +147,7 @@ The load took 320 seconds, more than five times the default budget, with no help
 
 A review found defects in the first pass. This pass corrects them. Base: 8bcc090, the merge of `main` into the lane. Tier: tracer.
 
-### 1. A rejection of other code no longer ends a load (e832cc7, f204b55)
+### 1. A rejection of other code no longer ends a load (e832cc7, f204b55, 98a3429)
 
 The defect: `src/prepare.ts` listened to every unhandled rejection in the page and ended the run on each one. A load lasts minutes. A request of other code that rejected in that time gave `prep-error` and a health mark. The rotation then started the next target beside the first load. The end of the first load changed nothing.
 
@@ -199,7 +199,7 @@ Each sentence under a `TODO(prep-budget)` line is rewritten, and the six marker 
 
 ### Tests of the second pass
 
-`bun test tests/`: 1352 pass, 0 fail, 74 files. At 8bcc090: 1320 pass.
+`bun test tests/`: 1355 pass, 0 fail, 74 files. At 8bcc090: 1320 pass.
 
 Tests that asserted the defect, and what replaced them:
 
@@ -247,6 +247,16 @@ The same spec with `src/prepare.ts` and `src/index.ts` of a2915fa (the old rule)
 **VERIFY-DONE: the second pass in real Chrome, 2026-12-05. Leased runs of `playwright/tests/prep-slow.pwtest.ts`. (1) Tree of f204b55: 2 passed. No stray rejection: `prep-slow` at 2 033 ms, progress 0.163, 0.653, 0.980, `upgrade` at 6 874 ms. With the stray rejection at 19 ms: `prep-slow` at 2 016 ms, progress 0.163, 0.653, 0.980, `upgrade` at 6 237 ms, 0 `prep-error`. In both, the local model answered the later call, the cloud got 1 request, and 7 weight files were requested once each. (2) The old rule: 1 passed, 1 failed. The stray rejection gave `prep-error` at 14 ms, no `upgrade`, and 2 cloud requests.
 
 **VERIFY-DONE: the progress of a transformers.js load in real Chrome, 2026-12-05. One leased run of a script that is not in the repository. Tree of e229604, target `transformers-js/onnx-community/SmolLM2-360M-Instruct-ONNX`, budget 2 000, a new empty profile, started with `control.warm()`. `prep-slow` at 2 003 ms, `upgrade` at 9 616 ms, no `prep-error`, no unhandled rejection. `control.progress` took 41 values. It read 0.273 at 957 ms and 0.99997 at 960 ms, and kept that value until 1 at 9 616 ms. So the path works, and the number does not show the download.
+
+### After the last review (98a3429, 4ab210a)
+
+A review of the finished pass found that the owner test was too wide. Commit 98a3429 narrows it to the class and the two messages, with tests first. The numbers at 4ab210a:
+
+- `bun test tests/`: 1355 pass, 0 fail. `bun run build`: success.
+- `bash scripts/e2e-full.sh` stamped 4ab210a with 5 passed, 0 failed, 8 skipped.
+- The leased Chrome spec, fresh profile: 2 passed in 22.8 s. No stray rejection: `prep-slow` at 2 049 ms (`elapsedMs` 2 001), progress 0.163 at 3 849 ms, 0.653 at 3 991 ms, 0.980 at 5 459 ms, `upgrade` at 6 887 ms. With a stray rejection at 38 ms: `prep-slow` at 2 032 ms, the same three fractions, `upgrade` at 7 062 ms, no `prep-error`. Each scenario made 1 cloud request.
+- `bun run gates` stops at `mutation-score`, stale, as before. Every row before it is ok or skip.
+- A filtered mutation run of `src/index.ts`: 492 mutants, 73 survived (baseline 83). Every mutant of the owner test was killed. One survivor is on a line of this pass: the body of the model builder in `defaultEngineLoader`. No unit test builds a real local model, and the Chrome spec covers that body.
 
 ### Outside the allowlist, second pass
 
