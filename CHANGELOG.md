@@ -42,6 +42,7 @@ github · nvidia · sambanova · hyperbolic · mistral
 - Background prep state machine — `'sequential'` (default), `'concurrent'`, `'off'`.
 - Compare-and-swap on prep completion — refuses to downgrade `current` to a freshly-cached but lower-ranked entry.
 - Connection-aware: skips prep on 2g/3g/saveData by default.
+- Slow-aware: `prep.budgetMs` (default 60 000) is the time after which a preparation that still loads is reported as slow. It stops nothing. The `'prep-slow'` event fires once per preparation, with `target` and `elapsedMs`. `control.status` stays `'preparing'`. When the load ends, at any time, the model serves and `'upgrade'` fires, as for a fast load. A load that fails ends with `'prep-error'`, before the budget or after it. No second load starts while one runs. Before this, `budgetMs` was a cap: at 60 seconds the preparation was given up with no event, the download went on in the browser, and the router stayed on the cloud until the page was reloaded. Measured first loads take 63 s to 482 s, so that was the usual first visit. A `loadEngine` of the caller no longer sees its signal abort at the budget. The signal aborts only when the connection turns constrained during the load.
 - Cross-tab coordination — one tab downloads, others observe via `navigator.locks` + `BroadcastChannel`.
 
 **Smart defaults**
@@ -89,7 +90,7 @@ interface Control {
   candidates: Signal<Array<{ id, score, available }>>;
   with(overrides: Partial<Config>): { model, control };
   warm(): void;
-  on(event, handler): () => void;  // 'upgrade' | 'attempt' | 'prep-error' | 'prep-deferred' | 'capability-mismatch'
+  on(event, handler): () => void;  // 'upgrade' | 'attempt' | 'prep-error' | 'prep-deferred' | 'prep-slow' | 'capability-mismatch'
 }
 ```
 
