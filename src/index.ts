@@ -20,7 +20,7 @@ import { NO_CAPS } from './pipeline/constants';
 import { filterEligible, isBelowLocalFloor, type ScoreFn } from './pipeline/policy';
 import { rankByTier } from './pipeline/ranking';
 import { pickPrepTargets } from './prep-targets';
-import { wrapWithPrepTrigger } from './prep-trigger';
+import { warmUpLoader, wrapWithPrepTrigger } from './prep-trigger';
 import { createPrepare, type Prepare, type PrepareDeps, type PrepareStatus } from './prepare';
 import { type RankContext, resolveScore } from './quality';
 import type { RegistryEntry } from './registry';
@@ -560,19 +560,13 @@ function defaultEngineLoader(
   byId: ReadonlyMap<ModelId, RegistryEntry>,
   buildCtx: BuildContext,
 ): PrepareDeps['loadEngine'] {
-  return async (target, signal, onProgress) => {
+  return warmUpLoader((target) => {
     const entry = byId.get(target);
     if (!entry) throw new Error(`ai-router: prep target ${target} missing from registry`);
     const builder = builders.get(entry.provider);
     if (!builder) throw new Error(`ai-router: no client for prep target's provider '${entry.provider}'`);
-    onProgress(0);
-    const model = builder.languageModel(suffix(target), buildCtx);
-    await model.doGenerate({
-      prompt: [{ role: 'user', content: [{ type: 'text', text: '.' }] }],
-      abortSignal: signal,
-    });
-    onProgress(1);
-  };
+    return builder.languageModel(suffix(target), buildCtx);
+  });
 }
 
 /**

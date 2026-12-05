@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'bun:test';
-import type { LanguageModelV4, LanguageModelV4StreamPart } from '@ai-sdk/provider';
+import type { LanguageModelV4, LanguageModelV4CallOptions, LanguageModelV4StreamPart } from '@ai-sdk/provider';
 import { createEvents, type EventEmitter, type PrepDeferredEvent } from '../src/events';
-import { wrapWithPrepTrigger } from '../src/prep-trigger';
+import { warmUpLoader, wrapWithPrepTrigger } from '../src/prep-trigger';
 import type { Prepare, PrepareStatus } from '../src/prepare';
 import type { RegistryEntry } from '../src/registry';
 import { createSignal } from '../src/signal';
@@ -229,5 +229,81 @@ describe('wrapWithPrepTrigger — doStream', () => {
       /* drain */
     }
     expect(fake.started).toEqual([TARGET.id]); // still only one entry
+  });
+});
+
+/** A model that records what `doGenerate` was given. `during` runs inside the call. */
+function recordingModel(during: () => void | Promise<void> = () => {}): {
+  readonly model: LanguageModelV4;
+  readonly generates: LanguageModelV4CallOptions[];
+} {
+  const generates: LanguageModelV4CallOptions[] = [];
+  const model: LanguageModelV4 = {
+    specificationVersion: 'v4',
+    provider: 'fake',
+    modelId: 'fake',
+    supportedUrls: {},
+    doGenerate: async (options) => {
+      generates.push(options);
+      await during();
+      return {
+        content: [{ type: 'text', text: 'x' }],
+        finishReason: { unified: 'stop', raw: 'stop' },
+        usage: {
+          inputTokens: { total: 1, noCache: 1, cacheRead: undefined, cacheWrite: undefined },
+          outputTokens: { total: 1, text: 1, reasoning: undefined },
+        },
+        warnings: [],
+      };
+    },
+    doStream: () => Promise.reject(new Error('the loader must not stream')),
+  };
+  return { model, generates };
+}
+
+describe('warmUpLoader: the default loader of a preparation', () => {
+  it('runs one generation, capped at one output token, with the signal of the run', async () => {
+    const { model, generates } = recordingModel();
+    const asked: ModelId[] = [];
+    const load = warmUpLoader((target) => {
+      asked.push(target);
+      return model;
+    });
+    const signal = new AbortController().signal;
+    await load(TARGET.id, signal, () => {});
+    expect(asked).toEqual([TARGET.id]);
+    expect(generates.length).toBe(1);
+    // The answer is thrown away. With no cap the model writes a whole answer:
+    // that delays `ready` and holds the queue of the engine.
+    expect(generates[0]?.maxOutputTokens).toBe(1);
+    expect(generates[0]?.abortSignal).toBe(signal);
+  });
+
+  it('reports 0 before the generation and 1 after it', async () => {
+    const seen: number[] = [];
+    const { model } = recordingModel(() => {
+      expect(seen).toEqual([0]);
+    });
+    await warmUpLoader(() => model)(TARGET.id, new AbortController().signal, (p) => seen.push(p));
+    expect(seen).toEqual([0, 1]);
+  });
+
+  it('rejects with the failure of the generation and reports no 1', async () => {
+    const seen: number[] = [];
+    const cause = new Error('load failed');
+    const { model } = recordingModel(() => {
+      throw cause;
+    });
+    const run = warmUpLoader(() => model)(TARGET.id, new AbortController().signal, (p) => seen.push(p));
+    await expect(run).rejects.toBe(cause);
+    expect(seen).toEqual([0]);
+  });
+
+  it('rejects, and does not throw, when the model cannot be built', async () => {
+    const cause = new Error('no client');
+    const load = warmUpLoader(() => {
+      throw cause;
+    });
+    await expect(load(TARGET.id, new AbortController().signal, () => {})).rejects.toBe(cause);
   });
 });

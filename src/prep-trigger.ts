@@ -1,7 +1,34 @@
 import type { LanguageModelV4, LanguageModelV4StreamPart } from '@ai-sdk/provider';
 import type { EventEmitter } from './events';
-import type { Prepare } from './prepare';
+import type { Prepare, PrepareDeps } from './prepare';
 import type { RegistryEntry } from './registry';
+import type { ModelId } from './types/branded';
+
+/**
+ * The default loader of a preparation. It runs one generation on the local
+ * model, and the adapter loads the model before that generation. The answer
+ * is thrown away, so the generation is capped at one output token: with no
+ * cap the model writes a whole answer, which delays `ready` and holds the
+ * queue of the engine.
+ *
+ * `modelFor` builds the model of a target. A throw from it is a rejection of
+ * the load.
+ *
+ * Internal module: `src/index.ts` gives it the models of the adapters, and a
+ * test gives it a fake model.
+ */
+export function warmUpLoader(modelFor: (target: ModelId) => LanguageModelV4): PrepareDeps['loadEngine'] {
+  return async (target, signal, onProgress) => {
+    const model = modelFor(target);
+    onProgress(0);
+    await model.doGenerate({
+      prompt: [{ role: 'user', content: [{ type: 'text', text: '.' }] }],
+      maxOutputTokens: 1,
+      abortSignal: signal,
+    });
+    onProgress(1);
+  };
+}
 
 /**
  * Wraps a base LanguageModelV4 so the first `doGenerate` / `doStream`
