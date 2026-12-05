@@ -64,11 +64,11 @@ A mark set by the probe takes the engine out of the candidates before any call, 
 
 1. For transformers.js the error always names `@browser-ai/transformers-js`. That is true also for an absent `@huggingface/transformers`. The provider package imports the other one itself, so one import fails for both. The `cause` names the package that was not found.
 2. `supportedUrls` of the lazy Prompt API model is a copy of the constant in `@browser-ai/core` (`image/*` and `audio/*` over http). If the package changes it, the pin test fails.
-3. The red commit holds the script only. The unit tests landed with the fix, because the class they name did not exist before it.
+3. The red commit holds the script only. The unit tests landed with the fix, because the class they name did not exist before it. Their red is the two seeded defects under "Verification".
 
 ## Verification
 
-All commands ran in this worktree, at the last commit of the lane.
+All commands ran in this worktree, at commit 8289991, the last commit before this report.
 
 - `bun run typecheck`: no error.
 - `bun run typecheck:examples`: no error.
@@ -86,7 +86,7 @@ All commands ran in this worktree, at the last commit of the lane.
 Error [ERR_MODULE_NOT_FOUND]: Cannot find package '@ai-sdk/anthropic' imported from a chunk of the installed dist
 ```
 
-**After** (commit e49b2ef):
+**After** (commit e49b2ef, and the same at 8289991):
 
 ```
 [clean-install] installing ai-router + ai...
@@ -111,11 +111,23 @@ What the run does, with node, in an install of `ai-router`, `ai` and `typescript
 
 **Install size.** The clean install of `ai-router` and `ai` is 37 MB in `node_modules`, in 11 top-level directories. `ai` is 10 MB. The five cloud packages are 11.7 MB: `openai` 4.3, `google` 3.2, `anthropic` 2.8, `mistral` 0.77 and `openai-compatible` 0.57. `ai-router` is 236 KB. The clean install no longer has the engine packages. Their sizes in the development tree: `@mlc-ai/web-llm` 13 MB, `@huggingface/transformers` 13 MB, `@mediapipe/tasks-text` 20 MB, `onnxruntime-web` 130 MB, `onnxruntime-node` 210 MB.
 
-Not run in this lane, by instruction: Playwright, the sweep, `bun run mutation`, `bun run gates`.
+**The console text.** In node 24 the stack and the inspected error begin with `LocalEnginePackageError:` and the new message. The message of the parent class is not in them. The clean-install run asserts both.
+
+**`isSupported` of WebLLM.** After a refused call it answers `false`. No unit test tells this apart: bun has no WebGPU, so the answer is `false` before the refusal too. The tests hold `canLoadEntry` and `isEntryAvailable` for WebLLM, and `isSupported` for the other two engines.
+
+**The fixtures and the bundle.** `playwright/tests/local-instance.pwtest.ts` and `playwright/tests/local-shared.pwtest.ts` intercept the request for the bundle. Each handler serves a whole other file. Neither rewrites text of the bundle, so no fixture depends on a name that this lane removed.
+
+**The gate set.** `bun run gates` stopped at its seventh row, `e2e-freshness`: this worktree has no stamp of a browser sweep. The rows before it passed: `dedupe-check`, `biome-check`, `slop-check`, `no-cast`, `ci-skips`, `e2e-discovery`. The other rows were then run one at a time, at commit 8289991.
+
+- Passed: `red-arms`, `hook-receipts`, `board-sync`, `parked-items`, `review-undone`, `lane-pending`, `breakpoints`, `mirrors`, `test-clones`, `type-laundering`, `baseline-commits`, `temp-dirs`.
+- Failed: `mutation-score`. The baseline is stale for four files. See row 6 under "Board changes owed".
+- `type-check`, `test` and `build` passed as `bun run ci`.
+
+Not run in this lane, by instruction: Playwright, the sweep, `bun run mutation`.
 
 **VERIFY-OWED: the browser sweep (`bash scripts/e2e-full.sh`) on this branch. No browser ran. The first call imports the engine now. Owed: WebLLM and transformers.js still load and answer in Chrome through `playwright-dist/ai-router.js`. The bundle was built and read, and not executed.
 
-**VERIFY-OWED: the named failure in a browser page. It was seen in node, in the clean install. No page was run with an engine package absent.
+**VERIFY-OWED: the named failure in a browser page. It was seen in node, in the clean install. No page was run with an engine package absent, and no fixture has one: the Playwright bundle holds every engine. The run that discharges it has four steps. Bundle the clean-install application with esbuild and `--external:@browser-ai/web-llm --external:@mlc-ai/web-llm`. Serve it and open it in Chrome with WebGPU. Make one call on a router with WebLLM only. Read `attempts[0].error` of the `RouterError`.
 
 ## What the documents need to say
 
@@ -145,5 +157,5 @@ Nothing outside the allowlist was changed. These files need a change, and it was
 3. New. With the default probe, an absent package is a quiet skip for transformers.js and the Prompt API. `probeBrowser()` in `src/probes/browser.ts` imports `@browser-ai/transformers-js` and `@browser-ai/core` itself. For a failed import it answers `false`. So `transformersJs` and `promptApi` read `false`, the same as in a browser that lacks support. No call reaches the adapter. For WebLLM the named error reaches the caller. For the other two it does so only with a snapshot of the caller that says `true`. Default on silence: the behavior stays. Cost of a wrong default: a developer turns the engine on and forgets the package, and the cloud answers forever with no error. Condition: `gone:src/probes/browser.ts|await import\('@browser-ai/`.
 4. New. `src/probes/browser.ts` and `src/probes/cache.ts` import an engine package again on every probe, also after a failure. The adapters no longer do. The two detectors in `src/probes/browser.ts` are also a second copy of `isSupported` of the adapters. Default on silence: the behavior stays. Cost of a wrong default: low, a failed import of an absent package is fast. Condition: `gone:src/probes/cache.ts|await import\('@mlc-ai/web-llm'\)`.
 5. New, read in the code and not run. The rotation of preparations in `src/index.ts` marks health for the target of every failed preparation. A refusal is no exception there. So a preparation of a WebLLM model with no package marks that local model in `sessionStorage`. The rotation then starts each other target of the engine once. Each is refused at once with the same error and no import. No cloud model is marked. Default on silence: the behavior stays. Cost of a wrong default: one `prep-error` event per target. The health mark on the local model also stays after the package is installed, until it expires. Condition: human (a preparation treats `LocalEngineUnusableError` the same way, and the correction is one decision for both).
-6. The mutation baseline is stale for `src/adapters/serial-model.ts`, `src/adapters/webllm.ts`, `src/adapters/transformers-js.ts`, `src/adapters/prompt-api.ts` and `src/errors.ts`. Owed on the main branch after the merge: `bun run mutation` on the clean tree, then `node scripts/check-mutation.mjs --write`. Cost: the gate set fails on the stale rows until then. Condition: human.
-7. `CLAUDE.md` names `AGENTS.md` as the first file to read, and the file is not in the repository. Default on silence: the pointer stays. Cost of a wrong default: an agent takes the rules from another file. Condition: `exists:AGENTS.md`.
+6. The mutation baseline is stale for `src/adapters/prompt-api.ts`, `src/adapters/serial-model.ts`, `src/errors.ts` and `src/index.ts`, and `node scripts/check-mutation.mjs` fails on it (measured). Owed on the main branch after the merge: `bun run mutation` on the clean tree, then `node scripts/check-mutation.mjs --write`. Cost: the gate set fails on the stale rows until then. Condition: human.
+7. `CLAUDE.md` names `AGENTS.md` as the first file to read, and the file is not in the repository. Default on silence: the pointer stays. Cost of a wrong default: an agent takes the rules from another file. Condition: `gone:CLAUDE.md|AGENTS\.md`.
