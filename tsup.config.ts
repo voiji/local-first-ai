@@ -9,7 +9,10 @@ export default defineConfig({
   external: [
     'ai',
     '@ai-sdk/anthropic',
+    '@ai-sdk/google',
+    '@ai-sdk/mistral',
     '@ai-sdk/openai',
+    '@ai-sdk/openai-compatible',
     '@browser-ai/core',
     '@browser-ai/transformers-js',
     '@browser-ai/web-llm',

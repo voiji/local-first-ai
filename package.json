@@ -53,33 +53,13 @@
   },
   "peerDependencies": {
     "ai": "^7.0.0",
-    "@ai-sdk/anthropic": "^4.0.0",
-    "@ai-sdk/google": "^4.0.0",
-    "@ai-sdk/mistral": "^4.0.0",
-    "@ai-sdk/openai": "^4.0.0",
-    "@ai-sdk/openai-compatible": "^3.0.0",
     "@browser-ai/core": "^3",
     "@browser-ai/transformers-js": "^3",
     "@browser-ai/web-llm": "^3",
     "@huggingface/transformers": "^3 || ^4",
-    "@mlc-ai/web-llm": "^0.2.79"
+    "@mlc-ai/web-llm": ">=0.2.83"
   },
   "peerDependenciesMeta": {
-    "@ai-sdk/anthropic": {
-      "optional": true
-    },
-    "@ai-sdk/google": {
-      "optional": true
-    },
-    "@ai-sdk/mistral": {
-      "optional": true
-    },
-    "@ai-sdk/openai": {
-      "optional": true
-    },
-    "@ai-sdk/openai-compatible": {
-      "optional": true
-    },
     "@browser-ai/core": {
       "optional": true
     },
@@ -115,16 +95,12 @@
     "mutation": "bash scripts/mutation.sh"
   },
   "devDependencies": {
-    "@ai-sdk/anthropic": "^4.0.113",
-    "@ai-sdk/google": "^4.0.130",
-    "@ai-sdk/mistral": "^4.0.93",
-    "@ai-sdk/openai": "^4.0.128",
-    "@ai-sdk/openai-compatible": "^3.0.98",
     "@biomejs/biome": "^2.4.14",
     "@browser-ai/core": "^3.0.4",
     "@browser-ai/transformers-js": "^3.0.5",
     "@browser-ai/web-llm": "^3.0.4",
-    "@mlc-ai/web-llm": "^0.2.79",
+    "@huggingface/transformers": "^4.2.0",
+    "@mlc-ai/web-llm": "^0.2.83",
     "@oxlint/plugins": "^1.96.0",
     "@playwright/test": "^1.59.1",
     "@stryker-mutator/core": "10.1.1",
@@ -139,6 +115,11 @@
     "vitest": "^5.1.2"
   },
   "dependencies": {
+    "@ai-sdk/anthropic": "^4.0.0",
+    "@ai-sdk/google": "^4.0.0",
+    "@ai-sdk/mistral": "^4.0.0",
+    "@ai-sdk/openai": "^4.0.0",
+    "@ai-sdk/openai-compatible": "^3.0.0",
     "@ai-sdk/provider": "^4.0.0",
     "better-result": "^2.9.2",
     "valibot": "^1.4.0"
