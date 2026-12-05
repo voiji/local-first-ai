@@ -159,7 +159,7 @@ The documentation hook of this machine reports style hits on lines of `docs/DESI
 `bun run gates` at 07f5936 stops at the row `mutation-score`: FAIL, stale. The baseline was measured at bb2261b, and `src/events.ts`, `src/index.ts` and `src/prepare.ts` changed since. The 20 rows before it: 16 ok, 4 skip (`red-arms`, `breakpoints`, `mirrors`, `test-clones`: each had nothing to hold). No row after it ran.
 
 - `e2e-freshness`: ok. `bash scripts/e2e-full.sh` stamped 07f5936 with 5 passed, 0 failed, 7 skipped.
-- A filtered run, `bun run mutation --mutate src/prepare.ts`: 83 mutants, 82 killed, 1 survived, 0 timeouts. The baseline has 3 survivors for that file.
+- Filtered mutation runs of the three changed files at 926efbc, which write no stamp. `src/prepare.ts`: 83 mutants, 1 survived (baseline 3). `src/index.ts`: 491 mutants, 83 survived (baseline 83). `src/events.ts`: 27 mutants, 0 survived (baseline 0). No timeouts. No file rose.
 - The baseline file `scripts/mutation-baseline.json` is outside this lane's allowlist. Its update is owed on the main branch: see the last row below.
 
 ## Board changes owed
