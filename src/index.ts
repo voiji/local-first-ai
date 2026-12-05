@@ -556,10 +556,26 @@ function buildPrepare(
 }
 
 /**
- * True for the error that both local provider packages throw when a load
- * fails: a `LoadSettingError` of the AI SDK. It is the `ownsRejection` of the
- * preparation: an unhandled rejection in the page ends a preparation only when
- * its reason is this error, and only until the budget passes.
+ * How the load step of each local provider package begins the message of its
+ * failure. `tests/local-engine-pins.test.ts` holds both against the sources
+ * of the packages.
+ */
+const ENGINE_LOAD_ERROR_PREFIXES: readonly string[] = [
+  'Failed to initialize WebLLM engine',
+  'Failed to initialize TransformersJS model',
+];
+
+/**
+ * True for the error that a local provider package throws when a load fails:
+ * a `LoadSettingError` of the AI SDK with the message of that package. It is
+ * the `ownsRejection` of the preparation: an unhandled rejection in the page
+ * ends a preparation only when its reason is this error, and only until the
+ * budget passes.
+ *
+ * The class alone is not enough. The AI SDK throws it for a missing setting
+ * of any provider package, a cloud package included. So the message decides
+ * too. A package that words its message another way gives "not mine", which
+ * is the safe side.
  *
  * `isInstance` and not `instanceof`: each provider package carries its own
  * copy of the class, and the copies share one marker.
@@ -574,7 +590,8 @@ function buildPrepare(
  * time), but the end of that load goes unnoticed.
  */
 function isEngineLoadError(reason: unknown): boolean {
-  return LoadSettingError.isInstance(reason);
+  if (!LoadSettingError.isInstance(reason)) return false;
+  return ENGINE_LOAD_ERROR_PREFIXES.some((prefix) => reason.message.startsWith(prefix));
 }
 
 function defaultEngineLoader(
