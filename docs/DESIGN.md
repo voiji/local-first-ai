@@ -45,7 +45,8 @@ interface Config {
   // Required
   providers: {
     // One key for each cloud provider: anthropic, openai, google, mistral, openrouter,
-    // groq, cerebras, github, nvidia, sambanova, hyperbolic.
+    // groq, github, nvidia, sambanova, hyperbolic. The key `cerebras` is accepted too.
+    // Its catalog is empty today, so it adds no candidate.
     anthropic?:  string | ProviderApiConfig;
     openai?:     string | ProviderApiConfig;
     local?:      boolean | { webllm?: boolean; transformersJs?: boolean; promptApi?: boolean };
@@ -54,7 +55,7 @@ interface Config {
   // Optional
   privacy?:         'local' | 'any';            // default: 'any'
   costCeiling?:     'standard' | 'high';        // default: 'standard'
-  localPreference?: 'latency' | 'quality';      // default: auto — quality wins when cached webllm outranks built-in
+  localPreference?: 'latency' | 'quality';      // default: 'latency'
   costPreference?:  'quality' | 'free';         // default: 'quality'
   pin?:             string;                     // canonical id; bypasses eligibility + ranking
   quality?:                                     // within-tier quality override; see §Behavior§Ranking
@@ -135,7 +136,7 @@ The model is a `LanguageModelV4` — that's its whole job. Adding router-specifi
 - `providers` is consumer-supplied because the library can't know your API keys.
 - `privacy` is the one binary policy decision the library can't infer: does data leaving the device matter? It can't be derived from anything else.
 - `costCeiling` is the one quality decision the library can't infer: is "good enough" enough, or do you need top-tier? Most operational defaults follow from this.
-- `localPreference` is the latency-vs-quality knob for local-tier ranking. Default `'auto'` collapses tier 0 + tier 1 when a cached webllm entry outranks the built-in by quality — so paying the download cost for Phi-4 isn't silently overridden by a smaller built-in. Explicit `'latency'` / `'quality'` locks the choice.
+- `localPreference` sets the order of the built-in model and a cached local model. The default is `'latency'`: the built-in model is tier 0 and ranks above a cached local model. `'quality'` puts tier 0 and tier 1 in one group, and the quality number decides. `resolveConfig` in `src/config.ts` sets the default. `effectivePreference` in `src/pipeline/ranking.ts` also has an automatic branch for an omitted value. `aiRouter()` and `control.with()` never reach that branch, because `resolveConfig` always passes a value.
 - `pin` is the hard escape hatch — bypasses eligibility + ranking. For tests, debugging, and consumers who already know which model they want.
 - `quality` is the soft escape hatch — adjusts within-tier ranking only. For consumers with eval data, custom decision trees, or domain-specific routing logic. Strictly optional; library ships with editorial defaults.
 - `costPreference` puts free models first inside a tier. It lets a caller move between the free quotas of several providers.
@@ -243,8 +244,11 @@ If a higher-quality local candidate exists but isn't yet downloaded, the router 
 
 `control.status` reads `'preparing'` during this period and `'ready'` otherwise. `control.progress` reports 0..1 across the preparation; `control.current` reports the candidate currently serving calls (the fallback during preparation, the target after swap). The `'upgrade'` event fires once when the swap happens.
 
+With a cloud provider configured, a typical browser has no download target today, and the cloud serves every call. The cause is the catalogs and the default floor of today. With no cloud provider, the floor drops nothing, and the device has a target. Two local rows pass the floor of 0.5, and they need 8894 MB and 12579 MB. `classifyTabBudgetMB` in `src/probes/device.ts` gives a page half of the reported device memory, and Safari on a Mac gets 1500 MB at most. `docs/LADDER.md` has the numbers.
+
 The download target is the best local model that passes three tests. It is not in the cache. The device can load it. The policy of the root config keeps it. So a model below the `minLocalQuality` floor is not downloaded while a cloud candidate is eligible. A device with no GPU downloads nothing in the background.
 
+<!-- TODO(prep-budget): the next paragraph states the default budget. -->
 A download has a time budget of 60 seconds by default. `prep: { budgetMs }` changes it. If a download takes longer than the budget, the router stops waiting. `control.status` returns to `'ready'`, `control.current` keeps the fallback, and no event fires. A later call does not start the download again. `control.warm()` does.
 
 If a download fails with an error, the `prep-error` event fires and the router tries the next target of the list.
@@ -311,7 +315,7 @@ Construction-time errors are caught at `aiRouter(...)` time, not deferred to fir
 - `NoProvidersError` — `providers` is empty or no candidates can be derived.
 - `InvalidProviderConfigError` — a `providers` entry has the wrong shape (e.g., `{ anthropic: true }` when the cloud provider needs an API key).
 - `MissingPinnedModelError` — `pin` references a canonical id that no configured provider serves.
-- `EmptyCandidatePoolError` — `privacy: 'local'` with no local provider enabled.
+- `EmptyCandidatePoolError`: two cases. The first is `privacy: 'local'` with no local provider enabled. The second is a set of providers with no row in the catalogs. Today that is `cerebras` alone.
 
 Pushing these errors to construction time means consumers see them on the line that constructed the router, not as the first user-visible call's failure.
 

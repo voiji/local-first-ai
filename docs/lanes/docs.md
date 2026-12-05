@@ -56,6 +56,46 @@ A review of the first three commits found the items below. One more commit holds
 - The new comments of the examples held sentences with the condition at the end. They now put the condition first.
 - The README snippet called `process.stdout.write`, which does not exist in a browser page. It now calls `write`, and one line says what that is.
 
+### The pass after the truth review
+
+A truth review compared each statement of this lane with the code. It found ten items. Three commits hold the fixes. This section corrects two statements of the sections below it: the documents now hold more than three `TODO(...)` lines, and the install needs ten packages, not nine.
+
+- The local takeover does not happen with the defaults of today. `README.md` now has a section "What happens today", and a section "See the local path now" with `minLocalQuality: 0` and its cost. `examples/quickstart.ts` sets `minLocalQuality: 0` and says why. `CHANGELOG.md`, `docs/DESIGN.md` and the proxy paragraph of `docs/DEPLOYMENT.md` say the same.
+- `localPreference` defaults to `'latency'`. Every document states that default. See board row 7.
+- `prep: 'off'` turns off the background download only. If no model is ready at the start of a call, that call can still load a local model that is not in the cache.
+- The Cerebras catalog is empty. The documents say that the key adds no model, and that `cerebras` alone throws `EmptyCandidatePoolError`.
+- The install needs `ai` and ten more packages. The built entry imports nine provider packages, and `@browser-ai/transformers-js` imports `@huggingface/transformers` at load.
+- `docs/DEPLOYMENT.md` no longer says that the quickstart is the proxy setup.
+- Calls run one at a time on WebLLM and on transformers.js only. `src/adapters/prompt-api.ts` has no queue.
+- The export list of `CHANGELOG.md` matches `src/index.ts`: 23 values and 38 types. A script compared the two sets of names, and each difference was empty.
+- The ONNX runtime file is about 23.6 MB uncompressed, and about 12.9 MB in Safari. Both are file sizes under `node_modules/onnxruntime-web/dist`. `brotli -q 11` brings the larger file to 3.3 MB.
+- `tests/examples-model-ids.test.ts` has three checks now: a usage rule that does not look at the provider prefix, the code blocks of four more documents, and the provider of a pinned id.
+
+Observed with a snapshot built by hand and a loader of this lane's own, not in a browser:
+
+- With a cloud provider and the default floor, no download target exists for a budget of 4096 MB, of 8192 MB or of 1500 MB.
+- With local engines only, the default floor and a budget of 4096 MB, a target exists, and `control.current` reports `belowFloor: true`.
+- With `minLocalQuality: 0` and a budget of 4096 MB, the target is a Llama 3.2 model of 1 billion parameters, and `upgrade` fires.
+- With `minLocalQuality: 0` and the Prompt API available, `control.current` names `prompt-api/text` from the start, the target still loads, and no `upgrade` fires.
+
+One statement does not come from the code: Chrome reports a device memory of 8 GB at most. It is a fact of the browser.
+
+Proof that each new check of the id test can fail. Each line was a temporary edit, and each one is removed:
+
+- A pin with a misspelled provider name in `examples/pinned.ts`: the id check failed.
+- A `quality` key with a misspelled provider name in `README.md`: the id check failed.
+- A comparison of `current.id` with a misspelled id in `examples/privacy-first.ts`: the id check failed.
+- An id that no catalog holds in a code block of `docs/DESIGN.md`, of `docs/DEPLOYMENT.md` and of `CHANGELOG.md`: the id check failed each time.
+- A pin of a valid OpenAI id in `examples/pinned.ts`, which configures Anthropic only: the pin check failed.
+
+The markers in the documents after this pass:
+
+- `TODO(owner)`, visible lines: the three of "Placeholders left for the owner", and one in the section "What happens today" of `README.md`. `examples/quickstart.ts` holds the same line as a comment.
+- `TODO(owner): packaging decision`, comment lines: at each statement of the install requirement in `README.md` (two), `CHANGELOG.md` and `docs/DEPLOYMENT.md`.
+- `TODO(prep-budget)`, comment lines: at each statement of the 60 second budget in `README.md` (two), `CHANGELOG.md`, `docs/DEPLOYMENT.md`, `docs/DESIGN.md`, `examples/quickstart.ts` and `examples/prep-policies.ts`.
+
+Checks of this pass: `bun test tests/` gave 1305 pass and 0 fail in 74 files. The 5 new tests are in `tests/examples-model-ids.test.ts`. `bun run typecheck`, `bun run typecheck:examples` and `bun run lint` exited 0. No browser ran.
+
 ## Questions for the owner
 
 1. Which new parts join the stability contract? The two lists name none of these today:
@@ -133,6 +173,8 @@ New rows, one per defect that this lane found and did not fix.
 5. `scripts/clean-install-test.sh` type-checks a smoke import and never runs it. Row 1 passed it for that reason. Default on silence: the script stays as it is. Cost: medium, a failed import can reach a release. Condition: human. The check is that the script runs the smoke import in Node and fails with row 1 not fixed.
 
 6. `bun run typecheck:examples` is in the `ci` script and not in the gate set. The row `type-check` of `scripts/gates.sh` runs `bun run typecheck` only, and the CI workflow runs the gate set. So nothing that guards a push or a merge type-checks the examples. `scripts/gates.sh` is outside the allowlist of this lane. Default on silence: the examples are type-checked only by a person who runs `bun run ci` or the new script. Cost: medium, an example can stop compiling without a red row. The id test is in the `test` row, so a stale model id is covered. Condition: human. The check is that `bun run gates` prints a row that runs the examples type check.
+
+7. `effectivePreference` in `src/pipeline/ranking.ts` has an automatic branch for an omitted `localPreference`. No caller of the public API reaches it: `resolveConfig` in `src/config.ts` sets `'latency'`, and `aiRouter()` and `control.with()` both go through it. Observed: with a cached WebLLM model of quality 0.602 and the Prompt API available, a router with no `localPreference` named `prompt-api/text` (0.4) as `current`. Default on silence: the behavior stays, the default is `'latency'`, and the branch stays unreachable. Cost: low. Condition: human (decide whether the default becomes automatic or the branch is removed).
 
 Friction items 2, 5, 7, 8, 9 and 11 are design questions for the owner, not defects. No row is proposed for them.
 
