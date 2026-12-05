@@ -413,7 +413,7 @@ export function createWebllmAdapter(
     kind: 'local',
     catalog,
     builtIn: false,
-    isSupported: () => getGPU().isOk(),
+    isSupported: () => !packagesRefused() && getGPU().isOk(),
     async isCached(modelId): Promise<boolean> {
       if (typeof indexedDB === 'undefined') return false;
       // With no engine package nothing of this engine is in the cache. The

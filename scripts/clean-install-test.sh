@@ -167,6 +167,13 @@ assert.ok(first instanceof lib.LocalEnginePackageError, `expected LocalEnginePac
 assert.ok(first instanceof lib.LocalEngineUnusableError);
 assert.equal(first.engine, 'webllm');
 console.log(`[clean-install] named failure: ${first.message}`);
+// What a developer reads in a console is the stack and the inspected error.
+// Neither may lead with the message of the parent class.
+const { inspect } = await import('node:util');
+for (const shown of [String(first.stack), inspect(first)]) {
+  assert.ok(shown.startsWith(`LocalEnginePackageError: ${first.message}`), `the console shows: ${shown.slice(0, 200)}`);
+  assert.ok(!shown.includes('until the page reloads'), 'the console shows the message of the parent class');
+}
 
 // 5. The failure is for the page: the next call does not try WebLLM again.
 const again = await local.model.doGenerate(call).then(
