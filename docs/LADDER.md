@@ -107,22 +107,38 @@ With the default floor, four local rows pass:
 
 | Row | Quality | `sizeMB` | `vramMB` | `peakMemoryMB` | `contextWindow` |
 |---|---|---|---|---|---|
-| `webllm/Qwen3.5-2B-q4f16_1-MLC` | 0.55 | 1032 | 2245 | 5737 | 16384 |
+| `webllm/Qwen3.5-2B-q4f16_1-MLC` | 0.55 | 1032 | 2245 | 3650 (measured) | 8192 |
 | `webllm/Phi-4-mini-instruct-q4f16_1-MLC` | 0.53 | 2079 | 3438 | 8894 | 16384 |
 | `webllm/Qwen3.5-4B-q4f16_1-MLC` | 0.79 | 2280 | 3868 | 9918 | 16384 |
 | `webllm/Qwen3.5-9B-q4f16_1-MLC` | 0.83 | 4827 | 6433 | 16022 | 16384 |
 
 Every other local row is below the floor: the two other WebLLM rows, both transformers.js rows and the built-in row.
 
-### No row above the floor fits a default browser
+### One row above the floor fits a default browser
 
-The memory gate (`src/memory-budget.ts`) gives a page half of the device memory that the probe reports. Chrome reports 8 GB at most, so a page in Chrome gets 4096 MB. That is the largest budget a browser can report.
+The memory gate (`src/memory-budget.ts`) gives a page half of the device memory that the probe reports. A desktop browser that reports no memory gets 4096 MB. Chrome 158 on a Mac with 32 GB reported 32 GB, so the page there got 16384 MB.
 
-With the extrapolated numbers of today, no model at or above the floor fits that budget. The smallest, Qwen3.5-2B, has a `peakMemoryMB` of 5737. So with a cloud provider and the default floor, a default browser downloads no local model and stays on the cloud. The promise of `examples/quickstart.ts` does not happen with the defaults.
+`webllm/Qwen3.5-2B-q4f16_1-MLC` is the one row at or above the floor that fits 4096 MB. Its `peakMemoryMB` is measured, and the three other rows are extrapolated.
 
-The numbers are extrapolated, and they err on the high side. The memory rule takes the size of a WebLLM build as 85% of the GPU memory that MLC states. For Qwen3.5-2B that gives 1909 MB. The weights repository holds 1032 MB. `peakMemoryMB` follows the larger size.
+The measurement, on 2026-12-05:
 
-Board row `ai-router-8gu` records this. It stays open until a person measures the peak memory of `webllm/Qwen3.5-2B-q4f16_1-MLC` in a browser. After the measurement, write the measured number into the row with `peakMemoryConfidence: 'measured'`.
+- Machine and browser: Apple M1 Pro, Google Chrome 158, headless, WebGPU, no Worker.
+- Method: the sum of the memory footprint (`footprint` on macOS) of every process of that browser, sampled every 1.5 seconds. This sum includes the GPU process.
+- Result with a context window of 16384: 262 MB before the load, 4449 MB at the highest sample, over three calls. One call had a prompt of 2833 tokens.
+- So the model added 4187 MB at a window of 16384. The key-value cache (the memory that holds the context) takes 49152 bytes per token. That gives 3611 MB at the baseline of 4096 tokens. The row holds 3650.
+- At a window of 16384 the model does not fit 4096 MB. So the row has a `contextWindow` of 8192, which gives about 3840 MB.
+
+The measurement is from one machine. A GPU of another vendor can need a different amount.
+
+The extrapolated numbers err on the high side. The rule gave 5737 MB for this row. The same run loaded `webllm/Qwen3.5-9B-q4f16_1-MLC` beside it, and that added about 6700 MB at a window of 16384. The rule gives 17558 MB. The rows of Phi-4-mini, Qwen3.5-4B and Qwen3.5-9B keep the extrapolated numbers until a person measures them. With those numbers, they need a device that reports 32 GB.
+
+### Thinking text
+
+The Qwen3.5 builds think by default: they write their thoughts into the answer as text, inside `<think>` tags. Seen in Chrome 158: with an answer budget of 120 tokens, the answer ended inside the thoughts.
+
+The WebLLM adapter turns thinking off for these builds and removes the empty `<think>` block that MLC then puts at the start of the answer (`src/adapters/webllm-thinking.ts`). If you want the thoughts, pass an `extra_body` for `web-llm` in `providerOptions`. The adapter then changes nothing.
+
+Nobody knows in which mode the vendor measured MMLU-Pro. So the quality numbers of the Qwen3.5 rows can be too high for the mode that the adapter uses.
 
 ## How to add or change a model
 

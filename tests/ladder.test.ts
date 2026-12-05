@@ -136,13 +136,17 @@ describe('the ladder: local rows', () => {
     expect(DEFAULT_MIN_LOCAL_QUALITY).toBe(0.5);
   });
 
-  it('a WebLLM row states the four memory numbers, extrapolated', async () => {
+  it('a WebLLM row states the four memory numbers, extrapolated, and Qwen3.5-2B measured', async () => {
     for (const row of await rowsOf('webllm')) {
       expect({
         id: row.id,
         numbers: [row.sizeMB, row.vramMB, row.peakMemoryMB, row.kvBytesPerCtxToken].every((n) => n !== undefined),
         confidence: row.peakMemoryConfidence,
-      }).toEqual({ id: row.id, numbers: true, confidence: 'extrapolated' });
+      }).toEqual({
+        id: row.id,
+        numbers: true,
+        confidence: row.id === 'webllm/Qwen3.5-2B-q4f16_1-MLC' ? 'measured' : 'extrapolated',
+      });
     }
   });
 

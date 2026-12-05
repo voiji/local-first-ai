@@ -47,7 +47,7 @@
     "quality": 0.55,
     "qualitySource": "published",
     "qualityRef": "MMLU-Pro 0.553, vendor card 2026-03",
-    "contextWindow": 16384,
+    "contextWindow": 8192,
     "tools": true,
     "vision": false,
     "costTier": "free",
@@ -55,8 +55,8 @@
     "typicalFirstTokenMs": 400,
     "sizeMB": 1032,
     "vramMB": 2245,
-    "peakMemoryMB": 5737,
-    "peakMemoryConfidence": "extrapolated",
+    "peakMemoryMB": 3650,
+    "peakMemoryConfidence": "measured",
     "kvBytesPerCtxToken": 49152
   },
   {

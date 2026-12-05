@@ -22,7 +22,8 @@ The owner approved the ladder and the default floor. Both were applied on 2026-1
 
 - The cloud model ids are unverified until `bun run verify-catalogs` runs with provider keys.
 - The Qwen3.5 scores are vendor numbers.
-- With the extrapolated memory numbers, no local model at or above the floor fits a default browser (4096 MB). The cloud answers every call there, until a person measures the peak memory of `webllm/Qwen3.5-2B-q4f16_1-MLC` in a browser. Board row `ai-router-8gu` records this.
+- `webllm/Qwen3.5-2B-q4f16_1-MLC` is the one local model at or above the floor that fits a default browser (4096 MB). Its peak memory is measured in Chrome 158 on one machine. The three other rows above the floor keep extrapolated numbers.
+- The Qwen3.5 builds think by default. The WebLLM adapter turns thinking off for them (`src/adapters/webllm-thinking.ts`).
 
 The catalogs of `github`, `hyperbolic` and `sambanova` are empty. `bun run verify-local-catalogs` exits with code 1 today: it flags `sizeMB` of the six WebLLM rows, which hold the real download size and not the size that the memory rule expects.
 

@@ -2,11 +2,11 @@
 
 Task T16 of `docs/specs/2026-12-04-curated-ladder-plan.md`. The data source is `docs/lanes/ladder-proposal.md`, with the six decisions of the owner. The work was done on 2026-12-05.
 
-**VERIFY-OWED: one load of webllm/Qwen3.5-2B-q4f16_1-MLC in real Chrome, with a check of the stream for thinking text.
+**VERIFY-DONE (2026-12-05, orchestrator, Chrome 158): webllm/Qwen3.5-2B-q4f16_1-MLC loaded and answered in six runs. The stream DID carry thinking text. The adapter now turns thinking off for the Qwen3.5 builds and removes the empty block (`src/adapters/webllm-thinking.ts`). After the change: "The capital of France is Paris." from `doGenerate`, and a stream with no `<think>` text.
 
-**VERIFY-OWED: measured peak memory of webllm/Qwen3.5-2B-q4f16_1-MLC in real Chrome, then the fit test.
+**VERIFY-DONE (2026-12-05, orchestrator, Chrome 158, Apple M1 Pro): the browser held 262 MB before the load and 4449 MB at the highest sample, at a window of 16384. The row now holds `peakMemoryMB: 3650` (measured, at 4096 tokens) and `contextWindow: 8192`. The fit test is in `tests/ladder.test.ts`. The numbers and the method are in `docs/LADDER.md`.
 
-The fit test is this: with the default budget (4096 MB), the default floor, a device with WebGPU and a cloud provider, the preparation target is not null and is at or above the floor. It is not written. With the numbers of today it is false. See "The stop" below.
+The fit test is this: with the default budget (4096 MB), the default floor, a device with WebGPU and a cloud provider, the preparation target is not null and is at or above the floor. It was false with the extrapolated number. It holds with the measured number.
 
 ## The decisions that were applied
 
