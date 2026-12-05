@@ -1,12 +1,15 @@
 #!/usr/bin/env bash
 # Clean-install smoke. Packs a tarball and installs it in a clean temp
-# project that imports every public surface, then invokes tsc to ensure
-# the published `.d.ts` is self-contained.
+# project with `ai` and NOTHING else: no cloud provider package and no
+# local engine package is named. It type-checks an import of the public
+# surface, and then it RUNS the three entry points with node.
 #
-# Catches three classes of regression:
+# Catches these classes of regression:
 #   - dist/ files missing from `package.json#files`
 #   - public surface importing from internal paths the consumer can't reach
-#   - peer-dependency drift (peer ranges that don't match what dist needs)
+#   - a package that dist/ imports at the top level and `dependencies`
+#     does not install (a type-check cannot see this: only a run can)
+#   - a local engine whose absent package is not reported by name
 #
 # Run via: bun run scripts/clean-install-test.sh
 # Designed to fail loudly. No silent catches.
@@ -38,18 +41,12 @@ cat > package.json <<'EOF'
 }
 EOF
 
-# Install the ai-router tarball + every peer the public surface mentions
-# in its imports. Versions match ai-router's peer ranges.
-echo "[clean-install] installing ai-router + peers..."
+# Install the ai-router tarball and `ai`, its one required peer. The cloud
+# provider packages come with ai-router as its own dependencies. The local
+# engine packages are optional peers, and this install has none of them.
+echo "[clean-install] installing ai-router + ai..."
 npm install --silent "file:$REPO_ROOT/$TARBALL" \
   ai@^7 \
-  '@ai-sdk/anthropic@^4' \
-  '@ai-sdk/openai@^4' \
-  '@browser-ai/core@^3' \
-  '@browser-ai/transformers-js@^3' \
-  '@browser-ai/web-llm@^3' \
-  '@huggingface/transformers@^4' \
-  '@mlc-ai/web-llm@^0.2.79' \
   typescript@^5
 
 # Smoke import — exercises every public export the README + examples use.
@@ -116,5 +113,76 @@ EOF
 
 echo "[clean-install] type-checking smoke import..."
 npx --no-install tsc
+
+# The run. `smoke.mjs` is what a consumer's first line does.
+cat > smoke.mjs <<'EOF'
+import assert from 'node:assert/strict';
+
+// 1. This install has none of the local engine packages.
+const ENGINE_PACKAGES = [
+  '@browser-ai/core',
+  '@browser-ai/transformers-js',
+  '@browser-ai/web-llm',
+  '@huggingface/transformers',
+  '@mlc-ai/web-llm',
+];
+for (const name of ENGINE_PACKAGES) {
+  await assert.rejects(import(name), `${name} is installed, so this run proves nothing about its absence`);
+}
+
+// 2. The three entry points import.
+const lib = await import('ai-router');
+const registry = await import('ai-router/registry');
+const svelte = await import('ai-router/svelte');
+assert.equal(typeof registry.buildRegistry, 'function');
+assert.equal(typeof svelte.svelteStore, 'function');
+
+// 3. A router with one cloud provider builds and has that provider's models.
+const cloud = lib.aiRouter({ providers: { anthropic: 'sk-test' } });
+assert.equal(cloud.model.specificationVersion, 'v4');
+assert.equal(cloud.control.current.get().provider, 'anthropic');
+assert.ok(cloud.control.candidates.get().length > 0, 'no candidate for the cloud provider');
+
+// 4. A local engine that is needed says by name which package it lacks.
+//    The router has the local engines only, and the snapshot says the
+//    device can run WebLLM. Nothing here reaches a network.
+const availability = {
+  device: { ...lib.NO_DEVICE, hasGPU: true, gpuMaxBuffer: 2 ** 40, memoryGB: 64 },
+  cachedModels: new Set(lib.allWebllmSuffixes().map((suffix) => lib.modelIdOrThrow(`webllm/${suffix}`))),
+  promptApi: false,
+  transformersJs: false,
+};
+const local = lib.aiRouter(
+  { providers: { local: { webllm: true } }, minLocalQuality: 0 },
+  { availability, prep: 'off' },
+);
+const call = { prompt: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }] };
+const failure = await local.model.doGenerate(call).then(
+  () => assert.fail('a call on WebLLM answered with no WebLLM package installed'),
+  (reason) => reason,
+);
+assert.ok(failure instanceof lib.RouterError, `expected RouterError, got ${failure}`);
+const first = failure.attempts[0]?.error;
+assert.ok(first instanceof lib.LocalEnginePackageError, `expected LocalEnginePackageError, got ${first}`);
+assert.ok(first instanceof lib.LocalEngineUnusableError);
+assert.equal(first.engine, 'webllm');
+console.log(`[clean-install] named failure: ${first.message}`);
+
+// 5. The failure is for the page: the next call does not try WebLLM again.
+const again = await local.model.doGenerate(call).then(
+  () => assert.fail('the second call answered'),
+  (reason) => reason,
+);
+const namedAgain = (again.attempts ?? []).filter((a) => a.error instanceof lib.LocalEnginePackageError);
+assert.equal(namedAgain.length, 0, 'WebLLM was tried again after its package failed to import');
+
+// 6. An unhandled rejection ends node with a non-zero code, so reaching
+//    this line after a turn of the event loop says there was none.
+await new Promise((resolve) => setTimeout(resolve, 50));
+console.log('[clean-install] run OK');
+EOF
+
+echo "[clean-install] running the import with no local engine package..."
+node smoke.mjs
 
 echo "[clean-install] OK"
