@@ -17,8 +17,12 @@ import type { ModelId } from './types/branded';
  * (`watchLoadProgress`). A fraction is passed on only when it is above the
  * last one and below 1. So the sequence only rises, and a value that is no
  * fraction (below 0, above 1, not a number) is dropped. A 1 from the provider
- * is dropped too: transformers.js reports 1 when its first small file is
- * there, long before the weights. Here 1 means that the model is ready.
+ * is dropped too: here 1 means that the model is ready.
+ *
+ * A limit, seen in Chrome: transformers.js counts a file from the moment the
+ * file starts. Its small files are there first, so its fraction is near 1
+ * (0.99997) within a second, and falls when the weight file starts. This
+ * sequence only rises, so it then stays near 1 until the load ends.
  *
  * `modelFor` builds the model of a target. A throw from it is a rejection of
  * the load.
