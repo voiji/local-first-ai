@@ -58,11 +58,11 @@ What this lane did: a test shows that fractions from a `loadEngine` of the calle
 
 ## Tests
 
-`bun test tests/`: 1312 pass, 0 fail, 73 files. Before this lane: 1298.
+`bun test tests/`: 1312 pass, 0 fail, 73 files. At 3b0badd, measured: 1297 pass.
 
 With the three `src/` files of the fix reverted and the new tests in place: 1297 pass, 15 fail. The 15 are the new and rewritten tests.
 
-- `tests/properties-prepare.test.ts` (the injected timer): the cleanup property now runs every outcome with and without the budget passing first. Removed: the `budget` row of the outcome table and the test "a loader that ignores the budget abort and resolves still ends 'budget'". Both asserted the behavior that is the defect. Nine new tests:
+- `tests/properties-prepare.test.ts` (the injected timer): the cleanup property now runs every outcome with and without the budget passing first. Removed: the `budget` row of the outcome table and the test "a loader that ignores the budget abort and resolves still ends 'budget'". Both asserted the behavior that is the defect. Ten new tests:
   - the slow report fires once, with the target and at least the budget
   - the measured time is used for a timer that fires late
   - a load that finishes after the budget ends `ready`
@@ -71,7 +71,8 @@ With the three `src/` files of the fix reverted and the new tests in place: 1297
   - `start()` after the budget starts no second load
   - progress after the budget reaches the status
   - `abort()` after the budget ends `aborted`
-  - the timer of an earlier run reports nothing for the next run, and a run with no `onSlow` goes on
+  - the timer of an earlier run reports nothing for the next run
+  - a run with no `onSlow` goes on
 - `tests/prepare.test.ts`: the test of the `budget` reason became three tests with real timers: slow once then `ready`, a failure after the budget, and no slow report for a fast load.
 - `tests/progressive.test.ts`: the test "budget exceeded, prep downgrades, no upgrade event" asserted the defect and is replaced by five router tests: the event once, then the upgrade and `current` on the local model. No other load from the next target, from `warm()` or from a call. A failure after the budget gives `prep-error` and then the next target. Fractions reach `control.progress`. A fast load fires no `prep-slow`.
 - `tests/index-wiring.test.ts` to `tests/index-options.test.ts`: the test "a preparation that gives up without an error still makes the control look again" used the budget as its non-error end. It moved to the connection tests and now ends the preparation by a connection that turns slow. Its assertions are unchanged.
@@ -82,7 +83,7 @@ With the three `src/` files of the fix reverted and the new tests in place: 1297
 
 Spec: `playwright/tests/prep-slow.pwtest.ts`. Google Chrome headless (`channel: 'chrome'`), Apple M1 Pro, WebGPU present, a new empty profile per run, under the e2e lease. The cloud endpoint is a route handler of the spec. The target is `webllm/SmolLM2-360M-Instruct-q4f16_1-MLC` (7 weight files). Times are milliseconds since the router was built.
 
-The link was fast on the day of the runs: the whole load took 5 to 7 seconds. So the first two runs use a budget of 2 000. The third run uses the default budget.
+The speed of the model host changed between runs on the same day: a whole load took 7 seconds in two runs and more than 300 seconds in two others. A budget of 2 000 is shorter than every load seen. One run uses the default budget.
 
 **Before the fix (bundle built from 3b0badd, budget 2 000): 1 failed.**
 
@@ -122,9 +123,23 @@ The spec held the request for the first weight file back for 75 seconds and then
 | `upgrade` to the local model, status `ready`, `current` local | 392 056 |
 | later call, answered by the local model in 145 ms | 392 867 |
 
-The load took 392 seconds, 332 seconds past the budget. The delay explains 75 of them. The cause of the rest was not examined. The status was `preparing` for the whole time, with one `preparing` and one `ready`. No `prep-error`. The cloud endpoint got 1 request in the whole run. One model repository, 7 weight files, 7 weight requests.
+The load took 392 seconds, 332 seconds past the budget. The delay explains 75 of them. The next run, with no delay, took 320 seconds, so the rest is the model host. The status was `preparing` for the whole time, with one `preparing` and one `ready`. No `prep-error`. The cloud endpoint got 1 request in the whole run. One model repository, 7 weight files, 7 weight requests.
 
-**VERIFY-DONE: the fix in real Chrome. Three leased runs of `playwright/tests/prep-slow.pwtest.ts` on 2026-12-05, Google Chrome headless, a new profile each. Before the fix (bundle from 3b0badd): 1 failed, status `ready` at 2 149 ms with no event, the model cached by 14 210 ms, no `upgrade`, the later call at 44 328 ms answered by the cloud, 2 cloud requests. After the fix (bundle from 7b87ba1), budget 2 000: 1 passed, `prep-slow` at 2 024 ms, `upgrade` at 7 043 ms, the later call answered by the local model, 1 cloud request. After the fix, default budget: 1 passed, `prep-slow` at 60 021 ms, `upgrade` at 392 056 ms, the later call answered by the local model, 1 cloud request. In each run 7 weight files were requested once each, from one model repository.
+**After the fix, the committed tree (07f5936, budget 2 000, no delay): 1 passed in 5.4 minutes.**
+
+This is the spec as committed, at its defaults. The slow load here is the model host's own.
+
+| What | Time |
+|---|---|
+| first call answered by the cloud | 4 to 17 |
+| status `preparing` | 16 |
+| `prep-slow` `{ target, elapsedMs: 2001 }`, once | 2 017 |
+| `upgrade` to the local model, status `ready`, `current` local | 319 572 |
+| later call, answered by the local model in 139 ms | 320 588 |
+
+The load took 320 seconds, more than five times the default budget, with no help from the spec. Before the fix this page stayed on the cloud. The cloud endpoint got 1 request in the whole run. One model repository, 7 weight files, 7 weight requests.
+
+**VERIFY-DONE: the fix in real Chrome. Four leased runs of `playwright/tests/prep-slow.pwtest.ts` on 2026-12-05, Google Chrome headless, a new profile each. (1) Before the fix, bundle from 3b0badd: 1 failed, status `ready` at 2 149 ms with no event, the model cached by 14 210 ms, no `upgrade`, the later call at 44 328 ms answered by the cloud, 2 cloud requests. (2) After the fix, the tree of 7b87ba1 before its commit and the spec before its two switches, budget 2 000: 1 passed, `prep-slow` at 2 024 ms, `upgrade` at 7 043 ms. (3) After the fix, the tree of 7b87ba1 and the spec as committed, default budget, one request held for 75 s: 1 passed, `prep-slow` at 60 021 ms, `upgrade` at 392 056 ms. (4) The committed tree 07f5936, the spec at its defaults: 1 passed, `prep-slow` at 2 017 ms, `upgrade` at 319 572 ms. In runs 2 to 4 the later call was answered by the local model and the cloud endpoint got 1 request. In each run 7 weight files were requested once each, from one model repository.
 
 ## Outside the allowlist
 
@@ -139,10 +154,13 @@ Not changed, and out of date after this lane:
 
 The documentation hook of this machine reports style hits on lines of `docs/DESIGN.md` and `CHANGELOG.md` that this lane did not write. They were left.
 
-## Not run in this lane
+## Gates
 
-- `bun run mutation`. The baseline in `scripts/mutation-baseline.json` has `src/prepare.ts` at 3, `src/index.ts` at 83 and `src/events.ts` at 0. This lane changed all three.
-- `bun run gates` as a whole.
+`bun run gates` at 07f5936 stops at the row `mutation-score`: FAIL, stale. The baseline was measured at bb2261b, and `src/events.ts`, `src/index.ts` and `src/prepare.ts` changed since. The 20 rows before it: 16 ok, 4 skip (`red-arms`, `breakpoints`, `mirrors`, `test-clones`: each had nothing to hold). No row after it ran.
+
+- `e2e-freshness`: ok. `bash scripts/e2e-full.sh` stamped 07f5936 with 5 passed, 0 failed, 7 skipped.
+- A filtered run, `bun run mutation --mutate src/prepare.ts`: 83 mutants, 82 killed, 1 survived, 0 timeouts. The baseline has 3 survivors for that file.
+- The baseline file `scripts/mutation-baseline.json` is outside this lane's allowlist. Its update is owed on the main branch: see the last row below.
 
 ## Board changes owed
 
@@ -150,7 +168,9 @@ New rows, one per defect that this lane found and did not fix. Default on silenc
 
 1. With the default loader `control.progress` reads 0 for the whole download and 1 at its end. Both providers offer real fractions (`createSessionWithProgress(onDownloadProgress)`), and `loadFirst` in `src/adapters/serial-model.ts` calls it with no argument. With loads of 63 s to 482 s, an interface has no number to show. Cost: medium. Condition: `gone:src/adapters/serial-model.ts|await inner\.createSessionWithProgress\(\)`.
 2. `prepare.abort()` cannot stop a load either. When the connection turns constrained during a download, `prep-deferred` fires with reason `network` and the status becomes `downgraded`, and the download goes on. The interface says the download was skipped while it still uses the link. When it ends, nothing notices, as with the budget before this lane. Cost: medium. Condition: human (the fix is a decision: keep the run and say so, or accept the orphan).
-3. The `unhandledrejection` listener of `src/prepare.ts` is attached for the whole run. It ends the run as `error` for any unhandled rejection in the page, also one that has nothing to do with the load. The target gets a health mark and the next target starts while the first load still runs: behind it in the queue for the same engine, beside it for another engine. Before this lane a run lasted at most 60 s. Now it lasts as long as the load. Cost: medium. Condition: human (the listener cannot tell whose rejection it sees).
+3. The `unhandledrejection` listener of `src/prepare.ts` is attached for the whole run. It ends the run as `error` for any unhandled rejection in the page, also one that has nothing to do with the load. The target gets a health mark and the next target starts while the first load still runs: behind it in the queue for the same engine, beside it for another engine. The first load then belongs to a run that is over. Its end is ignored, and the model reaches the cache with nothing to notice it. That is the defect of this lane again, by another door. Before this lane a run lasted at most 60 s. Now the door is open for as long as the load. Cost: medium to high. Condition: human (the listener cannot tell whose rejection it sees).
 4. A load that never settles leaves `control.status` at `'preparing'` for the life of the page, and `control.warm()` does nothing then. `prep-slow` is the one signal. Before this lane the status went back to `'ready'` after the budget. Cost: low, the cloud keeps serving. Condition: human.
-5. `examples/prep-policies.ts` describes `budgetMs` as a cap, and the event lists in `README.md` and in the `Control` block of `docs/DESIGN.md` lack `'prep-slow'`. Cost: low. Condition: `gone:examples/prep-policies.ts|wall-clock cap`.
-6. `EventMap` in `src/events.ts` and `ControlEventMap` in `src/index.ts` are the same map, written twice. A new event must be added to both. `tsgo` reports nothing for an event that one of them lacks. Cost: low. Condition: `gone:src/index.ts|export type ControlEventMap = \{`.
+5. `examples/prep-policies.ts` describes `budgetMs` as a cap. Cost: low. Condition: `gone:examples/prep-policies.ts|wall-clock cap`.
+6. The event lists in `README.md` and in the `Control` block of `docs/DESIGN.md` lack `'prep-slow'`. Cost: low. Condition: human (the fix adds text and removes none, so no pattern goes away).
+7. `EventMap` in `src/events.ts` and `ControlEventMap` in `src/index.ts` are the same map, written twice. A new event must be added to both. `tsgo` reports nothing for an event that one of them lacks. Cost: low. Condition: `gone:src/index.ts|export type ControlEventMap = \{`.
+8. The mutation baseline is stale for `src/events.ts`, `src/index.ts` and `src/prepare.ts`, and the gate set fails on it. Owed on the main branch after the merge: `bun run mutation` on the clean tree, then `node scripts/check-mutation.mjs --write`. Cost: a push is refused until then. Condition: human (the stale row of the gate goes away with the new baseline, and no file pattern says so).
