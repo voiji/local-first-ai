@@ -45,7 +45,7 @@ for await (const chunk of result.textStream) write(chunk);
 With this configuration, the cloud answers every call in a typical browser today. No local model is downloaded, and no event reports that. The reasons:
 
 - To replace the cloud, a local model needs a quality number that passes the quality floor, `minLocalQuality`. The default floor is 0.5.
-- Two local models pass the default floor today. `webllm/Phi-4-mini-instruct-q4f16_1-MLC` needs 8894 MB of memory. `webllm/Qwen2.5-7B-Instruct-q4f16_1-MLC` needs 12579 MB.
+- Four local models pass the default floor today. `webllm/Phi-4-mini-instruct-q4f16_1-MLC` needs 8894 MB of memory. `webllm/Qwen3.5-2B-q4f16_1-MLC` needs 5737 MB, the least of the four.
 - The router gives a page half of the device memory that the browser reports. Chrome reports 8 GB at most, so a page in Chrome gets 4096 MB. A desktop browser that reports no memory also gets 4096 MB. Safari on a Mac gets 1500 MB at most.
 - Every transformers.js model and the Chrome Prompt API model are below the default floor. With a cloud key, they do not serve.
 
@@ -184,20 +184,20 @@ const { model, control } = aiRouter(config, options);
 
 `providers.local` turns on the local engines. `true` turns on all three. An object selects some: `{ webllm?, transformersJs?, promptApi? }`.
 
-A model id has the form `provider/model`, for example `'anthropic/claude-sonnet-4-6'`.
+A model id has the form `provider/model`, for example `'anthropic/claude-sonnet-5-5'`.
 
 ```ts
 // Local models only. No prompt leaves the browser.
 aiRouter({ providers: { local: true }, privacy: 'local' }, { availability });
 
 // Your own quality numbers, as a map. Other models keep the catalog number.
-aiRouter({ providers, quality: { 'anthropic/claude-sonnet-4-6': 0.97, 'openai/gpt-4.1': 0.65 } });
+aiRouter({ providers, quality: { 'anthropic/claude-sonnet-5-5': 0.97, 'openai/gpt-6.2-sol': 0.65 } });
 
 // Your own quality numbers, as a function. Return null to keep the catalog number.
 aiRouter({ providers, quality: (entry, ctx) => (ctx.required.tools && entry.provider === 'anthropic' ? 0.95 : null) });
 
 // One model, for a test. A pinned call has one candidate and does not fail over.
-aiRouter({ providers, pin: 'anthropic/claude-sonnet-4-6' });
+aiRouter({ providers, pin: 'anthropic/claude-sonnet-5-5' });
 ```
 
 ### `options`
