@@ -130,7 +130,7 @@ Not run, 2 of 23: `e2e-freshness` and `mutation-score`. Both need runs this lane
 9. A flagged memory field fails the script run (exit 1). The list of builds the catalog lacks never fails it.
 10. The tolerance is 2%. The catalog matches the rule exactly today, so any tolerance above rounding passes. 2% leaves room for a hand calculation that rounds in another order.
 11. `scripts/per-capability-shift.ts` was deleted. This is a judgment call that goes past the brief: no pipeline file imported it, so it is not a helper that only the pipeline used. It was deleted because its one data source is the frozen leaderboard, and because README and DESIGN named it as the evidence for a deferred feature. If the owner wants the deleted file back, `git show 7bddafb^:scripts/per-capability-shift.ts` prints it.
-12. `docs/QUALITY_DATA.md` became a page of about 30 lines. Every section of the old page described the pipeline, so no smaller edit kept it true.
+12. `docs/QUALITY_DATA.md` (later replaced by `docs/LADDER.md`) became a page of about 30 lines. Every section of the old page described the pipeline, so no smaller edit kept it true.
 13. `.archive/` was not touched. The hook does not scan it.
 
 ## Deleted files
@@ -160,7 +160,7 @@ All 28 were deleted in `7bddafb`.
 
 - `README.md`: six lines. The paragraph on quality defaults named both benchmark sources and said the library assigns no hand-typed number. It now names the three source values. The enum in the stability list has the new values. The cost caveat, one feature bullet, the bullet on per-capability scoring and the last paragraph each lost a clause about the pipeline.
 - `docs/DESIGN.md`: the list under "Quality score derivation" (four bullets on the two sources and the two fallbacks) became three bullets on the three source values. The three bullets on how `costTier`, `frontier` and `typicalFirstTokenMs` derive from benchmark data became three short ones. Four smaller places changed: one table cell, the script name in the bullet on per-capability scoring, the enum in the stability list, and the sentence on the benchmarks file.
-- `docs/QUALITY_DATA.md`: all 173 lines. Sources, composite derivation, provenance, derived fields, the refresh workflow, the diagnostic flags, the notes per source and the stability notes are gone. The page now says what the three source values mean and how to check the catalogs.
+- `docs/QUALITY_DATA.md` (later replaced by `docs/LADDER.md`): all 173 lines. Sources, composite derivation, provenance, derived fields, the refresh workflow, the diagnostic flags, the notes per source and the stability notes are gone. The page now says what the three source values mean and how to check the catalogs.
 - `CHANGELOG.md`: the paragraph "Quality data" of the 1.0.0 entry.
 - `CLAUDE.md`: item 3 of the reading list, the paragraph "Current state", and the section on the refresh workflow, which is now "Catalog checks" with three commands.
 
@@ -187,7 +187,7 @@ This pass corrected it:
 
 - All 25 cloud rows are `estimated`, with `qualityRef: "estimated: carried over from the retired benchmark blend"`. That is the wording of the 8 local rows. No other field changed: each catalog file was compared with its committed version with those two keys left out, and all 13 were equal.
 - `tests/quality-source.test.ts`: the test "a cloud row is `tier`" is gone, because it pinned the false mark. Four tests replace it. A local row is never `tier`. A row marked `tier` holds 0.9, 0.7 or 0.5, and the check is shown to catch a `tier` row at 0.83 and one at 0. No cloud row is `tier` today. The schema still accepts `tier`.
-- `README.md`, `docs/DESIGN.md`, `CHANGELOG.md`, `docs/QUALITY_DATA.md` and `CLAUDE.md` now define `estimated` as "no published score backs the number, and `qualityRef` says where it comes from", and say that no row is `tier` today.
+- `README.md`, `docs/DESIGN.md`, `CHANGELOG.md`, `docs/QUALITY_DATA.md` (later replaced by `docs/LADDER.md`) and `CLAUDE.md` now define `estimated` as "no published score backs the number, and `qualityRef` says where it comes from", and say that no row is `tier` today.
 
 T16 has to change the fourth test together with the catalogs: it fails as soon as a cloud row is marked `tier`.
 
