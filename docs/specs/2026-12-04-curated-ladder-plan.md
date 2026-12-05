@@ -9,12 +9,14 @@ Spec: `docs/specs/2026-12-04-curated-ladder-design.md`. Status: approved by the 
 | T0 | done. Spec and plan tracked (881633a). `load-fallback` merged (3128a1e) after four rounds in real Chrome. |
 | T1 to T5, T2b | done. Merged (c3763e4). |
 | T6 to T8 | done. Merged (3128a1e), with the call queue per engine, the WebLLM stop flag fix and the one-model-per-Worker rule. |
-| T9 | proposal written (`lane/ladder`, 6e91010). Waits for the owner. |
+| T9 | done. The owner approved the proposal on 2026-12-05, with empty catalogs for github, hyperbolic and sambanova. |
 | T10, T11 | done. Merged (93a67ed). The error text names the floor (df81b92). |
 | Gates | passed at 4c9e49a. Mutation baseline 205 of 2478. Sweep 5 passed, 0 failed, 6 skipped. |
-| T12 to T15 | in progress on `lane/catalogs`. |
-| T16 | applied on `lane/ladder` on 2026-12-05, after the owner's decisions. Report: `docs/lanes/ladder.md`. Two verifications are owed there: one load of Qwen3.5-2B in real Chrome, and its measured peak memory with the fit test. |
-| T17 | not started. |
+| T12 to T15 | done. Merged (93cc7b0). The download budget followed (7a3fda1). |
+| T16 | done. Merged (b19f8cc). Qwen3.5-2B is measured in Chrome 158 (4324 MB, window 8192). The adapter turns thinking off for the Qwen3.5 builds. A device that reports 16 GB gets the model. A device that reports 8 GB stays on the cloud (`ai-router-8gu`). Report: `docs/lanes/ladder.md`. |
+| T17 | done. Documents merged (2b6f6fc), owner placeholders replaced (e63a91e). |
+| Packaging | done. Merged (d6b43f7): cloud packages are dependencies, local engines load lazily. Report: `docs/lanes/packaging.md`. |
+| Wave 5 | the owner, by hand: `bun run verify-catalogs` with keys, publish and tag. |
 
 ## Plan header: surprises from the seam-scan
 

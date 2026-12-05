@@ -5,6 +5,7 @@ import {
   aiRouter,
   type Config,
   LocalEnginePackageError,
+  LocalWorkerHeldError,
   type PrepDeferredEvent,
   type PrepErrorEvent,
   type RegistryEntry,
@@ -489,6 +490,57 @@ describe('health survives into the next router of the same browser session', () 
     expect(store.size).toBe(0);
     expect(servable()).toEqual(before);
     expect(r.control.status.get()).toBe('ready');
+  });
+
+  it('an unusable engine ends its own targets only: the targets of the other engine are still tried', async () => {
+    const tried: ModelId[] = [];
+    const prepErrors: PrepErrorEvent[] = [];
+    const r = aiRouter(
+      {
+        providers: { anthropic: offlineAnthropic, local: { webllm: true, transformersJs: true } },
+        minLocalQuality: 0,
+      },
+      {
+        availability: { ...roomyDevice, transformersJs: true },
+        loadEngine: async (id) => {
+          tried.push(id);
+          const engine = id.startsWith('webllm/') ? 'webllm' : 'transformers-js';
+          throw new LocalEnginePackageError(engine, `@browser-ai/${engine}`, new Error('absent'));
+        },
+      },
+    );
+    r.control.on('prep-error', (e) => prepErrors.push(e));
+    const exhausted = untilEvent(r.control, 'prep-error', (e) => e.final);
+    r.control.warm();
+    await exhausted;
+
+    // One load per engine, in the order of the targets, and one event for each.
+    expect(tried.map((id) => id.split('/')[0])).toEqual(['webllm', 'transformers-js']);
+    expect(prepErrors.map((e) => [e.id, e.final])).toEqual([
+      [tried[0] as string, false],
+      [tried[1] as string, true],
+    ]);
+  });
+
+  it('a Worker held by another model ends no engine: every other target is still tried', async () => {
+    const tried: ModelId[] = [];
+    const r = aiRouter(
+      { providers: { anthropic: offlineAnthropic, local: { webllm: true } }, minLocalQuality: 0 },
+      {
+        availability: roomyDevice,
+        loadEngine: async (id) => {
+          tried.push(id);
+          throw new LocalWorkerHeldError('webllm', 'webllm/holder', id);
+        },
+      },
+    );
+    const exhausted = untilEvent(r.control, 'prep-error', (e) => e.final);
+    r.control.warm();
+    await exhausted;
+
+    expect(webllmCatalogJson.length).toBeGreaterThan(1);
+    expect(tried).toHaveLength(webllmCatalogJson.length);
+    expect(new Set(tried).size).toBe(tried.length);
   });
 
   it('a model that failed with an auth error is still unhealthy for a router built afterwards', async () => {
