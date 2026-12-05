@@ -3,9 +3,9 @@
  * `Bun.env.<KEY>` (falls back to `process.env` on Node).
  *
  * The example files import from this module so they type-check without
- * any specific runtime's globals. Empty strings are placeholders —
- * resolveConfig rejects them via the PLACEHOLDER_KEYS guard, so an
- * unset key fails loud at construction rather than at the first 401.
+ * any specific runtime's globals. An unset key reads as an empty string.
+ * The configuration schema refuses an empty key, so `aiRouter()` throws
+ * `InvalidProviderConfigError` at construction, before any call.
  *
  * Mirrors the env vars consumed by `scripts/provider-probes.ts` so the
  * same shell exports drive both the examples and `bun run verify-catalogs`.
