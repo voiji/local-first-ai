@@ -5,8 +5,8 @@
  *
  * With no cloud model to fall back to, the quality floor
  * (`minLocalQuality`) does not apply. The best local model that fits the
- * device serves, and `control.current` reports `belowFloor: true` when
- * that model is below the floor. Use the flag to warn the user.
+ * device serves. If that model is below the floor, `control.current`
+ * reports `belowFloor: true`. Use the flag to warn the user.
  *
  * If no local engine is enabled, `aiRouter()` throws
  * `EmptyCandidatePoolError`. If the device can load no local model, the
@@ -21,7 +21,7 @@ const { model, control } = aiRouter({ providers: { local: true }, privacy: 'loca
 
 const current = control.current.get();
 if (current.belowFloor) console.warn(`${current.id} is a small model. Its answers can be poor.`);
-// `degraded` is true when the model cannot serve at once. Here it means
+// If the model cannot serve at once, `degraded` is true. Here it means
 // that the first call must download the model before it answers.
 if (current.degraded) console.log(`The first answer waits for the download of ${current.id}.`);
 

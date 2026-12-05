@@ -52,7 +52,7 @@ for await (const chunk of result.textStream) write(chunk);
 // Show which model serves. A signal does not call its listener at
 // subscription, so read the first value with `get()`.
 //
-// `belowFloor` is true when a local model below the quality floor serves.
+// If a local model below the quality floor serves, `belowFloor` is true.
 // That happens only with no cloud provider, with `privacy: 'local'`, or
 // with a pin. In this configuration it stays false.
 const showModel = (current: ControlCurrent): void => {
@@ -73,18 +73,18 @@ const stopUpgrade = control.on('upgrade', ({ from, to }) => console.log(`[upgrad
 
 // Handle a failed call. `streamText` does not throw the error out of the
 // `for await` loop: the loop ends with no text. `ai` passes the error to
-// `onError`. A call fails with `RouterError` when every candidate failed,
-// or when no candidate was left to try.
+// `onError`. A call fails with `RouterError` in two cases: every candidate
+// failed, or no candidate was left to try.
 const second = streamText({
   model,
   prompt: 'Now explain it to a child.',
   onError: ({ error }) => {
     if (error instanceof RouterError) {
-      // `message` has the reason, the number of attempts and, when the
-      // floor held a local model back, the floor.
+      // `message` has the reason and the number of attempts. If the floor
+      // held a local model back, `message` also names the floor.
       console.error(error.message);
-      // `detail` has one line for each attempt: `<model id>: <cause>`. It
-      // is empty when no candidate was tried.
+      // `detail` has one line for each attempt: `<model id>: <cause>`. If
+      // no candidate was tried, it is empty.
       if (error.detail !== '') console.error(error.detail);
       return;
     }

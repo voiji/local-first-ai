@@ -1,8 +1,8 @@
 /**
  * A pinned model: the router skips selection and calls one model. Use it
- * in tests and when you debug. The pin bypasses `costCeiling` and the
- * `minLocalQuality` floor, and the model is called even when its last
- * call failed.
+ * for a test or for a debug session. The pin bypasses `costCeiling` and
+ * the `minLocalQuality` floor. The router calls the model even after its
+ * last call failed.
  *
  * A pinned call has one candidate and does not fail over. If the model
  * fails, the call fails with `RouterError`.

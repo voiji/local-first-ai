@@ -47,6 +47,25 @@ False statements that were removed:
 - The old README said that a consumer of the cloud only does not pay for the local engines. See board row 1.
 - The old README and `docs/DESIGN.md` pinned `anthropic/claude-haiku-4-5`, which no catalog holds.
 
+### The pass after the review of this lane
+
+A review of the first three commits found the items below. One more commit holds the fixes.
+
+- The lane reports of `floor`, `control` and `load-fallback` were read again in full. Three facts were missing from the documents and are in them now. A call that meets the failed transformers.js load can fail, and the next call is served. `control.with({ providers })` is ignored. One finished download fires `upgrade` once for each control.
+- The first version of this lane widened the stability lists of `README.md` and `docs/DESIGN.md`. That is a decision for the owner. Both lists are back to their old content, with `minLocalQuality` added. See "Questions for the owner".
+- The new comments of the examples held sentences with the condition at the end. They now put the condition first.
+- The README snippet called `process.stdout.write`, which does not exist in a browser page. It now calls `write`, and one line says what that is.
+
+## Questions for the owner
+
+1. Which new parts join the stability contract? The two lists name none of these today:
+   - `RouterError.reason`, `RouterError.detail` and `RouterError.heldBack`.
+   - `control.warm()` and the field `belowFloor`.
+   - The events `prep-error`, `prep-deferred` and `capability-mismatch`.
+   - The options of `aiRouter()`.
+2. The event `capability-mismatch` also reports a floor hold. If the name changes, it must change before the contract holds it.
+3. `README.md` says `localPreference` is a field of `config`. The stability list of the README leaves it out, as before. The list of `docs/DESIGN.md` leaves out `costPreference` and `localPreference`, as before.
+
 ## Examples outside the type check
 
 | File | Reason |
@@ -107,13 +126,21 @@ Items 3 and 7 were measured with a provider `fetch` that answers 503 and a `load
 
 New rows, one per defect that this lane found and did not fix.
 
-1. The built package imports every provider package at load, and `package.json` marks all of them as optional peers. Observed: with `ai` and `@ai-sdk/anthropic` present and the others absent, `import('ai-router')` in Node failed with `ERR_MODULE_NOT_FOUND`, "Cannot find package '@ai-sdk/openai-compatible'". The built entry holds 9 static provider imports. `scripts/clean-install-test.sh` installs 6 of the 9 and runs a type check only, so it does not see this. Default on silence: the README tells the developer to install all nine packages. Cost: high. A developer who installs one provider gets a failed import, and every consumer bundles or resolves engines that are not in use. Condition: `gone:src/adapters/anthropic.ts|^import \{ createAnthropic \} from` (the pattern matches the first line of that file today).
+1. The built package imports every provider package at load, and `package.json` marks all of them as optional peers. Observed: with `ai` and `@ai-sdk/anthropic` present and the others absent, `import('ai-router')` in Node failed with `ERR_MODULE_NOT_FOUND`, "Cannot find package '@ai-sdk/openai-compatible'". The built entry holds 9 static provider imports. `scripts/clean-install-test.sh` installs 6 of the 9 and runs a type check only, so it does not see this. Default on silence: the README tells the developer to install all nine packages. Cost: high. A developer who installs one provider gets a failed import, and every consumer bundles or resolves engines that are not in use. Condition: human. The check is one run: in a directory with `ai-router`, `ai` and one provider package, `import('ai-router')` in Node succeeds.
 2. A background download that takes longer than its budget ends with no event, and the default budget is 60 seconds. Observed: see friction item 3. Default on silence: the README, the quickstart and `docs/DESIGN.md` state the limit and name `prep: { budgetMs }`. Cost: high for this release. The local path is the point of the release, and a large model on a common connection does not arrive in the first session. Condition: human (decide the default budget, and whether the end of a budget fires an event).
 3. With the catalogs of today and the default floor of 0.5, a device that reports 16 GB of memory or less downloads no local model. Two local rows pass the floor, with `peakMemoryMB` 8894 and 12579. The memory gate gives a page half of the reported memory, so 16 GB gives 8192 MB. Observed with a snapshot of 8 GB and a GPU: the loader was never called. With 32 GB it was called. Chrome reports `navigator.deviceMemory` with an upper limit, which this lane did not measure. Default on silence: such a device stays on the cloud, and the progressive path does not happen there. Cost: high for this release. Condition: human (the owner approves the ladder in T16, and that review must test the floor against the memory numbers).
 4. The three framework examples are outside every check. Default on silence: they stay unchecked and can drift. Cost: low. Condition: human (decide whether React types and the Svelte compiler become development dependencies).
-5. `scripts/clean-install-test.sh` type-checks a smoke import and never runs it. Row 1 passed it for that reason. Default on silence: the script stays as it is. Cost: medium, a failed import can reach a release. Condition: `gone:scripts/clean-install-test.sh|npx --no-install tsc$` (the pattern matches the last check of the script today).
+5. `scripts/clean-install-test.sh` type-checks a smoke import and never runs it. Row 1 passed it for that reason. Default on silence: the script stays as it is. Cost: medium, a failed import can reach a release. Condition: human. The check is that the script runs the smoke import in Node and fails with row 1 not fixed.
+
+6. `bun run typecheck:examples` is in the `ci` script and not in the gate set. The row `type-check` of `scripts/gates.sh` runs `bun run typecheck` only, and the CI workflow runs the gate set. So nothing that guards a push or a merge type-checks the examples. `scripts/gates.sh` is outside the allowlist of this lane. Default on silence: the examples are type-checked only by a person who runs `bun run ci` or the new script. Cost: medium, an example can stop compiling without a red row. The id test is in the `test` row, so a stale model id is covered. Condition: human. The check is that `bun run gates` prints a row that runs the examples type check.
 
 Friction items 2, 5, 7, 8, 9 and 11 are design questions for the owner, not defects. No row is proposed for them.
+
+Rows that other lanes owed and that this lane settles:
+
+- `docs/lanes/floor.md`, row 5 (the public documents lack the floor): `grep -n minLocalQuality README.md docs/DESIGN.md` prints lines in both files.
+- `docs/lanes/catalogs.md`, row 2 (two examples name the retired sources): `git grep -n -E "AA_API_KEY|HF-blend" -- examples` prints nothing.
+- `docs/lanes/control.md`, row 8 (`docs/DESIGN.md` said a pin is subject to failover): the document now says that a pinned call does not fail over.
 
 ## Verification
 
@@ -122,6 +149,7 @@ Friction items 2, 5, 7, 8, 9 and 11 are design questions for the owner, not defe
 - `bun run typecheck:examples`: no output, exit 0.
 - `bun run lint`: `Checked 216 files`, no fixes, and the no-cast check passed.
 - `bunx oxlint` (the `slop` row of the commit hook): 0 errors.
-- The `drift-referents` test: part of `bun test tests/` above, and of the commit hook. Each of the three commits passed the hook.
-- `node scripts/check-review-undone.mjs`: 0 undone items.
-- Not run: the full gate set (`bun run gates`), the browser sweep and the mutation run. This lane changed no file of the `mutate` list.
+- The `drift-referents` test: part of `bun test tests/` above, and of the commit hook. Every commit of this lane passed the hook.
+- `bun run gates`: it stopped at row 7 of 23, `e2e-freshness`, with "NO STAMP for this worktree". The 6 rows before it were `ok`. No browser sweep ran in this lane, so that row cannot pass here.
+- The 16 rows after it, each run by itself: all exited 0. 4 of them printed `SKIP` (`red-arms`, `breakpoints`, `mirrors`, `test-clones`). `board-sync` read 22 open rows. `mutation-score` read the baseline: 203 surviving of 2490 mutants.
+- Not run: the browser sweep and the mutation run. This lane changed no file of the `mutate` list. The sweep is owed after the merge, as after every merge.

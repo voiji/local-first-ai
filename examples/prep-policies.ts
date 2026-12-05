@@ -27,12 +27,12 @@ const availability = await probeBrowser();
   await generateText({ model, prompt: 'hi' });
 }
 
-// Concurrent: the download starts with the first call. Use it when
-// bandwidth and memory are not a limit and you want the upgrade early.
+// Concurrent: the download starts with the first call. If bandwidth and
+// memory are not a limit and you want the upgrade early, use this mode.
 {
   const { model, control } = aiRouter(config, { availability, prep: 'concurrent' });
   const promise = generateText({ model, prompt: 'hi' });
-  // 'preparing' if the device fits a local model that is not in the cache.
+  // If the device fits a local model that is not in the cache: 'preparing'.
   console.log('prep status while call runs:', control.status.get());
   await promise;
 }

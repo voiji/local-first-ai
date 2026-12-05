@@ -30,8 +30,10 @@ const { model, control } = aiRouter(
   { availability: await probeBrowser() },
 );
 const result = streamText({ model, prompt: 'Explain in two sentences what a router does.' });
-for await (const chunk of result.textStream) process.stdout.write(chunk);
+for await (const chunk of result.textStream) write(chunk);
 ```
+
+`write` is your own function. It prints the text, or it appends the text to the page.
 
 `probeBrowser()` reads the device: WebGPU, memory, and the models in the browser cache. Without `availability`, the router uses no local model.
 
@@ -69,7 +71,7 @@ const answer = streamText({
 });
 ```
 
-[`examples/quickstart.ts`](examples/quickstart.ts) is the full program. It is type-checked with every build.
+[`examples/quickstart.ts`](examples/quickstart.ts) is the full program. `bun run ci` type-checks it.
 
 ## How it chooses
 
@@ -234,14 +236,17 @@ A failed model goes into a cooldown and is skipped for a short time. An abort fr
 - Download progress is coarse. By default `control.progress` reports 0 and then 1.
 - An abort does not stop a model download that is running. The call rejects at once, the download goes on, and the next call uses the model.
 - With a Worker from `localWorkers`, an engine serves one model per page. Every other model of that engine is refused with `LocalWorkerHeldError` until the page reloads.
-- A failed transformers.js load turns that engine off until the page reloads. Every later call on a transformers.js model is refused with `LocalEngineUnusableError`, and the router moves to the next model.
+- A failed transformers.js load turns that engine off until the page reloads. Every later attempt on a transformers.js model is refused with `LocalEngineUnusableError`. The router then tries the next candidate of the call. If the other candidates of that call need a download, the call fails, and the next call is served.
 - transformers.js fetches its ONNX runtime from the jsDelivr CDN at the first load. A page that cannot reach that host cannot use the engine.
 - Calls on one local engine run one at a time. A second call waits for the first.
 - `control.current` is computed without the needs of a single call. A call that needs tools or an image can be served by a different model than `current` names.
 - A device without WebGPU downloads no model in the background.
 - A pinned call has one candidate. If that model fails, the call fails.
+- `control.with({ providers })` does not change the providers. The router ignores that field and reports nothing.
+- A router and its `with()` children share one set of events. One finished download fires `upgrade` once for each of them.
 - Vision and tool-calling routing exist, but they are not the focus of this release. The quality numbers describe general text only.
-- TODO(owner): say here whether transformers.js is experimental in this release. The decision is not made.
+
+TODO(owner): say here whether transformers.js is experimental in this release. The decision is not made.
 
 ## Browser support
 
@@ -262,11 +267,14 @@ A failed model goes into a cooldown and is skipped for a short time. An abort fr
 
 These parts change only in a major version:
 
-- The fields of `config`, and the members and events of `control`.
+- The shape of `config`: the provider keys, `privacy`, `costCeiling`, `costPreference`, `pin`, `quality` and `minLocalQuality`.
+- The shape of `control`: the signals, the events and `with()`.
+- The shape of a `candidates` entry: `{ id, score, available }`. `score` is from 0 to 1, and it is the score that the router used.
 - The model id format `provider/model`.
-- The `Signal` contract: `get()` returns a new object after a change, and `subscribe` fires on a change only.
-- `RouterError.attempts`, `RouterError.reason` and the error class names.
+- `RankContext` (`{ required, availability }`) and `RequiredCapabilities` (`{ tools, vision, json, longContext }`), as the input of a `quality` function.
 - The shape of `RegistryEntry` from `ai-router/registry`, and the values of `qualitySource`.
+- The `Signal` contract: `get()` returns a new object after a change, and `subscribe` fires on a change only.
+- `RouterError.attempts`, and the values of `ErrorClass`.
 - The streaming rule: a stream commits to one model at its first output chunk.
 
 The catalogs are not part of this contract. Models and quality numbers change in any version.

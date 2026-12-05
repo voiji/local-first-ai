@@ -2,8 +2,8 @@
  * The availability snapshot, built by hand.
  *
  * `probeBrowser()` builds this snapshot in one call, and
- * examples/quickstart.ts uses it. Build the snapshot by hand only if you
- * need control of one part, for example a shorter list of models to look
+ * examples/quickstart.ts uses it. If you need control of one part, build
+ * the snapshot by hand. One example is a shorter list of models to look
  * for in the cache.
  *
  * Browser only: `probeDevice` reads `navigator.gpu`, and the cache probe
@@ -52,6 +52,6 @@ control.on('upgrade', ({ from, to }) => {
 });
 
 // With no local model in the cache, the cloud answers this call. The
-// download of a local model starts when the call ends.
+// call ends, and then the download of a local model starts.
 const first = await generateText({ model, prompt: 'Hello' });
 console.log(first.text);

@@ -101,7 +101,7 @@ A local engine downloads files from other hosts at run time. The content securit
 - transformers.js fetches its ONNX runtime from the jsDelivr CDN (`cdn.jsdelivr.net`) at the first load of a model. The files are one script and one WASM file of about 3.4 MB. The router does not ship them.
 - transformers.js fetches the model files from `huggingface.co`.
 
-If the page has a strict content security policy, or has no access to `cdn.jsdelivr.net`, it cannot use the transformers.js engine. The first load fails. The router then turns that engine off until the page reloads, and moves to the next model. To avoid the failed load on such a page, turn the engine off in the configuration: `local: { webllm: true, promptApi: true }`.
+If the page has a strict content security policy, or has no access to `cdn.jsdelivr.net`, it cannot use the transformers.js engine. The first load fails. The router then turns that engine off until the page reloads. With a cloud provider configured, the cloud answers that call. To avoid the failed load on such a page, turn the engine off in the configuration: `local: { webllm: true, promptApi: true }`.
 
 Three more facts for a page with local engines:
 

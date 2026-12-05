@@ -329,7 +329,7 @@ A local engine is one of WebLLM, transformers.js and the Prompt API. Four rules 
 
 - Calls on one engine run one at a time, in arrival order. Both providers keep one stop state per model instance, so two calls at once let an abort of one call cut the other short. The adapter queues the calls (`serialModel` in `src/adapters/serial-model.ts`). A stream holds its turn until the provider's stream ends.
 - The adapter runs the load of a model before the first call on it. An abort during a load rejects the call at once. The load goes on, because the provider's load step takes no signal, and the next call uses the model.
-- After a failed transformers.js load, that engine is off until the page reloads. The session chain of `@huggingface/transformers` 4.2.0 does not recover from a failed session. Every later call on a transformers.js model rejects at once with `LocalEngineUnusableError`, nothing is downloaded, and failover moves on.
+- After a failed transformers.js load, that engine is off until the page reloads. The session chain of `@huggingface/transformers` 4.2.0 does not recover from a failed session. Every later attempt on a transformers.js model rejects at once with `LocalEngineUnusableError`, and nothing is downloaded. Failover moves to the next candidate of the call. A call takes its candidate list once. If the other candidates of that call need a download, the call fails, and the next call is served.
 - With a Worker from `localWorkers`, an engine serves one model per page. The first model whose load starts on the Worker holds it until the page reloads. A call on another model of that engine rejects at once with `LocalWorkerHeldError`.
 
 The two errors are refusals: they say that a model cannot run in this page, not that it is broken. The router records the attempt and marks no health for a refusal.
@@ -514,12 +514,12 @@ The pattern: ship narrow, add when real consumer demand surfaces specific gaps.
 
 These are part of the stability contract; break only at major versions:
 
-- The `Config` shape (`providers` keys, `privacy`, `costCeiling`, `localPreference`, `costPreference`, `pin`, `quality`, `minLocalQuality`).
-- The `Control` shape: the signals `status`, `current`, `progress` and `candidates`, the five events, and the methods `with()` and `warm()`.
+- The `Config` shape (`providers` keys, `privacy`, `costCeiling`, `pin`, `quality`, `minLocalQuality`).
+- The `Control` shape (`status`, `current`, `progress`, `candidates` signals; `'upgrade'`, `'attempt'` events; `with()` method).
 - The shape of `candidates` entries (`{ id, score, available }`). `score` is in [0, 1] and reflects whichever score the router actually used (post-`quality` override). `available` is `false` if the candidate was filtered out by capability/policy or is currently unhealthy.
 - The canonical `provider/model-id` format (branded as `ModelId`) used by `pin` and event payloads.
 - The `Signal<T>` contract (`get` returns immutable snapshots; `subscribe` fires only on change; returns unsubscribe function).
-- `RouterError.attempts` shape, `RouterError.reason`, `RouterError.detail`, `RouterError.heldBack` and `ErrorClass` enum values.
+- `RouterError.attempts` shape and `ErrorClass` enum values.
 - The streaming commit boundary semantics ("first output chunk commits the stream", see Streaming above).
 - `RankContext` shape (`{ required, availability }`) when used as input to a consumer-supplied `quality` function.
 - `RequiredCapabilities` enum keys (`tools`, `vision`, `json`, `longContext`). Adding a new boolean key in a minor version requires the field to default to `false` for old consumer functions.
