@@ -1,3 +1,4 @@
+import * as v from 'valibot';
 import {
   getGPU,
   getNavigatorMaxTouchPoints,
@@ -6,6 +7,39 @@ import {
   type MinimalGPU,
   type MinimalGPUAdapter,
 } from '../dom-glue';
+import { AnyNumberSchema } from '../schemas';
+
+/**
+ * The adapter limits that WebLLM needs, and the one place that states them.
+ * They come from `@mlc-ai/web-llm` 0.2.83 (its WebGPU
+ * detection code): the engine refuses to start below `maxStorageBuffersPerShaderStage`
+ * 10 and `maxComputeWorkgroupStorageSize` 32768. It falls back for
+ * `maxStorageBufferBindingSize` down to 128 MB (`1 << 27`) and throws below that.
+ * Check them again when that package changes.
+ */
+export type WebllmGpuLimit =
+  | 'maxStorageBuffersPerShaderStage'
+  | 'maxComputeWorkgroupStorageSize'
+  | 'maxStorageBufferBindingSize';
+
+export const WEBLLM_GPU_REQUIREMENTS: Readonly<Record<WebllmGpuLimit, number>> = {
+  maxStorageBuffersPerShaderStage: 10,
+  maxComputeWorkgroupStorageSize: 32768,
+  maxStorageBufferBindingSize: 1 << 27,
+};
+
+const WEBLLM_GPU_LIMITS: readonly WebllmGpuLimit[] = [
+  'maxStorageBuffersPerShaderStage',
+  'maxComputeWorkgroupStorageSize',
+  'maxStorageBufferBindingSize',
+];
+
+/** An adapter limit that is known to be below what WebLLM needs. */
+export interface WebllmGpuBlock {
+  readonly limit: WebllmGpuLimit;
+  readonly required: number;
+  readonly actual: number;
+}
 
 export interface DeviceCapabilities {
   readonly hasGPU: boolean;
@@ -25,6 +59,12 @@ export interface DeviceCapabilities {
    * heuristic. Inferred from UA + memoryGB by probeDevice.
    */
   readonly tabBudgetMB?: number;
+  /**
+   * Set when the adapter is known to be below a limit that WebLLM needs.
+   * Every WebLLM model is then ineligible. Absent means not blocked or
+   * unknown: a limit that the browser does not state never blocks.
+   */
+  readonly webllmGpuBlocked?: WebllmGpuBlock;
 }
 
 export const NO_DEVICE: DeviceCapabilities = { hasGPU: false, gpuMaxBuffer: 0 };
@@ -62,7 +102,27 @@ export async function probeDevice(opts: ProbeOpts = {}): Promise<DeviceCapabilit
   } catch {
     /* limits getter unimplemented — return hasGPU but no buffer info */
   }
-  return makeCapabilities({ hasGPU: true, gpuMaxBuffer, memoryGB, tabBudgetMB });
+  const webllmGpuBlocked = findWebllmGpuBlock(adapter);
+  return makeCapabilities({ hasGPU: true, gpuMaxBuffer, memoryGB, tabBudgetMB, webllmGpuBlocked });
+}
+
+/**
+ * The first limit of the adapter that is below what WebLLM needs, or
+ * undefined. A limit that is absent, not a number, or throws on read is
+ * unknown and blocks nothing.
+ */
+function findWebllmGpuBlock(adapter: MinimalGPUAdapter): WebllmGpuBlock | undefined {
+  for (const limit of WEBLLM_GPU_LIMITS) {
+    const required = WEBLLM_GPU_REQUIREMENTS[limit];
+    let actual: unknown;
+    try {
+      actual = adapter.limits[limit];
+    } catch {
+      continue;
+    }
+    if (v.is(AnyNumberSchema, actual) && actual < required) return { limit, required, actual };
+  }
+  return undefined;
 }
 
 function makeCapabilities(parts: {
@@ -70,12 +130,14 @@ function makeCapabilities(parts: {
   gpuMaxBuffer: number;
   memoryGB: number | undefined;
   tabBudgetMB: number | undefined;
+  webllmGpuBlocked?: WebllmGpuBlock | undefined;
 }): DeviceCapabilities {
   return {
     hasGPU: parts.hasGPU,
     gpuMaxBuffer: parts.gpuMaxBuffer,
     ...(parts.memoryGB !== undefined && { memoryGB: parts.memoryGB }),
     ...(parts.tabBudgetMB !== undefined && { tabBudgetMB: parts.tabBudgetMB }),
+    ...(parts.webllmGpuBlocked !== undefined && { webllmGpuBlocked: parts.webllmGpuBlocked }),
   };
 }
 

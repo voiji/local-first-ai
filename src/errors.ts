@@ -1,5 +1,6 @@
 import type { LanguageModelV4FinishReason, LanguageModelV4GenerateResult } from '@ai-sdk/provider';
 import * as v from 'valibot';
+import type { WebllmGpuBlock } from './probes/device';
 import { AnyNumberSchema } from './schemas';
 
 export type ErrorClass =
@@ -64,14 +65,24 @@ export class RouterError extends Error {
     public attempts: AttemptRecord[],
     public reason: 'all-exhausted' | 'no-eligible-candidates',
     public readonly heldBack?: FloorHold,
+    /**
+     * Set when the GPU adapter is below a limit that WebLLM needs and the
+     * router holds WebLLM models. The message then ends with the limit, the
+     * value that WebLLM needs and the value of the adapter.
+     */
+    public readonly gpuBlock?: WebllmGpuBlock,
   ) {
     const lastError = attempts.length > 0 ? attempts[attempts.length - 1]?.error : undefined;
     const floorNote =
       heldBack === undefined
         ? ''
         : `; ${heldBack.count} local ${heldBack.count === 1 ? 'model' : 'models'} held back by minLocalQuality ${heldBack.minLocalQuality}`;
+    const gpuNote =
+      gpuBlock === undefined
+        ? ''
+        : `; WebLLM models not offered because the GPU adapter reports ${gpuBlock.limit} ${gpuBlock.actual}, below the ${gpuBlock.required} that WebLLM needs`;
     super(
-      `ai-router: ${reason} (${attempts.length} attempts)${floorNote}`,
+      `ai-router: ${reason} (${attempts.length} attempts)${floorNote}${gpuNote}`,
       lastError !== undefined ? { cause: lastError } : undefined,
     );
     this.name = 'RouterError';

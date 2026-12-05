@@ -69,7 +69,15 @@ export { DEFAULT_MIN_LOCAL_QUALITY } from './pipeline/constants';
 export type { DropReason } from './pipeline/policy';
 export { allWebllmSuffixes, type ProbeBrowserOpts, probeBrowser } from './probes/browser';
 export { type CacheProbe, type CacheProbeOpts, createCacheProbe } from './probes/cache';
-export { type DeviceCapabilities, NO_DEVICE, type ProbeOpts, probeDevice } from './probes/device';
+export {
+  type DeviceCapabilities,
+  NO_DEVICE,
+  type ProbeOpts,
+  probeDevice,
+  WEBLLM_GPU_REQUIREMENTS,
+  type WebllmGpuBlock,
+  type WebllmGpuLimit,
+} from './probes/device';
 export type { QualityConfig, QualityFn, RankContext } from './quality';
 export type { QualitySource, RegistryEntry } from './registry';
 export type { Config, LocalProviderConfig, ProviderApiConfig, ProviderErrorShape } from './schemas';

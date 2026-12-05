@@ -137,7 +137,9 @@ export function failedAttempt(deps: RouterDeps, entry: RegistryEntry, err: unkno
  *   local model that could have answered. The diagnosis is emitted only if
  *   it holds a `localFloor` reason.
  *
- * In both cases the error itself names the floor when the floor held back at
+ * In both cases the error itself names the GPU limit when the adapter is
+ * below what WebLLM needs and the router holds a WebLLM model that policy
+ * did not drop for this call (`RouterError.gpuBlock`). It names the floor when the floor held back at
  * least one local model (`RouterError.heldBack`). That does not depend on
  * `events`: a caller with no subscriber still reads it in the message.
  *
@@ -161,11 +163,13 @@ export function routerFailure(
   const heldBack = [...dropped.values()].filter((why) => why === 'localFloor').length;
   const worthSaying = tried ? heldBack > 0 : dropped.size > 0;
   if (worthSaying) deps.events?.emitCapabilityMismatch({ caps, droppedReasons: dropped });
-  if (heldBack === 0) return new RouterError(attempts, reason);
-  return new RouterError(attempts, reason, {
-    count: heldBack,
-    minLocalQuality: localFloorOf(deps.config),
-  });
+  const floor = heldBack === 0 ? undefined : { count: heldBack, minLocalQuality: localFloorOf(deps.config) };
+  // The GPU adapter is a cause only when the router holds a WebLLM model that it did not offer for that reason.
+  // A WebLLM model that policy dropped for this call was never a candidate, so the adapter did not cost it.
+  const adapterCostOne = allEntries.some((e) => e.provider === 'webllm' && !dropped.has(e.id));
+  const gpuBlock = adapterCostOne ? availability.device.webllmGpuBlocked : undefined;
+  if (floor === undefined && gpuBlock === undefined) return new RouterError(attempts, reason);
+  return new RouterError(attempts, reason, floor, gpuBlock);
 }
 
 export function pickCandidates(deps: RouterDeps, options: LanguageModelV4CallOptions): readonly RegistryEntry[] {

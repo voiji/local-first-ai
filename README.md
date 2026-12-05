@@ -279,6 +279,7 @@ A failed model goes into a cooldown and is skipped for a short time. An abort fr
 
 ## Known limits
 
+- Firefox's WebGPU adapter can report limits below what WebLLM needs, such as 9 storage buffers for each shader stage where WebLLM needs 10. The router then does not offer WebLLM models, and the error of a failed call names the limit. A pinned WebLLM model is still tried, and the engine's own error reports the limit. Only the three numeric limits are read: an adapter without the `shader-f16` feature is still offered WebLLM models.
 - A device that reports 8 GB of memory, a browser that reports no memory, and Safari download no local model with the defaults. The cloud answers every call there. See [What happens today](#what-happens-today).
 - A browser bundle of your application fails to build if an engine package is absent, because the bundler cannot resolve the dynamic import. Install the package, or mark it as external in your bundler.
 - The cloud model ids in the catalogs are not checked against the providers with a key. `bun run verify-catalogs` does that check.
