@@ -4,9 +4,11 @@
 
 A structural routing layer for LLM calls. Reads each call's shape and picks a capable, healthy model from configured cloud providers + local browser inference, respecting privacy and cost preferences. Returns a Vercel AI SDK `LanguageModelV4` that drops into `generateText` / `streamText` (including structured `output`) unchanged. Built on `ai@^7` / `@ai-sdk/provider@^4`. Requires Node 22 or later, which `ai@7` requires.
 
+Text generation is the focus of this release. The design is this: the cloud answers the first call, a local model downloads in the background, and later answers come from the device. With a cloud provider configured, the default floor and the catalogs of today, a typical browser does not get there. No local model that passes the floor of 0.5 fits the memory budget of a page. So nothing is downloaded, and the cloud answers every call. `minLocalQuality: 0` shows the local path, and a small model then answers. The README says what happens today, under "What happens today". `examples/quickstart.ts` sets `minLocalQuality: 0` and shows the path. Vision and tool-calling routing exist, but they are not the focus.
+
 ### What's in 1.0.0
 
-**Cloud providers** (11). First-party AI SDK adapters; the library does not bundle them.
+**Cloud providers** (11 keys, 10 with models). First-party AI SDK adapters; the library does not bundle them. The Cerebras catalog is empty in this release. The key `cerebras` is accepted and adds no model. With `cerebras` as the only provider, `aiRouter()` throws `EmptyCandidatePoolError`.
 
 ```
 anthropic · openai · google · openrouter · groq · cerebras ·
@@ -23,6 +25,9 @@ github · nvidia · sambanova · hyperbolic · mistral
 
 - Capability-aware: tools, vision, JSON, longContext inferred from each call. The prompt length counts system text, `text` parts and `file` parts that carry inline text. A long document sent as an inline text file sets `longContext` and raises the request-size estimate, as the same text in a `text` part does.
 - Tier-aware: built-in > cached local + GPU > cloud > slow local > uncached local.
+- Order-aware: if two candidates have the same rank, the order of the providers in the caller's `providers` object decides. The provider named first comes first.
+- Pin-aware: `pin` names one model and bypasses eligibility, the floor and ranking. A pinned call has one candidate and does not fail over.
+- Serial on WebLLM and on transformers.js: calls on one of these two engines run one at a time, in arrival order. A second call waits for the first. The Prompt API adapter has no queue.
 - Health-aware: per-provider error classification + cooldown. Honors `Retry-After` (integer-seconds or HTTP-date) up to 24h for rate-limit, 60s for transient network outages.
 - Cost-aware: `costPreference: 'free'` biases within-tier ranking toward `costTier='free'` candidates, enabling free-tier hopping across multiple cloud providers — when one provider's daily quota exhausts (429), the router rotates to the next free candidate.
 - Streaming-coherent: one assistant message comes from one model. A stream commits at its first output chunk, by the same rule as `ai@7`: a non-empty text, reasoning or tool-input delta, a file, a reasoning file or a tool call. Reasoning reaches the caller live and stops `timeout.firstChunkMs`. A failure before the commit fails over. A failure after it, including one after reasoning starts, propagates. A stream that reaches a normal finish with no output chunk is delivered whole. A finish with the reason `error` or `interrupted` before any output chunk fails over.
@@ -40,6 +45,7 @@ github · nvidia · sambanova · hyperbolic · mistral
 **Progressive enhancement**
 
 - Background prep state machine — `'sequential'` (default), `'concurrent'`, `'off'`.
+- `'off'` turns off the background download only. If no model is ready at the start of a call, the router can still load a local model that is not in the cache.
 - Compare-and-swap on prep completion — refuses to downgrade `current` to a freshly-cached but lower-ranked entry.
 - Connection-aware: skips prep on 2g/3g/saveData by default.
 - Slow-aware: `prep.budgetMs` (default 60 000) is the time after which a preparation that still loads is reported as slow. It stops nothing. The `'prep-slow'` event fires once per preparation, with `target` and `elapsedMs`. `control.status` stays `'preparing'`. When the load ends, at any time, the model serves and `'upgrade'` fires, as for a fast load. A load that fails ends with `'prep-error'`, before the budget or after it. No second load starts while one runs. Before this, `budgetMs` was a cap: at 60 seconds the preparation was given up with no event, the download went on in the browser, and the router stayed on the cloud until the page was reloaded. Measured first loads take 63 s to 482 s, so that was the usual first visit. A `loadEngine` of the caller no longer sees its signal abort at the budget. The signal aborts only when the connection turns constrained during the load.
@@ -47,7 +53,7 @@ github · nvidia · sambanova · hyperbolic · mistral
 
 **Smart defaults**
 
-- `localPreference` auto-resolves per-call: `'quality'` when a cached non-built-in entry outranks the reachable built-in; `'latency'` otherwise. Explicit `'latency'` / `'quality'` bypass.
+- `localPreference` defaults to `'latency'`: the built-in model ranks above a cached local model. `'quality'` puts both in one group, and the quality number decides.
 - `prep` polymorphism: string shorthand (`'off'`) or object form (`{ mode, budgetMs, respectsConnection }`).
 
 **Public-API surface**
@@ -57,22 +63,23 @@ interface Config {
   providers: {
     anthropic?:  string | ProviderApiConfig;
     openai?:     string | ProviderApiConfig;
-    // ...11 cloud
+    // ...one key for each of the 11 cloud providers. `cerebras` has no model today.
     local?:      boolean | { webllm?: boolean; transformersJs?: boolean; promptApi?: boolean };
   };
   privacy?:         'local' | 'any';            // default: 'any'
   costCeiling?:     'standard' | 'high';        // default: 'standard'
-  localPreference?: 'latency' | 'quality';      // default: auto
+  localPreference?: 'latency' | 'quality';      // default: 'latency'
   costPreference?:  'quality' | 'free';         // default: 'quality'
   pin?:             string;
   quality?:         Record<string, number> | ((entry, ctx) => number | null);
+  minLocalQuality?: number;                     // 0 to 1, default: 0.5
 }
 
 interface AiRouterOptions {
   availability?: AvailabilitySnapshot;
-  loadEngine?:   PrepareDeps['loadEngine'];
+  loadEngine?:   (target: ModelId, signal: AbortSignal, onProgress: (p: number) => void) => Promise<void>;
   crossTab?:     CrossTab;
-  localWorkers?: Partial<Record<LocalAdapterId, Worker>>;
+  localWorkers?: Partial<Record<'webllm' | 'transformers-js', Worker>>;
   prep?:         'sequential' | 'concurrent' | 'off' | PrepConfig;
 }
 
@@ -85,7 +92,7 @@ interface ProviderApiConfig {
 
 interface Control {
   status:     Signal<'ready' | 'preparing'>;
-  current:    Signal<{ id, provider, local, degraded }>;
+  current:    Signal<{ id, provider, local, degraded, belowFloor }>;
   progress:   Signal<number | null>;
   candidates: Signal<Array<{ id, score, available }>>;
   with(overrides: Partial<Config>): { model, control };
@@ -96,13 +103,53 @@ interface Control {
 
 `Signal<T>` is the reactive primitive — `{ get(): T; subscribe(fn): () => void }`. Compatible with `useSyncExternalStore` natively (`useSyncExternalStore(s.subscribe, s.get)`); the `ai-router/svelte` subpath ships `svelteStore(signal)` because Svelte stores demand sync-fire-on-subscribe.
 
-Seven config fields, four signals, five events, two methods. See `docs/DESIGN.md` for the full design rationale and `docs/DEPLOYMENT.md` for the server-only / client-local / proxy patterns.
+The call is `aiRouter(config, options?)`. It returns `{ model, control }`.
+
+Eight config fields, five options, four signals, five events, three methods (`with`, `warm`, `on`). See `docs/DESIGN.md` for the design and its reasons, and `docs/DEPLOYMENT.md` for the server-only / client-local / proxy patterns.
+
+The package `ai-router` exports these names, and no others.
+
+Values:
+
+- The entry: `aiRouter`.
+- Probes: `probeBrowser`, `probeDevice`, `createCacheProbe`, `allWebllmSuffixes`, `NO_AVAILABILITY`, `NO_DEVICE`.
+- Errors: `RouterError`, `NoProvidersError`, `InvalidProviderConfigError`, `MissingPinnedModelError`, `EmptyCandidatePoolError`, `LocalEngineUnusableError`, `LocalWorkerHeldError`, `FailedFinishError`, and the function `classifyError`.
+- Coordination between tabs: `createBrowserCrossTab`, `createMemoryCrossTabHub`, `withCrossTab`, `NO_CROSS_TAB`.
+- Model ids: `modelId`, `modelIdOrThrow`.
+- The default floor: `DEFAULT_MIN_LOCAL_QUALITY`.
+
+Types:
+
+- The config: `Config`, `ProviderApiConfig`, `LocalProviderConfig`, `ProviderErrorShape`, `QualityConfig`, `QualityFn`.
+- The input of a `quality` function: `RegistryEntry`, `QualitySource`, `RankContext`, `RequiredCapabilities`.
+- `control` and the options: `Control`, `ControlCurrent`, `ControlCandidate`, `ControlEventMap`, `AiRouterOptions`, `PrepConfig`, `Signal`.
+- The device snapshot and the probes: `AvailabilitySnapshot`, `DeviceCapabilities`, `ProbeOpts`, `ProbeBrowserOpts`, `CacheProbe`, `CacheProbeOpts`.
+- Coordination between tabs: `CrossTab`, `MemoryCrossTabHub`.
+- Errors and events: `AttemptRecord`, `ClassifiedError`, `ErrorClass`, `FloorHold`, `DropReason`, `EventEmitter`, `UpgradeEvent`, `AttemptEvent`, `PrepErrorEvent`, `PrepDeferredEvent`, `CapabilityMismatchEvent`.
+- Model ids: `ModelId`, `ProviderName`.
+
+`ai-router/registry` exports the registry types and `buildRegistry`. `ai-router/svelte` exports `svelteStore`.
 
 **Quality data**
 
 Library defaults come from catalogs that are kept by hand. Every catalog `quality` states its source in `qualitySource`: `'published'` (a published score), `'estimated'` (no published score backs the number) or `'tier'` (the value of the entry's price step). A `published` or `estimated` entry says where its number comes from in `qualityRef`. In this release every cloud entry is `'estimated'`, with the number of the retired benchmark data, and no entry is `'tier'`.
 
 Consumers correct the defaults via `Config.quality` — strictly optional, fully overrideable.
+
+`docs/LADDER.md` says how the catalogs are kept and how to change a model. The list of models and their numbers can change in any release.
+
+**Known limits**
+
+The README lists them under "Known limits". The main ones:
+
+- With a cloud provider configured, a typical browser downloads no local model today. The default floor and the catalogs of today leave no download target, so the cloud answers every call.
+<!-- TODO(owner): packaging decision -->
+- `ai` and ten more packages must be installed, even to use one cloud provider: the five `@ai-sdk/*` packages, the three `@browser-ai/*` packages, `@mlc-ai/web-llm` and `@huggingface/transformers`. At load, the built package imports the provider packages, also the ones that the caller does not configure.
+<!-- TODO(prep-budget): the next item states the default budget. -->
+- A background download has 60 seconds by default (`prep: { budgetMs }` changes it). A download that takes longer brings no upgrade on that page, and no event reports it.
+- An abort does not stop a model download that is running.
+- transformers.js fetches its ONNX runtime from the jsDelivr CDN at the first load. A page that cannot reach that host cannot use the engine.
+- `control.current` is computed without the needs of a single call.
 
 **Out of scope**
 

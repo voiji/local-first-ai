@@ -45,7 +45,7 @@ export async function POST(req: Request) {
       openai: process.env.OPENAI_API_KEY,
     },
   });
-  const result = await streamText({ model, messages });
+  const result = streamText({ model, messages });
   return result.toTextStreamResponse();
 }
 ```
@@ -91,6 +91,25 @@ export function useSmartLLM() {
 **Eligibility consequences**: with no cloud configured, the candidate pool is webllm + prompt-api + transformers-js (subject to device capability gates). A request for `tools: true` will hit eligibility — prompt-api and most webllm entries don't declare tools. Be aware of what your call shapes demand.
 
 **No keys** anywhere on either side.
+
+With no cloud provider, the quality floor (`minLocalQuality`) does not apply. The best local model that fits the device serves, even a very small one. `control.current` then reports `belowFloor: true`. Use that flag to warn the user that answers can be poor.
+
+## What a page with local engines needs
+
+A local engine downloads files from other hosts at run time. The content security policy of the page and the network of the user must allow them.
+
+- transformers.js fetches its ONNX runtime from the jsDelivr CDN (`cdn.jsdelivr.net`) at the first load of a model. The files are one script and one WASM file. The WASM file is about 23.6 MB uncompressed. Safari gets another build of about 12.9 MB. These are the sizes of the files of `onnxruntime-web` in `node_modules`, at the version that `@huggingface/transformers` 4.2.0 pins. The CDN can send the file compressed: brotli at quality 11 brings the larger file to about 3.3 MB. The router does not ship these files.
+- transformers.js fetches the model files from `huggingface.co`.
+
+If the page has a strict content security policy, or has no access to `cdn.jsdelivr.net`, it cannot use the transformers.js engine. The first load fails. The router then turns that engine off until the page reloads. With a cloud provider configured, the cloud answers that call. To avoid the failed load on such a page, turn the engine off in the configuration: `local: { webllm: true, promptApi: true }`.
+
+Three more facts for a page with local engines:
+
+- Pass `availability: await probeBrowser()`. Without it, the router uses no local model.
+- With the default floor of 0.5 and the catalogs of today, a typical browser downloads no local model while a cloud provider is configured. The README says why, under "What happens today".
+<!-- TODO(prep-budget): the next item states the default budget. -->
+- A background download has 60 seconds by default. A large model on a slow connection needs more. Set `prep: { budgetMs }`.
+- With a Worker from `localWorkers`, an engine serves one model per page. A page cannot change from a small model to a larger one of the same engine without a reload.
 
 ## Pattern C — client with server-proxied cloud
 
@@ -174,17 +193,25 @@ This is **two separate routing pipelines** stitched together at the app layer. Y
 
 ### Variant: client-routing with proxied cloud
 
-If you want ai-router to handle the local→cloud failover itself, combine pattern B with pattern C — configure the client with both `local: true` and cloud-via-proxy. ai-router's failover will reach cloud entries on local exhaustion automatically.
+If you want one router for the cloud and for local models, combine pattern B with pattern C. Configure the client with `local: true` and with a cloud provider that goes through your proxy. `examples/quickstart.ts` is not this setup. For a local trial, it passes a provider key from the environment and no `baseURL`. `examples/client-proxy.ts` shows the configuration of the proxy.
 
 ```ts
-const r = aiRouter({
-  providers: {
-    local: true,
-    anthropic: { apiKey: sessionToken, baseURL: '/api/anthropic-proxy' },
+const r = aiRouter(
+  {
+    providers: {
+      anthropic: { apiKey: sessionToken, baseURL: '/api/anthropic-proxy' },
+      local: true,
+    },
   },
-});
-// ai-router's own ranking + failover handles the rest.
+  { availability: await probeBrowser() },
+);
 ```
+
+The cloud answers the first call through the proxy. With a cloud provider configured, the quality floor applies: a local model below `minLocalQuality` does not serve and is not downloaded.
+
+With the default floor of 0.5 and the catalogs of today, a typical browser has no download target. No local model passes the floor and also fits the memory budget of the page. So nothing is downloaded there, and the proxy answers every call. If you lower the floor, a small local model downloads in the background, and later answers come from the device. `minLocalQuality: 0` turns the floor off. The cost: the answers of a small model can be poor. The README says what happens today.
+
+The floor reads policy and not health. If the proxy is down, a local model below the floor still does not serve, and the call fails.
 
 The trade-off vs. the two-instance variant: every cloud call adds your proxy hop. Latency. Worth it if you want to keep all routing inside one library.
 
@@ -206,9 +233,12 @@ If your server renders "current model: claude-sonnet" and the client hydrates fr
 - Configure both sides to land on the same `current` (e.g. with `pin`).
 - Don't render the model name pre-hydration.
 
-### Dynamic imports vs. SSR bundlers
+### Provider packages and SSR bundlers
 
-ai-router's local adapters (`@browser-ai/web-llm`, `@browser-ai/core`, `@browser-ai/transformers-js`) are loaded via dynamic `import()` so they don't crash on the server. If your bundler aggressively pre-bundles dynamic imports (some Webpack configs do), you may need to mark them external in your server build:
+<!-- TODO(owner): packaging decision -->
+Today you must install `ai` and ten more packages, even to use one cloud provider. They are the five `@ai-sdk/*` cloud packages, `@browser-ai/core`, `@browser-ai/web-llm`, `@browser-ai/transformers-js`, `@mlc-ai/web-llm` and `@huggingface/transformers`. At load, the built package imports the first nine. `@browser-ai/transformers-js` imports `@huggingface/transformers` at load. This is true on the server too, and for the providers that you do not configure. With one of the ten absent, the import of `ai-router` fails. The README has the install command.
+
+The local engines start only in a browser. If your server build has trouble with the browser packages, mark them external:
 
 ```js
 // next.config.js

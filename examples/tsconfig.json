@@ -1,4 +1,22 @@
 {
+  // The type check of the examples: `bun run typecheck:examples`. It is part
+  // of `bun run ci`.
+  //
+  // `paths` maps the package name to the source, so each example imports
+  // `ai-router` as a consumer does and is checked against the current API.
+  //
+  // Three files are outside the check, because their framework is not a
+  // dependency of this repository:
+  //   react.tsx, override-ui.tsx   need the types of React.
+  //   svelte.svelte                needs the Svelte compiler.
+  // `include` takes `.ts` files only, which leaves the three out.
   "extends": "../tsconfig.json",
-  "include": ["**/*.ts", "../src/**/*"]
+  "compilerOptions": {
+    "paths": {
+      "ai-router": ["../src/index.ts"],
+      "ai-router/registry": ["../src/registry/index.ts"],
+      "ai-router/svelte": ["../src/svelte/index.ts"]
+    }
+  },
+  "include": ["**/*.ts"]
 }
