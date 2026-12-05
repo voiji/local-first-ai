@@ -55,13 +55,12 @@ const availability = await probeBrowser();
   control.warm(); // no-op
 }
 
-// Object form: the mode, the time limit and the connection rule.
+// Object form: the mode, the time of the slow signal and the connection rule.
 //
-// TODO(prep-budget): the next note states the default budget.
-// budgetMs            The time one download can take. The default is 60
-//                     seconds. A download that takes longer brings no
-//                     upgrade on this page, and no event reports it. A
-//                     model of a few gigabytes needs a higher value.
+// budgetMs            The time after which a download that still runs
+//                     fires the 'prep-slow' event, once. The default is 60
+//                     seconds. The download has no time limit: it goes on,
+//                     and 'upgrade' fires when it ends.
 // respectsConnection  Skip the download on a slow connection (default true).
 {
   const { model } = aiRouter(config, {

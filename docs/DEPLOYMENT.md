@@ -107,8 +107,7 @@ Three more facts for a page with local engines:
 
 - Pass `availability: await probeBrowser()`. Without it, the router uses no local model.
 - With the default floor of 0.5 and the catalogs of today, a typical browser downloads no local model while a cloud provider is configured. The README says why, under "What happens today".
-<!-- TODO(prep-budget): the next item states the default budget. -->
-- A background download has 60 seconds by default. A large model on a slow connection needs more. Set `prep: { budgetMs }`.
+- A background download has no time limit. A large model on a slow connection takes minutes, and the cloud answers in that time. Show `control.progress` to the user. If the download still runs after 60 seconds, the `prep-slow` event fires once. `prep: { budgetMs }` sets another time for that event.
 - With a Worker from `localWorkers`, an engine serves one model per page. A page cannot change from a small model to a larger one of the same engine without a reload.
 
 ## Pattern C — client with server-proxied cloud
