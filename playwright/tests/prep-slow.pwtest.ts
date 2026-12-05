@@ -20,6 +20,15 @@
  *      the local model.
  *   5. A later call is answered by the local model. The cloud endpoint gets no
  *      request for it.
+ *   6. `control.progress` shows the download: at least one value strictly
+ *      between 0 and 1, and the values only rise.
+ *
+ * A second scenario does the same with one more step: right after the
+ * preparation starts, the page leaves a promise rejected with no handler
+ * (`Promise.reject(new Error('unrelated'))`), as an analytics request that
+ * fails does. The page's own `unhandledrejection` listener shows that the event
+ * fired while the preparation listened, before `prep-slow`. Everything above
+ * must still hold: no `prep-error`, one download, and the `upgrade`.
  *
  * It downloads one model from huggingface.co (7 weight files). Run manually,
  * under the e2e lease:
@@ -39,7 +48,9 @@
  *                            long before it goes out (default 0). On a fast
  *                            link this makes the load longer than the budget.
  *                            No other request is touched.
- *   PREP_SLOW_OUT=<path>     write the full observation as JSON.
+ *   PREP_SLOW_OUT=<path>     write the full observation as JSON, one file per
+ *                            scenario: the name of the scenario goes before
+ *                            the extension.
  *
  * The spec records first and asserts last, so a failing run still prints what
  * the browser did. The subscription to `prep-slow` is guarded for the same
@@ -58,6 +69,8 @@ const GIVEN_BUDGET_MS =
 const BUDGET_MS = GIVEN_BUDGET_MS ?? 60_000;
 const DELAY_MS = Number(process.env.PREP_SLOW_DELAY_MS ?? 0);
 const OUT = process.env.PREP_SLOW_OUT;
+/** The weight files of the target (`params_shard_*.bin` in its repository). One download requests each once. */
+const WEIGHT_FILES = 7;
 const POLL_MS = 2_000;
 /** The longest wait for the load. A cold load of this model took 477 s on a slow link. */
 const WAIT_CAP_MS = 25 * 60_000;
@@ -89,6 +102,8 @@ interface StateView {
 interface PrepSlowPage {
   readonly marks: Mark[];
   call(): Promise<CallView>;
+  /** Leave one promise rejected with no handler, as code that has nothing to do with the router does. */
+  strayRejection(): void;
   view(): StateView;
   cachedModels(): Promise<string[]>;
 }
@@ -153,6 +168,8 @@ function start(page: Page): Promise<StartView> {
       control.status.subscribe((s) => mark('status', s));
       control.current.subscribe((c) => mark('current', c.id));
       control.progress.subscribe((p) => mark('progress', String(p)));
+      // What the page itself sees. The preparation listens to the same event.
+      window.addEventListener('unhandledrejection', (e) => mark('unhandledrejection', String(e.reason)));
 
       const describeCurrent = (): { id: string; provider: string; local: boolean } => {
         const c = control.current.get();
@@ -180,6 +197,13 @@ function start(page: Page): Promise<StartView> {
               error: `${String(e).slice(0, 300)}${detail.slice(0, 600)}`,
             };
           }
+        },
+        strayRejection() {
+          // From a timer, so that no caller holds the promise: not this
+          // function, and not the `evaluate` of the spec.
+          setTimeout(() => {
+            void Promise.reject(new Error('unrelated'));
+          }, 0);
         },
         view: () => ({
           marks: [...marks],
@@ -209,6 +233,14 @@ function call(page: Page): Promise<CallView> {
     const state = window.__prepSlow;
     if (!state) throw new Error('the router of this spec is not built');
     return state.call();
+  });
+}
+
+function strayRejection(page: Page): Promise<void> {
+  return page.evaluate(() => {
+    const state = window.__prepSlow;
+    if (!state) throw new Error('the router of this spec is not built');
+    state.strayRejection();
   });
 }
 
@@ -242,6 +274,18 @@ test.describe('a preparation slower than its budget (downloads SmolLM2-360M)', (
 
   test('the slow signal fires, the load is kept, and the local model takes over when it ends', async ({ baseURL }) => {
     test.setTimeout(WAIT_CAP_MS + 10 * 60_000);
+    await scenario(baseURL, 'plain', false);
+  });
+
+  test('an unrelated unhandled rejection during the download changes nothing: one download, then the upgrade', async ({
+    baseURL,
+  }) => {
+    test.setTimeout(WAIT_CAP_MS + 10 * 60_000);
+    await scenario(baseURL, 'stray-rejection', true);
+  });
+
+  /** One run in a new empty profile. `stray`: the page leaves a rejection unhandled right after the first call. */
+  async function scenario(baseURL: string | undefined, name: string, stray: boolean): Promise<void> {
     const context = await chromium.launchPersistentContext(e2eTempDir('prep-slow-profile-'), {
       channel: 'chrome',
       headless: true,
@@ -321,6 +365,7 @@ test.describe('a preparation slower than its budget (downloads SmolLM2-360M)', (
       // 1. The first call. The preparation starts when it settles.
       const first = await call(page);
       const cloudAfterFirst = cloud.length;
+      if (stray) await strayRejection(page);
 
       // Wait for the load to end. On a bundle that gives up at the budget no
       // `upgrade` comes: then wait until the model is in the browser cache, and
@@ -353,7 +398,13 @@ test.describe('a preparation slower than its budget (downloads SmolLM2-360M)', (
       const weightUrls = weightRequests.map((r) => r.url);
       const repos = [...new Set(modelRequests.map((r) => repoOf(r.url)).filter((repo) => repo !== null))];
       const marksOf = (kind: string): Mark[] => end.marks.filter((m) => m.kind === kind);
+      /** Every value `control.progress` took that is a number, in order. */
+      const fractions = marksOf('progress')
+        .map((m) => ({ t: m.t, p: Number(m.detail) }))
+        .filter((m) => Number.isFinite(m.p));
+      const partial = fractions.filter((m) => m.p > 0 && m.p < 1);
       const report = {
+        scenario: name,
         target: TARGET,
         budgetMs: BUDGET_MS,
         budgetGiven: GIVEN_BUDGET_MS,
@@ -368,6 +419,14 @@ test.describe('a preparation slower than its budget (downloads SmolLM2-360M)', (
         prepErrors: marksOf('prep-error'),
         statuses: marksOf('status'),
         progress: marksOf('progress'),
+        progressValues: fractions.length,
+        progressPartial: {
+          count: partial.length,
+          first: partial[0] ?? null,
+          middle: partial[Math.floor(partial.length / 2)] ?? null,
+          last: partial.at(-1) ?? null,
+        },
+        unhandledRejections: marksOf('unhandledrejection'),
         currents: marksOf('current'),
         attempts: marksOf('attempt'),
         orphanCachedAt: orphanCachedAt === null ? null : rel(orphanCachedAt),
@@ -385,8 +444,10 @@ test.describe('a preparation slower than its budget (downloads SmolLM2-360M)', (
           stillInFlight: inFlight.size,
         },
       };
-      if (OUT !== undefined)
-        writeFileSync(OUT, JSON.stringify({ ...report, marks: end.marks, modelRequests }, null, 2));
+      if (OUT !== undefined) {
+        const out = OUT.replace(/(\.[^./]+)?$/, (extension) => `-${name}${extension}`);
+        writeFileSync(out, JSON.stringify({ ...report, marks: end.marks, modelRequests }, null, 2));
+      }
       process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
 
       // 1. The cloud answered the first call, with one request.
@@ -402,7 +463,14 @@ test.describe('a preparation slower than its budget (downloads SmolLM2-360M)', (
       if (slow === undefined || preparingAt === undefined) throw new Error('no prep-slow mark or no preparing status');
       const slowPayload: unknown = JSON.parse(slow.detail);
       expect(slowPayload).toEqual({ target: TARGET, elapsedMs: expect.any(Number) });
-      // Two readings of a millisecond clock: allow a few milliseconds below the budget. expect(slow.t - preparingAt).toBeGreaterThanOrEqual(BUDGET_MS - 20);
+      // The event says at least the budget: the router never reports less.
+      const elapsedMs =
+        typeof slowPayload === 'object' && slowPayload !== null && 'elapsedMs' in slowPayload
+          ? Number(slowPayload.elapsedMs)
+          : Number.NaN;
+      expect(elapsedMs).toBeGreaterThanOrEqual(BUDGET_MS);
+      // Two readings of a millisecond clock: allow a few milliseconds below the budget.
+      expect(slow.t - preparingAt).toBeGreaterThanOrEqual(BUDGET_MS - 20);
       expect(slow.t - preparingAt).toBeLessThan(BUDGET_MS + 5_000);
       // The preparation was not given up: one 'preparing', then one 'ready', at the upgrade.
       expect(report.statuses.map((m) => m.detail)).toEqual(['preparing', 'ready']);
@@ -412,6 +480,8 @@ test.describe('a preparation slower than its budget (downloads SmolLM2-360M)', (
       expect(repos).toEqual([`mlc-ai/${SUFFIX}`]);
       expect(report.model.weightFiles).toBeGreaterThan(0);
       expect(report.model.weightRequests).toBe(report.model.weightFiles);
+      // The requests of one download, and no more.
+      expect(report.model.weightRequests).toBe(WEIGHT_FILES);
 
       // 4. The load ended after the budget, and the router moved to the local model.
       expect(report.upgrades.length).toBe(1);
@@ -426,8 +496,30 @@ test.describe('a preparation slower than its budget (downloads SmolLM2-360M)', (
       expect(later.text).not.toMatch(/^answer from /);
       expect(report.attempts.at(-1)?.detail).toBe(`${TARGET} ok=true`);
       expect(cloud.length).toBe(cloudAfterFirst);
+
+      // 6. `control.progress` showed the download: values between 0 and 1,
+      // before the upgrade, and no value below the one before it.
+      expect(partial.length, 'control.progress took no value strictly between 0 and 1').toBeGreaterThan(0);
+      expect(partial.every((m) => m.t <= upgrade.t)).toBe(true);
+      const values = fractions.map((m) => m.p);
+      expect(values).toEqual([...values].sort((a, b) => a - b));
+      expect(values[0]).toBe(0);
+      expect(values.at(-1)).toBe(1);
+
+      // The stray rejection. The page saw it while the preparation listened:
+      // after `preparing` and before `prep-slow`. With no stray rejection the
+      // page saw none at all, so the router leaves none of its own.
+      const seenByPage = report.unhandledRejections;
+      if (stray) {
+        expect(seenByPage.map((m) => m.detail)).toEqual(['Error: unrelated']);
+        const at = seenByPage[0]?.t ?? Number.NaN;
+        expect(at).toBeGreaterThanOrEqual(preparingAt);
+        expect(at).toBeLessThan(slow.t);
+      } else {
+        expect(seenByPage).toEqual([]);
+      }
     } finally {
       await context.close();
     }
-  });
+  }
 });
