@@ -65,17 +65,23 @@ const HfModelConfigSchema = v.object({
   head_dim: v.optional(v.number()),
 });
 
+/** A configuration that keeps the text model in a block of its own, as `Qwen/Qwen3.5-2B` does. */
+const NestedTextConfigSchema = v.object({ text_config: HfModelConfigSchema });
+
 /**
  * Reads the rule's inputs from a Hugging Face `config.json`. A configuration
  * with no `num_key_value_heads` shares no heads, so the cache uses every
  * attention head. A configuration with no `head_dim` follows the convention
- * `hidden_size / num_attention_heads`. Returns `null` for anything that is not
- * such a configuration.
+ * `hidden_size / num_attention_heads`. A model with a vision encoder states
+ * the text model under `text_config`, and that block is read when the top
+ * level states no architecture. Returns `null` for anything that is not such a
+ * configuration.
  */
 export function archFromHfConfig(raw: unknown): ModelArch | null {
-  const parsed = v.safeParse(HfModelConfigSchema, raw);
-  if (!parsed.success) return null;
-  const c = parsed.output;
+  const top = v.safeParse(HfModelConfigSchema, raw);
+  const nested = top.success ? null : v.safeParse(NestedTextConfigSchema, raw);
+  const c = top.success ? top.output : nested?.success === true ? nested.output.text_config : null;
+  if (c === null) return null;
   return {
     numHiddenLayers: c.num_hidden_layers,
     numKeyValueHeads: c.num_key_value_heads ?? c.num_attention_heads,
