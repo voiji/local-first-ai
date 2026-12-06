@@ -269,6 +269,10 @@ async function tryCandidate(
  * The count then starts again from now, once. A second late timer with no sign
  * of life in between is a stall.
  *
+ * A call in the queue behind a generation that shows no token
+ * (`EngineCalls.opaque`) is not silent while that generation is younger than
+ * `OPAQUE_QUEUE_STALL_LIMITS` stall limits. After that the stall rule applies.
+ *
  * The speed floor. The watch counts the text that the engine produces for
  * this call, at the moment it produces it, so a slow reader does not make a
  * model slow. The size of a stream part is not a token: WebLLM sends about one
@@ -280,7 +284,10 @@ async function tryCandidate(
  * window later, and the whole time then counts, so a model that writes one
  * token every 13 seconds is measured. The first window that holds text decides,
  * once. An answer that ended sooner is not measured. After a timer that ran
- * late (the device slept), the measure starts again. Below
+ * late (the device slept), the measure starts again. It also starts again at
+ * the next output part after a `call-stalled` event in the generation, and
+ * after a silence as long as `localStallMs`, which stops the speed timer.
+ * Below
  * `minLocalTokensPerSecond` the router emits `call-slow` and marks the model
  * slow. A `doGenerate` attempt is then left with a `LocalCallSlowError` if a
  * later candidate serves now (`laterServes`). A stream goes on, because its
@@ -344,6 +351,13 @@ function timerOf(deps: RouterDeps): (run: () => void, ms: number) => () => void 
 
 const NOTHING = (): void => undefined;
 
+/**
+ * When the generation that shows no token began, per engine. The call that
+ * runs it writes the time (`generateOnProvider`), and a call in the queue
+ * behind it reads the time for the bound of its exemption.
+ */
+const opaqueSince = new WeakMap<EngineCalls, number>();
+
 function watchEngineCall(
   deps: RouterDeps,
   entry: RegistryEntry,
@@ -380,6 +394,8 @@ function watchEngineCall(
   /** When the speed timer that waits now is due. */
   let speedDueAt = 0;
   let cancelSpeedCheck = NOTHING;
+  /** True from the window that held text: the speed is decided once per call. */
+  let speedDecided = false;
   /**
    * True if the next output part starts the speed measure again: after a
    * `call-stalled` event of this call in the generation, and after a silence
@@ -423,10 +439,11 @@ function watchEngineCall(
     if (waits === 0) return;
     // The call that has the turn runs on the provider's `doGenerate`, which
     // shows no token. A wait in the queue behind it is not silence.
-    // The exemption has a bound, counted from the last sign of life of the
-    // engine, which is the start of that generation or of this wait. Past the
-    // bound the call ahead is taken for hung, and the stall rule applies.
-    const exemptMs = OPAQUE_QUEUE_STALL_LIMITS * stallMs - (deps.now() - lastSign);
+    // The exemption has a bound, counted from the start of that generation.
+    // A generation that the router did not start has no known start: the last
+    // sign of life of the engine stands in. Past the bound the call ahead is
+    // taken for hung, and the stall rule applies.
+    const exemptMs = OPAQUE_QUEUE_STALL_LIMITS * stallMs - (deps.now() - (opaqueSince.get(engine) ?? lastSign));
     if (exemptMs > 0 && engine.opaque() && engine.phaseOf(ctrl.signal) === 'queue') {
       armStall(Math.min(stallMs, exemptMs));
       return;
@@ -487,6 +504,7 @@ function watchEngineCall(
       else armSpeed();
       return;
     }
+    speedDecided = true;
     const tokensPerSecond = tokens / ((deps.now() - firstTokenAt) / 1000);
     if (tokensPerSecond >= floor) return;
     deps.events?.emit('call-slow', { id: entry.id, tokensPerSecond });
@@ -523,7 +541,7 @@ function watchEngineCall(
     firstTokenAt = deps.now();
     cancelSpeedCheck();
     cancelSpeedCheck = NOTHING;
-    if (floor > 0) armSpeed();
+    if (floor > 0 && !speedDecided) armSpeed();
   });
 
   const end = (): void => {
@@ -730,7 +748,9 @@ export async function generateOnProvider(
   let generationStart: number | undefined;
   const offStart = engine.onAlive((sign) => {
     if (sign.kind !== 'generating' || signal === undefined) return;
-    if (engine.phaseOf(signal) === 'generation') generationStart ??= deps.now();
+    if (engine.phaseOf(signal) !== 'generation' || generationStart !== undefined) return;
+    generationStart = deps.now();
+    opaqueSince.set(engine, generationStart);
   });
   try {
     const result = await watch.wait(model.doGenerate(given));
@@ -740,6 +760,8 @@ export async function generateOnProvider(
     throw watch.own() ?? err;
   } finally {
     offStart();
+    // The engine runs one call at a time, so the time is this call's own.
+    if (generationStart !== undefined) opaqueSince.delete(engine);
     watch.end();
   }
 }

@@ -330,7 +330,7 @@ What the router can see during a call differs by engine:
 | `streamText`, WebLLM or transformers.js | the stream of the engine | every phase | measured during the call, and the stream goes on |
 | `generateText`, transformers.js, no tools | the stream of the engine | every phase | measured during the call, and the call can move to another model |
 | `generateText`, WebLLM | the `doGenerate` of the engine | queue and load only | measured after the call, from the token count that the engine reports, for an answer of 64 tokens or more |
-| `generateText` with tools, both engines | the `doGenerate` of the engine | queue and load only | measured after the call |
+| `generateText` with tools, both engines | the `doGenerate` of the engine | queue and load only | measured after the call, for an answer of 64 tokens or more |
 
 WebLLM `generateText` stays on the `doGenerate` of the engine, because the WebLLM stream drops the token usage and the finish reason. So a slow WebLLM `generateText` call is never left in the middle. If it was below the floor, `call-slow` fires after the call, and the model is marked slow for later calls. A generation shorter than 10 seconds is not measured. A result with no output token count is not measured. An answer with fewer than 64 output tokens is not measured.
 

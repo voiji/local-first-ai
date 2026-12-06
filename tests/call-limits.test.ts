@@ -1882,6 +1882,64 @@ describe('review round four', () => {
     expect((await second).content).toBe(TEXT);
   });
 
+  it('2: the bound counts the generation, not the wait: a call that arrives late reports after one stall limit of its own', async () => {
+    const h = harness({ engine: opaque() });
+    // The first call holds the turn and never ends.
+    void h.router.doGenerate(call());
+    await settle();
+    await h.clock.advance(4 * MINUTE + 30 * SECOND);
+    const late = h.router.doGenerate(call());
+    await settle();
+    await h.clock.advance(MINUTE - SECOND);
+    expect(h.stalls).toEqual([]);
+    expect(await stateOf(late)).toBe('pending');
+    await h.clock.advance(SECOND);
+    expect((await late).content).toEqual(CLOUD_ANSWER);
+    expect(h.stalls).toEqual([{ id: LOCAL.id, phase: 'queue', silentMs: MINUTE }]);
+  });
+
+  it('2: the bound starts again with each generation: a call behind two healthy generations is not stalled', async () => {
+    const h = harness({ engine: opaque() });
+    const first = h.router.doGenerate(call());
+    const second = h.router.doGenerate(call());
+    const third = h.router.doGenerate(call());
+    await settle();
+    await h.clock.advance(4 * MINUTE);
+    h.engine.generates[0]?.answer(TEXT);
+    await first;
+    await settle();
+    await h.clock.advance(4 * MINUTE);
+    expect(h.stalls).toEqual([]);
+    h.engine.generates[1]?.answer(TEXT);
+    await second;
+    await settle();
+    h.engine.generates[2]?.answer(TEXT);
+    expect((await third).content).toBe(TEXT);
+    expect(h.cloud.calls()).toBe(0);
+  });
+
+  it('3: the speed is decided once per call: a slow call that then stalls and writes on gives one call-slow', async () => {
+    const h = harness({ withCloud: false });
+    const pending = h.router.doGenerate(call());
+    await settle();
+    h.engine.calls[0]?.token('one');
+    h.engine.calls[0]?.token('abcd');
+    await settle();
+    await h.clock.advance(10 * SECOND);
+    expect(h.slows).toHaveLength(1);
+    await h.clock.advance(MINUTE);
+    expect(h.stalls).toHaveLength(1);
+    for (let i = 0; i < 12; i++) {
+      h.engine.calls[0]?.token('abcd');
+      await settle();
+      await h.clock.advance(SECOND);
+    }
+    expect(h.slows).toHaveLength(1);
+    h.engine.calls[0]?.finish();
+    await pending;
+    expect(h.clock.pending()).toBe(0);
+  });
+
   it('3: after a silence as long as the stall limit, no speed timer waits, and the next output starts one', async () => {
     const h = harness({ withCloud: false });
     const pending = h.router.doGenerate(call());

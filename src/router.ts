@@ -86,7 +86,7 @@ export const LOCAL_SPEED_MIN_TOKENS = 64;
 
 /**
  * A call that waits in the queue behind a generation that shows no token is
- * not silent, for this many stall limits of that generation. After that the
+ * not silent while that generation is younger than this many stall limits. After that the
  * queued call follows the stall rule like any other.
  */
 export const OPAQUE_QUEUE_STALL_LIMITS = 5;
@@ -223,7 +223,7 @@ async function runFailover(
  * True if a candidate after `index` serves at this moment: it is in no health
  * cooldown, and its adapter says that it is available or can load now. For
  * example, while a Worker of an engine is held, the adapter says no for every
- * model that is not the holder (`owners.blocks`). The candidates of a call
+ * tenant key that is not the holder (`owners.blocks`). The candidates of a call
  * were healthy when the call began, and one of them can fail for another call
  * in the meantime. The router leaves a slow
  * or a stalled attempt only for a candidate that serves.

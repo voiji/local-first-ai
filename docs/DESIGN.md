@@ -394,7 +394,7 @@ The engine of a call that was left:
 `doGenerate` on WebLLM runs on the `doGenerate` of the provider (`generateOnProvider`). The stream of the WebLLM provider drops the usage chunk of the engine and reports the raw finish reason `stop` for every normal end. A result must not get worse, so the adapter says `generateOn: 'provider'` to `loadFirst`. No token is visible on that path. These rules follow:
 
 - The stall limit covers the queue and the load only.
-- The generation is opaque (`EngineCalls.opaque`). A call that waits in the queue behind it is not silent, for `OPAQUE_QUEUE_STALL_LIMITS` (5) stall limits. The count runs from the last sign of life of the engine. After that bound the queued call follows the stall rule and reports with the phase `queue`.
+- The generation is opaque (`EngineCalls.opaque`). A call that waits in the queue behind it is not silent, for `OPAQUE_QUEUE_STALL_LIMITS` (5) stall limits. The count runs from the start of that generation. After that bound the queued call follows the stall rule and reports with the phase `queue`.
 - The speed is read after the call (`speedAfterCall`): the output tokens of `usage` over the time of the generation. Nothing is estimated. A generation shorter than 10 seconds or a result with no token count is not measured. An answer with fewer than `LOCAL_SPEED_MIN_TOKENS` (64) output tokens is not measured.
 - Below the floor the model is marked slow for later calls. The call itself is never left.
 - The time of the generation includes the time that the engine reads the prompt. The provider passes on no decode rate of the engine, so the router cannot take that time out. The 64 token minimum keeps a short answer after a long prompt unmarked.
