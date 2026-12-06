@@ -64,6 +64,8 @@ export interface FakeEngine {
   readonly generates: FakeGenerate[];
   /** How many loads started. */
   loads(): number;
+  /** How many times the provider model was asked whether it has loaded. */
+  availabilityAsks(): number;
   /** Report a download fraction of the running load, as the adapter passes it on. */
   progress(fraction: number): void;
   finishLoad(): void;
@@ -79,10 +81,13 @@ export function createFakeEngine(
     id?: string;
     /** Where `doGenerate` of the router runs. Default `'stream'`. WebLLM is `'provider'`. */
     generateOn?: 'stream' | 'provider';
+    /** Runs each time the provider model is asked whether it has loaded, before it answers. */
+    whenAsked?: () => void;
   } = {},
 ): FakeEngine {
   let loaded = opts.loaded ?? true;
   let loads = 0;
+  let asks = 0;
   let endLoad: () => void = () => {};
   let onProgress: ((fraction: number) => void) | undefined;
   const calls: FakeCall[] = [];
@@ -94,7 +99,11 @@ export function createFakeEngine(
     provider: 'fake-engine',
     modelId: opts.id ?? 'fake',
     supportedUrls: {},
-    availability: async () => (loaded ? 'available' : 'downloadable'),
+    availability: async () => {
+      asks++;
+      opts.whenAsked?.();
+      return loaded ? 'available' : 'downloadable';
+    },
     createSessionWithProgress: (listener) => {
       loads++;
       onProgress = listener;
@@ -157,6 +166,7 @@ export function createFakeEngine(
     calls,
     generates,
     loads: () => loads,
+    availabilityAsks: () => asks,
     progress: (fraction) => onProgress?.(fraction),
     finishLoad: () => endLoad(),
   };

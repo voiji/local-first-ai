@@ -446,6 +446,7 @@ export function loadFirst(
     },
     generateOn: opts.generateOn ?? 'stream',
     opaque: () => (opaqueRuns.get(queue) ?? 0) > 0,
+    queue,
   });
   return model;
 }
@@ -496,6 +497,12 @@ export interface EngineCalls {
    * engine. It shows no token, so a silent engine says nothing in that time.
    */
   opaque(): boolean;
+  /**
+   * The queue of the engine: one object for every model of that engine. A fact
+   * about the engine and not about one model is kept by this key. The start of
+   * the generation that shows no token is one.
+   */
+  readonly queue: object;
 }
 
 /** How many generations run on the provider's `doGenerate`, per engine queue. */
@@ -542,7 +549,6 @@ function tapped<T>(source: ReadableStream<T>, onPart: (part: T) => void, onEnd: 
         controller.error(reason);
       }
     },
-    cancel: (reason) => reader.cancel(reason),
   });
 }
 

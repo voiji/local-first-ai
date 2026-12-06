@@ -318,7 +318,6 @@ export function routerFailure(
   // A WebLLM model that policy dropped for this call was never a candidate, so the adapter did not cost it.
   const adapterCostOne = allEntries.some((e) => e.provider === 'webllm' && !dropped.has(e.id));
   const gpuBlock = adapterCostOne ? availability.device.webllmGpuBlocked : undefined;
-  if (floor === undefined && gpuBlock === undefined && stalled === undefined) return new RouterError(attempts, reason);
   return new RouterError(attempts, reason, floor, gpuBlock, stalled);
 }
 
