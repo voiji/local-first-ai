@@ -79,6 +79,14 @@ export interface CatalogJsonEntry {
    * for the device (q8 on wasm, fp32 on webgpu).
    */
   dtype?: { readonly webgpu: TransformersDtype; readonly wasm: TransformersDtype };
+  /**
+   * How fast the row ran, in tokens per second, per browser engine and per
+   * device. Only cells that a person measured are present. The transformers-js
+   * adapter reads it to choose the device (see `pickTransformersDevice`). It
+   * does not go onto `RegistryEntry`. The only place these numbers are written
+   * is the catalog JSON.
+   */
+  measuredTokensPerSecond?: MeasuredTokensPerSecond;
 }
 
 /**
@@ -87,6 +95,17 @@ export interface CatalogJsonEntry {
  */
 const TransformersDtypeSchema = v.picklist(['fp32', 'fp16', 'q8', 'int8', 'uint8', 'q4', 'bnb4', 'q4f16']);
 export type TransformersDtype = v.InferOutput<typeof TransformersDtypeSchema>;
+
+const SpeedSchema = v.pipe(v.number(), v.gtValue(0));
+const DeviceSpeedsSchema = v.strictObject({ webgpu: v.exactOptional(SpeedSchema), wasm: v.exactOptional(SpeedSchema) });
+const MeasuredTokensPerSecondSchema = v.strictObject({
+  chromium: v.exactOptional(DeviceSpeedsSchema),
+  gecko: v.exactOptional(DeviceSpeedsSchema),
+});
+/** Tokens per second on each device, where a person measured it. */
+export type DeviceSpeeds = v.InferOutput<typeof DeviceSpeedsSchema>;
+/** The measured speeds of one row, by browser engine. WebKit has no key: nobody measured it. */
+export type MeasuredTokensPerSecond = v.InferOutput<typeof MeasuredTokensPerSecondSchema>;
 
 /**
  * The steps a catalog row can sit on. A local row uses a size step, a cloud
@@ -118,6 +137,7 @@ const CatalogJsonEntrySchemaImpl = v.object({
   baseModelId: v.exactOptional(v.string()),
   capabilitySource: v.exactOptional(v.picklist(['provider', 'openrouter']), 'provider'),
   dtype: v.exactOptional(v.object({ webgpu: TransformersDtypeSchema, wasm: TransformersDtypeSchema })),
+  measuredTokensPerSecond: v.exactOptional(MeasuredTokensPerSecondSchema),
 });
 // No bidirectional IsEqual here: `v.exactOptional(x, default)` makes
 // `~standard.types.output` report the field as optional, while

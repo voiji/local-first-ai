@@ -41,6 +41,12 @@ export interface WebllmGpuBlock {
   readonly actual: number;
 }
 
+/**
+ * The engine that runs the page, read from the user agent. Zen and other
+ * Firefox forks read as `gecko`. Every browser on iOS reads as `webkit`.
+ */
+export type BrowserEngine = 'chromium' | 'gecko' | 'webkit';
+
 export interface DeviceCapabilities {
   readonly hasGPU: boolean;
   readonly gpuMaxBuffer: number;
@@ -65,6 +71,12 @@ export interface DeviceCapabilities {
    * unknown: a limit that the browser does not state never blocks.
    */
   readonly webllmGpuBlocked?: WebllmGpuBlock;
+  /**
+   * The browser engine that runs the page. Absent when the user agent does
+   * not name one: it is never guessed. A snapshot built by hand without it
+   * behaves as if the engine were unknown.
+   */
+  readonly browserEngine?: BrowserEngine;
 }
 
 export const NO_DEVICE: DeviceCapabilities = { hasGPU: false, gpuMaxBuffer: 0 };
@@ -79,7 +91,8 @@ const DEFAULT_TIMEOUT_MS = 3_000;
 export async function probeDevice(opts: ProbeOpts = {}): Promise<DeviceCapabilities> {
   const memoryGB = readNavigatorMemory();
   const tabBudgetMB = readTabBudgetMB(memoryGB);
-  const memOnly = makeCapabilities({ hasGPU: false, gpuMaxBuffer: 0, memoryGB, tabBudgetMB });
+  const browserEngine = readBrowserEngine();
+  const memOnly = makeCapabilities({ hasGPU: false, gpuMaxBuffer: 0, memoryGB, tabBudgetMB, browserEngine });
 
   const gpu = opts.gpu ?? readGlobalGPU();
   if (!gpu) return memOnly;
@@ -103,7 +116,7 @@ export async function probeDevice(opts: ProbeOpts = {}): Promise<DeviceCapabilit
     /* limits getter unimplemented — return hasGPU but no buffer info */
   }
   const webllmGpuBlocked = findWebllmGpuBlock(adapter);
-  return makeCapabilities({ hasGPU: true, gpuMaxBuffer, memoryGB, tabBudgetMB, webllmGpuBlocked });
+  return makeCapabilities({ hasGPU: true, gpuMaxBuffer, memoryGB, tabBudgetMB, webllmGpuBlocked, browserEngine });
 }
 
 /**
@@ -131,6 +144,7 @@ function makeCapabilities(parts: {
   memoryGB: number | undefined;
   tabBudgetMB: number | undefined;
   webllmGpuBlocked?: WebllmGpuBlock | undefined;
+  browserEngine?: BrowserEngine | undefined;
 }): DeviceCapabilities {
   return {
     hasGPU: parts.hasGPU,
@@ -138,7 +152,26 @@ function makeCapabilities(parts: {
     ...(parts.memoryGB !== undefined && { memoryGB: parts.memoryGB }),
     ...(parts.tabBudgetMB !== undefined && { tabBudgetMB: parts.tabBudgetMB }),
     ...(parts.webllmGpuBlocked !== undefined && { webllmGpuBlocked: parts.webllmGpuBlocked }),
+    ...(parts.browserEngine !== undefined && { browserEngine: parts.browserEngine }),
   };
+}
+
+function readBrowserEngine(): BrowserEngine | undefined {
+  const ua = getNavigatorUserAgent();
+  return ua.isOk() ? classifyBrowserEngine(ua.value) : undefined;
+}
+
+/**
+ * The engine a user agent names, or undefined when it names none. Every
+ * browser on iOS runs WebKit, whatever its name says. Pure for testability.
+ */
+export function classifyBrowserEngine(userAgent: string): BrowserEngine | undefined {
+  const ua = userAgent;
+  if (/\b(iPhone|iPad)\b|FxiOS|CriOS|EdgiOS/.test(ua)) return 'webkit';
+  if (ua.includes('Firefox/')) return 'gecko';
+  if (ua.includes('Chrome/') || ua.includes('Chromium/') || ua.includes('Edg/')) return 'chromium';
+  if (isSafari(ua)) return 'webkit';
+  return undefined;
 }
 
 function readTabBudgetMB(memoryGB: number | undefined): number | undefined {
