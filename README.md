@@ -175,6 +175,8 @@ const { model, control } = aiRouter(config, options);
 | `privacy` | `'any'`, `'local'` | `'any'` | `'local'` uses local models only. |
 | `costCeiling` | `'standard'`, `'high'` | `'standard'` | `'high'` admits the most expensive cloud models. |
 | `minLocalQuality` | 0 to 1 | 0.5 | The quality floor between local models and the cloud. |
+| `localStallMs` | milliseconds, 0 or more | 60000 | The stall limit of a call on a local engine. `0` turns it off. See [Stalled and slow local models](#stalled-and-slow-local-models). |
+| `minLocalTokensPerSecond` | 0 or more | 1 | The speed floor of a local model. `0` turns it off. |
 | `quality` | a map or a function | the catalogs | Your own quality numbers. |
 | `pin` | a model id | none | Calls this one model and skips selection. |
 | `costPreference` | `'quality'`, `'free'` | `'quality'` | `'free'` puts free models first inside a group. |
@@ -220,6 +222,7 @@ aiRouter({ providers, pin: 'anthropic/claude-sonnet-5-5' });
 | `status` | Signal. `'preparing'` during a background download, `'ready'` at other times. |
 | `progress` | Signal. A number from 0 to 1 during a download, `null` at other times. |
 | `candidates` | Signal. The models in order: `{ id, score, available }`. It answers the question "why this model?". |
+| `slow` | Signal. The local models that a call measured below the speed floor: `{ id, tokensPerSecond }`. It is empty until that happens. |
 | `with(overrides)` | A second router with other values of `config`. It shares the health records of the first. |
 | `warm()` | Starts the background download at once. With `prep: 'off'`, it does nothing. With no download target on the device, it does nothing too. |
 | `on(event, handler)` | Listens to an event. It returns a function that removes the listener. |
@@ -255,10 +258,44 @@ A call fails with `RouterError` in two cases. Its `reason` says which.
 - `attempts`: the full record of each attempt, with the original error and its class.
 - `heldBack`: the numbers `{ count, minLocalQuality }`. It is set only for a call where the floor held local models back.
 
-Two errors of local engines show up as the cause of an attempt:
+If a local engine is held by a call that stalled, the message ends with the model of that call, and `stalled` carries the `LocalCallStalledError`.
+
+Four errors of local engines show up as the cause of an attempt:
 
 - `LocalEngineUnusableError`: the engine is off until the page reloads.
 - `LocalWorkerHeldError`: the Worker of the engine already runs another model.
+- `LocalCallStalledError`: the engine gave no sign of life for the stall limit. It carries `model`, `phase` and `silentMs`.
+- `LocalCallSlowError`: the model wrote fewer tokens per second than the speed floor, and another candidate took the call. It carries `model`, `tokensPerSecond` and `floor`.
+
+### Stalled and slow local models
+
+A local engine can stop answering, and it can answer very slowly. The router handles both for WebLLM and transformers.js. Cloud models and the Prompt API have no such limit.
+
+**The stall limit.** The router counts the time since the last sign of life of the engine. A sign of life is one of these: the call gets its turn on the engine, the load reports progress, the load ends, a token arrives. A long download that reports progress is not a stall. A call that waits behind another call hears the signs of that call.
+
+When the engine is silent for `localStallMs`, the router stops waiting:
+
+- Before the first token reached you, the attempt fails with `LocalCallStalledError` and the next candidate answers.
+- After the first token of a stream reached you, the stream ends with that error. The router does not switch to another model in the middle of an answer.
+- `phase` says where the call was: `'queue'`, `'load'`, `'first-token'` or `'generation'`.
+- The `call-stalled` event fires each time.
+
+The router cannot stop a local engine. The call that it left keeps the engine until that call ends. Until then, every model of that engine reads as not available. A call on one of them is refused at once with the same error. When the call ends, its answer is dropped and the models are available again. If the call never ends, the models stay unavailable until the page reloads.
+
+**The speed floor.** The router measures the speed of a local model once per call, over the 10 seconds after the first token. One output part of the stream counts as one token. An answer that ends sooner is not measured.
+
+If the speed is below `minLocalTokensPerSecond`:
+
+- The `call-slow` event fires with the measured speed, and the model appears in `control.slow`.
+- A slow model ranks after every model that is not slow. If no other model can serve, the slow model still serves.
+- With `generateText`, the call moves to the next candidate at once, if there is one. The slow attempt is recorded with `LocalCallSlowError`. If there is none, the call runs to its end.
+- With `streamText`, the stream goes on, because its tokens reached you.
+
+A slow mark lasts until the page reloads.
+
+With `generateText`, the router runs a local model on the stream of the engine and gives you one result at the end. That is how it sees each token.
+
+An abort from your `abortSignal` ends a call on a local engine at once, also when the engine does not answer the abort.
 
 With `streamText`, a failed call does not throw out of the `for await` loop. `ai` passes the error to the `onError` option. With `generateText`, the call rejects with the error.
 
@@ -269,7 +306,10 @@ A failed model goes into a cooldown and is skipped for a short time. An abort fr
 | Event | When it fires | Payload |
 |---|---|---|
 | `upgrade` | A downloaded local model takes over. | `{ from, to }` |
+| `attempt-start` | An attempt starts, before the model is asked. `attempt` follows when it has settled. | `{ id }` |
 | `attempt` | Each attempt of a call, failed or not. | `{ id, ok, error? }` |
+| `call-stalled` | The stall limit ended the wait for a local model. | `{ id, phase, silentMs }` |
+| `call-slow` | A local model wrote fewer tokens per second than the speed floor. It fires once for each call. | `{ id, tokensPerSecond }` |
 | `prep-slow` | A background download still runs after `prep.budgetMs` (60 seconds by default). It fires once for each download, and the download goes on. | `{ target, elapsedMs }` |
 | `prep-error` | A background download failed. | `{ id, error, final }` |
 | `prep-deferred` | A download waits for the first call, or a slow connection stopped it. | `{ target, reason }` |
@@ -288,6 +328,9 @@ A failed model goes into a cooldown and is skipped for a short time. An abort fr
 - The keys `github`, `hyperbolic` and `sambanova` add no model, because their catalogs are empty in this release.
 - `control.progress` only rises, and that hides the download of a transformers.js model. That engine counts a file from the moment the file starts. Its small files arrive first, so `control.progress` is near 1 after about a second and stays there until the model is ready. With WebLLM the fraction follows the download.
 - An abort does not stop a model download that is running. The call rejects at once, the download goes on, and the next call uses the model.
+- The stall limit does not stop a local engine. It stops the wait. The engine stays held by the call that stalled until that call ends, and its models are not offered in that time.
+- The Prompt API has no stall limit and no speed floor. A call on it waits as long as the browser takes.
+- A cloud call has no time limit in this library. Pass your own `abortSignal` or the `timeout` option of `ai` to limit it.
 - With a Worker from `localWorkers`, an engine serves one model per page. Every other model of that engine is refused with `LocalWorkerHeldError` until the page reloads.
 - A failed transformers.js load turns that engine off until the page reloads. Every later attempt on a transformers.js model is refused with `LocalEngineUnusableError`. The router then tries the next candidate of the call. A call takes its candidates once, at its start. If a model was ready then, the candidates are the ready models only, and a model that needs a download is not one of them. If every candidate fails, the call fails, and the next call is served.
 - transformers.js fetches its ONNX runtime from the jsDelivr CDN at the first load. A page that cannot reach that host cannot use the engine.
@@ -320,7 +363,7 @@ transformers.js is experimental in this release. Its two models are below the de
 
 These parts change only in a major version:
 
-- The shape of `config`: the provider keys, `privacy`, `costCeiling`, `costPreference`, `pin`, `quality` and `minLocalQuality`.
+- The shape of `config`: the provider keys, `privacy`, `costCeiling`, `costPreference`, `pin`, `quality`, `minLocalQuality`, `localStallMs` and `minLocalTokensPerSecond`.
 - The shape of `control`: the signals, the events and `with()`.
 - The shape of a `candidates` entry: `{ id, score, available }`. `score` is from 0 to 1, and it is the score that the router used.
 - The model id format `provider/model`.

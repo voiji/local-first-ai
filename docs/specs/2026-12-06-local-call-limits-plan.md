@@ -86,6 +86,6 @@ Each step ends in its own commits. If a step needs a behavior that this plan doe
 - [x] step A (`tests/call-limits.test.ts`. The engine signs of life in `src/adapters/serial-model.ts` and the error classes landed with it. Step B reads them)
 - [x] step B (`localStallMs`, `LocalCallStalledError`, `call-stalled`, the engine mark in `CallQueue.stalled`)
 - [x] step C (`minLocalTokensPerSecond`, `LocalCallSlowError`, `call-slow`, `control.slow`, `slowLast`)
-- [ ] docs
+- [x] docs (`README.md`, `CHANGELOG.md`, `docs/DESIGN.md`, the lane report)
 - [ ] review
 - [ ] merge, sweep, gates

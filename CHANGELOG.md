@@ -42,6 +42,11 @@ The device probe reads the WebGPU adapter limits that WebLLM needs. An adapter b
 - Load-aware: both local adapters run the load of a model themselves, before the first call on it, in one shared step. A caller that aborts during a load is rejected at once with the signal's reason. The load goes on, and the next call uses it. A call whose signal is aborted when its load ends, or before a loaded model is asked, never reaches the model. On WebLLM such a call ran a full generation before.
 - Interrupt-aware on WebLLM: after a stream that was cancelled or aborted, a call with no stream answers in full. The MLC engine keeps its interrupt flag set after an interrupted call and then returns empty text with no error. The adapter clears the flag before the next call starts, with one stream of one token. A result that still comes back interrupted while nobody stopped the call is a failed attempt (`FailedFinishError`), never an empty answer.
 - Failure-explaining: `RouterError.detail` is one line per attempt, `<candidate id>: <error message>`, in attempt order. `RouterError.message` keeps the reason and the attempt count. When the `minLocalQuality` floor held back at least one local model for the failed call, the message ends with the count and the floor, for example `ai-router: no-eligible-candidates (0 attempts); 2 local models held back by minLocalQuality 0.5`, and `RouterError.heldBack` carries the two numbers. The count is every local model that the floor dropped, whether or not the device can load it. A pinned call has no floor and no such ending.
+- Stall-aware: a call on WebLLM or transformers.js has a stall limit, `localStallMs` (default 60 000, `0` turns it off). The router counts the time since the last sign of life of the engine: the grant of the turn on the engine, a progress report of the load, the end of the load, or a token. A call that waits behind another call hears the signs of that call. At the limit the attempt fails with `LocalCallStalledError` (`model`, `phase`, `silentMs`), the `'call-stalled'` event fires, and the next candidate answers. `phase` is `'queue'`, `'load'`, `'first-token'` or `'generation'`. After the first token of a stream reached the caller, the stream ends with the error and no other model is tried. The engine is not stopped. The call that was left keeps the engine until it ends. Until then every model of that engine reads as not available. A call on one of them is refused at once with the same error. `RouterError` names the held engine (`RouterError.stalled`). The answer of the call that was left reaches no call. Cloud models and the Prompt API have no stall limit.
+- Speed-aware: a local model on WebLLM or transformers.js has a speed floor, `minLocalTokensPerSecond` (default 1, `0` turns it off). The router measures the speed once per call, over the 10 seconds after the first token. An answer that ends sooner is not measured. Below the floor the `'call-slow'` event fires with the measured speed, and the model is marked slow until the page reloads. `control.slow` lists the marks. A slow model ranks after every model that is not slow, and still serves when no other model can. A `generateText` call moves to the next candidate at once when there is one, and the slow attempt is recorded with `LocalCallSlowError`. A stream goes on.
+- Start-aware: the `'attempt-start'` event fires when an attempt starts, before the model is asked. A call that waits for a local engine is visible from its first moment.
+- Abort-aware on local engines: an abort from the caller's `abortSignal` ends a call on WebLLM or transformers.js at once, on every wait. This holds also when the engine does not answer the abort. After the first token of a stream, the stream ends with the abort reason.
+- `generateText` on WebLLM or transformers.js runs on the stream of the engine. The router reads the stream to its end and returns one result. The WebLLM provider reports the raw finish reason `stop` for a stream that ended on the token limit. So `finishReason.raw` is `stop` there and not `length`.
 - Floor-aware: `minLocalQuality` (0 to 1, default 0.5) is a floor between local models and the cloud. A local model whose score is below it does not serve and is not downloaded while a cloud model is eligible by policy. The floor reads policy and not health: with the cloud down, the call fails. With no eligible cloud model, or with a pin, the model serves and `control.current` reports `belowFloor: true`. `0` turns the floor off.
 
 **Progressive enhancement**
@@ -77,6 +82,8 @@ interface Config {
   pin?:             string;
   quality?:         Record<string, number> | ((entry, ctx) => number | null);
   minLocalQuality?: number;                     // 0 to 1, default: 0.5
+  localStallMs?:    number;                     // milliseconds, default: 60000, 0 = off
+  minLocalTokensPerSecond?: number;             // default: 1, 0 = off
 }
 
 interface AiRouterOptions {
@@ -99,9 +106,10 @@ interface Control {
   current:    Signal<{ id, provider, local, degraded, belowFloor }>;
   progress:   Signal<number | null>;
   candidates: Signal<Array<{ id, score, available }>>;
+  slow:       Signal<Array<{ id, tokensPerSecond }>>;
   with(overrides: Partial<Config>): { model, control };
   warm(): void;
-  on(event, handler): () => void;  // 'upgrade' | 'attempt' | 'prep-error' | 'prep-deferred' | 'prep-slow' | 'capability-mismatch'
+  on(event, handler): () => void;  // 'upgrade' | 'attempt' | 'attempt-start' | 'call-stalled' | 'call-slow' | 'prep-error' | 'prep-deferred' | 'prep-slow' | 'capability-mismatch'
 }
 ```
 
@@ -117,7 +125,8 @@ Values:
 
 - The entry: `aiRouter`.
 - Probes: `probeBrowser`, `probeDevice`, `createCacheProbe`, `allWebllmSuffixes`, `NO_AVAILABILITY`, `NO_DEVICE`.
-- Errors: `RouterError`, `NoProvidersError`, `InvalidProviderConfigError`, `MissingPinnedModelError`, `EmptyCandidatePoolError`, `LocalEngineUnusableError`, `LocalWorkerHeldError`, `FailedFinishError`, and the function `classifyError`.
+- Errors: `RouterError`, `NoProvidersError`, `InvalidProviderConfigError`, `MissingPinnedModelError`, `EmptyCandidatePoolError`, `LocalEngineUnusableError`, `LocalWorkerHeldError`, `LocalCallStalledError`, `LocalCallSlowError`, `FailedFinishError`, and the function `classifyError`.
+- Defaults: `DEFAULT_MIN_LOCAL_QUALITY`, `DEFAULT_LOCAL_STALL_MS`, `DEFAULT_MIN_LOCAL_TOKENS_PER_SECOND`.
 - Coordination between tabs: `createBrowserCrossTab`, `createMemoryCrossTabHub`, `withCrossTab`, `NO_CROSS_TAB`.
 - Model ids: `modelId`, `modelIdOrThrow`.
 - The default floor: `DEFAULT_MIN_LOCAL_QUALITY`.
@@ -151,6 +160,8 @@ The README lists them under "Known limits". The main ones:
 - A browser bundle of an application fails to build if a local engine package is absent. Install the package, or mark it as external.
 - A background download has no time limit. A download that never ends leaves `control.status` at `'preparing'` for the life of the page. The `'prep-slow'` event is the one signal, and the cloud keeps answering.
 - An abort does not stop a model download that is running.
+- The stall limit does not stop a local engine. The engine stays held by the call that stalled until that call ends.
+- The Prompt API has no stall limit and no speed floor.
 - transformers.js fetches its ONNX runtime from the jsDelivr CDN at the first load. A page that cannot reach that host cannot use the engine.
 - `control.current` is computed without the needs of a single call.
 
