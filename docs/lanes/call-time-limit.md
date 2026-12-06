@@ -232,3 +232,5 @@ The mark of a held engine is seen only by a router that used the engine. `Router
 When the router leaves a slow `doGenerate` attempt and every later candidate fails, the call fails. The slow model was able to finish the answer. The plan says to leave the attempt, so the lane did.
 
 The stall limit on a real Worker path is not tested. The rule that the call keeps its turn is the same code as with no Worker.
+
+A stall before the first token can leave a generation that nobody reads. The provider call has started by then and waits for the engine. If the engine wakes up, WebLLM runs that generation to its end, because it registers its abort listener after the signal has aborted. The engine stays marked for that time and the answer is dropped. Nothing in this lane shortens that generation.
