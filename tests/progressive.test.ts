@@ -10,6 +10,8 @@ import type { PrepErrorEvent, PrepSlowEvent, UpgradeEvent } from '../src/events'
 import { pickPrepTargets } from '../src/prep-targets';
 import { type ModelId, modelIdOrThrow } from '../src/types/branded';
 import { untilEvent, untilSignal } from './helpers/await-signal';
+import { type HeldBudgetTimer, holdBudgetTimer } from './helpers/budget-timer';
+import { settle } from './helpers/fake-clock';
 import { offlineAnthropic } from './helpers/offline-provider';
 
 const ALL_WEBLLM_IDS = new Set<ModelId>(webllmCatalogJson.map((e) => modelIdOrThrow(e.id)));
@@ -58,7 +60,21 @@ const TARGET = firstPrepTarget.id;
 // default `minLocalQuality`, so a router here that has a cloud provider and
 // expects a preparation turns the floor off.
 
-const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+/**
+ * Run `body` with the preparation budget timer held by hand (see
+ * `tests/helpers/budget-timer.ts`). The budget is a `setTimeout` of the page
+ * and `aiRouter` has no timer seam, so the test fires it itself. No test here
+ * waits on real time, and machine load cannot move the budget past a read.
+ */
+const withHeldBudget =
+  (delayMs: number, body: (budget: HeldBudgetTimer) => Promise<void>) => async (): Promise<void> => {
+    const budget = holdBudgetTimer(delayMs);
+    try {
+      await body(budget);
+    } finally {
+      budget.restore();
+    }
+  };
 
 interface LoadCall {
   readonly id: ModelId;
@@ -90,144 +106,168 @@ function firstCall(calls: readonly LoadCall[]): LoadCall {
 }
 
 /**
- * The budget here is 20 ms of real time, and each test waits for the
- * `prep-slow` event itself. Where a test must show that something does NOT
- * happen after the budget, it waits several budgets more.
+ * The budget timer is held and fired by the test. A test that must show that
+ * something does NOT happen after the budget lets the ready promises run and
+ * reads the state.
  */
 describe('a preparation that outlasts its budget', () => {
-  const BUDGET_MS = 20;
+  // A delay that only these routers use, so the held timer is theirs alone.
+  const BUDGET_MS = 20_017;
   const slowRouter = (loadEngine: ReturnType<typeof manualLoader>['loadEngine']) =>
     aiRouter(
       { providers: { anthropic: offlineAnthropic, local: true }, minLocalQuality: 0 },
       { availability: fullDevice, loadEngine, prep: { budgetMs: BUDGET_MS } },
     );
 
-  it('says so once, keeps the load, and moves to the local model when the load ends', async () => {
-    const loader = manualLoader();
-    const r = slowRouter(loader.loadEngine);
-    const initialCurrent = r.control.current.get();
-    const upgrades: UpgradeEvent[] = [];
-    const slow: PrepSlowEvent[] = [];
-    const prepErrors: PrepErrorEvent[] = [];
-    r.control.on('upgrade', (e) => upgrades.push(e));
-    r.control.on('prep-slow', (e) => slow.push(e));
-    r.control.on('prep-error', (e) => prepErrors.push(e));
-    const statusTrace: ('ready' | 'preparing')[] = [];
-    r.control.status.subscribe((s) => statusTrace.push(s));
-    const becameSlow = untilEvent(r.control, 'prep-slow');
+  it(
+    'says so once, keeps the load, and moves to the local model when the load ends',
+    withHeldBudget(BUDGET_MS, async (budget) => {
+      const loader = manualLoader();
+      const r = slowRouter(loader.loadEngine);
+      const initialCurrent = r.control.current.get();
+      const upgrades: UpgradeEvent[] = [];
+      const slow: PrepSlowEvent[] = [];
+      const prepErrors: PrepErrorEvent[] = [];
+      r.control.on('upgrade', (e) => upgrades.push(e));
+      r.control.on('prep-slow', (e) => slow.push(e));
+      r.control.on('prep-error', (e) => prepErrors.push(e));
+      const statusTrace: ('ready' | 'preparing')[] = [];
+      r.control.status.subscribe((s) => statusTrace.push(s));
+      const becameSlow = untilEvent(r.control, 'prep-slow');
 
-    try {
-      await r.model.doGenerate(callOptions());
-    } catch {
-      /* the offline provider rejects the call */
-    }
-    expect(r.control.status.get()).toBe('preparing');
-    expect(slow).toEqual([]);
-    await becameSlow;
-    await wait(BUDGET_MS * 4);
+      try {
+        await r.model.doGenerate(callOptions());
+      } catch {
+        /* the offline provider rejects the call */
+      }
+      expect(r.control.status.get()).toBe('preparing');
+      expect(slow).toEqual([]);
+      expect(budget.pending()).toBe(1);
+      expect(budget.fire()).toBe(1);
+      await becameSlow;
+      await settle();
 
-    // The budget passed long ago. One event, and the preparation still runs.
-    expect(slow.length).toBe(1);
-    expect(slow[0]?.target).toBe(TARGET);
-    expect(slow[0]?.elapsedMs).toBeGreaterThanOrEqual(BUDGET_MS);
-    expect(r.control.status.get()).toBe('preparing');
-    expect(r.control.progress.get()).toBe(0);
-    expect(r.control.current.get().id).toBe(initialCurrent.id);
-    expect(firstCall(loader.calls).signal.aborted).toBe(false);
-    expect(upgrades).toEqual([]);
+      // The budget passed long ago. One event, and the preparation still runs.
+      expect(slow.length).toBe(1);
+      expect(slow[0]?.target).toBe(TARGET);
+      expect(slow[0]?.elapsedMs).toBeGreaterThanOrEqual(BUDGET_MS);
+      expect(r.control.status.get()).toBe('preparing');
+      expect(r.control.progress.get()).toBe(0);
+      expect(r.control.current.get().id).toBe(initialCurrent.id);
+      expect(firstCall(loader.calls).signal.aborted).toBe(false);
+      expect(upgrades).toEqual([]);
 
-    // The load ends, long after the budget: exactly what a fast load does.
-    const upgraded = untilEvent(r.control, 'upgrade');
-    firstCall(loader.calls).resolve();
-    await upgraded;
+      // The load ends, long after the budget: exactly what a fast load does.
+      const upgraded = untilEvent(r.control, 'upgrade');
+      firstCall(loader.calls).resolve();
+      await upgraded;
 
-    expect(upgrades).toEqual([{ from: initialCurrent.id, to: TARGET }]);
-    expect(r.control.current.get().id).toBe(TARGET);
-    expect(r.control.current.get().local).toBe(true);
-    expect(r.control.status.get()).toBe('ready');
-    expect(r.control.progress.get()).toBeNull();
-    expect(statusTrace).toEqual(['preparing', 'ready']);
-    expect(slow.length).toBe(1);
-    expect(prepErrors).toEqual([]);
-    expect(loader.calls.length).toBe(1);
-  });
+      expect(upgrades).toEqual([{ from: initialCurrent.id, to: TARGET }]);
+      expect(r.control.current.get().id).toBe(TARGET);
+      expect(r.control.current.get().local).toBe(true);
+      expect(r.control.status.get()).toBe('ready');
+      expect(r.control.progress.get()).toBeNull();
+      expect(statusTrace).toEqual(['preparing', 'ready']);
+      expect(slow.length).toBe(1);
+      expect(prepErrors).toEqual([]);
+      expect(loader.calls.length).toBe(1);
+    }),
+  );
 
-  it('starts no other load while the slow one runs: not the next target, not warm(), not a call', async () => {
-    const loader = manualLoader();
-    const r = slowRouter(loader.loadEngine);
-    // More than one target exists, so a rotation would have somewhere to go.
-    expect(prodPrepTargets.length).toBeGreaterThan(1);
-    const becameSlow = untilEvent(r.control, 'prep-slow');
-    r.control.warm();
-    await becameSlow;
+  it(
+    'starts no other load while the slow one runs: not the next target, not warm(), not a call',
+    withHeldBudget(BUDGET_MS, async (budget) => {
+      const loader = manualLoader();
+      const r = slowRouter(loader.loadEngine);
+      // More than one target exists, so a rotation would have somewhere to go.
+      expect(prodPrepTargets.length).toBeGreaterThan(1);
+      const becameSlow = untilEvent(r.control, 'prep-slow');
+      r.control.warm();
+      expect(budget.fire()).toBe(1);
+      await becameSlow;
 
-    r.control.warm();
-    r.control.warm();
-    try {
-      await r.model.doGenerate(callOptions());
-    } catch {
-      /* the offline provider rejects the call */
-    }
-    await wait(BUDGET_MS * 4);
+      r.control.warm();
+      r.control.warm();
+      try {
+        await r.model.doGenerate(callOptions());
+      } catch {
+        /* the offline provider rejects the call */
+      }
+      await settle();
 
-    expect(loader.calls.map((c) => c.id)).toEqual([TARGET]);
-    expect(r.control.status.get()).toBe('preparing');
-  });
+      expect(loader.calls.map((c) => c.id)).toEqual([TARGET]);
+      expect(r.control.status.get()).toBe('preparing');
+    }),
+  );
 
-  it('a load that fails after the budget is a preparation error, and the next target is tried', async () => {
-    const loader = manualLoader();
-    const r = slowRouter(loader.loadEngine);
-    const prepErrors: PrepErrorEvent[] = [];
-    const upgrades: UpgradeEvent[] = [];
-    r.control.on('prep-error', (e) => prepErrors.push(e));
-    r.control.on('upgrade', (e) => upgrades.push(e));
-    const becameSlow = untilEvent(r.control, 'prep-slow');
-    r.control.warm();
-    await becameSlow;
-    expect(prepErrors).toEqual([]);
+  it(
+    'a load that fails after the budget is a preparation error, and the next target is tried',
+    withHeldBudget(BUDGET_MS, async (budget) => {
+      const loader = manualLoader();
+      const r = slowRouter(loader.loadEngine);
+      const prepErrors: PrepErrorEvent[] = [];
+      const upgrades: UpgradeEvent[] = [];
+      r.control.on('prep-error', (e) => prepErrors.push(e));
+      r.control.on('upgrade', (e) => upgrades.push(e));
+      const becameSlow = untilEvent(r.control, 'prep-slow');
+      r.control.warm();
+      expect(budget.fire()).toBe(1);
+      await becameSlow;
+      expect(prepErrors).toEqual([]);
 
-    const failed = untilEvent(r.control, 'prep-error');
-    const cause = new Error('out of memory');
-    firstCall(loader.calls).reject(cause);
-    await failed;
+      const failed = untilEvent(r.control, 'prep-error');
+      const cause = new Error('out of memory');
+      firstCall(loader.calls).reject(cause);
+      await failed;
 
-    expect(prepErrors.length).toBe(1);
-    expect(prepErrors[0]?.id).toBe(TARGET);
-    expect(prepErrors[0]?.error.cause).toBe(cause);
-    expect(prepErrors[0]?.final).toBe(false);
-    // The failed load is over, so the next target starts now and not before.
-    expect(loader.calls.map((c) => c.id)).toEqual([TARGET, prodPrepTargets[1]?.id ?? TARGET]);
-    expect(upgrades).toEqual([]);
-    loader.calls[1]?.resolve();
-  });
+      expect(prepErrors.length).toBe(1);
+      expect(prepErrors[0]?.id).toBe(TARGET);
+      expect(prepErrors[0]?.error.cause).toBe(cause);
+      expect(prepErrors[0]?.final).toBe(false);
+      // The failed load is over, so the next target starts now and not before.
+      expect(loader.calls.map((c) => c.id)).toEqual([TARGET, prodPrepTargets[1]?.id ?? TARGET]);
+      expect(upgrades).toEqual([]);
+      loader.calls[1]?.resolve();
+    }),
+  );
 
-  it('fractions the loader reports reach control.progress, after the budget too', async () => {
-    const loader = manualLoader();
-    const r = slowRouter(loader.loadEngine);
-    const becameSlow = untilEvent(r.control, 'prep-slow');
-    r.control.warm();
-    firstCall(loader.calls).onProgress(0.125);
-    expect(r.control.progress.get()).toBe(0.125);
-    await becameSlow;
-    firstCall(loader.calls).onProgress(0.625);
-    expect(r.control.progress.get()).toBe(0.625);
-    firstCall(loader.calls).resolve();
-    await untilSignal(r.control.progress, (p) => p === null);
-  });
+  it(
+    'fractions the loader reports reach control.progress, after the budget too',
+    withHeldBudget(BUDGET_MS, async (budget) => {
+      const loader = manualLoader();
+      const r = slowRouter(loader.loadEngine);
+      const becameSlow = untilEvent(r.control, 'prep-slow');
+      r.control.warm();
+      firstCall(loader.calls).onProgress(0.125);
+      expect(r.control.progress.get()).toBe(0.125);
+      expect(budget.fire()).toBe(1);
+      await becameSlow;
+      firstCall(loader.calls).onProgress(0.625);
+      expect(r.control.progress.get()).toBe(0.625);
+      firstCall(loader.calls).resolve();
+      await untilSignal(r.control.progress, (p) => p === null);
+    }),
+  );
 
-  it('a load that ends inside the budget fires no prep-slow', async () => {
-    const r = aiRouter(
-      { providers: { anthropic: offlineAnthropic, local: true }, minLocalQuality: 0 },
-      { availability: fullDevice, loadEngine: async () => {}, prep: { budgetMs: BUDGET_MS } },
-    );
-    const slow: PrepSlowEvent[] = [];
-    r.control.on('prep-slow', (e) => slow.push(e));
-    const upgraded = untilEvent(r.control, 'upgrade');
-    r.control.warm();
-    await upgraded;
-    await wait(BUDGET_MS * 4);
-    expect(slow).toEqual([]);
-  });
+  it(
+    'a load that ends inside the budget fires no prep-slow',
+    withHeldBudget(BUDGET_MS, async (budget) => {
+      const r = aiRouter(
+        { providers: { anthropic: offlineAnthropic, local: true }, minLocalQuality: 0 },
+        { availability: fullDevice, loadEngine: async () => {}, prep: { budgetMs: BUDGET_MS } },
+      );
+      const slow: PrepSlowEvent[] = [];
+      r.control.on('prep-slow', (e) => slow.push(e));
+      const upgraded = untilEvent(r.control, 'upgrade');
+      r.control.warm();
+      await upgraded;
+      // The run ended, so its budget timer was cleared and nothing is left to fire.
+      expect(budget.pending()).toBe(0);
+      expect(budget.fire()).toBe(0);
+      await settle();
+      expect(slow).toEqual([]);
+    }),
+  );
 });
 
 /**
@@ -282,7 +322,7 @@ describe('an unhandled rejection in the page during a preparation', () => {
     dispatchRejection('analytics beacon failed');
     dispatchRejection(undefined);
     for (const reason of otherSettingErrors()) dispatchRejection(reason);
-    await wait(30);
+    await settle();
 
     expect(prepErrors).toEqual([]);
     expect(loader.calls.map((c) => c.id)).toEqual([TARGET]);
@@ -313,12 +353,12 @@ describe('an unhandled rejection in the page during a preparation', () => {
       expect(prepErrors[0]?.error.cause).toBe(reason);
       expect(prepErrors[0]?.final).toBe(false);
       // The first loader has not settled. No second load starts beside it.
-      await wait(30);
+      await settle();
       expect(loader.calls.map((c) => c.id)).toEqual([TARGET]);
       expect(r.control.status.get()).toBe('preparing');
 
       firstCall(loader.calls).reject(new Error('the load is over'));
-      await wait(5);
+      await settle();
       expect(loader.calls.map((c) => c.id)).toEqual([TARGET, prodPrepTargets[1]?.id ?? TARGET]);
       expect(prepErrors.length).toBe(1);
       const upgraded = untilEvent(r.control, 'upgrade');
@@ -328,28 +368,32 @@ describe('an unhandled rejection in the page during a preparation', () => {
     });
   }
 
-  it('after the budget no rejection ends the preparation, an engine error included', async () => {
-    const loader = manualLoader();
-    const r = routerWith(loader.loadEngine, 20);
-    const prepErrors: PrepErrorEvent[] = [];
-    r.control.on('prep-error', (e) => prepErrors.push(e));
-    const becameSlow = untilEvent(r.control, 'prep-slow');
-    r.control.warm();
-    await becameSlow;
+  it(
+    'after the budget no rejection ends the preparation, an engine error included',
+    withHeldBudget(20_017, async (budget) => {
+      const loader = manualLoader();
+      const r = routerWith(loader.loadEngine, 20_017);
+      const prepErrors: PrepErrorEvent[] = [];
+      r.control.on('prep-error', (e) => prepErrors.push(e));
+      const becameSlow = untilEvent(r.control, 'prep-slow');
+      r.control.warm();
+      expect(budget.fire()).toBe(1);
+      await becameSlow;
 
-    for (const reason of loadErrors()) dispatchRejection(reason);
-    dispatchRejection(new Error('unrelated'));
-    await wait(30);
-    expect(prepErrors).toEqual([]);
-    expect(loader.calls.map((c) => c.id)).toEqual([TARGET]);
-    expect(r.control.status.get()).toBe('preparing');
+      for (const reason of loadErrors()) dispatchRejection(reason);
+      dispatchRejection(new Error('unrelated'));
+      await settle();
+      expect(prepErrors).toEqual([]);
+      expect(loader.calls.map((c) => c.id)).toEqual([TARGET]);
+      expect(r.control.status.get()).toBe('preparing');
 
-    const upgraded = untilEvent(r.control, 'upgrade');
-    firstCall(loader.calls).resolve();
-    await upgraded;
-    expect(r.control.current.get().id).toBe(TARGET);
-    expect(loader.calls.length).toBe(1);
-  });
+      const upgraded = untilEvent(r.control, 'upgrade');
+      firstCall(loader.calls).resolve();
+      await upgraded;
+      expect(r.control.current.get().id).toBe(TARGET);
+      expect(loader.calls.length).toBe(1);
+    }),
+  );
 });
 
 describe('aiRouter progressive enhancement', () => {
