@@ -113,6 +113,8 @@ export const harness = (
     listeners?: boolean;
     /** The time on the clock when the test starts. Default 1000. */
     startAt?: number;
+    /** `false`: the router gets no timer, so it uses the `setTimeout` of the page. */
+    timer?: boolean;
   } = {},
 ): Harness => {
   const clock = createFakeClock(opts.startAt ?? 1_000);
@@ -153,7 +155,7 @@ export const harness = (
     config: { privacy: 'any', costCeiling: 'high', minLocalQuality: 0, ...opts.config },
     availability: opts.availability ?? AVAILABILITY,
     now: clock.now,
-    setTimer: clock.setTimer,
+    ...(opts.timer !== false && { setTimer: clock.setTimer }),
     resolveModel: (e) => {
       const model = models.get(e.id);
       if (model === undefined) throw new Error(`test setup: no model for ${e.id}`);

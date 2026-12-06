@@ -337,6 +337,38 @@ describe('the stall timer', () => {
   });
 });
 
+describe('a router that was given no timer', () => {
+  it('sets its stall timer with setTimeout, and clears it when the call ends', async () => {
+    const real = { set: globalThis.setTimeout, clear: globalThis.clearTimeout };
+    // No real timer runs: the two functions of the page are replaced for the time of the call.
+    const waiting = new Map<number, number | undefined>();
+    let ids = 0;
+    const fakeSet = (_run: () => void, ms?: number): number => {
+      ids++;
+      waiting.set(ids, ms);
+      return ids;
+    };
+    const fakeClear = (id?: number): void => {
+      if (id !== undefined) waiting.delete(id);
+    };
+    try {
+      globalThis.setTimeout = fakeSet as unknown as typeof setTimeout;
+      globalThis.clearTimeout = fakeClear as unknown as typeof clearTimeout;
+      const h = harness({ timer: false, config: { localStallMs: 45 * SECOND } });
+      const pending = h.router.doGenerate(call());
+      await settle();
+      expect([...waiting.values()]).toEqual([45 * SECOND]);
+      streamCall(h).token('hello');
+      streamCall(h).finish();
+      expect((await pending).content).toEqual([{ type: 'text', text: 'hello' }]);
+      expect(waiting.size).toBe(0);
+    } finally {
+      globalThis.setTimeout = real.set;
+      globalThis.clearTimeout = real.clear;
+    }
+  });
+});
+
 describe('the speed window', () => {
   it('a speed timer that runs exactly five seconds late is on time: the window is measured', async () => {
     const h = harness();
@@ -630,9 +662,10 @@ describe('doGenerate on the stream of the engine: the result of the parts', () =
     ]);
   });
 
-  it('a raw part is not content', async () => {
+  it('a raw part and a ping part are not content', async () => {
     const result = await generated((c) => {
       c.token('hello');
+      c.part({ type: 'ping' });
       c.part({ type: 'raw', rawValue: { chunk: 1 } });
       c.finish();
     });
