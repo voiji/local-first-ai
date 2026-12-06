@@ -245,7 +245,7 @@ If a higher-quality local candidate exists but isn't yet downloaded, the router 
 
 `control.status` reads `'preparing'` during this period and `'ready'` otherwise. `control.progress` reports 0..1 across the preparation. `control.current` reports the candidate currently serving calls (the fallback during preparation, the target after swap). The `'upgrade'` event fires once when the swap happens.
 
-With a cloud provider configured and the default floor, a Chrome browser with WebGPU on a device that reports 16 GB of memory or more has a download target, and on other devices the cloud serves every call. With no cloud provider, the floor drops nothing, and the device has a target. `docs/LADDER.md` lists the local rows that pass the floor of 0.5 and the memory that each needs. `classifyTabBudgetMB` in `src/probes/device.ts` gives a page half of the reported device memory, and Safari on a Mac gets 1500 MB at most.
+With a cloud provider configured and the default floor, only some devices have a download target, and on the others the cloud serves every call. "What happens today" in `README.md` names them. With no cloud provider, the floor drops nothing, and the device has a target. `docs/LADDER.md` lists the local rows that pass the floor of 0.5 and the memory that each needs. `classifyTabBudgetMB` in `src/probes/device.ts` gives a page half of the reported device memory, and Safari on a Mac gets 1500 MB at most.
 
 The download target is the best local model that passes three tests. It is not in the cache. The device can load it. The policy of the root config keeps it. So a model below the `minLocalQuality` floor is not downloaded while a cloud candidate is eligible. A device with no GPU downloads nothing in the background.
 
