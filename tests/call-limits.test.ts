@@ -1,10 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import type {
-  LanguageModelV4,
-  LanguageModelV4CallOptions,
-  LanguageModelV4GenerateResult,
-  LanguageModelV4StreamPart,
-} from '@ai-sdk/provider';
+import type { LanguageModelV4, LanguageModelV4CallOptions, LanguageModelV4GenerateResult } from '@ai-sdk/provider';
 import * as publicApi from '../src';
 import { createTransformersJsAdapter } from '../src/adapters/transformers-js';
 import { createWebllmAdapter } from '../src/adapters/webllm';
@@ -18,213 +13,29 @@ import {
   LocalEngineHeldError,
   RouterError,
 } from '../src/errors';
-import { createEvents, type EventMap } from '../src/events';
-import { createHealth, createSlowMarks, type Health, type SlowMarks } from '../src/health';
+import { createHealth, createSlowMarks } from '../src/health';
 import { moveOf, slowLast } from '../src/pipeline/ranking';
 import { warmUpLoader } from '../src/prep-trigger';
-import type { Registry, RegistryEntry } from '../src/registry';
-import {
-  createRouter,
-  estimateTokens,
-  LOCAL_SPEED_MIN_TOKENS,
-  type RouterConfig,
-  type RouterDeps,
-  routerFailure,
-} from '../src/router';
+import type { RegistryEntry } from '../src/registry';
+import { createRouter, estimateTokens, LOCAL_SPEED_MIN_TOKENS, routerFailure } from '../src/router';
 import { resultOfParts } from '../src/streaming';
-import type { ModelId } from '../src/types/branded';
-import { createFakeClock, type FakeClock, settle } from './helpers/fake-clock';
+import { settle } from './helpers/fake-clock';
 import { createFakeEngine, type FakeEngine } from './helpers/fake-engine';
+import {
+  AVAILABILITY,
+  CLOUD,
+  call,
+  cloudResult,
+  type Harness,
+  harness,
+  LOCAL,
+  readAll,
+  registryOf,
+  type Settled,
+  StopPressed,
+  stateOf,
+} from './helpers/limits-harness';
 import { entry } from './helpers/registry-entry';
-
-/** A WebLLM entry that is in the cache, so it ranks before the cloud. */
-const LOCAL = entry('webllm/local-a', { provider: 'webllm', local: true, quality: 0.6, costTier: 'free' });
-const CLOUD = entry('anthropic/cloud-a', { quality: 0.9 });
-
-const AVAILABILITY: AvailabilitySnapshot = {
-  device: { hasGPU: true, gpuMaxBuffer: 8_000_000_000, memoryGB: 16 },
-  cachedModels: new Set([LOCAL.id]),
-};
-
-const registryOf = (entries: readonly RegistryEntry[]): Registry => {
-  const byId = new Map(entries.map((e) => [e.id, e]));
-  const byProvider = new Map<RegistryEntry['provider'], RegistryEntry[]>();
-  for (const e of entries) byProvider.set(e.provider, [...(byProvider.get(e.provider) ?? []), e]);
-  return { byId, byProvider };
-};
-
-const cloudResult = (text: string): LanguageModelV4GenerateResult => ({
-  content: [{ type: 'text', text }],
-  finishReason: { unified: 'stop', raw: undefined },
-  usage: {
-    inputTokens: { total: 1, noCache: 1, cacheRead: undefined, cacheWrite: undefined },
-    outputTokens: { total: 1, text: 1, reasoning: undefined },
-  },
-  warnings: [],
-});
-
-/** A cloud model that answers at once, and counts its calls. */
-const cloudModel = (): { model: LanguageModelV4; calls: () => number } => {
-  let calls = 0;
-  const model: LanguageModelV4 = {
-    specificationVersion: 'v4',
-    provider: 'fake-cloud',
-    modelId: 'cloud',
-    supportedUrls: {},
-    doGenerate: async () => {
-      calls++;
-      return cloudResult('from the cloud');
-    },
-    doStream: async () => {
-      calls++;
-      return {
-        stream: new ReadableStream<LanguageModelV4StreamPart>({
-          start(c) {
-            c.enqueue({ type: 'text-delta', id: 'c', delta: 'from the cloud' });
-            c.enqueue({
-              type: 'finish',
-              finishReason: { unified: 'stop', raw: undefined },
-              usage: cloudResult('').usage,
-            });
-            c.close();
-          },
-        }),
-      };
-    },
-  };
-  return { model, calls: () => calls };
-};
-
-interface Harness {
-  readonly router: LanguageModelV4;
-  /** What the router was made from, for a direct call of a router function. */
-  readonly deps: RouterDeps;
-  readonly clock: FakeClock;
-  readonly engine: FakeEngine;
-  readonly cloud: { calls: () => number };
-  readonly health: Health;
-  readonly slow: SlowMarks;
-  /** The names of the events the router emitted, in order. */
-  readonly order: (keyof EventMap)[];
-  readonly starts: EventMap['attempt-start'][];
-  readonly attempts: EventMap['attempt'][];
-  readonly aborts: EventMap['attempt-aborted'][];
-  readonly stalls: EventMap['call-stalled'][];
-  readonly slows: EventMap['call-slow'][];
-}
-
-const harness = (
-  opts: {
-    withCloud?: boolean;
-    engine?: FakeEngine;
-    config?: Partial<RouterConfig>;
-    local?: RegistryEntry;
-    /** The model the router gets for the local entry. Default: the model of the fake engine. */
-    localModel?: LanguageModelV4;
-    /** The model the router gets for the cloud entry. Default: one that answers at once. */
-    cloudModel?: LanguageModelV4;
-    slow?: SlowMarks;
-    availability?: AvailabilitySnapshot;
-    /** More models, after the local one in the registry. */
-    more?: readonly { readonly entry: RegistryEntry; readonly model: LanguageModelV4 }[];
-  } = {},
-): Harness => {
-  const clock = createFakeClock(1_000);
-  const engine = opts.engine ?? createFakeEngine();
-  const cloud = cloudModel();
-  const local = opts.local ?? LOCAL;
-  const more = opts.more ?? [];
-  const entries = [local, ...more.map((m) => m.entry), ...(opts.withCloud === false ? [] : [CLOUD])];
-  const models = new Map<ModelId, LanguageModelV4>([
-    [local.id, opts.localModel ?? engine.model],
-    [CLOUD.id, opts.cloudModel ?? cloud.model],
-    ...more.map((m): [ModelId, LanguageModelV4] => [m.entry.id, m.model]),
-  ]);
-  const events = createEvents();
-  const order: (keyof EventMap)[] = [];
-  const starts: EventMap['attempt-start'][] = [];
-  const attempts: EventMap['attempt'][] = [];
-  const aborts: EventMap['attempt-aborted'][] = [];
-  const stalls: EventMap['call-stalled'][] = [];
-  const slows: EventMap['call-slow'][] = [];
-  const record = <E extends keyof EventMap>(event: E, into: EventMap[E][]): void => {
-    events.on(event, (payload) => {
-      order.push(event);
-      into.push(payload);
-    });
-  };
-  record('attempt-start', starts);
-  record('attempt', attempts);
-  record('attempt-aborted', aborts);
-  record('call-stalled', stalls);
-  record('call-slow', slows);
-  const health = createHealth();
-  const slow = opts.slow ?? createSlowMarks();
-  const deps: RouterDeps = {
-    registry: registryOf(entries),
-    health,
-    slow,
-    config: { privacy: 'any', costCeiling: 'high', minLocalQuality: 0, ...opts.config },
-    availability: opts.availability ?? AVAILABILITY,
-    events,
-    now: clock.now,
-    setTimer: clock.setTimer,
-    resolveModel: (e) => {
-      const model = models.get(e.id);
-      if (model === undefined) throw new Error(`test setup: no model for ${e.id}`);
-      return model;
-    },
-  };
-  const router = createRouter(deps);
-  return {
-    router,
-    deps,
-    clock,
-    engine,
-    cloud,
-    health,
-    slow,
-    order,
-    starts,
-    attempts,
-    aborts,
-    stalls,
-    slows,
-  };
-};
-
-const call = (abortSignal?: AbortSignal): LanguageModelV4CallOptions => ({
-  prompt: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }],
-  ...(abortSignal !== undefined && { abortSignal }),
-});
-
-/** What a promise settled with, or `'pending'`. Never waits for it. */
-type Settled = 'pending' | { ok: unknown } | { err: unknown };
-const stateOf = async (p: PromiseLike<unknown>): Promise<Settled> => {
-  let state: Settled = 'pending';
-  Promise.resolve(p).then(
-    (ok) => {
-      state = { ok };
-    },
-    (err: unknown) => {
-      state = { err };
-    },
-  );
-  await settle();
-  return state;
-};
-
-const readAll = async (stream: ReadableStream<LanguageModelV4StreamPart>): Promise<LanguageModelV4StreamPart[]> => {
-  const reader = stream.getReader();
-  const parts: LanguageModelV4StreamPart[] = [];
-  for (;;) {
-    const next = await reader.read();
-    if (next.done) return parts;
-    parts.push(next.value);
-  }
-};
-
-class StopPressed extends Error {}
 
 describe('step A: an attempt is visible when it starts, and an abort always wins', () => {
   it('emits attempt-start with the model id before the engine settles', async () => {
