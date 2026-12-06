@@ -1,0 +1,142 @@
+# Lane call-time-limit (board row ai-router-0ka)
+
+Seam scan and measurement. No file under `src/`, no catalog and no test changed. This report holds the facts a design needs.
+
+The defect: a local call has no time limit. Seen in a Gecko browser, a transformers.js model on the `webgpu` device never answered. The router emitted no attempt event and no error, and the caller of `generateText` waited without end.
+
+## The call path
+
+One call, from the caller to the engine.
+
+1. `doGenerate` and `doStream` of the router (`src/router.ts:68-69`). When prep is on, `wrapWithPrepTrigger` wraps the router (`src/index.ts:526`) and only awaits the inner call.
+2. `runFailover` loops over the candidates. It awaits `model.doGenerate(options)` with no timer (`src/router.ts:83`). `doStream` goes to `tryCandidate`, which awaits `doStream` (`src/streaming.ts:72`) and then awaits `reader.read()` in a loop until the first output part commits the candidate (`src/streaming.ts:86`, commit at `src/streaming.ts:135`). No timer there either.
+3. The router emits the `attempt` event only when an attempt has settled (`src/router.ts:94`, `src/router.ts:99`, `src/streaming.ts:48-53`). There is no event for an attempt that has started. A stalled attempt is therefore silent. This is what the owner saw.
+4. The local adapter. WebLLM and transformers.js both build their model with `loadFirst` (`src/adapters/webllm.ts:392`, `src/adapters/transformers-js.ts:270`). The prompt API adapter has no `loadFirst` and no queue (`src/adapters/prompt-api.ts:94-101`). It hands the call straight to the provider.
+5. Inside `loadFirst` (`src/adapters/serial-model.ts:327-383`) a call takes one turn of the engine queue (`createCallQueue`, line 403). In the turn it runs three awaits in order:
+   - `inner.availability()` (line 336),
+   - `inner.createSessionWithProgress(onProgress)` when the model is not loaded (line 344). This is the load: download, compile and, for transformers.js, a one-token warm-up generate inside the provider (see below),
+   - `calls.doGenerate(o)` or `calls.doStream(o)` (lines 367 and 370). This is the generation.
+6. `serialModel` keeps the turn until the generate promise settles, or for a stream until the provider stream ends (`untilEnd`, line 480).
+
+Which waits have a limit today:
+
+| Wait | Where | Limit |
+| --- | --- | --- |
+| Queue turn behind another call or a prep run | `createCallQueue.take`, line 419 | None. Only the call's own abort leaves the queue. |
+| Load | `serial-model.ts:344` | None. The provider load takes no signal. |
+| Generation, first token | `router.ts:83`, `streaming.ts:86` | None. |
+| Generation, gap between tokens after commit | `streaming.ts` pull of `buildCommittedStream` | None. |
+| Cloud call | `@ai-sdk/*` fetch | None in this library. The caller can pass its own `fetch`. |
+
+The only wait that answers an abort at once is the load: `loadFirst` races the call against `left`, so the caller's abort rejects the call during the load (`serial-model.ts:340`, `376`). The turn stays held by the load.
+
+## Abort facts per engine
+
+Sources read: `@browser-ai/web-llm` 3.0.4, `@browser-ai/transformers-js` 3.0.5, `@browser-ai/core` 3.0.4, `@mlc-ai/web-llm` 0.2.83, `@huggingface/transformers` 4.2.0.
+
+**WebLLM, load.** `createSessionWithProgress` takes no signal (`node_modules/@browser-ai/web-llm/dist/index.mjs:1809`). `getEngine` stores `initializationPromise` and a second caller awaits that same promise (lines 1500-1515). A load that never ends keeps every later `getEngine` waiting. A failed load clears the promise. The caller's abort is answered by `loadFirst`, and the load goes on.
+
+**WebLLM, generation.** The provider sets an abort listener that calls `engine.interruptGenerate()` (lines 1676 and 1843). It passes `signal` to `create` only without a Worker, and the MLC engine does not read it in generation (the adapter comment at `webllm.ts:180` says the same). `interruptGenerate` only sets a flag (`@mlc-ai/web-llm/lib/index.js:12524`). The flag is read between decode steps (line 12267) and before each choice (line 12574). So an abort stops a generation that produces tokens. It does not stop a decode step that never returns. With a Worker the interrupt is a message to the Worker, and a Worker that is stuck does not read it.
+
+**WebLLM, after an abort.** `clearedAfterInterrupt` (`webllm.ts:176`) runs a one-token stream after a call whose signal is aborted, before the turn goes on. It awaits the engine, so on a stalled engine it never starts. Its own comment (line 180) says it has no timeout for this reason.
+
+**transformers.js, load.** `_initializeModel` loads the tokenizer and the model and then, in a browser, runs a warm-up `model.generate({ max_new_tokens: 1 })` inside the load (`node_modules/@browser-ai/transformers-js/dist/index.mjs:1710-1712`). So a webgpu generate that never returns also stalls the load, before any caller generation starts. This matches the owner's symptom: no attempt event, because the stall is inside `loadFirst`. The Worker load awaits a `ready` or `error` message and has no limit (`initializeWorker`, line 2020). Nothing in either load path reads a signal.
+
+**transformers.js, generation on the main thread.** An abort calls `stoppingCriteria.interrupt()` (line 1446-1450). The library checks the flag once per token. The generation stream ends only when `model.generate` returns: `waitForChunk` resolves on a chunk or on `generationComplete` and on nothing else (lines 1440-1445). So after an abort, a stalled generate keeps the stream open. The abort alone cannot free the call.
+
+**transformers.js, generation in a Worker.** An abort posts `{ type: 'interrupt' }` (line 1554). The stream ends only on a message with status `complete` or `error` (lines 1531-1546). A stuck Worker ends nothing.
+
+**Prompt API.** `@browser-ai/core` passes the abort signal to the native `LanguageModel` calls (`node_modules/@browser-ai/core/dist/index.mjs:1572-1578` and `1724-1730`). The browser owns the abort. Nothing in this lane tests it.
+
+Can a stalled engine be stopped? With no Worker, no. The engine runs on the page thread or on the GPU process queue of the page, and no public call ends it. MLC has `engine.unload()`, which aborts the fetch controller (`index.js:12250`) and then awaits `pipeline.sync()`, a GPU call, so it can wait on the same stall. The adapter holds no handle on the engine, only on the provider model. With a Worker, `worker.terminate()` ends it, but the Worker belongs to the caller (`localWorkers`), and the library does not own it. So the library can stop waiting. It cannot stop the engine.
+
+## What exists for slowness
+
+- **Prep budget** (`src/prepare.ts:74`, default 60 000 ms). It reports `prep-slow` once and stops nothing. The comment at `prepare.ts:33-38` gives the reason: a load cannot be stopped, so a run that gave up leaves a load that nobody watches. A call limit meets the same fact and needs the same honesty. `playwright/tests/prep-slow.pwtest.ts` pins the report. The budget is time since the start of a run, so it fits a download and does not fit a stall inside a load.
+- **`typicalFirstTokenMs`** is stored in the registry (`src/registry/index.ts:63`) and read by no routing code. The catalog values are 250 to 1000 ms for WebLLM and 250 and 300 ms for transformers.js. `docs/lanes/ladder.md:91` says nobody measured them. They are a scale hint at best.
+- **Health** (`src/health.ts`). A failed attempt marks the model with a kind and a cooldown. The kind `timeout` exists (`errors.ts:13`) and `classifyError` gives it to any error whose message holds "timeout" or "timed out" (`errors.ts:373`). The cooldown is 30 s by default and 60 s at most for a network kind (`health.ts:5-8`). A model that stays stuck is tried again every 30 s, and each try waits for the limit again.
+- **`LocalEngineUnusableError`** (`errors.ts:129`). The transformers.js adapter marks the engine unusable after any non-abort load failure, answers `canLoadEntry` with false and refuses every call at once (`transformers-js.ts:200-242`). It is a refusal, so the router marks no health. It says "until the page reloads". A stall is a candidate for the same mark, with one difference: a slow load is not a failed load, and a stalled call can still end late.
+- **`LocalWorkerHeldError`** holds a Worker for one model for the page (`serial-model.ts:572`).
+- **ai@7 `timeout`** (`totalMs`, `stepMs`, `firstChunkMs`, `chunkMs`). `streamText` merges these into the caller's `abortSignal` (`ai/dist/index.js:5350-5378`). `firstChunkMs` and `chunkMs` are streaming only. `generateText` has `totalMs` and `stepMs`. `docs/DESIGN.md:274` already ties the commit rule of the router to `firstChunkMs`.
+
+What a limit must not conflate with: the prep budget (it reports and never ends a run), the `LocalEngineUnusableError` meaning "failed" (a slow load did not fail), and a caller abort. A caller abort propagates and marks nothing (`errors.ts:292`). A limit that fires is a candidate failure and moves on.
+
+## Surprises
+
+1. **A stall holds the engine for every later call.** The queue is one per engine, shared by all models of the engine (`webllm.ts:371`, `transformers-js.ts:218`). A stalled call keeps its turn, so the next call, the next model and the next prep run wait behind it. A limit that starts when a call gets its turn never fires for a call that waits in the queue. The limit must start when the call arrives, or the router must skip an engine whose turn is held past the limit.
+2. **Prep shares the turn.** The prep loader runs a one-token `doGenerate` through the same model and queue (`prep-trigger.ts:46`). A prep run that stalls (it only reports `prep-slow`) blocks the first user call with no attempt event. This is a second way to meet the owner's symptom.
+3. **The abort does not end the call on three of the four waits.** Only the load answers the abort. A stalled generation never settles after an abort on either engine (facts above). A timer that only aborts the signal leaves the router awaiting forever. The router needs a race that settles the attempt at once, the way `loadFirst` does for the load.
+4. **`isAbort` is name based.** An error named `AbortError` counts as a caller abort even when the caller's signal is not aborted (`errors.ts:292-295`). A timer that aborts a provider can produce such an error, and the router then stops with no failover and no health mark. The router must test its own timer flag before it calls `isAbort`.
+5. **After the first token, "move on" cannot mean the next candidate.** Once a stream commits, parts have reached the caller (`streaming.ts:135`). A stall after the commit can only end the stream with an error part. It cannot switch to another model without a second, different answer. So the limit has two meanings: before the commit it fails the attempt, after the commit it fails the stream.
+6. **A late answer can leak, on the transformers.js Worker path.** The Worker message handler of the provider is not tagged by call: each generation adds a listener that reads every `update`, `complete` and `error` message and removes itself only on `complete` or `error` (`index.mjs:1531-1546`). A new `generate` message does not queue in the Worker handler (`onmessage`, line 3255) and it calls `stopping_criteria.reset()`, which clears a pending interrupt. So a new generation on a Worker with a stalled one runs beside it, and the late text of the old call reaches the listener of the new call. On the main thread the chunks are held in a closure per call, so a late answer reaches only the abandoned call. The serial queue prevents the Worker leak only while the abandoned call keeps its turn until it ends. Any design must keep that rule.
+7. **A new call on the same WebLLM model waits on the engine lock.** MLC holds a lock per model for a generation. A stalled generation holds it, so a second call on that model waits behind it, with or without our queue.
+8. **The mark must outlast the 30 s cooldown.** See "What exists". A health mark alone sends a stuck engine through the limit again every 30 s.
+9. **Progress is the only sign of life during a load, and it goes quiet in the compile step.** Measured below: the progress value stops for up to 16 s while the model compiles. A load limit that counts total time cannot tell a long download from a stall. One that counts time since the last sign of life can.
+10. **The cold load is not stable.** Two cold runs of one model on one machine took 9.9 s and 41.7 s (SmolLM2) and 34.8 s and 13.2 s (Qwen3.5-2B). A fixed load limit derived from one cold run is wrong. The prep test notes a cold load of 477 s on a slow link (`prep-slow.pwtest.ts`).
+11. **A stalled cloud call is the same defect.** There is no limit on a cloud fetch either. The planned fix names local calls. The same router race covers both, and the cloud has no engine to quarantine.
+12. **The ai@7 timeout already exists and does not move on.** A caller who sets `timeout` aborts the call through the signal, and the router treats it as a caller abort (rule 1 of `isAbort`). That ends the call with the abort error and tries no other candidate. So the caller's timeout is a different feature from this limit. It needs surprise 3 fixed too, or the abort never frees the call.
+13. **There is no way to see a stall.** The `attempt` event is emitted on settle only. A design that moves on after a limit also needs an event for the stall, or a UI cannot say why a call is slow.
+
+## Measured numbers
+
+Chrome 158.0.8127.108 (installed Google Chrome, `channel: 'chrome'`, headless, one macOS machine), through the real router built from this lane. Router config: `providers.local.webllm`, `minLocalQuality: 0`, `prep: 'off'`, the model under test forced to the top by `quality`. A cold run uses an empty profile. A warm run is a new browser launch on the profile of the cold run, so the browser starts new and the model files are cached. Scripts and raw results: `/private/tmp/claude-501/-Users-wporoslo-my-dev-apps-smart-llm/6214b2b7-7a18-4b41-94ad-c6c63d0d720f/scratchpad/call-time-limit/` (`measure-times.mjs`, `measure-progress.mjs`, `smol.json`, `qwen.json`, `prog-smol.json`, `prog-qwen.json`).
+
+Load is the time of the first one-token `doGenerate` minus the time of a second one-token `doGenerate` on the loaded model. First token is the time from the `doStream` call to the first text delta, on the loaded model. The stream asks for 200 output tokens. The gap is the time between two text deltas.
+
+| Measure | SmolLM2-360M | Qwen3.5-2B |
+| --- | --- | --- |
+| Cold load (run 1) | 9.9 s | 34.7 s |
+| Cold load (second cold run, progress script, prep concurrent) | 41.7 s | 13.2 s |
+| Warm load, run 1 / 2 / 3 | 0.93 / 0.86 / 0.85 s | 7.2 / 7.0 / 7.9 s |
+| First token after load, cold / warm 1 / 2 / 3 | 55 / 56 / 54 / 55 ms | 206 / 230 / 236 / 229 ms |
+| Longest gap between tokens, cold / warm 1 / 2 / 3 | 38 / 27 / 27 / 27 ms | 143 / 53 / 52 / 61 ms |
+| Median gap between tokens | 16 to 17 ms | 35 to 37 ms |
+| Text deltas in the answer | 200 | 196 |
+| Longest silence of `control.progress` during a cold load | 5.4 s between changes, 16.2 s after the last change | 4.8 s between changes, 7.9 s after the last change |
+| Progress changes during the cold load | 36 | 5 |
+
+The stream finished with reason `stop` in every run and the router recorded `ok=true` for every attempt. The provider reported no output token count (`usage.outputTokens.total` was null), so the token column counts text deltas.
+
+What the numbers say: on this machine a warm load of the 2B model is 7 to 8 s with no download, so a quiet progress bar of that length is normal. Generation never paused for more than 143 ms. A stall of one minute is more than 100 times the longest gap and more than 3 times the longest silence of a load.
+
+## Design options for the limit
+
+All three keep the rule of `prepare.ts`: the library does not claim to stop an engine it cannot stop. The call is ended for the caller, the engine keeps its turn until it ends by itself, and the report says so.
+
+### Option A. One wall-clock limit per local attempt
+
+What is timed: the whole attempt of one local candidate, from the arrival of the call to the first output (stream) or the result (generate). A router race settles the attempt with a `LocalCallTimeoutError`, and the router moves on.
+
+Default derived from: nothing measured fits. A cold load takes 13 to 477 s, a warm call under 10 s. A single number is either too short for a download or too long for a stall. A default that copies `prep.budgetMs` (60 s) breaks the cold first call. A default of several minutes leaves the stall unanswered for that long.
+
+After a timeout: the engine keeps its turn. The model is unavailable until the abandoned call settles.
+
+Trade-off: smallest change (one race in `runFailover` and `tryCandidate`). It cannot tell a slow download from a stall, so it either kills real downloads or waits too long. It does not cover the stall after the first token.
+
+### Option B. Stall limit: time since the last sign of life (recommended)
+
+What is timed: the gap since the last sign of life, in three places with one number. During a load, a sign of life is a change of the load progress (`reportLoadProgress` already reaches every watcher of the model). Before the first token, it is the end of the load. After the first token, it is each text delta. The queue wait counts too: a call that waits for a turn is timed from its arrival, with the signs of life of the call that holds the turn. When the gap passes the limit the attempt fails (before the commit, so the router moves on) or the stream errors (after the commit).
+
+Default derived from: one constant, `STALL_MS = 60_000`, shared with `prep.budgetMs` so that the library holds one number for "a minute of silence" (one fact, one place). The measured evidence: the longest silence of a load was 16.2 s, the longest token gap 143 ms, and the first token 0.2 s. A minute is 3.7 times the longest silence. A caller can lower it. A slower GPU than this one is not measured (see "Not measured").
+
+After a timeout: the model is marked stalled in its adapter. It answers `canLoadEntry` with false while the abandoned call has not settled, so the next call does not queue behind it and goes to the next candidate or the cloud. When the abandoned call settles, the turn is released and the mark is lifted (a slow engine recovers). A call that never settles keeps the mark until the page reloads. The router writes health kind `timeout`, but the adapter mark is what keeps the model out, so the 30 s cooldown does not matter. The abandoned call keeps its turn, which also prevents the Worker leak of surprise 6.
+
+Trade-off: more code. It needs a watchdog in `loadFirst` (progress events), one in the generation guard (token events) and an adapter mark. It answers all three stalls of the owner's case, tells a long download from a stall, and states honestly that the engine is not stopped. The progress signal of transformers.js is not monotonic and reaches 0.99997 early (`prep-trigger.ts:20-24`), so there only a change counts, not a rise. The cost of a wrong default is a good but slow device that reports no progress for a minute and is given up on for the page.
+
+### Option C. Caller owned timeout only
+
+What is timed: nothing in the router. The caller sets `timeout` of ai@7 (`totalMs`, `firstChunkMs`, `chunkMs`). The library only makes an abort win: a race that settles the attempt at once on the caller's abort, on all four waits, plus an event for the start of an attempt.
+
+Default derived from: none. The default stays "no limit".
+
+After a timeout: the same as option B for the engine (the turn stays held), but there is no mark, so the next call queues behind it.
+
+Trade-off: the smallest policy and no number to defend. It does not move on to the next candidate, because a caller timeout is a caller abort. So the owner's defect (no move to the cloud) stays. It is the right second step, because option B needs the race of surprise 3 anyway.
+
+### Recommendation
+
+Option B, built in two steps. Step one is the race that makes an abort win on every wait plus an event for the start of an attempt (this alone is option C and is needed by B). Step two is the stall watchdog with the 60 s constant and the adapter mark. The router tests its own timer flag before `isAbort` (surprise 4). After the commit, a stall ends the stream with an error and never switches candidate (surprise 5).
+
+## Not measured
+
+The stall itself was not reproduced. The Gecko webgpu case is measured by another agent in another browser, and this lane only read the code that matches it. Only WebLLM was measured, and only on one machine in Chrome. The numbers for transformers.js, for a slower GPU, for a device with 8 GB, for a Worker and for a cold download on a slow link are not measured. The silence of load progress for transformers.js was not measured. The measured load progress for the 2B model has only 5 changes, so the longest silence for that model rests on one run per model. The late-answer leak of surprise 6 comes from reading the provider source and no browser run showed it. The claim that `engine.unload()` waits on a stalled GPU rests on its source and was not run. The Prompt API abort was not tested.
