@@ -254,6 +254,19 @@ describe('an abort of the caller after the call ended does not reach the provide
     expect(h.clock.pending()).toBe(0);
   });
 
+  it('a stream that closed before any output, so that the next candidate answered', async () => {
+    const h = harness();
+    const stop = new AbortController();
+    const pending = h.router.doStream(call(stop.signal));
+    await settle();
+    streamCall(h).close();
+    await readAll((await pending).stream);
+    expect(h.starts).toEqual([{ id: LOCAL.id }, { id: CLOUD.id }]);
+    stop.abort(new StopPressed('late'));
+    await settle();
+    expect(streamCall(h).options.abortSignal?.aborted).toBe(false);
+  });
+
   it('a stream that failed by itself after its first token', async () => {
     const h = harness();
     const stop = new AbortController();
@@ -287,6 +300,18 @@ describe('the stall timer', () => {
     ]);
     expect((await second).content).toEqual(CLOUD_ANSWER);
     await readAll((await first).stream);
+  });
+
+  it('after the consumer read the first token, the router reads on: a silent engine is reported with no second read', async () => {
+    const h = harness({ withCloud: false });
+    const stream = await committedStream(h);
+    const reader = stream.getReader();
+    await reader.read();
+    await settle();
+    // The stall timer of the read that the router has open, and the speed timer.
+    expect(h.clock.pending()).toBe(2);
+    await h.clock.advance(MINUTE);
+    expect(h.stalls).toEqual([{ id: LOCAL.id, phase: 'generation', silentMs: MINUTE }]);
   });
 
   it('a timer that runs exactly five seconds late is on time: the silence counts', async () => {
