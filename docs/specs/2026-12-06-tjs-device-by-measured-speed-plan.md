@@ -62,10 +62,10 @@ Read these and write the surprises at the top of the lane report:
 
 ## Progress ledger
 
-- [ ] seam scan
-- [ ] task 1
-- [ ] task 2
-- [ ] task 3
-- [ ] task 4
+- [x] seam scan
+- [x] task 1
+- [x] task 2
+- [x] task 3, except the two BuildContext sites in src/index.ts (see the lane report, Not done)
+- [x] task 4
 - [ ] review
 - [ ] merge, sweep, gates
