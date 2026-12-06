@@ -190,7 +190,7 @@ Each one is the reversible choice. The owner can change each one.
 1. **The limits apply to WebLLM and transformers.js only.** They apply to a model that `loadFirst` handed out. The Prompt API keeps its behavior. See "Open fork" below.
 2. **The mark is for the engine, not for one model.** The plan says "the stalled model is unavailable". The queue is one per engine, so every model of the engine waits behind the call that was left. All of them read as not available.
 3. **A caller abort alone marks nothing.** Take a mark that follows every abort. A call right after a pressed stop button then goes to the cloud. On a router with local models only, that call fails. If the engine never answers the abort, the next call stalls in the queue after the limit, and that stall marks the engine.
-4. **A stall marks health with the kind `timeout`.** The cooldown is 30 seconds. After the call that was left ends and the cooldown is over, the router asks the model again.
+4. **A stall that makes the router move on marks health with the kind `timeout`.** The cooldown is 30 seconds. After the call that was left ends and the cooldown is over, the router asks the model again.
 5. **Slow marks are kept in memory.** They last until the page reloads. They are not written to `sessionStorage`, so a reload measures the model again.
 6. **A second error class, `LocalCallSlowError`.** An attempt that the router leaves needs an error for its record and for the `attempt` event. A slow attempt marks no health.
 7. **The speed is measured once per call.** The moment is 10 seconds after the first token. A model that slows down later in a long answer is not seen.
@@ -233,11 +233,26 @@ An independent reviewer read the branch. These are the ten items and what was do
 9. **Tests.** The error path of the stream tap has a test. The move of `control.current` has tests of `moveOf` only. See "Not done".
 10. **README.** It names the silent prompt processing, the mark that is not measured again, and the stall that holds the whole engine.
 
-The stall decision is in one function, `stallVerdict` in `src/streaming.ts`. It gets the phase and whether a later candidate serves. It answers `'fail'` for every stall today. If the owner picks "emit the event and keep waiting" for a case, that case returns `'wait'`, and the watch starts the count again. The behavior of a stall in the `load` or `first-token` phase with no other candidate did not change in this round. The `'wait'` branch has no test, because no stall takes it today.
+The stall decision is in one function, `stallVerdict` in `src/streaming.ts`. Round one left its answer at `'fail'` for every stall. The next section holds the rule that the owner picked.
+
+### The owner rule for a stall
+
+The owner decided: if another model can serve, the router moves on, and otherwise it waits and reports.
+
+- If nothing of the attempt reached the caller and a later candidate serves, `stallVerdict` answers `'fail'`. In every other case it answers `'wait'`.
+- To serve, a later candidate must be in no health cooldown and not of the same provider (`laterServes` with `'stall'`). The second half is new in this step. Take a router with two models of one engine and no cloud. Without the second half, it left the first model for a sibling, and the held engine refused the sibling at once.
+- A call that waits is not aborted. The engine is not held and health is not marked. `call-stalled` fires again after each further `localStallMs` of the same silence, and `silentMs` holds the whole silence.
+- A stream whose first token reached the caller always waits. It does not end with a `LocalCallStalledError`. The health mark for that case is gone, because the case is gone.
+- A call that recovers ends as a normal success: `attempt` with `ok: true`, no slow mark from the stall, no timer left.
+- A caller abort wins at once, and the events stop.
+
+Three tests of this lane changed for the rule. The test "a stream that stalls after the first token ends with the error" is replaced by a test that the stream reports and waits. The test "with no other candidate, the error of the next call names the engine that is held" has a new setup. A first call moves on to the cloud, and a pinned call then reaches the held engine. The test of a candidate in a cooldown now marks the cloud 45 seconds in, because the cooldown is 30 seconds. No test from before the lane changed.
+
+A call on a local-only router can now wait without end. The application must offer the abort. The README shows a snippet for it.
 
 ### Existing tests
 
-No existing test was changed, in the first build and in round one of the review. One existing test, `createPrepare > a load that ends inside the budget is never reported as slow`, failed once in six full runs. It waits on a real timer of 100 ms. It passes alone and passed in the other five runs.
+No test from before the lane was changed: not in the first build, not in round one of the review, not for the owner rule. One existing test, `createPrepare > a load that ends inside the budget is never reported as slow`, failed once in six full runs. It waits on a real timer of 100 ms. It passes alone and passed in the other five runs.
 
 ### Not done
 

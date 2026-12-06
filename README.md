@@ -264,7 +264,7 @@ Four errors of local engines show up as the cause of an attempt:
 
 - `LocalEngineUnusableError`: the engine is off until the page reloads.
 - `LocalWorkerHeldError`: the Worker of the engine already runs another model.
-- `LocalCallStalledError`: the engine gave no sign of life for the stall limit. It carries `model`, `phase` and `silentMs`.
+- `LocalCallStalledError`: the engine gave no sign of life for the stall limit, and the router moved on to another model. It carries `model`, `phase` and `silentMs`.
 - `LocalCallSlowError`: the model wrote fewer tokens per second than the speed floor, and another candidate took the call. It carries `model`, `tokensPerSecond` and `floor`.
 
 ### Stalled and slow local models
@@ -277,14 +277,32 @@ The engine gives no sign of life while it reads the prompt, before the first tok
 
 If the device sleeps, the stall timer runs late. The router then starts the count again one time, so a sleep alone is not a stall.
 
-When the engine is silent for `localStallMs`, the router stops waiting:
+When the engine is silent for `localStallMs`, the `call-stalled` event fires. If another model can serve, the router moves on, and otherwise it waits and reports.
 
-- Before the first token reached you, the attempt fails with `LocalCallStalledError` and the next candidate answers.
-- After the first token of a stream reached you, the stream ends with that error. The router does not switch to another model in the middle of an answer.
-- `phase` says where the call was: `'queue'`, `'load'`, `'first-token'` or `'generation'`.
-- The `call-stalled` event fires each time.
+- If another model can serve and no token reached you, the attempt fails with `LocalCallStalledError`. The next candidate answers.
+- If no other model can serve, the call keeps waiting. It does not fail. A model in a cooldown cannot serve, and a model of the same engine cannot serve.
+- After the first token of a stream reached you, the stream keeps waiting too. It does not end with an error. The router does not switch to another model in the middle of an answer.
+- While the call waits, `call-stalled` fires again after each further `localStallMs` of silence. `silentMs` grows each time. A sign of life starts the count again.
+- `phase` says where the call is: `'queue'`, `'load'`, `'first-token'` or `'generation'`.
 
-The router cannot stop a local engine. A stall holds the whole engine, not one model. The call that the router left keeps the engine until that call ends. Until then, every model of that engine reads as not available. A call on one of them is refused at once with the same error. When the call ends, its answer is dropped and the models are available again. If the call never ends, the models stay unavailable until the page reloads.
+A call that waits ends in one of two ways: the engine answers, or you abort the call. Your abort wins at once. This snippet shows the wait to the user and offers a cancel:
+
+```ts
+const stop = new AbortController();
+const off = control.on('call-stalled', ({ id, silentMs }) => {
+  showNotice(`${id} is silent for ${Math.round(silentMs / 1000)} s`, { onCancel: () => stop.abort() });
+});
+try {
+  const { text } = await generateText({ model, prompt, abortSignal: stop.signal });
+  render(text);
+} finally {
+  off();
+}
+```
+
+`showNotice` and `render` are functions of your application.
+
+The router cannot stop a local engine. When the router moves on, the stall holds the whole engine, not one model. The call that the router left keeps the engine until that call ends. Until then, every model of that engine reads as not available. A call on one of them is refused at once with the same error. When the call ends, its answer is dropped and the models are available again. If the call never ends, the models stay unavailable until the page reloads.
 
 **The speed floor.** The router measures the speed of a local model once per call, 10 seconds after the first token. An answer that ends sooner is not measured.
 
@@ -318,7 +336,7 @@ A failed model goes into a cooldown and is skipped for a short time. An abort fr
 | `attempt-start` | An attempt starts, before the model is asked. One `attempt` or one `attempt-aborted` closes it. | `{ id }` |
 | `attempt` | Each attempt of a call, failed or not. For a stream, `ok: true` fires at the first output, not at the end. | `{ id, ok, error? }` |
 | `attempt-aborted` | Your `abortSignal` ended an attempt. No `attempt` event follows for that attempt. | `{ id, reason }` |
-| `call-stalled` | The stall limit ended the wait for a local model. | `{ id, phase, silentMs }` |
+| `call-stalled` | A local engine was silent for the stall limit. If the call keeps waiting, the event fires again after each further limit. | `{ id, phase, silentMs }` |
 | `call-slow` | A local model wrote fewer tokens per second than the speed floor. It fires once for each call. | `{ id, tokensPerSecond }` |
 | `prep-slow` | A background download still runs after `prep.budgetMs` (60 seconds by default). It fires once for each download, and the download goes on. | `{ target, elapsedMs }` |
 | `prep-error` | A background download failed. | `{ id, error, final }` |
@@ -339,7 +357,8 @@ A failed model goes into a cooldown and is skipped for a short time. An abort fr
 - The keys `github`, `hyperbolic` and `sambanova` add no model, because their catalogs are empty in this release.
 - `control.progress` only rises, and that hides the download of a transformers.js model. That engine counts a file from the moment the file starts. Its small files arrive first, so `control.progress` is near 1 after about a second and stays there until the model is ready. With WebLLM the fraction follows the download.
 - An abort does not stop a model download that is running. The call rejects at once, the download goes on, and the next call uses the model.
-- The stall limit does not stop a local engine. It stops the wait. The engine stays held by the call that stalled until that call ends, and its models are not offered in that time.
+- The stall limit does not stop a local engine. If another model can serve, the router moves on. The engine stays held by the call that stalled until that call ends, and its models are not offered in that time.
+- If no other model can serve, a stalled call waits without end. Listen for `call-stalled` and abort the call from your application.
 - The Prompt API has no stall limit and no speed floor. A call on it waits as long as the browser takes.
 - A cloud call has no time limit in this library. Pass your own `abortSignal` or the `timeout` option of `ai` to limit it.
 - With a Worker from `localWorkers`, an engine serves one model per page. Every other model of that engine is refused with `LocalWorkerHeldError` until the page reloads.

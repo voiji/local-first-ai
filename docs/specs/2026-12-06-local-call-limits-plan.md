@@ -29,6 +29,7 @@ Tier: arc (it touches the router, the adapters and the serial queue). Board row:
 - Waiting in the queue behind another call counts too: a call that waits longer than the limit behind a silent engine fails the same way.
 - On a stall before the first token the attempt fails with a new error class. The error names the model, the phase (queue, load, first token) and the seconds. The router goes on to the next candidate. The `attempt` event carries it.
 - On a stall after the first token the stream ends with that error. No switch.
+- Owner decision after the review, which replaces the two lines above where they differ: if another model can serve, the router moves on, and otherwise it waits and reports with the `call-stalled` event. A stream that stalls after the first token waits too.
 - The stalled model is unavailable until its abandoned call settles. A late answer of an abandoned call never reaches a later call. If the Worker path cannot guarantee that today, the adapter refuses the model for the rest of the page and the error says so.
 - A stall caused by the router's own timer is never treated as a caller abort.
 
@@ -88,5 +89,6 @@ Each step ends in its own commits. If a step needs a behavior that this plan doe
 - [x] step C (`minLocalTokensPerSecond`, `LocalCallSlowError`, `call-slow`, `control.slow`, `slowLast`)
 - [x] docs (`README.md`, `CHANGELOG.md`, `docs/DESIGN.md`, the lane report)
 - [x] review fixes, round one (the ten items of the reviewer. The lane report lists them under "Review fixes, round one")
+- [x] the owner rule for a stall (if another model can serve, move on, otherwise wait and report. The lane report has it under "The owner rule for a stall")
 - [ ] review
 - [ ] merge, sweep, gates

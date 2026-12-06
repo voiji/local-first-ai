@@ -372,9 +372,12 @@ The stall limit (`localStallMs`, default 60 seconds):
 - There are four signs of life: the grant of the turn, a progress report of the load, the end of the load, and a part of the stream.
 - The signs are those of the engine, not of one call. A call that waits in the queue hears the call that runs. So a call behind a long download does not stall.
 - The count runs only while the router waits for the model. A consumer that does not read a committed stream is not a silent engine.
-- At the limit the router aborts its signal with a `LocalCallStalledError` and emits `call-stalled`.
-- Before the commit, the stall is a failed attempt with health kind `timeout`, and the next candidate answers.
-- After the commit, the stream ends with the error. The commit rule above forbids a switch.
+- At the limit the router emits `call-stalled`. If another model can serve, the router moves on, and otherwise it waits and reports.
+- For another model to serve, a later candidate must be in no health cooldown and not of the same provider (`laterServes`). A model of the same engine cannot serve, because the call that was left keeps the engine.
+- To move on, the router aborts its signal with a `LocalCallStalledError`. The stall is a failed attempt with health kind `timeout`, and the next candidate answers.
+- A call that waits stays the live call of the engine. Nothing is aborted, held or marked. `call-stalled` fires again after each further limit of the same silence, and `silentMs` holds the whole silence.
+- After the commit of a stream, the call always waits. The commit rule above forbids a switch, and the stream does not end with an error.
+- An answer of the engine or an abort of the caller ends the wait. A call that recovers is a normal success.
 
 The engine of a call that was left:
 
@@ -391,7 +394,7 @@ A `doGenerate` call that carries tools is the exception (`generateOnProvider`). 
 
 Two more rules of the stall limit:
 
-- `stallVerdict` in `src/streaming.ts` is the one place that decides what a stall does to the attempt. It gets the phase and whether a later candidate serves. Today every stall fails the attempt. The other verdict keeps the attempt and starts the count again.
+- `stallVerdict` in `src/streaming.ts` is the one place that decides what a stall does to the attempt. It gets two facts: whether the attempt can still go to another candidate, and whether a later candidate serves. If both are true, it answers `'fail'`. In every other case it answers `'wait'`.
 - If the stall timer fires more than 5 seconds late, the device slept. The watch starts the count again from that moment, one time. A second late timer with no sign of life in between is a stall.
 
 Each `attempt-start` event is closed by exactly one event. It is `attempt` for an answer or a failure, and `attempt-aborted` for a caller abort.
