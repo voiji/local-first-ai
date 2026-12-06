@@ -86,6 +86,10 @@ export interface ResolvedConfig {
    * `undefined` means the default, which `src/pipeline/policy.ts` applies.
    */
   minLocalQuality?: number;
+  /** The caller's stall limit of a local call, as written. `undefined` means the default. */
+  localStallMs?: number;
+  /** The caller's speed floor of a local model, as written. `undefined` means the default. */
+  minLocalTokensPerSecond?: number;
 }
 
 /**
@@ -242,5 +246,7 @@ export function resolveConfig(input: unknown): ResolvedConfig {
     ...(cfg.pin !== undefined && { pin: cfg.pin }),
     ...(quality !== undefined && { quality }),
     ...(cfg.minLocalQuality !== undefined && { minLocalQuality: cfg.minLocalQuality }),
+    ...(cfg.localStallMs !== undefined && { localStallMs: cfg.localStallMs }),
+    ...(cfg.minLocalTokensPerSecond !== undefined && { minLocalTokensPerSecond: cfg.minLocalTokensPerSecond }),
   };
 }

@@ -1,4 +1,4 @@
-import type { ClassifiedError } from './errors';
+import type { ClassifiedError, LocalCallPhase } from './errors';
 import type { DropReason } from './pipeline/policy';
 
 export interface UpgradeEvent {
@@ -10,6 +10,73 @@ export interface AttemptEvent {
   readonly id: string;
   readonly ok: boolean;
   readonly error?: unknown;
+}
+
+/**
+ * Fires when the router starts an attempt on a candidate, before it asks the
+ * model anything. Exactly one event for the same candidate closes it:
+ *
+ * - `attempt` with `ok: true`, when the answer is the caller's. For a stream
+ *   that is the first output part, not the end of the stream.
+ * - `attempt` with `ok: false`, when the attempt failed.
+ * - `attempt-aborted`, when the caller's abort ended the attempt.
+ *
+ * An attempt on a local model can wait for a long time in between (a queue, a
+ * load), and this event is what says which model the call waits for.
+ */
+export interface AttemptStartEvent {
+  readonly id: string;
+}
+
+/**
+ * Fires when the caller's abort ends an attempt that `attempt-start` opened.
+ * No `attempt` event follows for it, no health is marked and no other
+ * candidate is tried. `reason` is what the call rejects with. An abort after
+ * the `attempt` event of a stream (the stream was the caller's by then) fires
+ * nothing.
+ */
+export interface AttemptAbortedEvent {
+  readonly id: string;
+  readonly reason: unknown;
+}
+
+/**
+ * Fires when a local engine gave no sign of life for the stall limit
+ * (`localStallMs`) while a call waits for it. `phase` says where the call is.
+ * `silentMs` is the time since the last sign of life, in milliseconds.
+ *
+ * What follows depends on the other models:
+ *
+ * - Another model can serve, and nothing of the attempt reached the caller:
+ *   the attempt fails. An `attempt` event with `ok: false` and a
+ *   `LocalCallStalledError` follows, and the next candidate answers.
+ * - No other model can serve, or the first token of a stream reached the
+ *   caller: the call keeps waiting. This event then repeats after each further
+ *   `localStallMs` of the same silence, and `silentMs` grows each time. A sign
+ *   of life starts the count again. The repeats stop when the call ends or the
+ *   caller aborts it.
+ */
+export interface CallStalledEvent {
+  readonly id: string;
+  readonly phase: LocalCallPhase;
+  readonly silentMs: number;
+}
+
+/**
+ * Fires once per call when a local model wrote fewer tokens per second than
+ * the floor (`minLocalTokensPerSecond`). The model is marked slow from then on
+ * (`control.slow`).
+ *
+ * On a stream, `tokensPerSecond` is an estimate, not a token count of the
+ * engine: the estimated tokens of the text that the model wrote after its
+ * first output part (`estimateTokens`, the rule is at `LOCAL_CHARS_PER_TOKEN`),
+ * over the seconds that passed since that part. For a call on the provider's
+ * `doGenerate` it is measured after the call: the output tokens that the
+ * engine reports, over the seconds of the generation.
+ */
+export interface CallSlowEvent {
+  readonly id: string;
+  readonly tokensPerSecond: number;
 }
 
 export interface PrepErrorEvent {
@@ -91,6 +158,10 @@ export interface PrepSlowEvent {
 export type EventMap = {
   upgrade: UpgradeEvent;
   attempt: AttemptEvent;
+  'attempt-start': AttemptStartEvent;
+  'attempt-aborted': AttemptAbortedEvent;
+  'call-stalled': CallStalledEvent;
+  'call-slow': CallSlowEvent;
   'prep-error': PrepErrorEvent;
   'prep-deferred': PrepDeferredEvent;
   'prep-slow': PrepSlowEvent;
@@ -120,6 +191,10 @@ export function createEvents(): EventEmitter {
   const subs: Subs = {
     upgrade: new Set(),
     attempt: new Set(),
+    'attempt-start': new Set(),
+    'attempt-aborted': new Set(),
+    'call-stalled': new Set(),
+    'call-slow': new Set(),
     'prep-error': new Set(),
     'prep-deferred': new Set(),
     'prep-slow': new Set(),

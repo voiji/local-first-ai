@@ -71,6 +71,13 @@ export class RouterError extends Error {
      * value that WebLLM needs and the value of the adapter.
      */
     public readonly gpuBlock?: WebllmGpuBlock,
+    /**
+     * Set when a local engine of the router is held by a call that a stall
+     * limit gave up on. The models of that engine are not offered until that
+     * call ends. The message then ends with the model whose call stalled. After
+     * a stall in the queue, that is the model that waited, not the one that ran.
+     */
+    public readonly stalled?: LocalCallStalledError,
   ) {
     const lastError = attempts.length > 0 ? attempts[attempts.length - 1]?.error : undefined;
     const floorNote =
@@ -81,8 +88,12 @@ export class RouterError extends Error {
       gpuBlock === undefined
         ? ''
         : `; WebLLM models not offered because the GPU adapter reports ${gpuBlock.limit} ${gpuBlock.actual}, below the ${gpuBlock.required} that WebLLM needs`;
+    const stallNote =
+      stalled === undefined
+        ? ''
+        : `; a call on local model '${stalled.model}' stalled and its engine is still held by a call that has not ended, so the models of that engine are not offered until it ends`;
     super(
-      `ai-router: ${reason} (${attempts.length} attempts)${floorNote}${gpuNote}`,
+      `ai-router: ${reason} (${attempts.length} attempts)${floorNote}${gpuNote}${stallNote}`,
       lastError !== undefined ? { cause: lastError } : undefined,
     );
     this.name = 'RouterError';
@@ -192,6 +203,94 @@ export class LocalWorkerHeldError extends Error {
   }
 }
 
+/** Where a local call was when its stall limit fired. See `LocalCallStalledError`. */
+export type LocalCallPhase = 'queue' | 'load' | 'first-token' | 'generation';
+
+const PHASE_TEXT: Readonly<Record<LocalCallPhase, string>> = {
+  queue: 'while the call waited for its turn on the engine',
+  load: 'during the load of the model',
+  'first-token': 'before the first token',
+  generation: 'between two tokens',
+};
+
+/**
+ * A local call that the router gave up on for another model, because its engine
+ * gave no sign of life for the stall limit (`localStallMs`). A sign of life is the grant of the
+ * turn on the engine, a progress report of the load, the end of the load, or a
+ * token. `model` is the id of the model of the call. `phase` says where the
+ * call was. `silentMs` is the time since the last sign of life.
+ *
+ * The router cannot stop a local engine. It stops waiting. The call that it
+ * left keeps its turn on the engine until it ends, and until then every model
+ * of that engine reads as not available. A call that arrives in that time and
+ * that another candidate can serve is refused at once with a
+ * `LocalEngineHeldError`. A call that no other candidate can serve waits in
+ * the queue. When the call that was left ends, its answer is dropped and the
+ * models read as available again.
+ *
+ * The router gives up only when another model can serve the call and nothing
+ * of the attempt reached the caller. The stall is then a failed attempt, the
+ * router marks health with the kind `timeout`, and the next candidate answers.
+ * In every other case the call keeps waiting and only the `call-stalled` event
+ * fires, so no call fails with this error alone.
+ *
+ * Its name is not `AbortError`, and the router tests its own limit before the
+ * abort rule (`isAbort`), so a stall is never read as an abort of the caller.
+ */
+export class LocalCallStalledError extends Error {
+  constructor(
+    public readonly model: string,
+    public readonly phase: LocalCallPhase,
+    public readonly silentMs: number,
+  ) {
+    super(
+      `ai-router: local model '${model}' gave no sign of life for ${Math.round(silentMs / 1000)} s ${PHASE_TEXT[phase]}. The engine cannot be stopped, so its models are unavailable until the abandoned call ends`,
+    );
+    this.name = 'LocalCallStalledError';
+  }
+}
+
+/**
+ * A call that arrived at a local engine while a call that stalled still holds
+ * it, and that another candidate can serve. The call is refused at once and
+ * never reaches the engine. `stall` is the stall that holds the engine, and
+ * `model`, `phase` and `silentMs` are those of that stall.
+ *
+ * It is a refusal (`isLocalRefusal`): the model of this call did not run, so
+ * the router marks no health for it. A call that no other candidate can serve
+ * is not refused. It waits in the queue of the engine and reports
+ * `call-stalled`.
+ */
+export class LocalEngineHeldError extends LocalCallStalledError {
+  constructor(public readonly stall: LocalCallStalledError) {
+    super(stall.model, stall.phase, stall.silentMs);
+    this.name = 'LocalEngineHeldError';
+  }
+}
+
+/**
+ * A `doGenerate` attempt on a local model that the router gave up on, because
+ * the model wrote fewer tokens per second than the floor
+ * (`minLocalTokensPerSecond`) and a later candidate was able to serve the
+ * call. Nothing had reached the caller. `tokensPerSecond` is the estimated
+ * speed, `floor` is the floor that applied.
+ *
+ * The model is not broken, so the router marks no health for it. It marks the
+ * model slow, which ranks it after every model that is not slow.
+ */
+export class LocalCallSlowError extends Error {
+  constructor(
+    public readonly model: string,
+    public readonly tokensPerSecond: number,
+    public readonly floor: number,
+  ) {
+    super(
+      `ai-router: local model '${model}' wrote ${tokensPerSecond} tokens per second, below the floor of ${floor}, so the call moved to the next candidate`,
+    );
+    this.name = 'LocalCallSlowError';
+  }
+}
+
 /**
  * The one rule for "this failure is a refusal". The two errors above say that a
  * model cannot run in this page. They do not say that the model is broken. A
@@ -202,7 +301,11 @@ export class LocalWorkerHeldError extends Error {
  * which is what keeps the model out of the next call.
  */
 export function isLocalRefusal(err: unknown): boolean {
-  return err instanceof LocalWorkerHeldError || err instanceof LocalEngineUnusableError;
+  return (
+    err instanceof LocalWorkerHeldError ||
+    err instanceof LocalEngineUnusableError ||
+    err instanceof LocalEngineHeldError
+  );
 }
 
 /**
@@ -357,6 +460,7 @@ export function classifyError(err: unknown): ClassifiedError {
   if (!(err instanceof Error)) {
     return { kind: 'other', cause: err };
   }
+  if (err instanceof LocalCallStalledError) return { kind: 'timeout', cause: err };
 
   const status = httpStatus(err);
   const msg = err.message.toLowerCase();

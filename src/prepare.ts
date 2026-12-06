@@ -1,5 +1,6 @@
 import { addUnhandledRejectionListener } from './dom-glue';
 import { type ClassifiedError, classifyError } from './errors';
+import { DEFAULT_LOCAL_STALL_MS } from './router';
 import { createSignal, type Signal } from './signal';
 import type { ModelId } from './types/branded';
 
@@ -71,8 +72,6 @@ export interface Prepare {
   readonly status: Signal<PrepareStatus>;
 }
 
-const DEFAULT_BUDGET_MS = 60_000;
-
 export function createPrepare(deps: PrepareDeps): Prepare {
   const status = createSignal<PrepareStatus>({ state: 'idle' });
   let abortCtrl: AbortController | null = null;
@@ -131,7 +130,7 @@ export function createPrepare(deps: PrepareDeps): Prepare {
     // failure like any other run. A timer of a run that is over reports nothing.
     // Nor does the timer of a run that was aborted: the abort was reported
     // already, and a loader that ignores it keeps the run in `preparing`.
-    const budgetMs = deps.budgetMs ?? DEFAULT_BUDGET_MS;
+    const budgetMs = deps.budgetMs ?? DEFAULT_LOCAL_STALL_MS;
     const startedAt = Date.now();
     timer = setTimeout(() => {
       if (abortCtrl !== ctrl) return;

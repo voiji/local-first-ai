@@ -62,6 +62,8 @@ interface Config {
     | Record<string, number>
     | ((entry: RegistryEntry, ctx: RankContext) => number | null);
   minLocalQuality?: number;                     // 0 to 1, default 0.5: the floor between local models and the cloud
+  localStallMs?:    number;                     // default 60000: the stall limit of a call on a local engine, 0 = off
+  minLocalTokensPerSecond?: number;             // default 1: the speed floor of a local model, 0 = off
 }
 
 interface ProviderApiConfig {
@@ -96,12 +98,17 @@ interface Control {
   current:    Signal<{ id: string; provider: string; local: boolean; degraded: boolean; belowFloor: boolean }>;
   progress:   Signal<number | null>;          // 0..1 during preparation; null otherwise
   candidates: Signal<Array<{ id: string; score: number; available: boolean }>>;
+  slow:       Signal<Array<{ id: string; tokensPerSecond: number }>>;  // local models below the speed floor
 
   with(overrides: Partial<Config>): { model: LanguageModelV4; control: Control };
   warm(): void;                                // trigger background prep immediately
 
   on(event: 'upgrade',             handler: (e: { from: string; to: string }) => void): () => void;
   on(event: 'attempt',             handler: (e: { id: string; ok: boolean; error?: unknown }) => void): () => void;
+  on(event: 'attempt-start',       handler: (e: { id: string }) => void): () => void;
+  on(event: 'attempt-aborted',     handler: (e: { id: string; reason: unknown }) => void): () => void;
+  on(event: 'call-stalled',        handler: (e: { id: string; phase: LocalCallPhase; silentMs: number }) => void): () => void;
+  on(event: 'call-slow',           handler: (e: { id: string; tokensPerSecond: number }) => void): () => void;
   on(event: 'prep-slow',           handler: (e: { target: string; elapsedMs: number }) => void): () => void;
   on(event: 'prep-error',          handler: (e: { id: string; error: ClassifiedError; final: boolean }) => void): () => void;
   on(event: 'prep-deferred',       handler: (e: { target: string; reason: 'sequential' | 'network' | 'off' }) => void): () => void;
@@ -331,6 +338,8 @@ The router does not queue calls. Two `generateText({ model, ... })` calls in fli
 
 `AbortSignal` from the AI SDK is forwarded to the chosen candidate. An error from a candidate is an abort when the caller's own `abortSignal` is aborted (whatever the error is, so `AbortSignal.timeout(...)` and any abort reason count), or when the error is named `AbortError` (a `DOMException` or a plain `Error`). An abort propagates the original error, marks no candidate health and tries no further candidate; the consumer asked to stop, that's not a candidate failure. Anything else is a candidate failure: a `DOMException` named `TimeoutError` while the caller's signal is not aborted is the provider's own timeout, so the router marks health and fails over. One function, `isAbort` in `src/errors.ts`, holds this rule.
 
+WebLLM and transformers.js differ in two points. The model gets a signal of the router. An abort of the caller's signal aborts it. On an abort the call rejects at once with the reason of the caller's signal, not with an error of the engine. The section "The stall limit and the speed floor" gives the reason.
+
 ### Local engines
 
 A local engine is one of WebLLM, transformers.js and the Prompt API. Four rules apply to the first two.
@@ -341,6 +350,81 @@ A local engine is one of WebLLM, transformers.js and the Prompt API. Four rules 
 - With a Worker from `localWorkers`, an engine serves one model per page. The first model whose load starts on the Worker holds it until the page reloads. A call on another model of that engine rejects at once with `LocalWorkerHeldError`.
 
 The two errors are refusals: they say that a model cannot run in this page, not that it is broken. The router records the attempt and marks no health for a refusal.
+
+#### The stall limit and the speed floor
+
+A local engine cannot be stopped from outside unless the library owns its Worker, and it does not. So the router can only stop waiting. Two limits use that fact. They apply to a model that `loadFirst` handed out, which means WebLLM and transformers.js. Cloud models and the Prompt API keep their behavior.
+
+Who holds what:
+
+- The router holds the clock. `RouterDeps` carries `now` and `setTimer`, and a test passes both.
+- The adapter holds no clock. It reports what the engine did. `engineCallsOf(model)` in `src/adapters/serial-model.ts` gives the router the signs of life of the engine and the phase of each call.
+- The report is by model, as `watchLoadProgress` is. The call options of `LanguageModelV4` have no place for a callback, and the configuration of a router does not reach an adapter.
+
+The watch of one attempt (`watchEngineCall` in `src/streaming.ts`):
+
+- The router gives the model a signal of its own. The caller's abort aborts it, and so does a limit.
+- Every wait of the router races that signal. So an abort wins at once on the queue, the load and the generation.
+- The router tests its own limit before the abort rule (`isAbort`). A stall is never read as an abort of the caller.
+
+The stall limit (`localStallMs`, default 60 seconds):
+
+- There are four signs of life: the grant of the turn, a progress report of the load, the end of the load, and a part of the stream.
+- The signs are those of the engine, not of one call. A call that waits in the queue hears the call that runs. So a call behind a long download does not stall.
+- The count runs only while the router waits for the model. A consumer that does not read a committed stream is not a silent engine.
+- At the limit the router emits `call-stalled`. If another model can serve, the router moves on, and otherwise it waits and reports.
+- For another model to serve, a later candidate must be in no health cooldown and not of the same provider (`laterServes`). A model of the same engine cannot serve, because the call that was left keeps the engine.
+- To move on, the router aborts its signal with a `LocalCallStalledError`. The stall is a failed attempt with health kind `timeout`, and the next candidate answers.
+- A call that waits stays the live call of the engine. Nothing is aborted, held or marked. `call-stalled` fires again after each further limit of the same silence, and `silentMs` holds the whole silence.
+- After the commit of a stream, the call always waits. The commit rule above forbids a switch, and the stream does not end with an error.
+- An answer of the engine or an abort of the caller ends the wait. A call that recovers is a normal success.
+
+The engine of a call that was left:
+
+- The call keeps its turn until the provider call ends. This is the queue rule that existed before.
+- The queue reads the reason of the abort. If it is a stall, the queue keeps it (`CallQueue.stalled`) until the turn is released.
+- While the queue holds a stall, the adapter answers `canLoadEntry` with false. `loadFirst` rejects a new call on arrival with a `LocalEngineHeldError`, which is a refusal and marks no health.
+- A call that no other model can serve is not refused. The watch says so to the engine (`EngineCalls.waitBehindHold`), the call waits for its turn, and `call-stalled` reports the wait. A pinned call is such a call.
+- The mark is for the engine, not for one model, because the queue is one per engine.
+- A late answer has no reader. The promise of the call that was left settles into a race that is over. On the Worker path of transformers.js the kept turn is what stops a late message from reaching a later call.
+- An abort of the caller alone marks nothing. If the engine never answers it, the next call stalls in the queue after the limit. If the router then moves on, that stall marks the engine. Behind a `doGenerate` that shows no token, the limit for the queue is longer (`OPAQUE_QUEUE_STALL_LIMITS`).
+
+`doGenerate` on transformers.js runs on `doStream`. `generateOnStream` reads the stream to its end and `resultOfParts` builds the result. Without it no token is visible, and a healthy answer longer than the limit reads as a stall. Nothing reaches the caller before the end, so a failure at any point is a failed attempt.
+
+`doGenerate` on WebLLM runs on the `doGenerate` of the provider (`generateOnProvider`). The stream of the WebLLM provider drops the usage chunk of the engine and reports the raw finish reason `stop` for every normal end. A result must not get worse, so the adapter says `generateOn: 'provider'` to `loadFirst`. No token is visible on that path. These rules follow:
+
+- The stall limit covers the queue and the load only.
+- The generation is opaque (`EngineCalls.opaque`). A call that waits in the queue behind it is not silent, for `OPAQUE_QUEUE_STALL_LIMITS` (5) stall limits. The count runs from the start of that generation. After that bound the queued call follows the stall rule and reports with the phase `queue`.
+- The speed is read after the call (`speedAfterCall`): the output tokens of `usage` over the time of the generation. Nothing is estimated. A generation shorter than 10 seconds or a result with no token count is not measured. An answer with fewer than `LOCAL_SPEED_MIN_TOKENS` (64) output tokens is not measured.
+- Below the floor the model is marked slow for later calls. The call itself is never left.
+- The time of the generation includes the time that the engine reads the prompt. The provider passes on no decode rate of the engine, so the router cannot take that time out. The 64 token minimum keeps a short answer after a long prompt unmarked.
+- A generation that never ends reports nothing itself.
+
+So mid-call failover for a slow model exists for `doGenerate` on transformers.js only. A stream never changes its model after the first token, on either engine.
+
+A `doGenerate` call that carries tools runs on the same path on both engines. The stream of the WebLLM provider drops the text that follows a tool call, and its `doGenerate` keeps that text. Such a call runs on the `doGenerate` of the provider. No token is visible there. So such a call is opaque on transformers.js too: the stall limit covers the queue and the load only, and the speed is read after the call. A caller abort still wins at once.
+
+Two more rules of the stall limit:
+
+- `stallVerdict` in `src/streaming.ts` is the one place that decides what a stall does to the attempt. It gets two facts: whether the attempt can still go to another candidate, and whether a later candidate serves. If both are true, it answers `'fail'`. In every other case it answers `'wait'`.
+- If the stall timer fires more than 5 seconds late, the device slept. The watch starts the count again from that moment, one time. A second late timer with no sign of life in between is a stall.
+
+Each `attempt-start` event is closed by exactly one event. It is `attempt` for an answer or a failure, and `attempt-aborted` for a caller abort.
+
+The speed floor (`minLocalTokensPerSecond`, default 1):
+
+- The watch counts the text at the moment the engine produces it. A slow reader does not make a model slow.
+- A stream part is not a token. WebLLM sends about one token per part, and transformers.js sends about one word.
+- The speed on a stream is an estimate: the tokens of the text after the first output part (`estimateTokens`), over the real time since that part. The rule of the estimate is at `LOCAL_CHARS_PER_TOKEN` in `src/router.ts`.
+- The watch asks 10 seconds after the first output part. If that window holds no text, it asks again one window later, and the whole time counts. When the silence reaches the stall limit, the speed timer stops, and the next output part starts the measure again. The first window that holds text decides, once per call.
+- An answer that ends inside the 10 seconds is not measured. After a timer that ran late, because the device slept, the measure starts again.
+- A total silence after the first output part is never a speed. The stall limit reports it.
+- After a `call-stalled` event in the generation phase, the next output part starts the measure again, from zero tokens.
+- Below the floor the router emits `call-slow` and writes a slow mark (`SlowMarks` in `src/health.ts`).
+- A slow mark is not a health record. The model stays healthy. `slowLast` in `src/pipeline/ranking.ts` puts every slow model after every model that is not slow, after the tiers are applied.
+- If a later candidate serves at that moment (`laterServes`), a `doGenerate` attempt is left with `LocalCallSlowError`. To serve, the candidate must be in no health cooldown, and its adapter must say that it is available or can load. It marks no health.
+- A stream goes on. `control.slow` lists the marks.
+- A slow mark can move `control.current` to another model. `moveOf` in `src/pipeline/ranking.ts` tells that move from an upgrade. After a slow mark or a health change, the `upgrade` event fires for an upgrade only. After a preparation that ended, it fires for both, because a local model is ready.
 
 ---
 

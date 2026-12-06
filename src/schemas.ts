@@ -198,6 +198,43 @@ export interface Config {
    * `DEFAULT_MIN_LOCAL_QUALITY`. `0` turns the floor off.
    */
   minLocalQuality?: number;
+  /**
+   * The stall limit of a call on a local engine (WebLLM, transformers.js), in
+   * milliseconds. When the engine gives no sign of life for this long, the
+   * `call-stalled` event fires. A sign of life is the grant of the turn on the
+   * engine, a progress report of the load, the end of the load, or a token.
+   * So a long download that reports progress is no stall.
+   *
+   * The router moves on when another model can serve, and otherwise it waits
+   * and reports. To move on, the attempt fails with `LocalCallStalledError`
+   * and the next candidate answers. The engine is not stopped: its models read
+   * as not available until the call that was left ends. A call that waits
+   * fires `call-stalled` again after each further limit. A stream whose first
+   * token reached the caller always waits.
+   *
+   * Default: `60_000`, exported from the package as `DEFAULT_LOCAL_STALL_MS`.
+   * `0` turns the limit off. Cloud models and the Prompt API have no limit.
+   */
+  localStallMs?: number;
+  /**
+   * The speed floor of a local model (WebLLM, transformers.js), in tokens per
+   * second. On a stream the router estimates the speed from the text, 10
+   * seconds after the first token, once per call. An answer that ends sooner is
+   * not measured. A WebLLM `doGenerate`, and a `doGenerate` with tools on
+   * transformers.js too, shows no token during the call. It is measured after
+   * the call, from the token count of the engine, if the answer has at least 64
+   * output tokens.
+   *
+   * Below the floor the router emits `call-slow` and marks the model slow
+   * (`control.slow`). A slow model ranks after every model that is not slow,
+   * and still serves when no other model can. A `doGenerate` call on
+   * transformers.js moves to the next candidate at once when one can serve. A
+   * stream goes on, because its tokens reached the caller.
+   *
+   * Default: `1`, exported from the package as
+   * `DEFAULT_MIN_LOCAL_TOKENS_PER_SECOND`. `0` turns the floor off.
+   */
+  minLocalTokensPerSecond?: number;
 }
 
 const ConfigSchemaImpl = v.object({
@@ -222,6 +259,8 @@ const ConfigSchemaImpl = v.object({
   pin: v.exactOptional(v.string()),
   quality: v.exactOptional(QualityConfigSchema),
   minLocalQuality: v.exactOptional(v.pipe(v.number(), v.minValue(0), v.maxValue(1))),
+  localStallMs: v.exactOptional(v.pipe(v.number(), v.finite(), v.minValue(0))),
+  minLocalTokensPerSecond: v.exactOptional(v.pipe(v.number(), v.finite(), v.minValue(0))),
 });
 export const ConfigSchema: v.GenericSchema<Config> = ConfigSchemaImpl;
 const _checkConfig: IsEqual<v.InferOutput<typeof ConfigSchemaImpl>, Config> = true;

@@ -151,3 +151,45 @@ export function createSessionHealthStorage(key: string): HealthStorage {
     },
   };
 }
+
+/**
+ * The models that were measured slow on this device. A slow mark is not a
+ * health record: the model stays healthy and still serves. It only ranks after
+ * every model that is not slow. A mark has no end and is kept in memory, so it
+ * lasts until the page reloads.
+ */
+export interface SlowMarks {
+  /** Mark a model slow, with the speed that was measured. A second mark replaces the speed. */
+  mark(id: ModelId, tokensPerSecond: number): void;
+  /** The measured speed of a marked model, or `undefined` when the model is not marked. */
+  speedOf(id: ModelId): number | undefined;
+  /** Every mark, in the order the models were first marked. */
+  all(): ReadonlyMap<ModelId, number>;
+  /** Subscribe to `mark()`. Returns the function that ends the subscription. */
+  onChange(handler: () => void): () => void;
+}
+
+export function createSlowMarks(): SlowMarks {
+  const marks = new Map<ModelId, number>();
+  const subs = new Set<() => void>();
+  return {
+    mark(id, tokensPerSecond) {
+      marks.set(id, tokensPerSecond);
+      for (const handler of subs) {
+        try {
+          handler();
+        } catch {
+          /* one bad subscriber shouldn't break others */
+        }
+      }
+    },
+    speedOf: (id) => marks.get(id),
+    all: () => marks,
+    onChange(handler) {
+      subs.add(handler);
+      return () => {
+        subs.delete(handler);
+      };
+    },
+  };
+}

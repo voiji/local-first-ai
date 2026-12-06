@@ -77,6 +77,47 @@ export function rankByTier(
 }
 
 /**
+ * `ranked`, with every model that is marked slow after every model that is
+ * not. The order inside each of the two groups stays. So a slow model still
+ * serves when no other model can, and among slow models the ranking decides.
+ *
+ * It runs after `rankByTier` and wins over the tiers on purpose: a model that
+ * was measured below the speed floor on this device is behind a cloud model,
+ * whatever its tier says.
+ */
+export function slowLast(
+  ranked: readonly RegistryEntry[],
+  isSlow: (entry: RegistryEntry) => boolean,
+): readonly RegistryEntry[] {
+  return [...ranked.filter((e) => !isSlow(e)), ...ranked.filter(isSlow)];
+}
+
+/**
+ * What `target` is to the other model of `ranked`, the pair in the order of
+ * `rankByTier`. `'upgrade'`: `target` ranks first by tier and quality, and no
+ * slow mark puts it behind. `'move'`: `target` ranks first only because the
+ * other model is marked slow. `'stay'`: `target` does not rank first.
+ *
+ * `control.current` goes to the target for `'upgrade'` and for `'move'`. Who
+ * asks decides the event:
+ *
+ * - A new slow mark or a health change asks (`refresh` in `src/index.ts`).
+ *   Only `'upgrade'` fires the `upgrade` event there. A `'move'` is the way
+ *   off a slow model, and `call-slow` already reported the slow mark.
+ * - A preparation that ended asks (`wirePrepareIntoControl`). The `upgrade`
+ *   event fires there for `'upgrade'` and for `'move'`: a local model is ready
+ *   now, which is what the event says.
+ */
+export function moveOf(
+  ranked: readonly RegistryEntry[],
+  target: RegistryEntry,
+  isSlow: (entry: RegistryEntry) => boolean,
+): 'upgrade' | 'move' | 'stay' {
+  if (slowLast(ranked, isSlow)[0]?.id !== target.id) return 'stay';
+  return ranked[0]?.id === target.id ? 'upgrade' : 'move';
+}
+
+/**
  * Resolve `localPreference` against the actual ranking inputs:
  *
  *   - Explicit `'latency'` or `'quality'` is honored verbatim.

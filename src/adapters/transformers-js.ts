@@ -322,6 +322,8 @@ export function createTransformersJsAdapter(
    */
   const canLoad = (entry: RegistryEntry, av: AvailabilitySnapshot): boolean =>
     broken === null &&
+    // A stall limit left the engine with a call that has not ended (`CallQueue.stalled`).
+    queue.stalled() === null &&
     !enginePackage.refused() &&
     !owners.blocks(tenantOf(entry.id, deviceFor(entry.id, av)).key) &&
     av.transformersJs === true &&

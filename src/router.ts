@@ -1,4 +1,5 @@
 import type { LanguageModelV4, LanguageModelV4CallOptions, LanguageModelV4GenerateResult } from '@ai-sdk/provider';
+import { engineCallsOf } from './adapters/serial-model';
 import {
   type AvailabilitySnapshot,
   canLoad,
@@ -13,16 +14,17 @@ import {
   isAbort,
   isFailedFinish,
   isLocalRefusal,
+  LocalCallSlowError,
   RouterError,
 } from './errors';
 import type { EventEmitter } from './events';
-import type { Health } from './health';
+import type { Health, SlowMarks } from './health';
 import { countPromptTextChars, inferCapabilities, type RequiredCapabilities } from './pipeline/capability';
 import { diagnoseEligibility, filterEligible, localFloorOf, type PolicyConfig, type ScoreFn } from './pipeline/policy';
-import { rankByTier } from './pipeline/ranking';
+import { rankByTier, slowLast } from './pipeline/ranking';
 import { type QualityFn, resolveScore } from './quality';
 import type { Registry, RegistryEntry } from './registry';
-import { streamWithFailover } from './streaming';
+import { generateOnProvider, generateOnStream, heldEngineOf, streamWithFailover } from './streaming';
 import type { ModelId } from './types/branded';
 
 export interface RouterConfig extends PolicyConfig {
@@ -45,11 +47,83 @@ export interface RouterConfig extends PolicyConfig {
    * providers). Omitted/`'quality'` = quality-first (default).
    */
   readonly costPreference?: 'quality' | 'free';
+  /**
+   * The stall limit of a call on a local engine, in milliseconds. Omitted =
+   * `DEFAULT_LOCAL_STALL_MS`. `0` = no limit.
+   */
+  readonly localStallMs?: number;
+  /**
+   * The speed floor of a local model, in tokens per second. Omitted =
+   * `DEFAULT_MIN_LOCAL_TOKENS_PER_SECOND`. `0` = no floor.
+   */
+  readonly minLocalTokensPerSecond?: number;
+}
+
+/**
+ * The time a local engine can give no sign of life before the router reports
+ * a stall (`call-stalled`), and moves on if another model can serve. A preparation reports `prep-slow` after the same time unless
+ * `prep.budgetMs` says otherwise. The longest silence measured on a healthy
+ * engine is 16 seconds (`docs/lanes/call-time-limit.md`).
+ */
+export const DEFAULT_LOCAL_STALL_MS = 60_000;
+
+/** The default speed floor of a local model, in tokens per second. */
+export const DEFAULT_MIN_LOCAL_TOKENS_PER_SECOND = 1;
+
+/**
+ * The speed of a local model is measured over this time, from its first token.
+ * An answer that ends sooner is not measured, so a short answer trips nothing.
+ */
+export const LOCAL_SPEED_WINDOW_MS = 10_000;
+
+/**
+ * The speed that is read after a call (`speedAfterCall`) includes the time
+ * that the engine reads the prompt. The provider passes on no decode rate of
+ * the engine. So an answer with fewer output tokens than this is not measured:
+ * its time is mostly prompt reading, and an uncertain result marks nothing.
+ */
+export const LOCAL_SPEED_MIN_TOKENS = 64;
+
+/**
+ * A call that waits in the queue behind a generation that shows no token is
+ * not silent while that generation is younger than this many stall limits. After that the
+ * queued call follows the stall rule like any other.
+ */
+export const OPAQUE_QUEUE_STALL_LIMITS = 5;
+
+/**
+ * The rule of the token estimate for the speed of a local model on its stream.
+ * The engines report no token count during a stream, and the size of a stream
+ * part differs per engine. So the router counts text: each Han, Hiragana,
+ * Katakana or Hangul character is one token, and every four other characters
+ * are one token. Chinese, Japanese and Korean text has about one token per
+ * character, and four characters per token is the rule of thumb for the rest
+ * (`estimateRequestedTokens`). This constant is the four.
+ */
+export const LOCAL_CHARS_PER_TOKEN = 4;
+
+const ONE_TOKEN_CHARACTER = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
+
+/** The estimated token count of generated text. The rule is at `LOCAL_CHARS_PER_TOKEN`. */
+export function estimateTokens(text: string): number {
+  let whole = 0;
+  let others = 0;
+  for (const character of text) {
+    if (ONE_TOKEN_CHARACTER.test(character)) whole++;
+    else others += character.length;
+  }
+  return whole + others / LOCAL_CHARS_PER_TOKEN;
 }
 
 export interface RouterDeps {
   readonly registry: Registry;
   readonly health: Health;
+  /**
+   * The slow marks of the local models. The speed floor writes them, and
+   * ranking reads them. Optional; with none, no mark is kept and no model
+   * ranks as slow.
+   */
+  readonly slow?: SlowMarks;
   readonly config: RouterConfig;
   /** Local-engine availability snapshot. Defaults to NO_AVAILABILITY (no GPU, no cache). */
   readonly availability?: AvailabilitySnapshot;
@@ -57,6 +131,18 @@ export interface RouterDeps {
   readonly events?: EventEmitter;
   resolveModel(entry: RegistryEntry): LanguageModelV4;
   now(): number;
+  /**
+   * Run `run` once after `ms` milliseconds. Returns the function that cancels
+   * it. The stall limit and the speed floor use it, with `now` as their clock.
+   * Default: `setTimeout`. A test passes a timer that it moves by hand.
+   */
+  setTimer?(run: () => void, ms: number): () => void;
+  /**
+   * Whether a model can serve at this moment, apart from its health. Default:
+   * the adapters of the page (`isAvailable` or `canLoad`), which is what
+   * `pickCandidates` asks. A test passes the answer of its own adapter.
+   */
+  canServe?(entry: RegistryEntry, availability: AvailabilitySnapshot): boolean;
 }
 
 export function createRouter(deps: RouterDeps): LanguageModelV4 {
@@ -76,11 +162,38 @@ async function runFailover(
 ): Promise<LanguageModelV4GenerateResult> {
   const candidates = pickCandidates(deps, options);
   const attempts: AttemptRecord[] = [];
-  for (const entry of candidates) {
+  for (const [index, entry] of candidates.entries()) {
     const start = deps.now();
+    deps.events?.emit('attempt-start', { id: entry.id });
+    let onStream: Awaited<ReturnType<typeof generateOnStream>> | undefined;
     try {
       const model = deps.resolveModel(entry);
-      const result = await model.doGenerate(options);
+      // A model of a local engine that says `generateOn: 'stream'`
+      // (transformers.js) runs on the stream of the engine, so that each token
+      // is visible to the stall limit and the speed floor. WebLLM says
+      // `'provider'`: its stream gives a poorer result.
+      const engine = engineCallsOf(model);
+      // A slow attempt is left only if a later candidate serves at that moment.
+      const canMoveOn = (after: 'slow' | 'stall'): boolean => laterServes(deps, candidates, index, after);
+      // A call with tools stays on the provider's `doGenerate` (`generateOnProvider`),
+      // and so does every call on an engine whose stream gives a poorer result.
+      const hasTools = (options.tools?.length ?? 0) > 0;
+      if (engine !== undefined && !hasTools && engine.generateOn === 'stream') {
+        onStream = await generateOnStream(deps, entry, model, options, canMoveOn);
+        if (onStream.kind === 'generated') {
+          deps.events?.emitAttempt({ id: entry.id, ok: true });
+          return onStream.result;
+        }
+        // The catch below is the one path for an abort, as for the plain call.
+        if (onStream.kind === 'aborted') throw onStream.error;
+        attempts.push(onStream.attempt);
+        deps.events?.emitAttempt({ id: entry.id, ok: false, error: onStream.attempt.error });
+        continue;
+      }
+      const result =
+        engine === undefined
+          ? await model.doGenerate(options)
+          : await generateOnProvider(deps, entry, model, engine, options, canMoveOn);
       if (isFailedFinish(result.finishReason)) {
         // A failed finish is a failed attempt, by the same rule as a stream that
         // finishes before any output (`isFailedFinish`). Nothing reached the caller,
@@ -94,7 +207,10 @@ async function runFailover(
       deps.events?.emitAttempt({ id: entry.id, ok: true });
       return result;
     } catch (err) {
-      if (isAbort(err, options.abortSignal)) throw err;
+      if (onStream?.kind === 'aborted' || isAbort(err, options.abortSignal)) {
+        deps.events?.emit('attempt-aborted', { id: entry.id, reason: err });
+        throw err;
+      }
       attempts.push(failedAttempt(deps, entry, err, start));
       deps.events?.emitAttempt({ id: entry.id, ok: false, error: err });
     }
@@ -104,13 +220,46 @@ async function runFailover(
 }
 
 /**
+ * True if a candidate after `index` serves at this moment: it is in no health
+ * cooldown, and its adapter says that it is available or can load now. For
+ * example, while a Worker of an engine is held, the adapter says no for every
+ * tenant key that is not the holder (`owners.blocks`). The candidates of a call
+ * were healthy when the call began, and one of them can fail for another call
+ * in the meantime. The router leaves a slow
+ * or a stalled attempt only for a candidate that serves.
+ *
+ * `after: 'stall'` leaves out the candidates of the same provider. A local
+ * provider has one engine, and the call that the router leaves keeps that
+ * engine. So a model of the same engine cannot serve after a stall.
+ */
+export function laterServes(
+  deps: RouterDeps,
+  candidates: readonly RegistryEntry[],
+  index: number,
+  after: 'slow' | 'stall',
+): boolean {
+  const now = deps.now();
+  const availability = deps.availability ?? NO_AVAILABILITY;
+  const canServe = deps.canServe ?? ((e: RegistryEntry) => isAvailable(e, availability) || canLoad(e, availability));
+  const provider = candidates[index]?.provider;
+  return candidates
+    .slice(index + 1)
+    .some(
+      (e) =>
+        deps.health.isHealthy(e.id, now) && canServe(e, availability) && (after === 'slow' || e.provider !== provider),
+    );
+}
+
+/**
  * The record of one failed attempt, for `doGenerate` and `doStream` alike, with
  * the health mark that goes with it. A refusal (`isLocalRefusal`) is recorded
- * and marks nothing: the model is not broken, it cannot run in this page.
+ * and marks nothing: the model is not broken, it cannot run in this page. A slow
+ * attempt (`LocalCallSlowError`) marks no health either: the model works, and
+ * the slow mark is what ranks it last.
  */
 export function failedAttempt(deps: RouterDeps, entry: RegistryEntry, err: unknown, start: number): AttemptRecord {
   const classification = classifyError(err);
-  if (!isLocalRefusal(err)) {
+  if (!isLocalRefusal(err) && !(err instanceof LocalCallSlowError)) {
     deps.health.mark(
       entry.id,
       classification.kind,
@@ -154,7 +303,8 @@ export function routerFailure(
 ): RouterError {
   const tried = attempts.length > 0;
   const reason = tried ? 'all-exhausted' : 'no-eligible-candidates';
-  if (deps.config.pin !== undefined) return new RouterError(attempts, reason);
+  const stalled = heldEngineOf(deps);
+  if (deps.config.pin !== undefined) return new RouterError(attempts, reason, undefined, undefined, stalled);
 
   const caps = inferCapabilities(options);
   const allEntries = [...deps.registry.byId.values()];
@@ -168,8 +318,8 @@ export function routerFailure(
   // A WebLLM model that policy dropped for this call was never a candidate, so the adapter did not cost it.
   const adapterCostOne = allEntries.some((e) => e.provider === 'webllm' && !dropped.has(e.id));
   const gpuBlock = adapterCostOne ? availability.device.webllmGpuBlocked : undefined;
-  if (floor === undefined && gpuBlock === undefined) return new RouterError(attempts, reason);
-  return new RouterError(attempts, reason, floor, gpuBlock);
+  if (floor === undefined && gpuBlock === undefined && stalled === undefined) return new RouterError(attempts, reason);
+  return new RouterError(attempts, reason, floor, gpuBlock, stalled);
 }
 
 export function pickCandidates(deps: RouterDeps, options: LanguageModelV4CallOptions): readonly RegistryEntry[] {
@@ -184,13 +334,9 @@ export function pickCandidates(deps: RouterDeps, options: LanguageModelV4CallOpt
   const allEntries = [...registry.byId.values()];
   const caps = inferCapabilities(options);
   const eligible = filterEligible(caps, config, allEntries, callScore(config, caps, availability));
-  const ranked = rankByTier(
-    eligible,
-    availability,
-    caps,
-    config.quality,
-    config.localPreference,
-    config.costPreference,
+  const ranked = slowLast(
+    rankByTier(eligible, availability, caps, config.quality, config.localPreference, config.costPreference),
+    (e) => deps.slow?.speedOf(e.id) !== undefined,
   );
   const t = now();
   const ctxTokens = estimateRequestedTokens(options);
