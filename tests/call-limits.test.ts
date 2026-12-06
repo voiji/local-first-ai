@@ -15,11 +15,13 @@ import {
   InvalidProviderConfigError,
   LocalCallSlowError,
   LocalCallStalledError,
+  LocalEngineHeldError,
   RouterError,
 } from '../src/errors';
 import { createEvents, type EventMap } from '../src/events';
 import { createHealth, createSlowMarks, type Health, type SlowMarks } from '../src/health';
 import { moveOf, slowLast } from '../src/pipeline/ranking';
+import { warmUpLoader } from '../src/prep-trigger';
 import type { Registry, RegistryEntry } from '../src/registry';
 import { createRouter, estimateTokens, type RouterConfig, type RouterDeps, routerFailure } from '../src/router';
 import { resultOfParts } from '../src/streaming';
@@ -622,8 +624,10 @@ describe('step B: the engine of an abandoned call', () => {
     expect(adapter.canLoadEntry(LOCAL, AVAILABILITY)).toBe(false);
     expect(adapter.isEntryAvailable(LOCAL, AVAILABILITY)).toBe(false);
     const refused = errOf(await stateOf(model.doStream(call())));
-    expect(refused).toBe(h.attempts[0]?.error);
+    expect(refused).toBeInstanceOf(LocalEngineHeldError);
     expect(refused).toBeInstanceOf(LocalCallStalledError);
+    const held: unknown = refused instanceof LocalEngineHeldError ? refused.stall : undefined;
+    expect(held).toBe(h.attempts[0]?.error);
     // The refused call never reached the engine.
     expect(h.engine.calls).toHaveLength(1);
   });
@@ -695,19 +699,80 @@ describe('step B: the engine of an abandoned call', () => {
     expect(adapter.canLoadEntry(LOCAL, AVAILABILITY)).toBe(true);
   });
 
-  it('a call that is refused because the engine is held fails with an error that names the engine', async () => {
-    // The first call leaves the stalled engine for the cloud. The pinned call
-    // that follows has the held local model as its one candidate.
+  it('a call that arrives at a held engine and has another candidate is refused at once, and no health is marked for it', async () => {
     const h = harness();
     await Promise.all([h.router.doGenerate(call()), h.clock.advance(MINUTE)]);
+    // The cooldown of the stall itself ends. The engine is still held.
+    await h.clock.advance(MINUTE);
+    expect(h.health.isHealthy(LOCAL.id, h.clock.now())).toBe(true);
+    h.attempts.length = 0;
+    expect((await h.router.doGenerate(call())).content).toEqual(CLOUD_ANSWER);
+    expect(h.attempts.map((a) => a.id)).toEqual([LOCAL.id, CLOUD.id]);
+    expect(h.attempts[0]?.error).toBeInstanceOf(LocalEngineHeldError);
+    // The model never ran for this call: a refusal, not a failure.
+    expect(h.health.isHealthy(LOCAL.id, h.clock.now())).toBe(true);
+    expect(h.engine.calls).toHaveLength(1);
+  });
+
+  it('a pinned call that arrives at a held engine waits behind the call that was left, reports, and answers', async () => {
+    const h = harness();
+    await Promise.all([h.router.doGenerate(call()), h.clock.advance(MINUTE)]);
+    h.stalls.length = 0;
+    h.attempts.length = 0;
     const pinned = createRouter({ ...h.deps, config: { ...h.deps.config, pin: LOCAL.id } });
-    const failure = errOf(await stateOf(pinned.doGenerate(call())));
-    expect(failure).toBeInstanceOf(RouterError);
-    expect(failure instanceof RouterError && failure.attempts[0]?.error).toBeInstanceOf(LocalCallStalledError);
-    expect(failure instanceof RouterError && failure.stalled).toBeInstanceOf(LocalCallStalledError);
-    expect(failure instanceof Error && failure.message).toBe(
-      "ai-router: all-exhausted (1 attempts); a call on local model 'webllm/local-a' stalled and its engine is still held by a call that has not ended, so the models of that engine are not offered until it ends",
-    );
+    const pending = pinned.doGenerate(call());
+    await h.clock.advance(MINUTE);
+    expect(await stateOf(pending)).toBe('pending');
+    expect(h.stalls).toEqual([{ id: LOCAL.id, phase: 'queue', silentMs: MINUTE }]);
+    expect(h.engine.calls).toHaveLength(1);
+    // The call that was left ends. The engine is free, and the pinned call runs.
+    h.engine.calls[0]?.close();
+    await settle();
+    expect(h.engine.calls).toHaveLength(2);
+    h.engine.calls[1]?.token('pinned');
+    h.engine.calls[1]?.finish();
+    expect((await pending).content).toEqual([{ type: 'text', text: 'pinned' }]);
+    expect(h.attempts).toEqual([{ id: LOCAL.id, ok: true }]);
+    expect(h.clock.pending()).toBe(0);
+  });
+
+  it('a call whose other candidate is in a cooldown waits at a held engine too', async () => {
+    const h = harness();
+    await Promise.all([h.router.doGenerate(call()), h.clock.advance(MINUTE)]);
+    await h.clock.advance(MINUTE);
+    h.attempts.length = 0;
+    h.health.mark(CLOUD.id, 'network', h.clock.now());
+    const pending = h.router.doGenerate(call());
+    await settle();
+    expect(await stateOf(pending)).toBe('pending');
+    h.engine.calls[0]?.close();
+    await settle();
+    h.engine.calls[1]?.token('waited');
+    h.engine.calls[1]?.finish();
+    expect((await pending).content).toEqual([{ type: 'text', text: 'waited' }]);
+    expect(h.attempts).toEqual([{ id: LOCAL.id, ok: true }]);
+  });
+
+  it('the warm-up call of a preparation is refused at a held engine, and runs once the engine is free', async () => {
+    const { model, h } = adapted();
+    const stalled = streamed(h);
+    await h.clock.advance(MINUTE);
+    await stalled;
+    const fractions: number[] = [];
+    const load = warmUpLoader(() => model);
+    const refused = errOf(await stateOf(load(LOCAL.id, new AbortController().signal, (f) => fractions.push(f))));
+    expect(refused).toBeInstanceOf(LocalEngineHeldError);
+    // Nothing tries the load again by itself. A new start of the preparation does.
+    h.engine.calls[0]?.finish();
+    await settle();
+    h.engine.calls[1]?.finish();
+    await settle();
+    const again = load(LOCAL.id, new AbortController().signal, (f) => fractions.push(f));
+    await settle();
+    expect(h.engine.generates).toHaveLength(1);
+    h.engine.generates[0]?.answer([{ type: 'text', text: '.' }]);
+    await again;
+    expect(fractions.at(-1)).toBe(1);
   });
 
   it('a call that finds no candidate while the engine is held fails with an error that says so', async () => {
@@ -1556,6 +1621,53 @@ describe('review round three', () => {
       // 40 tokens in 20 seconds of generation, not in 140 seconds.
       expect(h.slows).toEqual([]);
     });
+  });
+
+  it('B: local only, a Worker, two models: the slow model is not left for a model that the Worker refuses', async () => {
+    const fakes = new Map([
+      ['a', createFakeEngine({ loaded: false, id: 'a' })],
+      ['b', createFakeEngine({ loaded: false, id: 'b' })],
+    ]);
+    const adapter = createTransformersJsAdapter((suffix) => {
+      const fake = fakes.get(suffix);
+      if (fake === undefined) throw new Error(`test setup: no fake for ${suffix}`);
+      return fake.inner;
+    });
+    const worker = { postMessage: () => {}, terminate: () => {} } as unknown as Worker;
+    const ctx = { hasGPU: true, workers: { 'transformers-js': worker } };
+    const A = entry('transformers-js/a', { provider: 'transformers-js', local: true, quality: 0.6, costTier: 'free' });
+    const B = entry('transformers-js/b', { provider: 'transformers-js', local: true, quality: 0.55, costTier: 'free' });
+    const av: AvailabilitySnapshot = { ...AVAILABILITY, cachedModels: new Set([A.id, B.id]), transformersJs: true };
+    const provider = adapter.createProvider();
+    const a = fakes.get('a');
+    const h = harness({
+      withCloud: false,
+      local: A,
+      localModel: provider.languageModel('a', ctx),
+      more: [{ entry: B, model: provider.languageModel('b', ctx) }],
+      availability: av,
+    });
+    const serves = (e: RegistryEntry, at: AvailabilitySnapshot): boolean =>
+      adapter.isEntryAvailable(e, at) || adapter.canLoadEntry(e, at);
+    const router = createRouter({ ...h.deps, canServe: serves });
+
+    const pending = router.doGenerate(call());
+    await settle();
+    // A loads on the Worker, so the Worker is A's for the page.
+    a?.finishLoad();
+    await settle();
+    expect(adapter.canLoadEntry(B, av)).toBe(false);
+    a?.calls[0]?.token('abcd');
+    await h.clock.advance(5 * SECOND);
+    a?.calls[0]?.token('abcd');
+    await h.clock.advance(5 * SECOND);
+    // A is below the floor, and it is still the only model that can answer.
+    expect(h.slows).toEqual([{ id: A.id, tokensPerSecond: 0.1 }]);
+    expect(await stateOf(pending)).toBe('pending');
+    expect(h.starts).toEqual([{ id: A.id }]);
+    a?.calls[0]?.finish();
+    expect((await pending).content).toEqual([{ type: 'text', text: 'abcdabcd' }]);
+    expect(h.attempts).toEqual([{ id: A.id, ok: true }]);
   });
 
   it('C: a call that waits in the queue behind a generation that shows no token is not stalled', async () => {

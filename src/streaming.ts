@@ -354,6 +354,9 @@ function watchEngineCall(
   seen.add(engine);
   const caller = options.abortSignal;
   const ctrl = new AbortController();
+  // The owner's rule on arrival: a call that no other model can serve is not
+  // refused at a held engine. It waits in the queue and reports.
+  if (!readBy.canMoveOn('stall')) engine.waitBehindHold(ctrl.signal);
   const setTimer = timerOf(deps);
   const stallMs = deps.config.localStallMs ?? DEFAULT_LOCAL_STALL_MS;
   let gone = false;

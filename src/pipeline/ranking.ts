@@ -98,9 +98,15 @@ export function slowLast(
  * slow mark puts it behind. `'move'`: `target` ranks first only because the
  * other model is marked slow. `'stay'`: `target` does not rank first.
  *
- * `control.current` goes to the target for `'upgrade'` and for `'move'`. Only
- * `'upgrade'` fires the `upgrade` event: the event says that a better model is
- * ready, and `call-slow` already reported the slow mark.
+ * `control.current` goes to the target for `'upgrade'` and for `'move'`. Who
+ * asks decides the event:
+ *
+ * - A new slow mark or a health change asks (`refresh` in `src/index.ts`).
+ *   Only `'upgrade'` fires the `upgrade` event there. A `'move'` is the way
+ *   off a slow model, and `call-slow` already reported the slow mark.
+ * - A preparation that ended asks (`wirePrepareIntoControl`). The `upgrade`
+ *   event fires there for `'upgrade'` and for `'move'`: a local model is ready
+ *   now, which is what the event says.
  */
 export function moveOf(
   ranked: readonly RegistryEntry[],

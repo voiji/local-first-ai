@@ -1,5 +1,5 @@
 import type { LanguageModelV4, LanguageModelV4CallOptions, LanguageModelV4StreamPart } from '@ai-sdk/provider';
-import { LocalCallStalledError, LocalEnginePackageError, LocalWorkerHeldError } from '../errors';
+import { LocalCallStalledError, LocalEngineHeldError, LocalEnginePackageError, LocalWorkerHeldError } from '../errors';
 
 /**
  * The package of a local engine, imported at most once for the page.
@@ -321,8 +321,10 @@ export interface LoadRules {
  *   6. A load that rejects calls `rules.loadFailed`, also after its caller has
  *      left, and the call rejects with the load's reason.
  *   7. While the queue is held by a call that a stall limit gave up on
- *      (`CallQueue.stalled`), a call rejects on arrival with that
- *      `LocalCallStalledError`. It does not wait behind a call that may never end.
+ *      (`CallQueue.stalled`), a call rejects on arrival with a
+ *      `LocalEngineHeldError` that carries that stall. It does not wait behind
+ *      a call that may never end. The exception is a call that the router lets
+ *      wait, because no other model can serve it (`EngineCalls.waitBehindHold`).
  *
  * The model that this returns reports the signs of life of its engine and the
  * phase of each call (`engineCallsOf`). The router reads them for its stall
@@ -371,9 +373,12 @@ export function loadFirst(
     options: LanguageModelV4CallOptions,
     start: (model: LanguageModelV4, options: LanguageModelV4CallOptions) => PromiseLike<T>,
   ): Promise<T> => {
-    // Rule 7. The engine is held by a call that a stall limit gave up on.
+    // Rule 7. The engine is held by a call that a stall limit gave up on. A
+    // call that the router lets wait (`EngineCalls.waitBehindHold`) goes into
+    // the queue all the same.
     const held = queue.stalled();
-    if (held !== null) throw held;
+    const waits = options.abortSignal !== undefined && holdWaiters.has(options.abortSignal);
+    if (held !== null && !waits) throw new LocalEngineHeldError(held);
     rules.refuse();
     let leave: (reason: unknown) => void = () => {};
     const left = new Promise<never>((_resolve, reject) => {
@@ -436,6 +441,9 @@ export function loadFirst(
     onAlive: queue.onAlive,
     phaseOf: (signal) => callPhases.get(signal),
     stalled: queue.stalled,
+    waitBehindHold: (signal) => {
+      holdWaiters.add(signal);
+    },
     generateOn: opts.generateOn ?? 'stream',
     opaque: () => (opaqueRuns.get(queue) ?? 0) > 0,
   });
@@ -471,6 +479,12 @@ export interface EngineCalls {
   /** The stall that left the engine with an abandoned call, or `null`. See `CallQueue.stalled`. */
   stalled(): LocalCallStalledError | null;
   /**
+   * The call that brings this `abortSignal` is not refused at a held engine.
+   * It waits for its turn behind the call that was left. The router says this
+   * for a call that no other candidate can serve.
+   */
+  waitBehindHold(signal: AbortSignal): void;
+  /**
    * Where a `doGenerate` of the router runs on this model. `'stream'`: on
    * `doStream`, where each token is visible. `'provider'`: on the provider's
    * own `doGenerate`, for an engine whose stream gives a poorer result. The
@@ -487,6 +501,7 @@ export interface EngineCalls {
 /** How many generations run on the provider's `doGenerate`, per engine queue. */
 const opaqueRuns = new WeakMap<CallQueue, number>();
 const callPhases = new WeakMap<AbortSignal, CallPhase>();
+const holdWaiters = new WeakSet<AbortSignal>();
 const engineCalls = new WeakMap<LanguageModelV4, EngineCalls>();
 
 /**

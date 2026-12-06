@@ -222,8 +222,10 @@ const PHASE_TEXT: Readonly<Record<LocalCallPhase, string>> = {
  *
  * The router cannot stop a local engine. It stops waiting. The call that it
  * left keeps its turn on the engine until it ends, and until then every model
- * of that engine reads as not available and a call on one of them rejects at
- * once with this same error. When the call ends, its answer is dropped and the
+ * of that engine reads as not available. A call that arrives in that time and
+ * that another candidate can serve is refused at once with a
+ * `LocalEngineHeldError`. A call that no other candidate can serve waits in
+ * the queue. When the call that was left ends, its answer is dropped and the
  * models read as available again.
  *
  * The router gives up only when another model can serve the call and nothing
@@ -245,6 +247,24 @@ export class LocalCallStalledError extends Error {
       `ai-router: local model '${model}' gave no sign of life for ${Math.round(silentMs / 1000)} s ${PHASE_TEXT[phase]}. The engine cannot be stopped, so its models are unavailable until the abandoned call ends`,
     );
     this.name = 'LocalCallStalledError';
+  }
+}
+
+/**
+ * A call that arrived at a local engine while a call that stalled still holds
+ * it, and that another candidate can serve. The call is refused at once and
+ * never reaches the engine. `stall` is the stall that holds the engine, and
+ * `model`, `phase` and `silentMs` are those of that stall.
+ *
+ * It is a refusal (`isLocalRefusal`): the model of this call did not run, so
+ * the router marks no health for it. A call that no other candidate can serve
+ * is not refused. It waits in the queue of the engine and reports
+ * `call-stalled`.
+ */
+export class LocalEngineHeldError extends LocalCallStalledError {
+  constructor(public readonly stall: LocalCallStalledError) {
+    super(stall.model, stall.phase, stall.silentMs);
+    this.name = 'LocalEngineHeldError';
   }
 }
 
@@ -281,7 +301,11 @@ export class LocalCallSlowError extends Error {
  * which is what keeps the model out of the next call.
  */
 export function isLocalRefusal(err: unknown): boolean {
-  return err instanceof LocalWorkerHeldError || err instanceof LocalEngineUnusableError;
+  return (
+    err instanceof LocalWorkerHeldError ||
+    err instanceof LocalEngineUnusableError ||
+    err instanceof LocalEngineHeldError
+  );
 }
 
 /**

@@ -56,6 +56,7 @@ export {
   type LocalCallPhase,
   LocalCallSlowError,
   LocalCallStalledError,
+  LocalEngineHeldError,
   LocalEnginePackageError,
   LocalEngineUnusableError,
   LocalWorkerHeldError,
