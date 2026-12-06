@@ -174,6 +174,7 @@ A local row also has:
 - `peakMemoryConfidence`: `extrapolated`, unless a person measured the number in a browser.
 - `slowOnCpu`: `true` for a model that is too slow without WebGPU. The router ranks such a model below the cloud on a device with no GPU.
 - `dtype` (transformers.js only): the ONNX build for each device kind, for example `{ "webgpu": "q4f16", "wasm": "q8" }`.
+- `measuredTokensPerSecond` (transformers.js only): the speed that a person measured, by browser engine and device, for example `{ "gecko": { "webgpu": 0.07, "wasm": 0.26 } }`. The engines are `chromium` and `gecko`. The devices are `webgpu` and `wasm`. Write only cells that a run measured, and write the warm value if a cold and a warm value exist. If both devices of one engine have a speed, the adapter loads the row on the faster device in that engine. In every other case it loads on WebGPU when the device has a GPU. The numbers exist in this file only. `docs/lanes/tjs-firefox-device.md` holds the measurements of today.
 
 ### Where the memory numbers come from
 

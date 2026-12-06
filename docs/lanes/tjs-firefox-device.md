@@ -248,3 +248,17 @@ The catalog schema is `CatalogJsonEntrySchemaImpl` in `src/adapters/catalog.ts`,
 `src/probes/device.ts` reads the user agent in `readNavigatorMemory`, `readTabBudgetMB` and `isSafari`. Tests in `tests/device-probe-env.test.ts` compare the whole capabilities object with `toStrictEqual`. A new engine field changes those expected objects wherever the test sets a known user agent.
 
 `scripts/verify-local-catalogs.ts` parses rows with `CatalogJsonSchema`. It does not list row keys, so a new optional field cannot break it.
+
+### What the lane changed
+
+The lane added the catalog field `measuredTokensPerSecond`, the device field `browserEngine`, and the build context field `browserEngine`. `pickTransformersDevice(hasGPU, measured, engine)` is the one function that decides the device. `buildTransformersSettings` and the `canLoad` gate both call it. The tenant key and the dtype follow its answer.
+
+The catalog holds the warm values of the measurements. SmolLM2-360M has Chrome `webgpu` 30.4 and Gecko `webgpu` 5.6 and `wasm` 0.51. Qwen2.5-1.5B has Chrome `webgpu` 1.35 and `wasm` 0.39, and Gecko `webgpu` 0.07 and `wasm` 0.26. The Gecko `wasm` value of Qwen is a cold value, because no warm call exists. SmolLM2 has no Chrome `wasm` cell, because nobody measured it.
+
+The `typicalFirstTokenMs` of Qwen2.5-1.5B is now 3400. It is the warm first token time of the Chrome `webgpu` run, 3.4 s. The cold times are 44.3 s in Chrome and 79.6 s in Zen.
+
+### Not done
+
+The two places in `src/index.ts` that build a `BuildContext` do not pass `browserEngine` yet. They are `prepBuildCtx` and `buildModelAndControl`. This lane may not edit that file. Until each place adds `...(device.browserEngine !== undefined && { browserEngine: device.browserEngine })`, a model that the router builds gets no engine, and it loads on WebGPU as before. The availability gate already reads the engine from the snapshot. A browser run in Zen has not been done, because this lane ran no browser.
+
+The existing expectations of `tests/device-probe-env.test.ts` now include `browserEngine` where the test sets a known user agent.
