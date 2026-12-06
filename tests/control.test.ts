@@ -3,6 +3,7 @@ import { aiRouter } from '../src';
 import transformersJsCatalogJson from '../src/adapters/transformers-js-catalog.json';
 import webllmCatalogJson from '../src/adapters/webllm-catalog.json';
 import { MissingPinnedModelError } from '../src/errors';
+import { settle } from './helpers/fake-clock';
 import { offlineAnthropic } from './helpers/offline-provider';
 
 describe('control.with(overrides)', () => {
@@ -156,8 +157,8 @@ describe('candidates reactivity', () => {
     } catch {
       /* expected */
     }
-    // Wait a microtask for the subscribe to fire.
-    await new Promise<void>((res) => setTimeout(res, 5));
+    // Let the ready promises run so that the subscription has fired.
+    await settle();
 
     expect(trace.length).toBeGreaterThan(0);
   });

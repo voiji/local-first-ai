@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'bun:test';
+import { afterEach, describe, expect, it, setSystemTime } from 'bun:test';
 import { APICallError } from '@ai-sdk/provider';
 import * as fc from 'fast-check';
 import {
@@ -147,7 +147,14 @@ describe('classifyError', () => {
       expect(classifyError(err).retryAfterMs).toBe(45_000);
     });
 
+    // The two date tests pin the system clock, so no stall of the machine
+    // between two reads of `Date.now()` can move the result.
+    afterEach(() => {
+      setSystemTime();
+    });
+
     it('parses HTTP-date Retry-After as milliseconds-from-now', () => {
+      setSystemTime(new Date(1_700_000_000_000));
       const futureDate = new Date(Date.now() + 90_000).toUTCString();
       const err = new APICallError({
         message: 'rate limit',
@@ -158,12 +165,12 @@ describe('classifyError', () => {
         isRetryable: true,
       });
       const r = classifyError(err);
-      // Allow ±2s slop for clock advancement between Date.now() calls.
-      expect(r.retryAfterMs).toBeGreaterThan(85_000);
-      expect(r.retryAfterMs).toBeLessThan(95_000);
+      // The clock is pinned to a whole second, so the date is exactly 90 s ahead.
+      expect(r.retryAfterMs).toBe(90_000);
     });
 
     it('clamps past HTTP-date Retry-After to 0', () => {
+      setSystemTime(new Date(1_700_000_000_000));
       const pastDate = new Date(Date.now() - 60_000).toUTCString();
       const err = new APICallError({
         message: 'rate limit',

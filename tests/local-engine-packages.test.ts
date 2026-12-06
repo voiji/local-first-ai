@@ -31,6 +31,7 @@ import { createHealth, type SerializedHealth } from '../src/health';
 import { probeBrowser } from '../src/probes/browser';
 import type { Registry, RegistryEntry } from '../src/registry';
 import { createRouter } from '../src/router';
+import { settle } from './helpers/fake-clock';
 import { entry as cloudEntry } from './helpers/registry-entry';
 
 const call = (): LanguageModelV4CallOptions => ({
@@ -158,7 +159,7 @@ describe('createEnginePackage', () => {
     const pkg = createEnginePackage('webllm', '@mlc-ai/web-llm', importer);
     // The promise is dropped. bun fails the run on an unhandled rejection.
     void pkg.peek();
-    await new Promise((resolve) => setTimeout(resolve, 5));
+    await settle();
     expect(await pkg.peek()).toBeNull();
   });
 
@@ -167,7 +168,9 @@ describe('createEnginePackage', () => {
     const mod = await pkg.load();
     expect(mod.prebuiltAppConfig.model_list.length).toBeGreaterThan(0);
     expect(pkg.refused()).toBe(false);
-  });
+    // The first import of the engine package parses a large module: about 1 s
+    // of CPU on a quiet machine. Nothing waits on real time, so the limit is wide.
+  }, 60_000);
 });
 
 describe('lazyModel', () => {

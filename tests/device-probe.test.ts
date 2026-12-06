@@ -32,11 +32,30 @@ describe('probeDevice', () => {
 
   it('returns hasGPU=false when requestAdapter hangs past the timeout (Firefox-quirk guard)', async () => {
     const gpu = { requestAdapter: () => new Promise<never>(() => {}) };
-    const start = Date.now();
-    const result = await probeDevice({ gpu, timeoutMs: 50 });
-    const elapsed = Date.now() - start;
-    expect(result.hasGPU).toBe(false);
-    expect(elapsed).toBeLessThan(200);
+    // The probe races the adapter against `setTimeout`. This test holds that
+    // timer and fires it by hand, so no real time passes and machine load
+    // cannot move the result. The delay it was given is the one asked for.
+    const realSetTimeout = globalThis.setTimeout;
+    const delays: number[] = [];
+    let fire: () => void = () => {};
+    Object.defineProperty(globalThis, 'setTimeout', {
+      configurable: true,
+      writable: true,
+      value: (run: () => void, ms: number): number => {
+        delays.push(ms);
+        fire = run;
+        return 0;
+      },
+    });
+    try {
+      const probing = probeDevice({ gpu, timeoutMs: 50 });
+      expect(delays).toEqual([50]);
+      fire();
+      const result = await probing;
+      expect(result.hasGPU).toBe(false);
+    } finally {
+      Object.defineProperty(globalThis, 'setTimeout', { configurable: true, writable: true, value: realSetTimeout });
+    }
   });
 
   it('returns hasGPU=true with gpuMaxBuffer=0 when adapter.limits getter throws', async () => {
