@@ -1,5 +1,5 @@
-import type { LanguageModelV4, LanguageModelV4CallOptions } from '@ai-sdk/provider';
-import { LocalEnginePackageError, LocalWorkerHeldError } from '../errors';
+import type { LanguageModelV4, LanguageModelV4CallOptions, LanguageModelV4StreamPart } from '@ai-sdk/provider';
+import { LocalCallStalledError, LocalEnginePackageError, LocalWorkerHeldError } from '../errors';
 
 /**
  * The package of a local engine, imported at most once for the page.
@@ -256,11 +256,18 @@ export function watchLoadProgress(model: LanguageModelV4, listener: LoadProgress
   };
 }
 
+/** The queue of each model that `loadFirst` handed out. */
+const engineQueues = new WeakMap<LanguageModelV4, CallQueue>();
+
 /**
  * Tell the watchers of `model` a fraction. An adapter passes this to
- * `loadFirst` as the progress callback of the model that it hands out.
+ * `loadFirst` as the progress callback of the model that it hands out. The
+ * fraction also counts as a sign of life of the engine of the model
+ * (`engineCallsOf`).
  */
 export function reportLoadProgress(model: LanguageModelV4, fraction: number): void {
+  // A fraction is a sign of life of the engine, whoever watches the load.
+  engineQueues.get(model)?.alive({ kind: 'progress' });
   const watchers = loadWatchers.get(model);
   if (watchers === undefined) return;
   for (const listener of [...watchers]) listener(fraction);
@@ -313,6 +320,13 @@ export interface LoadRules {
  *      load, so an abort alone never reaches `rules.loadFailed`.
  *   6. A load that rejects calls `rules.loadFailed`, also after its caller has
  *      left, and the call rejects with the load's reason.
+ *   7. While the queue is held by a call that a stall limit gave up on
+ *      (`CallQueue.stalled`), a call rejects on arrival with that
+ *      `LocalCallStalledError`. It does not wait behind a call that may never end.
+ *
+ * The model that this returns reports the signs of life of its engine and the
+ * phase of each call (`engineCallsOf`). The router reads them for its stall
+ * limit and its speed floor. This function holds no clock.
  *
  * Two promises per call, on purpose. The queued one holds the turn until the
  * load and the provider call are over. The returned one is the caller's: it
@@ -348,6 +362,7 @@ export function loadFirst(
     } finally {
       signal?.removeEventListener('abort', onAbort);
     }
+    queue.alive({ kind: 'loaded' });
     signal?.throwIfAborted();
   };
 
@@ -355,20 +370,49 @@ export function loadFirst(
     options: LanguageModelV4CallOptions,
     start: (model: LanguageModelV4, options: LanguageModelV4CallOptions) => PromiseLike<T>,
   ): Promise<T> => {
+    // Rule 7. The engine is held by a call that a stall limit gave up on.
+    const held = queue.stalled();
+    if (held !== null) throw held;
     rules.refuse();
     let leave: (reason: unknown) => void = () => {};
     const left = new Promise<never>((_resolve, reject) => {
       leave = reject;
     });
+    // The phase is kept under the signal the caller gave: it is the one thing
+    // that the caller and this call both hold (see `EngineCalls.phaseOf`).
+    const own = options.abortSignal;
+    const phase = (now: CallPhase): void => {
+      if (own !== undefined) callPhases.set(own, now);
+    };
+    phase('queue');
     const queued = serialModel(
       withCalls(calls, {
         doGenerate: async (o) => {
-          await loaded(o.abortSignal, leave);
-          return calls.doGenerate(o);
+          phase('load');
+          try {
+            await loaded(o.abortSignal, leave);
+            phase('generation');
+            return await calls.doGenerate(o);
+          } finally {
+            phase('over');
+            queue.alive({ kind: 'end' });
+          }
         },
         doStream: async (o) => {
-          await loaded(o.abortSignal, leave);
-          return calls.doStream(o);
+          phase('load');
+          const over = (): void => {
+            phase('over');
+            queue.alive({ kind: 'end' });
+          };
+          try {
+            await loaded(o.abortSignal, leave);
+            phase('generation');
+            const result = await calls.doStream(o);
+            return { ...result, stream: tapped(result.stream, (part) => queue.alive({ kind: 'part', part }), over) };
+          } catch (reason) {
+            over();
+            throw reason;
+          }
         },
       }),
       queue,
@@ -376,9 +420,89 @@ export function loadFirst(
     return Promise.race([start(queued, options), left]);
   };
 
-  return withCalls(calls, {
-    doGenerate: async (options) => run(options, (model, o) => model.doGenerate(o)),
-    doStream: async (options) => run(options, (model, o) => model.doStream(o)),
+  const model = withCalls(calls, {
+    doGenerate: async (options) => run(options, (queued, o) => queued.doGenerate(o)),
+    doStream: async (options) => run(options, (queued, o) => queued.doStream(o)),
+  });
+  engineQueues.set(model, queue);
+  engineCalls.set(model, {
+    onAlive: queue.onAlive,
+    phaseOf: (signal) => callPhases.get(signal),
+    stalled: queue.stalled,
+  });
+  return model;
+}
+
+/** Where one call on a model of `loadFirst` is. `'over'` from the end of its provider call on. */
+export type CallPhase = 'queue' | 'load' | 'generation' | 'over';
+
+/**
+ * A sign of life of an engine: something that only a working engine does.
+ * `'turn'` is the grant of the queue turn to a call. `'progress'` is a fraction
+ * that the load step reported. `'loaded'` is the end of a load. `'part'` is a
+ * part that the provider stream of the running call produced. `'end'` is the
+ * end of the provider call that had the turn.
+ */
+export type EngineSign =
+  | { readonly kind: 'turn' | 'progress' | 'loaded' | 'end' }
+  | { readonly kind: 'part'; readonly part: LanguageModelV4StreamPart };
+
+/** What the router can ask about a model that `loadFirst` handed out. See `engineCallsOf`. */
+export interface EngineCalls {
+  /**
+   * Hear every sign of life of the engine of the model, from every call on
+   * every model of that engine. A call that waits for its turn hears the signs
+   * of the call that runs. Returns the function that stops the watch.
+   */
+  onAlive(listener: (sign: EngineSign) => void): () => void;
+  /** Where the call that was given this `abortSignal` is. `undefined` for a signal that no call brought. */
+  phaseOf(signal: AbortSignal): CallPhase | undefined;
+  /** The stall that left the engine with an abandoned call, or `null`. See `CallQueue.stalled`. */
+  stalled(): LocalCallStalledError | null;
+}
+
+const callPhases = new WeakMap<AbortSignal, CallPhase>();
+const engineCalls = new WeakMap<LanguageModelV4, EngineCalls>();
+
+/**
+ * The calls of the engine behind `model`, when `model` is what `loadFirst`
+ * handed out. `undefined` for every other model: a cloud model, the Prompt API
+ * model, a model of a test.
+ *
+ * It is by model for the reason `watchLoadProgress` is: the call options of
+ * `LanguageModelV4` have no place for a callback, and the configuration of a
+ * router does not reach an adapter. So the router keeps the clock, and asks
+ * here what the engine did.
+ */
+export function engineCallsOf(model: LanguageModelV4): EngineCalls | undefined {
+  return engineCalls.get(model);
+}
+
+/**
+ * `source`, with `onPart` called for each part at the moment the provider
+ * produced it, and `onEnd` called once when the source has ended or failed.
+ * `untilEnd` reads this stream as fast as the provider produces, so the
+ * moments are those of the engine and not those of a consumer.
+ */
+function tapped<T>(source: ReadableStream<T>, onPart: (part: T) => void, onEnd: () => void): ReadableStream<T> {
+  const reader = source.getReader();
+  return new ReadableStream<T>({
+    async pull(controller) {
+      try {
+        const next = await reader.read();
+        if (next.done) {
+          onEnd();
+          controller.close();
+          return;
+        }
+        onPart(next.value);
+        controller.enqueue(next.value);
+      } catch (reason) {
+        onEnd();
+        controller.error(reason);
+      }
+    },
+    cancel: (reason) => reader.cancel(reason),
   });
 }
 
@@ -394,6 +518,22 @@ export interface CallQueue {
    * one of the two is called, once.
    */
   take(signal: AbortSignal | undefined, run: (release: Release) => void, refuse: (reason: unknown) => void): void;
+  /** Tell every listener of `onAlive` a sign of life. The queue tells `'turn'` itself. */
+  alive(sign: EngineSign): void;
+  /** Hear every sign of life told to this queue. Returns the function that stops the watch. */
+  onAlive(listener: (sign: EngineSign) => void): () => void;
+  /**
+   * The stall that left the turn with an abandoned call, or `null`.
+   *
+   * A stall limit cannot stop an engine. It aborts the signal of its call with a
+   * `LocalCallStalledError` as the reason and stops waiting. When that call has
+   * the turn, or waits behind the call that has it, the queue keeps the error
+   * here. The turn stays with the call that runs, so no later call meets the
+   * engine while the old call is in it, and a late answer has no other call to
+   * reach. When the call that has the turn ends, the turn is released and this
+   * answers `null` again.
+   */
+  stalled(): LocalCallStalledError | null;
 }
 
 /**
@@ -403,12 +543,29 @@ export interface CallQueue {
 export function createCallQueue(): CallQueue {
   let busy = false;
   const waiting: Array<() => void> = [];
+  const listeners = new Set<(sign: EngineSign) => void>();
+  let stall: LocalCallStalledError | null = null;
 
-  const grant = (run: (release: Release) => void): void => {
+  const alive = (sign: EngineSign): void => {
+    for (const listener of Array.from(listeners)) listener(sign);
+  };
+
+  /** Keeps the reason when it is a stall. Only called while a call has the turn. */
+  const noteStall = (reason: unknown): void => {
+    if (reason instanceof LocalCallStalledError) stall = reason;
+  };
+
+  const grant = (signal: AbortSignal | undefined, run: (release: Release) => void): void => {
     let released = false;
+    const onAbort = (): void => noteStall(signal?.reason);
+    signal?.addEventListener('abort', onAbort, { once: true });
+    alive({ kind: 'turn' });
     run(() => {
       if (released) return;
       released = true;
+      signal?.removeEventListener('abort', onAbort);
+      // The call that held the turn is over, so the engine is free again.
+      stall = null;
       const next = waiting.shift();
       if (next === undefined) busy = false;
       else next();
@@ -423,22 +580,33 @@ export function createCallQueue(): CallQueue {
       }
       if (!busy) {
         busy = true;
-        grant(run);
+        grant(signal, run);
         return;
       }
       // A waiter that aborts leaves the list. It held no turn, so nothing is
-      // released: the call behind it still waits for the call that runs.
+      // released: the call behind it still waits for the call that runs. A
+      // waiter that leaves because of a stall says that the call that runs
+      // was silent for the whole limit.
       const onAbort = (): void => {
         waiting.splice(waiting.indexOf(start), 1);
+        noteStall(signal?.reason);
         refuse(signal?.reason);
       };
       const start = (): void => {
         signal?.removeEventListener('abort', onAbort);
-        grant(run);
+        grant(signal, run);
       };
       waiting.push(start);
       signal?.addEventListener('abort', onAbort, { once: true });
     },
+    alive,
+    onAlive(listener) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    stalled: () => stall,
   };
 }
 

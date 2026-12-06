@@ -1,4 +1,4 @@
-import type { ClassifiedError } from './errors';
+import type { ClassifiedError, LocalCallPhase } from './errors';
 import type { DropReason } from './pipeline/policy';
 
 export interface UpgradeEvent {
@@ -10,6 +10,41 @@ export interface AttemptEvent {
   readonly id: string;
   readonly ok: boolean;
   readonly error?: unknown;
+}
+
+/**
+ * Fires when the router starts an attempt on a candidate, before it asks the
+ * model anything. The `attempt` event for the same candidate follows when the
+ * attempt has settled. An attempt on a local model can wait for a long time in
+ * between (a queue, a load), and this event is what says which model the call
+ * waits for.
+ */
+export interface AttemptStartEvent {
+  readonly id: string;
+}
+
+/**
+ * Fires when the stall limit (`localStallMs`) ends the wait for a local model:
+ * the engine gave no sign of life for the limit. `phase` says where the call
+ * was, `silentMs` is the time since the last sign of life. Before the first
+ * token reached the caller, an `attempt` event with `ok: false` and a
+ * `LocalCallStalledError` follows. After it, the stream of the caller ends with
+ * that error, and this event is the only one.
+ */
+export interface CallStalledEvent {
+  readonly id: string;
+  readonly phase: LocalCallPhase;
+  readonly silentMs: number;
+}
+
+/**
+ * Fires once per call when a local model wrote fewer tokens per second than
+ * the floor (`minLocalTokensPerSecond`). `tokensPerSecond` is the measured
+ * speed. The model is marked slow from then on (`control.slow`).
+ */
+export interface CallSlowEvent {
+  readonly id: string;
+  readonly tokensPerSecond: number;
 }
 
 export interface PrepErrorEvent {
@@ -91,6 +126,9 @@ export interface PrepSlowEvent {
 export type EventMap = {
   upgrade: UpgradeEvent;
   attempt: AttemptEvent;
+  'attempt-start': AttemptStartEvent;
+  'call-stalled': CallStalledEvent;
+  'call-slow': CallSlowEvent;
   'prep-error': PrepErrorEvent;
   'prep-deferred': PrepDeferredEvent;
   'prep-slow': PrepSlowEvent;
@@ -120,6 +158,9 @@ export function createEvents(): EventEmitter {
   const subs: Subs = {
     upgrade: new Set(),
     attempt: new Set(),
+    'attempt-start': new Set(),
+    'call-stalled': new Set(),
+    'call-slow': new Set(),
     'prep-error': new Set(),
     'prep-deferred': new Set(),
     'prep-slow': new Set(),

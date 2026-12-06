@@ -1,9 +1,20 @@
 import type {
+  LanguageModelV4,
   LanguageModelV4CallOptions,
+  LanguageModelV4Content,
+  LanguageModelV4GenerateResult,
   LanguageModelV4StreamPart,
   LanguageModelV4StreamResult,
 } from '@ai-sdk/provider';
-import { type AttemptRecord, failedFinishError, isAbort, isFailedFinish } from './errors';
+import { type EngineCalls, engineCallsOf } from './adapters/serial-model';
+import {
+  type AttemptRecord,
+  failedFinishError,
+  isAbort,
+  isFailedFinish,
+  type LocalCallSlowError,
+  type LocalCallStalledError,
+} from './errors';
 import type { RegistryEntry } from './registry';
 import { failedAttempt, pickCandidates, type RouterDeps, routerFailure } from './router';
 
@@ -43,7 +54,8 @@ export async function streamWithFailover(
   const candidates = pickCandidates(deps, options);
   const attempts: AttemptRecord[] = [];
   for (const entry of candidates) {
-    const outcome = await tryCandidate(deps, entry, options);
+    deps.events?.emit('attempt-start', { id: entry.id });
+    const outcome = await tryCandidate(deps, entry, options, 'stream');
     if (outcome.kind === 'committed') {
       deps.events?.emitAttempt({ id: entry.id, ok: true });
       return outcome.result;
@@ -60,21 +72,44 @@ type Outcome =
   | { kind: 'aborted'; error: unknown }
   | { kind: 'attempt'; attempt: AttemptRecord };
 
+/**
+ * Who gets the parts of an attempt. `'stream'`: the caller of `doStream`, part
+ * by part. `'generate'`: the router, which hands the caller one result at the
+ * end (`generateOnStream`), so nothing reaches the caller before the end.
+ */
+type Reader = 'stream' | 'generate';
+
 async function tryCandidate(
   deps: RouterDeps,
   entry: RegistryEntry,
   options: LanguageModelV4CallOptions,
+  readBy: Reader,
+  /** The model of the entry, when the caller of this has built it already. */
+  built?: LanguageModelV4,
 ): Promise<Outcome> {
   const start = deps.now();
+  let watch: CallWatch = NO_WATCH;
+
+  // The one rule for a failure before the commit. A limit of the router itself
+  // (`watch.own`) is tested BEFORE the abort rule: the router ends its own wait
+  // by aborting the signal that it gave the model, and that must never read as
+  // an abort of the caller.
+  const failed = (err: unknown): Outcome => {
+    watch.end();
+    const own = watch.own();
+    if (own !== undefined) return makeAttempt(deps, entry, own, start);
+    if (isAbort(err, options.abortSignal)) return { kind: 'aborted', error: err };
+    return makeAttempt(deps, entry, err, start);
+  };
 
   let result: LanguageModelV4StreamResult;
   try {
-    result = await deps.resolveModel(entry).doStream(options);
+    const model = built ?? deps.resolveModel(entry);
+    const engine = engineCallsOf(model);
+    if (engine !== undefined) watch = watchEngineCall(deps, entry, engine, options, readBy);
+    result = await watch.wait(model.doStream(watch.optionsFor(options)));
   } catch (err) {
-    if (isAbort(err, options.abortSignal)) {
-      return { kind: 'aborted', error: err };
-    }
-    return makeAttempt(deps, entry, err, start);
+    return failed(err);
   }
 
   const reader = result.stream.getReader();
@@ -83,19 +118,20 @@ async function tryCandidate(
   while (true) {
     let chunk: Awaited<ReturnType<typeof reader.read>>;
     try {
-      chunk = await reader.read();
+      chunk = await watch.wait(reader.read());
     } catch (err) {
-      reader.releaseLock();
-      if (isAbort(err, options.abortSignal)) {
-        return { kind: 'aborted', error: err };
-      }
-      return makeAttempt(deps, entry, err, start);
+      // The watch left a stream that is still open, so the provider is told to
+      // stop. A stream that failed by itself has nothing left to stop.
+      if (watch.left()) stopUpstream(reader, err);
+      else reader.releaseLock();
+      return failed(err);
     }
 
     // A provider can report the caller's abort without throwing: it closes the
     // stream, or it sends an error part. Both go through the same rule as a throw.
     if (chunk.done) {
       reader.releaseLock();
+      watch.end();
       // There is no error here to test by name, so only the first half of the
       // `isAbort` rule can apply: the caller's own signal is aborted.
       const signal = options.abortSignal;
@@ -109,10 +145,7 @@ async function tryCandidate(
 
     if (part.type === 'error') {
       stopUpstream(reader, part.error);
-      if (isAbort(part.error, options.abortSignal)) {
-        return { kind: 'aborted', error: part.error };
-      }
-      return makeAttempt(deps, entry, part.error, start);
+      return failed(part.error);
     }
 
     // A finish part that arrives before any output chunk decides the candidate.
@@ -121,11 +154,13 @@ async function tryCandidate(
       const signal = options.abortSignal;
       if (signal?.aborted === true) {
         stopUpstream(reader, signal.reason);
+        watch.end();
         return { kind: 'aborted', error: signal.reason };
       }
       if (isFailedFinish(part.finishReason)) {
         const failure = failedFinishError('stream', part.finishReason);
         stopUpstream(reader, failure);
+        watch.end();
         return makeAttempt(deps, entry, failure, start);
       }
     }
@@ -133,7 +168,7 @@ async function tryCandidate(
     // A normal finish with no output chunk is a complete answer (for example only
     // `custom` parts). It is delivered, not dropped.
     if (isCommitPart(part) || part.type === 'finish') {
-      const wrapped = buildCommittedStream(buffered, part, reader);
+      const wrapped = buildCommittedStream(buffered, part, reader, watch);
       return {
         kind: 'committed',
         result: { ...result, stream: wrapped },
@@ -142,6 +177,83 @@ async function tryCandidate(
 
     buffered.push(part);
   }
+}
+
+/**
+ * The watch of the router over one attempt on a model of a local engine
+ * (`engineCallsOf`). An attempt on any other model has `NO_WATCH`, which
+ * changes nothing: the model gets the caller's options and every wait is the
+ * plain promise.
+ *
+ * A local engine cannot be stopped from outside. So the watch never waits for
+ * the engine to agree: when it leaves, `wait` rejects at once, the signal that
+ * the model was given aborts, and the engine side ends when it ends.
+ */
+interface CallWatch {
+  /** The options for the model: the caller's, with the signal of the watch. */
+  optionsFor(options: LanguageModelV4CallOptions): LanguageModelV4CallOptions;
+  /**
+   * `pending`, or a rejection the moment the watch leaves: with the reason of
+   * the caller's abort, or with the limit of the router that fired.
+   */
+  wait<T>(pending: PromiseLike<T>): Promise<T>;
+  /** The limit of the router that ended the attempt, if one did. */
+  own(): LocalCallStalledError | LocalCallSlowError | undefined;
+  /** True once the watch has left: the caller aborted, or a limit fired. */
+  left(): boolean;
+  /** The attempt is over. Stops every timer and every listener. */
+  end(): void;
+}
+
+const NO_WATCH: CallWatch = {
+  optionsFor: (options) => options,
+  wait: (pending) => Promise.resolve(pending),
+  own: () => undefined,
+  left: () => false,
+  end: () => undefined,
+};
+
+function watchEngineCall(
+  _deps: RouterDeps,
+  _entry: RegistryEntry,
+  _engine: EngineCalls,
+  options: LanguageModelV4CallOptions,
+  _readBy: Reader,
+): CallWatch {
+  const caller = options.abortSignal;
+  const ctrl = new AbortController();
+  let gone = false;
+  let giveUp: (reason: unknown) => void = () => undefined;
+  const gaveUp = new Promise<never>((_resolve, reject) => {
+    giveUp = reject;
+  });
+  // A watch that leaves while nothing waits has no reader for its rejection.
+  gaveUp.catch(() => undefined);
+
+  const leave = (reason: unknown): void => {
+    if (gone) return;
+    gone = true;
+    end();
+    ctrl.abort(reason);
+    giveUp(reason);
+  };
+
+  const onCallerAbort = (): void => leave(caller?.reason);
+
+  const end = (): void => {
+    caller?.removeEventListener('abort', onCallerAbort);
+  };
+
+  if (caller?.aborted === true) onCallerAbort();
+  else caller?.addEventListener('abort', onCallerAbort, { once: true });
+
+  return {
+    optionsFor: (given) => ({ ...given, abortSignal: ctrl.signal }),
+    wait: (pending) => Promise.race([pending, gaveUp]),
+    own: () => undefined,
+    left: () => gone,
+    end,
+  };
 }
 
 /**
@@ -164,6 +276,7 @@ function buildCommittedStream(
   buffered: readonly LanguageModelV4StreamPart[],
   current: LanguageModelV4StreamPart,
   reader: ReadableStreamDefaultReader<LanguageModelV4StreamPart>,
+  watch: CallWatch,
 ): ReadableStream<LanguageModelV4StreamPart> {
   const replay = [...buffered, current];
   let replayIdx = 0;
@@ -182,21 +295,28 @@ function buildCommittedStream(
         return;
       }
       try {
-        const { value, done } = await reader.read();
+        const { value, done } = await watch.wait(reader.read());
         if (done) {
+          watch.end();
           controller.close();
           release();
           return;
         }
         controller.enqueue(value);
       } catch (err) {
-        controller.error(err);
+        watch.end();
+        // The watch left a stream that is still open: the caller aborted, or a
+        // limit of the router fired. The provider is told to stop, and the
+        // stream ends here at once, with the limit when it was one.
+        if (watch.left()) reader.cancel(err).catch(() => undefined);
+        controller.error(watch.own() ?? err);
         release();
       }
     },
     // Cancel the upstream FIRST, then release. A released reader cannot cancel:
     // `reader.cancel()` rejects on it, and the provider stream keeps running.
     async cancel(reason) {
+      watch.end();
       try {
         await reader.cancel(reason);
       } finally {
@@ -204,4 +324,154 @@ function buildCommittedStream(
       }
     },
   });
+}
+
+type Generated =
+  | { kind: 'generated'; result: LanguageModelV4GenerateResult }
+  | { kind: 'aborted'; error: unknown }
+  | { kind: 'attempt'; attempt: AttemptRecord };
+
+/**
+ * One `doGenerate` attempt on a model of a local engine, run on the stream of
+ * the engine. The router reads the stream to its end and hands the caller one
+ * result, so the caller sees what `doGenerate` gives: nothing before the end.
+ * On the stream each token is visible, which the provider's own `doGenerate`
+ * does not give. The stall limit and the speed floor need that.
+ *
+ * Nothing reaches the caller before the end, so any failure up to the end is a
+ * failed attempt and the router goes on: an `error` part, a stream that fails
+ * or closes with no `finish` part, a failed finish, a limit of the router.
+ */
+export async function generateOnStream(
+  deps: RouterDeps,
+  entry: RegistryEntry,
+  model: LanguageModelV4,
+  options: LanguageModelV4CallOptions,
+): Promise<Generated> {
+  const start = deps.now();
+  const outcome = await tryCandidate(deps, entry, options, 'generate', model);
+  if (outcome.kind !== 'committed') return outcome;
+
+  const parts: LanguageModelV4StreamPart[] = [];
+  const reader = outcome.result.stream.getReader();
+  const failed = (err: unknown): Generated => {
+    // A limit of the router is not named `AbortError`, so only an abort of the
+    // caller passes this test.
+    if (isAbort(err, options.abortSignal)) return { kind: 'aborted', error: err };
+    return { kind: 'attempt', attempt: failedAttempt(deps, entry, err, start) };
+  };
+  try {
+    for (;;) {
+      const next = await reader.read();
+      if (next.done) break;
+      if (next.value.type === 'error') {
+        reader.cancel(next.value.error).catch(() => undefined);
+        return failed(next.value.error);
+      }
+      parts.push(next.value);
+    }
+  } catch (err) {
+    return failed(err);
+  }
+
+  const result = resultOfParts(outcome.result, parts);
+  if (result === undefined) return failed(new Error('stream ended before a finish part'));
+  if (isFailedFinish(result.finishReason)) {
+    const signal = options.abortSignal;
+    if (signal?.aborted === true) return { kind: 'aborted', error: signal.reason };
+    return failed(failedFinishError('generation', result.finishReason, result));
+  }
+  return { kind: 'generated', result };
+}
+
+/**
+ * The `doGenerate` result that the parts of a finished stream amount to, or
+ * `undefined` when the stream had no `finish` part.
+ *
+ * Text and reasoning: one content part per block, in the order the blocks
+ * began, holding the joined deltas. A tool call, a tool result, a file, a
+ * source and the other whole parts: as they are, in order. The deltas of a
+ * tool input are dropped, because the `tool-call` part that follows holds the
+ * whole input. Warnings come from `stream-start`, the response metadata from
+ * `response-metadata`, and the finish reason, the usage and the provider
+ * metadata from `finish`.
+ */
+export function resultOfParts(
+  stream: Pick<LanguageModelV4StreamResult, 'request' | 'response'>,
+  parts: readonly LanguageModelV4StreamPart[],
+): LanguageModelV4GenerateResult | undefined {
+  const content: LanguageModelV4Content[] = [];
+  const open = new Map<string, { type: 'text' | 'reasoning'; text: string }>();
+  let warnings: LanguageModelV4GenerateResult['warnings'] = [];
+  let metadata: NonNullable<LanguageModelV4GenerateResult['response']> = {};
+  let finish: Extract<LanguageModelV4StreamPart, { type: 'finish' }> | undefined;
+
+  const block = (type: 'text' | 'reasoning', id: string): { type: 'text' | 'reasoning'; text: string } => {
+    const key = `${type}:${id}`;
+    const hit = open.get(key);
+    if (hit !== undefined) return hit;
+    const made = { type, text: '' };
+    open.set(key, made);
+    content.push(made);
+    return made;
+  };
+
+  for (const part of parts) {
+    switch (part.type) {
+      case 'text-start':
+        block('text', part.id);
+        break;
+      case 'text-delta':
+        block('text', part.id).text += part.delta;
+        break;
+      case 'text-end':
+        open.delete(`text:${part.id}`);
+        break;
+      case 'reasoning-start':
+        block('reasoning', part.id);
+        break;
+      case 'reasoning-delta':
+        block('reasoning', part.id).text += part.delta;
+        break;
+      case 'reasoning-end':
+        open.delete(`reasoning:${part.id}`);
+        break;
+      case 'stream-start':
+        warnings = part.warnings;
+        break;
+      case 'response-metadata':
+        metadata = {
+          ...metadata,
+          ...(part.id !== undefined && { id: part.id }),
+          ...(part.timestamp !== undefined && { timestamp: part.timestamp }),
+          ...(part.modelId !== undefined && { modelId: part.modelId }),
+        };
+        break;
+      case 'finish':
+        finish = part;
+        break;
+      case 'tool-input-start':
+      case 'tool-input-delta':
+      case 'tool-input-end':
+      case 'ping':
+      case 'raw':
+      case 'error':
+        break;
+      default:
+        content.push(part);
+    }
+  }
+
+  if (finish === undefined) return undefined;
+  const headers = stream.response?.headers;
+  const response = { ...metadata, ...(headers !== undefined && { headers }) };
+  return {
+    content,
+    finishReason: finish.finishReason,
+    usage: finish.usage,
+    warnings,
+    ...(finish.providerMetadata !== undefined && { providerMetadata: finish.providerMetadata }),
+    ...(stream.request !== undefined && { request: stream.request }),
+    ...(Object.keys(response).length > 0 && { response }),
+  };
 }

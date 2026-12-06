@@ -1,4 +1,5 @@
 import type { LanguageModelV4, LanguageModelV4CallOptions, LanguageModelV4GenerateResult } from '@ai-sdk/provider';
+import { engineCallsOf } from './adapters/serial-model';
 import {
   type AvailabilitySnapshot,
   canLoad,
@@ -16,13 +17,13 @@ import {
   RouterError,
 } from './errors';
 import type { EventEmitter } from './events';
-import type { Health } from './health';
+import type { Health, SlowMarks } from './health';
 import { countPromptTextChars, inferCapabilities, type RequiredCapabilities } from './pipeline/capability';
 import { diagnoseEligibility, filterEligible, localFloorOf, type PolicyConfig, type ScoreFn } from './pipeline/policy';
 import { rankByTier } from './pipeline/ranking';
 import { type QualityFn, resolveScore } from './quality';
 import type { Registry, RegistryEntry } from './registry';
-import { streamWithFailover } from './streaming';
+import { generateOnStream, streamWithFailover } from './streaming';
 import type { ModelId } from './types/branded';
 
 export interface RouterConfig extends PolicyConfig {
@@ -45,11 +46,44 @@ export interface RouterConfig extends PolicyConfig {
    * providers). Omitted/`'quality'` = quality-first (default).
    */
   readonly costPreference?: 'quality' | 'free';
+  /**
+   * The stall limit of a call on a local engine, in milliseconds. Omitted =
+   * `DEFAULT_LOCAL_STALL_MS`. `0` = no limit.
+   */
+  readonly localStallMs?: number;
+  /**
+   * The speed floor of a local model, in tokens per second. Omitted =
+   * `DEFAULT_MIN_LOCAL_TOKENS_PER_SECOND`. `0` = no floor.
+   */
+  readonly minLocalTokensPerSecond?: number;
 }
+
+/**
+ * The time a local engine can give no sign of life before the router stops
+ * waiting for it. A preparation reports `prep-slow` after the same time unless
+ * `prep.budgetMs` says otherwise. The longest silence measured on a healthy
+ * engine is 16 seconds (`docs/lanes/call-time-limit.md`).
+ */
+export const DEFAULT_LOCAL_STALL_MS = 60_000;
+
+/** The default speed floor of a local model, in tokens per second. */
+export const DEFAULT_MIN_LOCAL_TOKENS_PER_SECOND = 1;
+
+/**
+ * The speed of a local model is measured over this time, from its first token.
+ * An answer that ends sooner is not measured, so a short answer trips nothing.
+ */
+export const LOCAL_SPEED_WINDOW_MS = 10_000;
 
 export interface RouterDeps {
   readonly registry: Registry;
   readonly health: Health;
+  /**
+   * The slow marks of the local models. The speed floor writes them, and
+   * ranking reads them. Optional; with none, no mark is kept and no model
+   * ranks as slow.
+   */
+  readonly slow?: SlowMarks;
   readonly config: RouterConfig;
   /** Local-engine availability snapshot. Defaults to NO_AVAILABILITY (no GPU, no cache). */
   readonly availability?: AvailabilitySnapshot;
@@ -57,6 +91,12 @@ export interface RouterDeps {
   readonly events?: EventEmitter;
   resolveModel(entry: RegistryEntry): LanguageModelV4;
   now(): number;
+  /**
+   * Run `run` once after `ms` milliseconds. Returns the function that cancels
+   * it. The stall limit and the speed floor use it, with `now` as their clock.
+   * Default: `setTimeout`. A test passes a timer that it moves by hand.
+   */
+  setTimer?(run: () => void, ms: number): () => void;
 }
 
 export function createRouter(deps: RouterDeps): LanguageModelV4 {
@@ -78,8 +118,25 @@ async function runFailover(
   const attempts: AttemptRecord[] = [];
   for (const entry of candidates) {
     const start = deps.now();
+    deps.events?.emit('attempt-start', { id: entry.id });
+    let onStream: Awaited<ReturnType<typeof generateOnStream>> | undefined;
     try {
       const model = deps.resolveModel(entry);
+      // A model of a local engine that reports its calls (WebLLM and
+      // transformers.js) runs on the stream of the engine, so that each token
+      // is visible to the stall limit and the speed floor.
+      if (engineCallsOf(model) !== undefined) {
+        onStream = await generateOnStream(deps, entry, model, options);
+        if (onStream.kind === 'generated') {
+          deps.events?.emitAttempt({ id: entry.id, ok: true });
+          return onStream.result;
+        }
+        // The catch below is the one path for an abort, as for the plain call.
+        if (onStream.kind === 'aborted') throw onStream.error;
+        attempts.push(onStream.attempt);
+        deps.events?.emitAttempt({ id: entry.id, ok: false, error: onStream.attempt.error });
+        continue;
+      }
       const result = await model.doGenerate(options);
       if (isFailedFinish(result.finishReason)) {
         // A failed finish is a failed attempt, by the same rule as a stream that
@@ -94,7 +151,7 @@ async function runFailover(
       deps.events?.emitAttempt({ id: entry.id, ok: true });
       return result;
     } catch (err) {
-      if (isAbort(err, options.abortSignal)) throw err;
+      if (onStream?.kind === 'aborted' || isAbort(err, options.abortSignal)) throw err;
       attempts.push(failedAttempt(deps, entry, err, start));
       deps.events?.emitAttempt({ id: entry.id, ok: false, error: err });
     }
