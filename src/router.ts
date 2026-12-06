@@ -60,8 +60,8 @@ export interface RouterConfig extends PolicyConfig {
 }
 
 /**
- * The time a local engine can give no sign of life before the router stops
- * waiting for it. A preparation reports `prep-slow` after the same time unless
+ * The time a local engine can give no sign of life before the router reports
+ * a stall (`call-stalled`), and moves on if another model can serve. A preparation reports `prep-slow` after the same time unless
  * `prep.budgetMs` says otherwise. The longest silence measured on a healthy
  * engine is 16 seconds (`docs/lanes/call-time-limit.md`).
  */

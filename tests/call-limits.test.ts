@@ -1038,12 +1038,14 @@ describe('review round one', () => {
     // The cloud was healthy when the call began. It fails for another call now.
     h.health.mark(CLOUD.id, 'network', h.clock.now());
     h.engine.calls[0]?.token('abcd');
-    await h.clock.advance(10_000);
-    expect(h.slows).toEqual([{ id: LOCAL.id, tokensPerSecond: 0 }]);
+    await h.clock.advance(5_000);
+    h.engine.calls[0]?.token('abcd');
+    await h.clock.advance(5_000);
+    expect(h.slows).toEqual([{ id: LOCAL.id, tokensPerSecond: 0.1 }]);
     expect(await stateOf(pending)).toBe('pending');
     h.engine.calls[0]?.token('abcd');
     h.engine.calls[0]?.finish();
-    expect((await pending).content).toEqual([{ type: 'text', text: 'abcdabcd' }]);
+    expect((await pending).content).toEqual([{ type: 'text', text: 'abcdabcdabcd' }]);
     expect(h.cloud.calls()).toBe(0);
     expect(h.attempts).toEqual([{ id: LOCAL.id, ok: true }]);
   });
@@ -1342,8 +1344,39 @@ describe('the owner rule: a stall moves on when another model can serve, and oth
     expect(h.clock.pending()).toBe(0);
   });
 
+  it('silence right after the first token is a stall and not a slow model: the call recovers with no slow mark', async () => {
+    const h = harness({ withCloud: false });
+    const pending = h.router.doGenerate(call());
+    await settle();
+    h.engine.calls[0]?.token('one');
+    await h.clock.advance(2 * MINUTE);
+    expect(h.stalls).toHaveLength(2);
+    expect(h.slows).toEqual([]);
+    h.engine.calls[0]?.token(' two');
+    h.engine.calls[0]?.finish();
+    expect((await pending).content).toEqual([{ type: 'text', text: 'one two' }]);
+    expect(h.slow.all().size).toBe(0);
+    expect(h.attempts).toEqual([{ id: LOCAL.id, ok: true }]);
+    expect(h.clock.pending()).toBe(0);
+  });
+
+  it('a call that waits moves on at the next limit if a model can serve by then', async () => {
+    const h = harness();
+    const pending = h.router.doGenerate(call());
+    await settle();
+    await h.clock.advance(45_000);
+    h.health.mark(CLOUD.id, 'network', h.clock.now());
+    await h.clock.advance(15_000);
+    expect(await stateOf(pending)).toBe('pending');
+    // The cooldown of the cloud ends before the second limit.
+    await h.clock.advance(MINUTE);
+    expect((await pending).content).toEqual(CLOUD_ANSWER);
+    expect(h.stalls.map((s) => s.silentMs)).toEqual([MINUTE, 2 * MINUTE]);
+    expect(h.attempts[0]?.error).toBeInstanceOf(LocalCallStalledError);
+  });
+
   it('a stream that goes silent after its first token does not end with an error: it reports and waits, cloud or no cloud', async () => {
-    const h = harness({ config: { minLocalTokensPerSecond: 0 } });
+    const h = harness();
     const pending = h.router.doStream(call());
     await settle();
     h.engine.calls[0]?.token('one');
@@ -1355,6 +1388,7 @@ describe('the owner rule: a stall moves on when another model can serve, and oth
       { id: LOCAL.id, phase: 'generation', silentMs: 2 * MINUTE },
     ]);
     expect(await stateOf(all)).toBe('pending');
+    expect(h.slows).toEqual([]);
     expect(h.health.isHealthy(LOCAL.id, h.clock.now())).toBe(true);
     expect(h.engine.queue.stalled()).toBeNull();
     h.engine.calls[0]?.token('two');

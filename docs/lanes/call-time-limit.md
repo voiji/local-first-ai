@@ -189,7 +189,7 @@ Each one is the reversible choice. The owner can change each one.
 
 1. **The limits apply to WebLLM and transformers.js only.** They apply to a model that `loadFirst` handed out. The Prompt API keeps its behavior. See "Open fork" below.
 2. **The mark is for the engine, not for one model.** The plan says "the stalled model is unavailable". The queue is one per engine, so every model of the engine waits behind the call that was left. All of them read as not available.
-3. **A caller abort alone marks nothing.** Take a mark that follows every abort. A call right after a pressed stop button then goes to the cloud. On a router with local models only, that call fails. If the engine never answers the abort, the next call stalls in the queue after the limit, and that stall marks the engine.
+3. **A caller abort alone marks nothing.** Take a mark that follows every abort. A call right after a pressed stop button then goes to the cloud. On a router with local models only, that call fails. If the engine never answers the abort, the next call stalls in the queue after the limit. If the router then moves on, that stall marks the engine.
 4. **A stall that makes the router move on marks health with the kind `timeout`.** The cooldown is 30 seconds. After the call that was left ends and the cooldown is over, the router asks the model again.
 5. **Slow marks are kept in memory.** They last until the page reloads. They are not written to `sessionStorage`, so a reload measures the model again.
 6. **A second error class, `LocalCallSlowError`.** An attempt that the router leaves needs an error for its record and for the `attempt` event. A slow attempt marks no health.
@@ -204,7 +204,7 @@ Each one is the reversible choice. The owner can change each one.
 
 - `doGenerate` on the two engines runs on `doStream` from step A on, not from step C on. The stall limit needs the tokens too. A healthy answer that takes longer than the limit reads as a stall without them.
 - The result of such a `doGenerate` is built from stream parts. On WebLLM the raw finish reason of an answer that ended on the token limit is `stop`, not `length`. An answer with no text has one empty text part, as before.
-- A stall after the first token of a `doGenerate` is a failed attempt and the next candidate answers. The plan names this case for streams only. Nothing reached the caller, so the router can go on.
+- If another model can serve, a stall after the first token of a `doGenerate` is a failed attempt, and the next candidate answers. The plan names this case for streams only. Nothing reached the caller, so the router can go on.
 - The plumbing in `src/adapters/serial-model.ts` and the error classes were written before their tests. Every test of steps A, B and C was seen to fail before the router code of its step existed. The tests of the configuration keys passed on their first run, because the keys were written in the same edit.
 - A call that arrives while the engine is held rejects at once with the stall error. This includes the warm-up call of a preparation. A preparation that is already in the queue keeps waiting, as before.
 
@@ -231,7 +231,7 @@ An independent reviewer read the branch. These are the ten items and what was do
 7. **One constant.** `src/prepare.ts` reads `DEFAULT_LOCAL_STALL_MS`. Its own literal is gone.
 8. **The listener of an unread stream.** Not fixed. See "Not done".
 9. **Tests.** The error path of the stream tap has a test. The move of `control.current` has tests of `moveOf` only. See "Not done".
-10. **README.** It names the silent prompt processing, the mark that is not measured again, and the stall that holds the whole engine.
+10. **README.** It names the silent prompt processing, the mark that the router never removes, and the stall that holds the whole engine.
 
 The stall decision is in one function, `stallVerdict` in `src/streaming.ts`. Round one left its answer at `'fail'` for every stall. The next section holds the rule that the owner picked.
 
@@ -248,6 +248,12 @@ The owner decided: if another model can serve, the router moves on, and otherwis
 
 Three tests of this lane changed for the rule. The test "a stream that stalls after the first token ends with the error" is replaced by a test that the stream reports and waits. The test "with no other candidate, the error of the next call names the engine that is held" has a new setup. A first call moves on to the cloud, and a pinned call then reaches the held engine. The test of a candidate in a cooldown now marks the cloud 45 seconds in, because the cooldown is 30 seconds. No test from before the lane changed.
 
+A window of the speed measure with no text at all is not measured. A model that writes one token and then goes silent is stalled, not slow, so a call that recovers has no slow mark. This is a choice of the lane for item 5 of the owner's message. Before it, such a call got a slow mark 10 seconds after its first token.
+
+A call that waits asks again at each further limit. If a model can serve by then, for example after its cooldown, the router moves on at that limit.
+
+For a stall, `laterServes` leaves out the models of the same provider. The owner's message asked for the same rule as the slow path. The slow path keeps the plain rule.
+
 A call on a local-only router can now wait without end. The application must offer the abort. The README shows a snippet for it.
 
 ### Existing tests
@@ -260,7 +266,7 @@ No test from before the lane was changed: not in the first build, not in round o
 
 `control.slow` is tested for its first value only. A test that marks a model through `aiRouter()` needs a local engine, and `bun test` has none. The marks themselves are tested through `createRouter`.
 
-A sleeping device and a throttled background tab are not measured. A timer that the browser delays makes a stall fire later, not sooner. A device that sleeps for longer than the limit during a load can read as a stall after it wakes.
+A sleeping device and a throttled background tab are not measured. A timer that the browser delays makes a stall fire later, not sooner. Since round one of the review, one sleep alone is not a stall: the count starts again one time.
 
 The mark of a held engine is seen only by a router that used the engine. `RouterError.stalled` is not set on a second router of the same page that never called the engine.
 

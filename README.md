@@ -282,7 +282,7 @@ When the engine is silent for `localStallMs`, the `call-stalled` event fires. If
 - If another model can serve and no token reached you, the attempt fails with `LocalCallStalledError`. The next candidate answers.
 - If no other model can serve, the call keeps waiting. It does not fail. A model in a cooldown cannot serve, and a model of the same engine cannot serve.
 - After the first token of a stream reached you, the stream keeps waiting too. It does not end with an error. The router does not switch to another model in the middle of an answer.
-- While the call waits, `call-stalled` fires again after each further `localStallMs` of silence. `silentMs` grows each time. A sign of life starts the count again.
+- While the call waits, `call-stalled` fires again after each further `localStallMs` of silence. `silentMs` grows each time. A sign of life starts the count again. If another model can serve at one of these moments, the router moves on then.
 - `phase` says where the call is: `'queue'`, `'load'`, `'first-token'` or `'generation'`.
 
 A call that waits ends in one of two ways: the engine answers, or you abort the call. Your abort wins at once. This snippet shows the wait to the user and offers a cancel:
@@ -304,7 +304,7 @@ try {
 
 The router cannot stop a local engine. When the router moves on, the stall holds the whole engine, not one model. The call that the router left keeps the engine until that call ends. Until then, every model of that engine reads as not available. A call on one of them is refused at once with the same error. When the call ends, its answer is dropped and the models are available again. If the call never ends, the models stay unavailable until the page reloads.
 
-**The speed floor.** The router measures the speed of a local model once per call, 10 seconds after the first token. An answer that ends sooner is not measured.
+**The speed floor.** The router measures the speed of a local model once per call, 10 seconds after the first token. An answer that ends sooner is not measured. A model that writes no text at all in that time is not measured: that is a stall.
 
 The speed is an estimate. The engines report no token count during a stream. The router counts the characters of text after the first output, and four characters count as one token. It divides by the time since the first token.
 

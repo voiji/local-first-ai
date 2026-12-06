@@ -386,7 +386,7 @@ The engine of a call that was left:
 - While the queue holds a stall, the adapter answers `canLoadEntry` with false and `loadFirst` rejects a new call on arrival with that error.
 - The mark is for the engine, not for one model, because the queue is one per engine.
 - A late answer has no reader. The promise of the call that was left settles into a race that is over. On the Worker path of transformers.js the kept turn is what stops a late message from reaching a later call.
-- An abort of the caller alone marks nothing. If the engine never answers it, the next call stalls in the queue after the limit, and that stall marks the engine.
+- An abort of the caller alone marks nothing. If the engine never answers it, the next call stalls in the queue after the limit. If the router then moves on, that stall marks the engine.
 
 `doGenerate` on these two engines runs on `doStream`. `generateOnStream` reads the stream to its end and `resultOfParts` builds the result. Without it no token is visible, and a healthy answer longer than the limit reads as a stall. Nothing reaches the caller before the end, so a failure at any point is a failed attempt.
 
@@ -405,6 +405,7 @@ The speed floor (`minLocalTokensPerSecond`, default 1):
 - A stream part is not a token. WebLLM sends about one token per part, and transformers.js sends about one word.
 - The speed is an estimate: the characters after the first output part, over 4, over the real time since that part. It is measured once per call, 10 seconds after the first output part.
 - An answer that ends inside the 10 seconds is not measured. A window that the device slept through is not measured.
+- A window with no text at all after the first output part is not measured. That is silence, and the stall limit reports it.
 - Below the floor the router emits `call-slow` and writes a slow mark (`SlowMarks` in `src/health.ts`).
 - A slow mark is not a health record. The model stays healthy. `slowLast` in `src/pipeline/ranking.ts` puts every slow model after every model that is not slow, after the tiers are applied.
 - If a later candidate is in no health cooldown at that moment (`laterServes`), a `doGenerate` attempt is left with `LocalCallSlowError`. It marks no health.

@@ -26,10 +26,11 @@ Tier: arc (it touches the router, the adapters and the serial queue). Board row:
 
 - The time since the last sign of life is counted. Signs of life are: the grant of the queue turn, a load progress report, the end of the load, a token.
 - The limit has one default (60 s) and one configuration key. Preparation uses its existing budget, and the two share one source where that is possible without changing preparation behavior.
-- Waiting in the queue behind another call counts too: a call that waits longer than the limit behind a silent engine fails the same way.
-- On a stall before the first token the attempt fails with a new error class. The error names the model, the phase (queue, load, first token) and the seconds. The router goes on to the next candidate. The `attempt` event carries it.
-- On a stall after the first token the stream ends with that error. No switch.
-- Owner decision after the review, which replaces the two lines above where they differ: if another model can serve, the router moves on, and otherwise it waits and reports with the `call-stalled` event. A stream that stalls after the first token waits too.
+- Waiting in the queue behind another call counts too: a call that waits longer than the limit behind a silent engine stalls the same way.
+- Owner decision after the review: if another model can serve, the router moves on, and otherwise it waits and reports with the `call-stalled` event.
+- To move on before the first token, the attempt fails with a new error class. The error names the model, the phase (queue, load, first token) and the seconds. The router goes on to the next candidate. The `attempt` event carries it.
+- A call that waits fires `call-stalled` again after each further limit of silence.
+- On a stall after the first token the stream waits and reports too. No switch, and no error.
 - The stalled model is unavailable until its abandoned call settles. A late answer of an abandoned call never reaches a later call. If the Worker path cannot guarantee that today, the adapter refuses the model for the rest of the page and the error says so.
 - A stall caused by the router's own timer is never treated as a caller abort.
 
@@ -69,12 +70,13 @@ Each step ends in its own commits. If a step needs a behavior that this plan doe
 ## Test intent
 
 - An attempt-start event arrives before a fake engine settles.
-- A fake engine that never settles: the call fails after the limit with the new error class, with the right phase, and the next candidate answers. One test for each phase: queue, load, first token.
+- A fake engine that never settles, with a cloud candidate: the attempt fails after the limit with the new error class, with the right phase, and the next candidate answers. One test for each phase: queue, load, first token.
+- The same engine with no other candidate, or with one in a cooldown: the call waits, and `call-stalled` fires after each limit.
 - A load that reports progress every 30 s for 5 minutes does not trip a 60 s limit.
 - A caller abort during a never-settling generation rejects at once with an abort, and the router does not go on to another candidate.
 - A timer stall is not reported as an abort, and the router does go on.
 - After a stall the same model reads as unavailable. When the abandoned call settles later, its answer reaches no call, and the model reads as available again.
-- A stream that stalls after the first token ends with the error and does not switch.
+- A stream that stalls after the first token reports, waits and does not switch.
 - `doGenerate` at 0.1 tokens/s with a cloud candidate present: after the window the cloud answers, the slow event carries the measured speed, and the model is marked slow.
 - `doGenerate` at 0.1 tokens/s with no other candidate: the call finishes, and the event and the mark are there.
 - A fast answer shorter than the window trips nothing.

@@ -275,8 +275,9 @@ async function tryCandidate(
  * the first output part, over `LOCAL_CHARS_PER_TOKEN`, over the time that
  * really passed since that part. It is measured once, `LOCAL_SPEED_WINDOW_MS`
  * after the first output part, if the engine still writes. An answer that
- * ended sooner is not measured, and a window that the device slept through is
- * not measured. Below `minLocalTokensPerSecond` the router emits `call-slow`
+ * ended sooner is not measured, a window that the device slept through is not
+ * measured, and a window with no text at all is not measured: that is silence,
+ * which the stall limit reports. Below `minLocalTokensPerSecond` the router emits `call-slow`
  * and marks the model slow. A `doGenerate` attempt is then left with a
  * `LocalCallSlowError` if a later candidate serves now (`laterServes`). A
  * stream goes on, because its tokens reached the caller.
@@ -439,6 +440,9 @@ function watchEngineCall(
     const elapsedMs = deps.now() - firstTokenAt;
     // The timer ran late: the device slept through the window. Not measured.
     if (elapsedMs > LOCAL_SPEED_WINDOW_MS + LATE_TIMER_MS) return;
+    // No text at all after the first output part is silence, not a speed. The
+    // stall limit owns silence, so an engine that wakes up again has no mark.
+    if (chars === 0) return;
     const tokensPerSecond = chars / LOCAL_CHARS_PER_TOKEN / (elapsedMs / 1000);
     if (tokensPerSecond >= floor) return;
     deps.events?.emit('call-slow', { id: entry.id, tokensPerSecond });
