@@ -9,11 +9,11 @@ The owner saw this in a Gecko browser on this Mac (Apple M1 Pro, 32 GB): `maxSto
 ## Short answer
 
 - Observed: the adapter limit is 9 in Zen and in Playwright Firefox.
-- Observed: Qwen2.5-1.5B on `webgpu` with the catalog dtype `uint8` loads and generates in Zen. The first token arrives after 79.6 s. After that it produces 0.07 tokens per second (one token every 13.8 s). It did not finish 60 tokens in 6 minutes. No error and no event arrives. The browser is almost idle the whole time.
-- Observed: Qwen2.5-1.5B on `wasm` with the catalog dtype `q8` produces 0.26 tokens per second in Zen, 3.7 times the `webgpu` rate. The run did not complete, because something outside the run unloaded the page at 97 s.
+- Observed: Qwen2.5-1.5B on `webgpu` with the catalog dtype `uint8` loads and generates in Zen. The first token arrives after 79.6 s. After that it produces 0.07 tokens per second (one token every 13.8 s). It did not finish 60 tokens in 6 minutes. No error arrives. One `attempt ... ok=true` control event arrives with the first token, and nothing after it. The browser is almost idle the whole time.
+- Observed: Qwen2.5-1.5B on `wasm` with the catalog dtype `q8` produces 0.26 tokens per second in Zen, 3.5 times the `webgpu` rate. The run did not complete, because something outside the run unloaded the page at 97 s.
 - Observed: SmolLM2-360M answers on both devices. `webgpu` with `q4` gives 8.3 tokens per second. `wasm` with `uint8` gives 0.8 tokens per second.
-- Observed: the two other single-file builds of Qwen2.5-1.5B do not give a usable answer on `webgpu` in Zen. `q4` fails at session creation with `std::bad_alloc`. `q4f16` returns unreadable text.
-- Inferred: the owner's "never answered" is a generation that is too slow to end, not a load that hangs. An answer of 500 tokens at this rate takes about 2 hours.
+- Observed: the two other builds of Qwen2.5-1.5B that the lane tried do not give a usable answer on `webgpu` in Zen. `q4` fails at session creation with `std::bad_alloc`. `q4f16` returned unreadable text in one run, and the page was hidden in that run.
+- Inferred: the owner's "never answered" is a generation that is too slow to end, not a load that hangs. An answer of 500 tokens at this rate takes about 2 hours. The lane ran `doStream` only, so the match with "no event" for the owner's call is inferred.
 
 ## Browser and version
 
@@ -58,7 +58,7 @@ Each case is one browser launch and one page. The limit is 6 minutes from the fi
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | SmolLM2-360M-Instruct-ONNX | webgpu | q4 (catalog) | 6.5 | 9.5 | 10.0, then 0.5 | 8.3, then 5.6 | answered, 44 and 6 tokens, cold call 15.2 s in total |
 | SmolLM2-360M-Instruct-ONNX | wasm | uint8 (catalog) | 6.8 | 12.7 | 20.8, then 8.1 | 0.80, then 0.51 | answered, 52 and 39 tokens, cold call 84.5 s in total |
-| Qwen2.5-1.5B-Instruct | webgpu | uint8 (catalog) | 23.1 | no warm call | 79.6 | 0.07 | no finish in 360 s, 21 tokens at the limit, no error, no event |
+| Qwen2.5-1.5B-Instruct | webgpu | uint8 (catalog) | 23.1 | no warm call | 79.6 | 0.07 | no finish in 360 s, 21 tokens at the limit, no error, one `attempt ok=true` event at the first token |
 | Qwen2.5-1.5B-Instruct | wasm | q8 (catalog) | 22.0 | no warm call | 57.5 | 0.26 | 10 tokens, then the page was unloaded at 97.4 s by something outside the run |
 | Qwen2.5-1.5B-Instruct | webgpu | q4 (variation) | 25.2 | fails | none | none | error at 45.0 s: `RouterError: all-exhausted`, session creation fails with `ERROR_CODE: 6, ERROR_MESSAGE: std::bad_alloc` |
 | Qwen2.5-1.5B-Instruct | webgpu | q4f16 (variation) | 17.5 | not valid | 69.4, then 31.9 | not valid | "answered" with unreadable text, the page was hidden from 3.3 s |
@@ -77,7 +77,7 @@ It sits in generation. It is not in the download, and it is not in session creat
 
 Observed in the undisturbed Zen run of Qwen2.5-1.5B, `webgpu`, `uint8` (`zen-qwen-webgpu.json`):
 
-- Download: `model_uint8.onnx` (1.58 GB) ends at 23.1 s. No request fails.
+- Download: the resource entry of `model_uint8.onnx` (1.58 GB) ends at 23.1 s.
 - Session: `requestDevice` at 40.1 s, the first `createBuffer` at 45.0 s, 43 shader modules and 43 compute pipelines, all resolved. No `uncapturederror`, no error scope error, no device loss.
 - Generation: the `attempt ... ok=true` control event and the first token arrive at 79.6 s. Tokens then arrive every 13.8 s on average (21 tokens between 79.7 s and 355.3 s).
 - The text is readable English. It begins "To provide an accurate explanation, I need more context".
@@ -86,25 +86,30 @@ Observed in the undisturbed Zen run of Qwen2.5-1.5B, `webgpu`, `uint8` (`zen-qwe
 - Main thread: a 100 ms timer in the page never ran more than 167 ms late during generation. The page stays responsive.
 - Console and page errors: none.
 
-Observed for comparison, SmolLM2-360M, `webgpu`, `q4` (`zen-smol-webgpu.json`): 66 `mapAsync` calls for 50 tokens, which is 1.3 calls per token, and 8.3 tokens per second. The GPU process is at about 40 percent.
+Observed for comparison, SmolLM2-360M, `webgpu`, `q4` (`zen-smol-webgpu.json`): 66 `mapAsync` calls for 50 tokens, which is 1.3 calls per token, and 8.3 tokens per second. The count rises from 4 to 44 in 4 s of generation, which is 10 calls per second. The GPU process is at about 40 percent.
 
 Observed for the Qwen `q4f16` build: 121 `mapAsync` calls for the two calls together.
 
 Inferred from these numbers:
 
 - The `uint8` build reads data back from the GPU about 136 times per token. The `q4` build of SmolLM2 does it about once per token.
-- One read back with the work around it takes about 0.1 s in this browser. The rate is 9.8 per second, and the CPU and the GPU process are idle. 136 read backs at 0.1 s each is the 13.8 s per token.
+- One read back with the work around it takes about 0.1 s in this browser. The rate is about 10 per second in both models, for a small graph and for a large one. For Qwen the CPU and the GPU process are idle at that rate. 136 read backs at 0.1 s each is the 13.8 s per token.
 - The likely cause: part of the `uint8` graph does not run on the WebGPU provider. Each layer then moves tensors between the GPU and the CPU. The lane did not read the node assignment of the session. This cause is not observed.
 - The wait is on read backs, which is why nothing is busy and nothing fails.
-- With `doGenerate` the caller sees nothing until the last token. At 13.8 s per token an answer of 500 tokens takes about 1 hour 55 minutes. That fits "hours, no event, no error".
+- With `doGenerate` the caller gets the text only at the last token. At 13.8 s per token an answer of 500 tokens takes about 1 hour 55 minutes. That fits "hours, no error". The lane did not run `doGenerate`, so it did not observe which events that call gives and when.
 
-## What the three variations show
+## What the two variations show
 
 1. Qwen `webgpu` with `q4` (1.79 GB): session creation fails at 45.0 s with `std::bad_alloc`. The router reports `all-exhausted (1 attempts)`. This is a clear error, and the peak memory of the content process is 5607 MB.
-2. Qwen `webgpu` with `q4f16` (1.22 GB): the session loads and the call ends, and the text is unreadable. `shader-f16` is present on the adapter.
-3. SmolLM2 `webgpu` with `q4` against Qwen `webgpu` with `uint8`: WebGPU itself works in this browser. The slow path follows the `uint8` build.
+2. Qwen `webgpu` with `q4f16` (1.22 GB): the session loads and the call ends, and the text is unreadable. `shader-f16` is present on the adapter. This is one run, with the page hidden.
 
-No fourth variation ran. A Worker was not tried.
+The base cases add one comparison. SmolLM2 with `q4` runs well on `webgpu` in this browser, so WebGPU itself works. The slow path follows the `uint8` build of Qwen.
+
+A Worker was not tried. The builds `bnb4` and `int8` were not tried on `webgpu`.
+
+## What wasm does to the page
+
+Observed: with no Worker, `wasm` runs on the main thread of the page. In the Qwen `wasm` run a 100 ms timer of the page ran 48 s late. In the SmolLM2 `wasm` run the page sent no state report for 147 s, between 24 s and the end of the run. The per-token beacons still arrived. A page that uses `wasm` this way does not respond to the user during generation.
 
 ## What the unmodified snapshot does
 
@@ -144,10 +149,13 @@ The first Zen batch, before the disk filled up:
 - SmolLM2 `webgpu`: first token 14.3 s, 8.2 tokens per second. This agrees with the table.
 - SmolLM2 `wasm`: first token 11.5 s, 3.4 tokens per second, content process at about 100 percent CPU. The later run in the table gives 0.8 tokens per second with the content process at 28 percent. Other agents used the machine at the same time. The `wasm` rate on this machine is not stable between runs.
 - Qwen `webgpu` `uint8`: first token 83.7 s, 7 tokens by 152.9 s, 1093 `mapAsync` calls, content process at 2 to 5 percent CPU. Then the content process was gone at about 164 s. This agrees with the table.
+- Qwen `wasm` `q8`: no finish in 360 s. The download ended at 22.2 s. The last state report of the page came at 71.8 s and showed no token. The content process was at 20 to 100 percent CPU until the limit. That run had no per-token beacons, so the number of tokens is not known.
 
 ## Not measured
 
-A complete Qwen2.5-1.5B answer on `wasm` was not measured. The best run gave a first token at 57.5 s and 10 tokens at 0.26 tokens per second before the page was unloaded. The owner's statement that `wasm` answers is supported by that rate and is not confirmed to the last token.
+A complete Qwen2.5-1.5B answer on `wasm` was not measured. The best run gave a first token at 57.5 s and 10 tokens at 0.26 tokens per second before the page was unloaded. The owner's statement that `wasm` answers is supported by that rate and is not confirmed to the last token. At that rate 60 tokens need about 4 minutes after the first token.
+
+`doGenerate` was not run. The events and their times for a call that does not stream were not measured.
 
 Valid times for the `q4f16` build on `webgpu` were not measured, because the page was hidden in the only run that reached generation. Whether its unreadable text repeats with a visible page was not measured.
 
