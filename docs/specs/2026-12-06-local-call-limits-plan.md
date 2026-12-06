@@ -84,7 +84,7 @@ Each step ends in its own commits. If a step needs a behavior that this plan doe
 
 - [x] seam confirmation (`docs/lanes/call-time-limit.md`, section "Implementation")
 - [x] step A (`tests/call-limits.test.ts`. The engine signs of life in `src/adapters/serial-model.ts` and the error classes landed with it. Step B reads them)
-- [ ] step B
+- [x] step B (`localStallMs`, `LocalCallStalledError`, `call-stalled`, the engine mark in `CallQueue.stalled`)
 - [ ] step C
 - [ ] docs
 - [ ] review

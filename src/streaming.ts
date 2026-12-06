@@ -12,11 +12,12 @@ import {
   failedFinishError,
   isAbort,
   isFailedFinish,
+  type LocalCallPhase,
   type LocalCallSlowError,
-  type LocalCallStalledError,
+  LocalCallStalledError,
 } from './errors';
 import type { RegistryEntry } from './registry';
-import { failedAttempt, pickCandidates, type RouterDeps, routerFailure } from './router';
+import { DEFAULT_LOCAL_STALL_MS, failedAttempt, pickCandidates, type RouterDeps, routerFailure } from './router';
 
 /**
  * True for a part that carries generated model output. The first such part commits
@@ -168,6 +169,7 @@ async function tryCandidate(
     // A normal finish with no output chunk is a complete answer (for example only
     // `custom` parts). It is delivered, not dropped.
     if (isCommitPart(part) || part.type === 'finish') {
+      watch.committed();
       const wrapped = buildCommittedStream(buffered, part, reader, watch);
       return {
         kind: 'committed',
@@ -188,6 +190,16 @@ async function tryCandidate(
  * A local engine cannot be stopped from outside. So the watch never waits for
  * the engine to agree: when it leaves, `wait` rejects at once, the signal that
  * the model was given aborts, and the engine side ends when it ends.
+ *
+ * The stall limit. The watch counts the time since the last sign of life of
+ * the engine (`EngineCalls.onAlive`), and only while the router waits for the
+ * model (`wait`). A consumer that does not read a committed stream is not a
+ * silent engine: no wait is open then, and each wait starts the count again.
+ * When the count reaches `localStallMs`, the watch leaves with a
+ * `LocalCallStalledError`, which is also the reason of the abort. The queue of
+ * the engine reads that reason (`CallQueue.stalled`). The router emits
+ * `call-stalled` for every stall. A stall after the parts began to reach the
+ * caller has no failed attempt behind it, so the watch marks health itself.
  */
 interface CallWatch {
   /** The options for the model: the caller's, with the signal of the watch. */
@@ -201,6 +213,8 @@ interface CallWatch {
   own(): LocalCallStalledError | LocalCallSlowError | undefined;
   /** True once the watch has left: the caller aborted, or a limit fired. */
   left(): boolean;
+  /** The parts of the attempt now go to whoever reads them (`Reader`). */
+  committed(): void;
   /** The attempt is over. Stops every timer and every listener. */
   end(): void;
 }
@@ -210,19 +224,61 @@ const NO_WATCH: CallWatch = {
   wait: (pending) => Promise.resolve(pending),
   own: () => undefined,
   left: () => false,
+  committed: () => undefined,
   end: () => undefined,
 };
 
+/** The local engines that each router has made an attempt on. */
+const enginesSeen = new WeakMap<RouterDeps, Set<EngineCalls>>();
+
+/**
+ * The stall that holds a local engine that this router has used, if one does
+ * (`CallQueue.stalled`). While an engine is held, its models read as not
+ * available, so a call can fail with no attempt on them. `RouterError` then
+ * says why. An engine that only another router of the page has used is not seen.
+ */
+export function heldEngineOf(deps: RouterDeps): LocalCallStalledError | undefined {
+  for (const engine of enginesSeen.get(deps) ?? []) {
+    const stall = engine.stalled();
+    if (stall !== null) return stall;
+  }
+  return undefined;
+}
+
+/** The timer of the router: the one that was given, or `setTimeout`. */
+function timerOf(deps: RouterDeps): (run: () => void, ms: number) => () => void {
+  if (deps.setTimer !== undefined) return deps.setTimer;
+  return (run, ms) => {
+    const id = setTimeout(run, ms);
+    return () => clearTimeout(id);
+  };
+}
+
+const NOTHING = (): void => undefined;
+
 function watchEngineCall(
-  _deps: RouterDeps,
-  _entry: RegistryEntry,
-  _engine: EngineCalls,
+  deps: RouterDeps,
+  entry: RegistryEntry,
+  engine: EngineCalls,
   options: LanguageModelV4CallOptions,
-  _readBy: Reader,
+  readBy: Reader,
 ): CallWatch {
+  const seen = enginesSeen.get(deps) ?? new Set<EngineCalls>();
+  enginesSeen.set(deps, seen);
+  seen.add(engine);
   const caller = options.abortSignal;
   const ctrl = new AbortController();
+  const setTimer = timerOf(deps);
+  const stallMs = deps.config.localStallMs ?? DEFAULT_LOCAL_STALL_MS;
   let gone = false;
+  let over = false;
+  let own: LocalCallStalledError | LocalCallSlowError | undefined;
+  /** How many waits of the router are open. */
+  let waits = 0;
+  let lastSign = deps.now();
+  /** True from the first output part that the engine produced for this call. */
+  let wroteToken = false;
+  let cancelStall = NOTHING;
   let giveUp: (reason: unknown) => void = () => undefined;
   const gaveUp = new Promise<never>((_resolve, reject) => {
     giveUp = reject;
@@ -240,7 +296,50 @@ function watchEngineCall(
 
   const onCallerAbort = (): void => leave(caller?.reason);
 
+  const phaseNow = (): LocalCallPhase => {
+    if (wroteToken) return 'generation';
+    const phase = engine.phaseOf(ctrl.signal);
+    return phase === 'queue' || phase === 'load' ? phase : 'first-token';
+  };
+
+  const armStall = (ms: number): void => {
+    cancelStall();
+    cancelStall = stallMs > 0 ? setTimer(checkStall, ms) : NOTHING;
+  };
+
+  const checkStall = (): void => {
+    cancelStall = NOTHING;
+    if (over || gone) return;
+    // Nobody waits for the model: the count starts with the next wait.
+    if (waits === 0) return;
+    const silentMs = deps.now() - lastSign;
+    if (silentMs < stallMs) {
+      armStall(stallMs - silentMs);
+      return;
+    }
+    const phase = phaseNow();
+    const stall = new LocalCallStalledError(entry.id, phase, silentMs);
+    own = stall;
+    deps.events?.emit('call-stalled', { id: entry.id, phase, silentMs });
+    // The caller of `doStream` holds the stream by now, so no failed attempt
+    // follows that would mark health.
+    if (readBy === 'stream' && committed) deps.health.mark(entry.id, 'timeout', deps.now());
+    leave(stall);
+  };
+
+  let committed = false;
+
+  const offAlive = engine.onAlive((sign) => {
+    lastSign = deps.now();
+    if (sign.kind !== 'part' || engine.phaseOf(ctrl.signal) !== 'generation') return;
+    if (isCommitPart(sign.part)) wroteToken = true;
+  });
+
   const end = (): void => {
+    over = true;
+    cancelStall();
+    cancelStall = NOTHING;
+    offAlive();
     caller?.removeEventListener('abort', onCallerAbort);
   };
 
@@ -249,9 +348,27 @@ function watchEngineCall(
 
   return {
     optionsFor: (given) => ({ ...given, abortSignal: ctrl.signal }),
-    wait: (pending) => Promise.race([pending, gaveUp]),
-    own: () => undefined,
+    wait: async (pending) => {
+      if (waits === 0 && !over && !gone) {
+        lastSign = deps.now();
+        armStall(stallMs);
+      }
+      waits++;
+      try {
+        return await Promise.race([pending, gaveUp]);
+      } finally {
+        waits--;
+        if (waits === 0) {
+          cancelStall();
+          cancelStall = NOTHING;
+        }
+      }
+    },
+    own: () => own,
     left: () => gone,
+    committed: () => {
+      committed = true;
+    },
     end,
   };
 }

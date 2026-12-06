@@ -8,6 +8,8 @@ import { addConnectionChangeListener, getNavigatorConnection } from './dom-glue'
 import { isLocalRefusal, LocalEngineUnusableError } from './errors';
 import {
   type AttemptEvent,
+  type AttemptStartEvent,
+  type CallStalledEvent,
   type CapabilityMismatchEvent,
   createEvents,
   type EventEmitter,
@@ -25,7 +27,7 @@ import { warmUpLoader, wrapWithPrepTrigger } from './prep-trigger';
 import { createPrepare, type Prepare, type PrepareDeps, type PrepareStatus } from './prepare';
 import { type RankContext, resolveScore } from './quality';
 import type { RegistryEntry } from './registry';
-import { createRouter, type RouterConfig } from './router';
+import { createRouter, DEFAULT_LOCAL_STALL_MS, type RouterConfig } from './router';
 import type { Config } from './schemas';
 import { createSignal, type Signal } from './signal';
 import { type ModelId, modelId } from './types/branded';
@@ -48,6 +50,8 @@ export {
   FailedFinishError,
   type FloorHold,
   InvalidProviderConfigError,
+  type LocalCallPhase,
+  LocalCallStalledError,
   LocalEnginePackageError,
   LocalEngineUnusableError,
   LocalWorkerHeldError,
@@ -57,6 +61,8 @@ export {
 } from './errors';
 export type {
   AttemptEvent,
+  AttemptStartEvent,
+  CallStalledEvent,
   CapabilityMismatchEvent,
   EventEmitter,
   PrepDeferredEvent,
@@ -80,6 +86,7 @@ export {
 } from './probes/device';
 export type { QualityConfig, QualityFn, RankContext } from './quality';
 export type { QualitySource, RegistryEntry } from './registry';
+export { DEFAULT_LOCAL_STALL_MS } from './router';
 export type { Config, LocalProviderConfig, ProviderApiConfig, ProviderErrorShape } from './schemas';
 export type { Signal } from './signal';
 export { type ModelId, modelId, modelIdOrThrow, type ProviderName } from './types/branded';
@@ -132,6 +139,8 @@ export interface ControlCurrent {
 export type ControlEventMap = {
   upgrade: UpgradeEvent;
   attempt: AttemptEvent;
+  'attempt-start': AttemptStartEvent;
+  'call-stalled': CallStalledEvent;
   'prep-error': PrepErrorEvent;
   'prep-deferred': PrepDeferredEvent;
   'prep-slow': PrepSlowEvent;
@@ -159,6 +168,10 @@ export interface Control {
    * Subscribe to a router event:
    *   `'upgrade'`       fires when prep completes and `current` swaps
    *   `'attempt'`       fires per failover attempt (id + ok + optional error)
+   *   `'attempt-start'` fires when an attempt starts, before the model is asked
+   *                     (id). `'attempt'` follows when the attempt has settled.
+   *   `'call-stalled'`  fires when the stall limit ends the wait for a local
+   *                     model (id + phase + silent ms). See `localStallMs`.
    *   `'prep-error'`    fires per prep-target failure (id + classified error +
    *                     `final` flag). When `final: true` the prep rotation
    *                     driver has exhausted its candidate list.
@@ -301,6 +314,7 @@ function childConfig(parent: Config, overrides: Partial<Config>): Config {
     pin: overrides.pin ?? parent.pin,
     quality: overrides.quality ?? parent.quality,
     minLocalQuality: overrides.minLocalQuality ?? parent.minLocalQuality,
+    localStallMs: overrides.localStallMs ?? parent.localStallMs,
   };
   return {
     providers: parent.providers,
@@ -311,6 +325,7 @@ function childConfig(parent: Config, overrides: Partial<Config>): Config {
     ...(fields.pin !== undefined && { pin: fields.pin }),
     ...(fields.quality !== undefined && { quality: fields.quality }),
     ...(fields.minLocalQuality !== undefined && { minLocalQuality: fields.minLocalQuality }),
+    ...(fields.localStallMs !== undefined && { localStallMs: fields.localStallMs }),
   };
 }
 
@@ -568,7 +583,10 @@ function buildPrepare(
   const loader: PrepareDeps['loadEngine'] = opts.crossTab ? withCrossTab(opts.crossTab, baseLoader) : baseLoader;
   return createPrepare({
     loadEngine: loader,
-    ...(prepCfg.budgetMs !== undefined && { budgetMs: prepCfg.budgetMs }),
+    // One default for "a minute with nothing to show": the stall limit of a
+    // call and the budget of a preparation. `localStallMs` does not move the
+    // budget, and `prep.budgetMs` does not move the limit.
+    budgetMs: prepCfg.budgetMs ?? DEFAULT_LOCAL_STALL_MS,
     onSlow: (target, elapsedMs) => events.emit('prep-slow', { target, elapsedMs }),
     ownsRejection: isEngineLoadError,
   });
@@ -673,6 +691,7 @@ function buildRouterConfig(resolved: ResolvedConfig): RouterConfig {
     costPreference: resolved.costPreference,
     ...(resolved.quality !== undefined && { quality: resolved.quality }),
     ...(resolved.minLocalQuality !== undefined && { minLocalQuality: resolved.minLocalQuality }),
+    ...(resolved.localStallMs !== undefined && { localStallMs: resolved.localStallMs }),
   };
   if (resolved.pin === undefined) return base;
   const minted = modelId(resolved.pin);

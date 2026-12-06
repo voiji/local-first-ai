@@ -198,6 +198,22 @@ export interface Config {
    * `DEFAULT_MIN_LOCAL_QUALITY`. `0` turns the floor off.
    */
   minLocalQuality?: number;
+  /**
+   * The stall limit of a call on a local engine (WebLLM, transformers.js), in
+   * milliseconds. When the engine gives no sign of life for this long, the
+   * router stops waiting. A sign of life is the grant of the turn on the
+   * engine, a progress report of the load, the end of the load, or a token.
+   * So a long download that reports progress is no stall.
+   *
+   * Before the first token reached the caller, the attempt fails with
+   * `LocalCallStalledError` and the router goes on to the next candidate. After
+   * it, the stream ends with that error. The engine is not stopped: its models
+   * read as not available until the call that was left ends.
+   *
+   * Default: `60_000`, exported from the package as `DEFAULT_LOCAL_STALL_MS`.
+   * `0` turns the limit off. Cloud models and the Prompt API have no limit.
+   */
+  localStallMs?: number;
 }
 
 const ConfigSchemaImpl = v.object({
@@ -222,6 +238,7 @@ const ConfigSchemaImpl = v.object({
   pin: v.exactOptional(v.string()),
   quality: v.exactOptional(QualityConfigSchema),
   minLocalQuality: v.exactOptional(v.pipe(v.number(), v.minValue(0), v.maxValue(1))),
+  localStallMs: v.exactOptional(v.pipe(v.number(), v.finite(), v.minValue(0))),
 });
 export const ConfigSchema: v.GenericSchema<Config> = ConfigSchemaImpl;
 const _checkConfig: IsEqual<v.InferOutput<typeof ConfigSchemaImpl>, Config> = true;

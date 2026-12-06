@@ -71,6 +71,12 @@ export class RouterError extends Error {
      * value that WebLLM needs and the value of the adapter.
      */
     public readonly gpuBlock?: WebllmGpuBlock,
+    /**
+     * Set when a local engine of the router is held by a call that a stall
+     * limit gave up on. The models of that engine are not offered until that
+     * call ends. The message then ends with the model of that call.
+     */
+    public readonly stalled?: LocalCallStalledError,
   ) {
     const lastError = attempts.length > 0 ? attempts[attempts.length - 1]?.error : undefined;
     const floorNote =
@@ -81,8 +87,12 @@ export class RouterError extends Error {
       gpuBlock === undefined
         ? ''
         : `; WebLLM models not offered because the GPU adapter reports ${gpuBlock.limit} ${gpuBlock.actual}, below the ${gpuBlock.required} that WebLLM needs`;
+    const stallNote =
+      stalled === undefined
+        ? ''
+        : `; a local engine is held by an abandoned call of '${stalled.model}' that stalled, so its models are not offered until that call ends`;
     super(
-      `ai-router: ${reason} (${attempts.length} attempts)${floorNote}${gpuNote}`,
+      `ai-router: ${reason} (${attempts.length} attempts)${floorNote}${gpuNote}${stallNote}`,
       lastError !== undefined ? { cause: lastError } : undefined,
     );
     this.name = 'RouterError';

@@ -23,7 +23,7 @@ import { diagnoseEligibility, filterEligible, localFloorOf, type PolicyConfig, t
 import { rankByTier } from './pipeline/ranking';
 import { type QualityFn, resolveScore } from './quality';
 import type { Registry, RegistryEntry } from './registry';
-import { generateOnStream, streamWithFailover } from './streaming';
+import { generateOnStream, heldEngineOf, streamWithFailover } from './streaming';
 import type { ModelId } from './types/branded';
 
 export interface RouterConfig extends PolicyConfig {
@@ -211,7 +211,8 @@ export function routerFailure(
 ): RouterError {
   const tried = attempts.length > 0;
   const reason = tried ? 'all-exhausted' : 'no-eligible-candidates';
-  if (deps.config.pin !== undefined) return new RouterError(attempts, reason);
+  const stalled = heldEngineOf(deps);
+  if (deps.config.pin !== undefined) return new RouterError(attempts, reason, undefined, undefined, stalled);
 
   const caps = inferCapabilities(options);
   const allEntries = [...deps.registry.byId.values()];
@@ -225,8 +226,8 @@ export function routerFailure(
   // A WebLLM model that policy dropped for this call was never a candidate, so the adapter did not cost it.
   const adapterCostOne = allEntries.some((e) => e.provider === 'webllm' && !dropped.has(e.id));
   const gpuBlock = adapterCostOne ? availability.device.webllmGpuBlocked : undefined;
-  if (floor === undefined && gpuBlock === undefined) return new RouterError(attempts, reason);
-  return new RouterError(attempts, reason, floor, gpuBlock);
+  if (floor === undefined && gpuBlock === undefined && stalled === undefined) return new RouterError(attempts, reason);
+  return new RouterError(attempts, reason, floor, gpuBlock, stalled);
 }
 
 export function pickCandidates(deps: RouterDeps, options: LanguageModelV4CallOptions): readonly RegistryEntry[] {

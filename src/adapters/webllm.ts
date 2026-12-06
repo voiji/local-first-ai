@@ -409,6 +409,8 @@ export function createWebllmAdapter(
 
   const canLoad = (entry: RegistryEntry, av: AvailabilitySnapshot): boolean => {
     if (packagesRefused() || owners.blocks(entry.id)) return false;
+    // A stall limit left the engine with a call that has not ended (`CallQueue.stalled`).
+    if (queue.stalled() !== null) return false;
     if (!av.device.hasGPU) return false;
     // An adapter below the limits of the WebLLM runtime cannot start it for any model.
     if (av.device.webllmGpuBlocked !== undefined) return false;
