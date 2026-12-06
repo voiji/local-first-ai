@@ -140,3 +140,24 @@ Option B, built in two steps. Step one is the race that makes an abort win on ev
 ## Not measured
 
 The stall itself was not reproduced. The Gecko webgpu case is measured by another agent in another browser, and this lane only read the code that matches it. Only WebLLM was measured, and only on one machine in Chrome. The numbers for transformers.js, for a slower GPU, for a device with 8 GB, for a Worker and for a cold download on a slow link are not measured. The silence of load progress for transformers.js was not measured. The measured load progress for the 2B model has only 5 changes, so the longest silence for that model rests on one run per model. The late-answer leak of surprise 6 comes from reading the provider source and no browser run showed it. The claim that `engine.unload()` waits on a stalled GPU rests on its source and was not run. The Prompt API abort was not tested.
+
+## Implementation
+
+This section is the seam confirmation of the plan. The implementer wrote it before task 1.
+
+### Confirmed seams
+
+- **Turns.** `createCallQueue` gives one turn at a time (`src/adapters/serial-model.ts:403-443`). `serialModel` releases the turn when the generate promise settles (lines 162-164) or when the provider stream ends (`untilEnd`, line 497). `loadFirst` races the caller against `left` (line 376), so a caller can leave while the queued promise keeps the turn. Nothing reads that state: the adapter still answers `canLoadEntry` with true.
+- **Commit.** `tryCandidate` commits on the first output part or on a normal `finish` part (`src/streaming.ts:135`). The committed stream is pull-driven (`buildCommittedStream`, line 178). It reads the provider only when the consumer reads.
+- **Health and `degraded`.** `degraded` is `!servesAt` (`src/index.ts:738`). `servesAt` is `health.isHealthy` and `isAvailable` (line 713). A health record is a kind and an end time (`src/health.ts:12-15`). A slow mark in that record reads as a cooldown, so the slow mark needs its own store.
+- **Clocks in tests.** The router takes `now` in `RouterDeps` (`src/router.ts:59`, `tests/router.test.ts:64`). No source file injects a timer. `src/prepare.ts:136` calls `setTimeout`, and `tests/prepare.test.ts:7` waits real milliseconds.
+
+### Surprises
+
+1. `AGENTS.md` is absent from the lane. `CLAUDE.md` holds the code policy that applies.
+2. `src/adapters/types.ts` is not on the allowlist of this lane, so `BuildContext` cannot carry the limit or a callback into an adapter. The router owns the timer. The adapter reports signs of life by model, the way `watchLoadProgress` does (`src/adapters/serial-model.ts:250`).
+3. `src/prepare.ts` is not on the allowlist. Its `DEFAULT_BUDGET_MS` literal stays. `src/index.ts` passes the shared default to it, so the literal is never reached from `aiRouter()`.
+4. No timer is injected anywhere in `src/`. This lane adds `setTimer` beside `now` in `RouterDeps`.
+5. The committed stream is pull-driven. A consumer that stops reading looks like a silent engine to a watchdog that counts reads. The watchdog counts time only while a read of the router waits for the provider.
+6. The WebLLM provider reports the raw finish reason `stop` for a stream that ended on the token limit. Its `doGenerate` reports `length`. The unified reason is `stop` in both. Both local providers put a text part in every `doGenerate` result, also for empty text. A stream with no text has no text part.
+7. The Prompt API adapter has no queue and no load step of its own. The provider creates the session inside the call, with no progress report. A first call that downloads the model is silent for the whole download.

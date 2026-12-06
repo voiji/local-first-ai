@@ -82,7 +82,7 @@ Each step ends in its own commits. If a step needs a behavior that this plan doe
 
 ## Progress ledger
 
-- [ ] seam confirmation
+- [x] seam confirmation (`docs/lanes/call-time-limit.md`, section "Implementation")
 - [ ] step A
 - [ ] step B
 - [ ] step C
