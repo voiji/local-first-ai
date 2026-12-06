@@ -88,6 +88,8 @@ export interface ResolvedConfig {
   minLocalQuality?: number;
   /** The caller's stall limit of a local call, as written. `undefined` means the default. */
   localStallMs?: number;
+  /** The caller's speed floor of a local model, as written. `undefined` means the default. */
+  minLocalTokensPerSecond?: number;
 }
 
 /**
@@ -245,5 +247,6 @@ export function resolveConfig(input: unknown): ResolvedConfig {
     ...(quality !== undefined && { quality }),
     ...(cfg.minLocalQuality !== undefined && { minLocalQuality: cfg.minLocalQuality }),
     ...(cfg.localStallMs !== undefined && { localStallMs: cfg.localStallMs }),
+    ...(cfg.minLocalTokensPerSecond !== undefined && { minLocalTokensPerSecond: cfg.minLocalTokensPerSecond }),
   };
 }

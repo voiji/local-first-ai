@@ -13,11 +13,19 @@ import {
   isAbort,
   isFailedFinish,
   type LocalCallPhase,
-  type LocalCallSlowError,
+  LocalCallSlowError,
   LocalCallStalledError,
 } from './errors';
 import type { RegistryEntry } from './registry';
-import { DEFAULT_LOCAL_STALL_MS, failedAttempt, pickCandidates, type RouterDeps, routerFailure } from './router';
+import {
+  DEFAULT_LOCAL_STALL_MS,
+  DEFAULT_MIN_LOCAL_TOKENS_PER_SECOND,
+  failedAttempt,
+  LOCAL_SPEED_WINDOW_MS,
+  pickCandidates,
+  type RouterDeps,
+  routerFailure,
+} from './router';
 
 /**
  * True for a part that carries generated model output. The first such part commits
@@ -56,7 +64,7 @@ export async function streamWithFailover(
   const attempts: AttemptRecord[] = [];
   for (const entry of candidates) {
     deps.events?.emit('attempt-start', { id: entry.id });
-    const outcome = await tryCandidate(deps, entry, options, 'stream');
+    const outcome = await tryCandidate(deps, entry, options, { by: 'stream' });
     if (outcome.kind === 'committed') {
       deps.events?.emitAttempt({ id: entry.id, ok: true });
       return outcome.result;
@@ -78,7 +86,10 @@ type Outcome =
  * by part. `'generate'`: the router, which hands the caller one result at the
  * end (`generateOnStream`), so nothing reaches the caller before the end.
  */
-type Reader = 'stream' | 'generate';
+type Reader =
+  | { readonly by: 'stream' }
+  /** `canMoveOn`: another candidate is there, so a slow attempt can be left for it. */
+  | { readonly by: 'generate'; readonly canMoveOn: boolean };
 
 async function tryCandidate(
   deps: RouterDeps,
@@ -200,6 +211,17 @@ async function tryCandidate(
  * the engine reads that reason (`CallQueue.stalled`). The router emits
  * `call-stalled` for every stall. A stall after the parts began to reach the
  * caller has no failed attempt behind it, so the watch marks health itself.
+ *
+ * The speed floor. The watch counts the output parts that the engine produces
+ * for this call, at the moment it produces them, so a slow reader does not
+ * make a model slow. One output part is one token for both engines. The speed
+ * is the count of the tokens after the first one, over
+ * `LOCAL_SPEED_WINDOW_MS` from the first one. It is measured once, when that
+ * time has passed and the engine still writes. An answer that ended sooner is
+ * not measured. Below `minLocalTokensPerSecond` the router emits `call-slow`
+ * and marks the model slow. A `doGenerate` attempt is then left with a
+ * `LocalCallSlowError` when another candidate is there. A stream goes on,
+ * because its tokens reached the caller.
  */
 interface CallWatch {
   /** The options for the model: the caller's, with the signal of the watch. */
@@ -279,6 +301,10 @@ function watchEngineCall(
   /** True from the first output part that the engine produced for this call. */
   let wroteToken = false;
   let cancelStall = NOTHING;
+  /** The tokens after the first one. */
+  let tokens = 0;
+  let cancelSpeedCheck = NOTHING;
+  const floor = deps.config.minLocalTokensPerSecond ?? DEFAULT_MIN_LOCAL_TOKENS_PER_SECOND;
   let giveUp: (reason: unknown) => void = () => undefined;
   const gaveUp = new Promise<never>((_resolve, reject) => {
     giveUp = reject;
@@ -323,22 +349,50 @@ function watchEngineCall(
     deps.events?.emit('call-stalled', { id: entry.id, phase, silentMs });
     // The caller of `doStream` holds the stream by now, so no failed attempt
     // follows that would mark health.
-    if (readBy === 'stream' && committed) deps.health.mark(entry.id, 'timeout', deps.now());
+    if (readBy.by === 'stream' && committed) deps.health.mark(entry.id, 'timeout', deps.now());
     leave(stall);
+  };
+
+  const checkSpeed = (): void => {
+    cancelSpeedCheck = NOTHING;
+    if (over || gone) return;
+    const tokensPerSecond = tokens / (LOCAL_SPEED_WINDOW_MS / 1000);
+    if (tokensPerSecond >= floor) return;
+    deps.events?.emit('call-slow', { id: entry.id, tokensPerSecond });
+    deps.slow?.mark(entry.id, tokensPerSecond);
+    if (readBy.by !== 'generate' || !readBy.canMoveOn) return;
+    const slow = new LocalCallSlowError(entry.id, tokensPerSecond, floor);
+    own = slow;
+    leave(slow);
   };
 
   let committed = false;
 
   const offAlive = engine.onAlive((sign) => {
     lastSign = deps.now();
-    if (sign.kind !== 'part' || engine.phaseOf(ctrl.signal) !== 'generation') return;
-    if (isCommitPart(sign.part)) wroteToken = true;
+    const phase = engine.phaseOf(ctrl.signal);
+    // The engine has written the whole answer of this call. Whatever the
+    // consumer has read of it, there is no speed left to measure.
+    if (phase === 'over') {
+      cancelSpeedCheck();
+      cancelSpeedCheck = NOTHING;
+      return;
+    }
+    if (sign.kind !== 'part' || phase !== 'generation' || !isCommitPart(sign.part)) return;
+    if (wroteToken) {
+      tokens++;
+      return;
+    }
+    wroteToken = true;
+    if (floor > 0) cancelSpeedCheck = setTimer(checkSpeed, LOCAL_SPEED_WINDOW_MS);
   });
 
   const end = (): void => {
     over = true;
     cancelStall();
     cancelStall = NOTHING;
+    cancelSpeedCheck();
+    cancelSpeedCheck = NOTHING;
     offAlive();
     caller?.removeEventListener('abort', onCallerAbort);
   };
@@ -464,9 +518,10 @@ export async function generateOnStream(
   entry: RegistryEntry,
   model: LanguageModelV4,
   options: LanguageModelV4CallOptions,
+  canMoveOn: boolean,
 ): Promise<Generated> {
   const start = deps.now();
-  const outcome = await tryCandidate(deps, entry, options, 'generate', model);
+  const outcome = await tryCandidate(deps, entry, options, { by: 'generate', canMoveOn }, model);
   if (outcome.kind !== 'committed') return outcome;
 
   const parts: LanguageModelV4StreamPart[] = [];

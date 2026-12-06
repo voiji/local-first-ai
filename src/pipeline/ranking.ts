@@ -77,6 +77,22 @@ export function rankByTier(
 }
 
 /**
+ * `ranked`, with every model that is marked slow after every model that is
+ * not. The order inside each of the two groups stays. So a slow model still
+ * serves when no other model can, and among slow models the ranking decides.
+ *
+ * It runs after `rankByTier` and wins over the tiers on purpose: a model that
+ * was measured below the speed floor on this device is behind a cloud model,
+ * whatever its tier says.
+ */
+export function slowLast(
+  ranked: readonly RegistryEntry[],
+  isSlow: (entry: RegistryEntry) => boolean,
+): readonly RegistryEntry[] {
+  return [...ranked.filter((e) => !isSlow(e)), ...ranked.filter(isSlow)];
+}
+
+/**
  * Resolve `localPreference` against the actual ranking inputs:
  *
  *   - Explicit `'latency'` or `'quality'` is honored verbatim.

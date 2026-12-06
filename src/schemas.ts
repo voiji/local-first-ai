@@ -214,6 +214,21 @@ export interface Config {
    * `0` turns the limit off. Cloud models and the Prompt API have no limit.
    */
   localStallMs?: number;
+  /**
+   * The speed floor of a local model (WebLLM, transformers.js), in tokens per
+   * second. The router measures the speed once per call, over the 10 seconds
+   * after the first token. An answer that ends sooner is not measured.
+   *
+   * Below the floor the router emits `call-slow` and marks the model slow
+   * (`control.slow`). A slow model ranks after every model that is not slow,
+   * and still serves when no other model can. A `doGenerate` call moves to the
+   * next candidate at once when there is one. A stream goes on, because its
+   * tokens reached the caller.
+   *
+   * Default: `1`, exported from the package as
+   * `DEFAULT_MIN_LOCAL_TOKENS_PER_SECOND`. `0` turns the floor off.
+   */
+  minLocalTokensPerSecond?: number;
 }
 
 const ConfigSchemaImpl = v.object({
@@ -239,6 +254,7 @@ const ConfigSchemaImpl = v.object({
   quality: v.exactOptional(QualityConfigSchema),
   minLocalQuality: v.exactOptional(v.pipe(v.number(), v.minValue(0), v.maxValue(1))),
   localStallMs: v.exactOptional(v.pipe(v.number(), v.finite(), v.minValue(0))),
+  minLocalTokensPerSecond: v.exactOptional(v.pipe(v.number(), v.finite(), v.minValue(0))),
 });
 export const ConfigSchema: v.GenericSchema<Config> = ConfigSchemaImpl;
 const _checkConfig: IsEqual<v.InferOutput<typeof ConfigSchemaImpl>, Config> = true;

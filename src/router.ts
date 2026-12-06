@@ -14,13 +14,14 @@ import {
   isAbort,
   isFailedFinish,
   isLocalRefusal,
+  LocalCallSlowError,
   RouterError,
 } from './errors';
 import type { EventEmitter } from './events';
 import type { Health, SlowMarks } from './health';
 import { countPromptTextChars, inferCapabilities, type RequiredCapabilities } from './pipeline/capability';
 import { diagnoseEligibility, filterEligible, localFloorOf, type PolicyConfig, type ScoreFn } from './pipeline/policy';
-import { rankByTier } from './pipeline/ranking';
+import { rankByTier, slowLast } from './pipeline/ranking';
 import { type QualityFn, resolveScore } from './quality';
 import type { Registry, RegistryEntry } from './registry';
 import { generateOnStream, heldEngineOf, streamWithFailover } from './streaming';
@@ -116,7 +117,7 @@ async function runFailover(
 ): Promise<LanguageModelV4GenerateResult> {
   const candidates = pickCandidates(deps, options);
   const attempts: AttemptRecord[] = [];
-  for (const entry of candidates) {
+  for (const [index, entry] of candidates.entries()) {
     const start = deps.now();
     deps.events?.emit('attempt-start', { id: entry.id });
     let onStream: Awaited<ReturnType<typeof generateOnStream>> | undefined;
@@ -126,7 +127,9 @@ async function runFailover(
       // transformers.js) runs on the stream of the engine, so that each token
       // is visible to the stall limit and the speed floor.
       if (engineCallsOf(model) !== undefined) {
-        onStream = await generateOnStream(deps, entry, model, options);
+        // A slow attempt is left only when a candidate is there to go on to.
+        const canMoveOn = index < candidates.length - 1;
+        onStream = await generateOnStream(deps, entry, model, options, canMoveOn);
         if (onStream.kind === 'generated') {
           deps.events?.emitAttempt({ id: entry.id, ok: true });
           return onStream.result;
@@ -163,11 +166,13 @@ async function runFailover(
 /**
  * The record of one failed attempt, for `doGenerate` and `doStream` alike, with
  * the health mark that goes with it. A refusal (`isLocalRefusal`) is recorded
- * and marks nothing: the model is not broken, it cannot run in this page.
+ * and marks nothing: the model is not broken, it cannot run in this page. A slow
+ * attempt (`LocalCallSlowError`) marks no health either: the model works, and
+ * the slow mark is what ranks it last.
  */
 export function failedAttempt(deps: RouterDeps, entry: RegistryEntry, err: unknown, start: number): AttemptRecord {
   const classification = classifyError(err);
-  if (!isLocalRefusal(err)) {
+  if (!isLocalRefusal(err) && !(err instanceof LocalCallSlowError)) {
     deps.health.mark(
       entry.id,
       classification.kind,
@@ -242,13 +247,9 @@ export function pickCandidates(deps: RouterDeps, options: LanguageModelV4CallOpt
   const allEntries = [...registry.byId.values()];
   const caps = inferCapabilities(options);
   const eligible = filterEligible(caps, config, allEntries, callScore(config, caps, availability));
-  const ranked = rankByTier(
-    eligible,
-    availability,
-    caps,
-    config.quality,
-    config.localPreference,
-    config.costPreference,
+  const ranked = slowLast(
+    rankByTier(eligible, availability, caps, config.quality, config.localPreference, config.costPreference),
+    (e) => deps.slow?.speedOf(e.id) !== undefined,
   );
   const t = now();
   const ctxTokens = estimateRequestedTokens(options);

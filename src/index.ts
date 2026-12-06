@@ -9,6 +9,7 @@ import { isLocalRefusal, LocalEngineUnusableError } from './errors';
 import {
   type AttemptEvent,
   type AttemptStartEvent,
+  type CallSlowEvent,
   type CallStalledEvent,
   type CapabilityMismatchEvent,
   createEvents,
@@ -18,10 +19,10 @@ import {
   type PrepSlowEvent,
   type UpgradeEvent,
 } from './events';
-import { createHealth, createSessionHealthStorage, type Health } from './health';
+import { createHealth, createSessionHealthStorage, createSlowMarks, type Health, type SlowMarks } from './health';
 import { NO_CAPS } from './pipeline/constants';
 import { filterEligible, isBelowLocalFloor, type ScoreFn } from './pipeline/policy';
-import { rankByTier } from './pipeline/ranking';
+import { rankByTier, slowLast } from './pipeline/ranking';
 import { pickPrepTargets } from './prep-targets';
 import { warmUpLoader, wrapWithPrepTrigger } from './prep-trigger';
 import { createPrepare, type Prepare, type PrepareDeps, type PrepareStatus } from './prepare';
@@ -51,6 +52,7 @@ export {
   type FloorHold,
   InvalidProviderConfigError,
   type LocalCallPhase,
+  LocalCallSlowError,
   LocalCallStalledError,
   LocalEnginePackageError,
   LocalEngineUnusableError,
@@ -62,6 +64,7 @@ export {
 export type {
   AttemptEvent,
   AttemptStartEvent,
+  CallSlowEvent,
   CallStalledEvent,
   CapabilityMismatchEvent,
   EventEmitter,
@@ -86,7 +89,7 @@ export {
 } from './probes/device';
 export type { QualityConfig, QualityFn, RankContext } from './quality';
 export type { QualitySource, RegistryEntry } from './registry';
-export { DEFAULT_LOCAL_STALL_MS } from './router';
+export { DEFAULT_LOCAL_STALL_MS, DEFAULT_MIN_LOCAL_TOKENS_PER_SECOND } from './router';
 export type { Config, LocalProviderConfig, ProviderApiConfig, ProviderErrorShape } from './schemas';
 export type { Signal } from './signal';
 export { type ModelId, modelId, modelIdOrThrow, type ProviderName } from './types/branded';
@@ -141,17 +144,34 @@ export type ControlEventMap = {
   attempt: AttemptEvent;
   'attempt-start': AttemptStartEvent;
   'call-stalled': CallStalledEvent;
+  'call-slow': CallSlowEvent;
   'prep-error': PrepErrorEvent;
   'prep-deferred': PrepDeferredEvent;
   'prep-slow': PrepSlowEvent;
   'capability-mismatch': CapabilityMismatchEvent;
 };
 
+/** A local model that was measured below the speed floor on this device. */
+export interface ControlSlowModel {
+  readonly id: string;
+  /** The speed that was measured, in tokens per second. */
+  readonly tokensPerSecond: number;
+}
+
 export interface Control {
   readonly status: Signal<'ready' | 'preparing'>;
   readonly current: Signal<ControlCurrent>;
   readonly progress: Signal<number | null>;
   readonly candidates: Signal<readonly ControlCandidate[]>;
+  /**
+   * The local models that are marked slow: a call measured them below
+   * `minLocalTokensPerSecond`. Empty until that happens. A slow model ranks
+   * after every model that is not slow, in `candidates` and in every call, and
+   * still serves when no other model can. A mark lasts until the page reloads.
+   * Every `with()` child of one router shares the marks. An interface can tell
+   * the user that the device is too slow for a model.
+   */
+  readonly slow: Signal<readonly ControlSlowModel[]>;
   with(overrides: Partial<Config>): { model: LanguageModelV4; control: Control };
   /**
    * Trigger the background prep download immediately. Bypasses the
@@ -172,6 +192,9 @@ export interface Control {
    *                     (id). `'attempt'` follows when the attempt has settled.
    *   `'call-stalled'`  fires when the stall limit ends the wait for a local
    *                     model (id + phase + silent ms). See `localStallMs`.
+   *   `'call-slow'`     fires once per call when a local model wrote fewer
+   *                     tokens per second than `minLocalTokensPerSecond`
+   *                     (id + measured speed). The model is in `slow` from then on.
    *   `'prep-error'`    fires per prep-target failure (id + classified error +
    *                     `final` flag). When `final: true` the prep rotation
    *                     driver has exhausted its candidate list.
@@ -315,6 +338,7 @@ function childConfig(parent: Config, overrides: Partial<Config>): Config {
     quality: overrides.quality ?? parent.quality,
     minLocalQuality: overrides.minLocalQuality ?? parent.minLocalQuality,
     localStallMs: overrides.localStallMs ?? parent.localStallMs,
+    minLocalTokensPerSecond: overrides.minLocalTokensPerSecond ?? parent.minLocalTokensPerSecond,
   };
   return {
     providers: parent.providers,
@@ -326,6 +350,7 @@ function childConfig(parent: Config, overrides: Partial<Config>): Config {
     ...(fields.quality !== undefined && { quality: fields.quality }),
     ...(fields.minLocalQuality !== undefined && { minLocalQuality: fields.minLocalQuality }),
     ...(fields.localStallMs !== undefined && { localStallMs: fields.localStallMs }),
+    ...(fields.minLocalTokensPerSecond !== undefined && { minLocalTokensPerSecond: fields.minLocalTokensPerSecond }),
   };
 }
 
@@ -348,6 +373,7 @@ function snapshotConfig(input: Config): Config {
 interface RouterCtx {
   readonly resolved: ResolvedConfig;
   readonly health: Health;
+  readonly slow: SlowMarks;
   readonly availability: AvailabilitySnapshot;
   readonly builders: Builders;
   readonly events: EventEmitter;
@@ -507,6 +533,7 @@ export function aiRouter(input: Config, opts: AiRouterOptions = {}): { model: La
   const ctx: RouterCtx = {
     resolved,
     health,
+    slow: createSlowMarks(),
     availability: liveAvailability,
     builders,
     events,
@@ -530,6 +557,7 @@ function buildModelAndControl(
   const baseModel = createRouter({
     registry: ctx.resolved.registry,
     health: ctx.health,
+    slow: ctx.slow,
     availability: ctx.availability,
     events: ctx.events,
     config,
@@ -692,6 +720,9 @@ function buildRouterConfig(resolved: ResolvedConfig): RouterConfig {
     ...(resolved.quality !== undefined && { quality: resolved.quality }),
     ...(resolved.minLocalQuality !== undefined && { minLocalQuality: resolved.minLocalQuality }),
     ...(resolved.localStallMs !== undefined && { localStallMs: resolved.localStallMs }),
+    ...(resolved.minLocalTokensPerSecond !== undefined && {
+      minLocalTokensPerSecond: resolved.minLocalTokensPerSecond,
+    }),
   };
   if (resolved.pin === undefined) return base;
   const minted = modelId(resolved.pin);
@@ -723,7 +754,8 @@ interface BuildControlDeps {
 
 function buildControl(deps: BuildControlDeps): Control {
   const { ctx, config, raw } = deps;
-  const { resolved, health, availability, events, prepare } = ctx;
+  const { resolved, health, slow, availability, events, prepare } = ctx;
+  const isSlow = (e: RegistryEntry): boolean => slow.speedOf(e.id) !== undefined;
   const allEntries = [...resolved.registry.byId.values()];
 
   // "Serves now": healthy, and usable without a download. One rule for
@@ -764,13 +796,9 @@ function buildControl(deps: BuildControlDeps): Control {
 
   const recompute = (): { candidates: readonly ControlCandidate[]; current: ControlCurrent } => {
     const eligible = eligibleNow();
-    const ranked = rankByTier(
-      eligible,
-      availability,
-      NO_CAPS,
-      config.quality,
-      config.localPreference,
-      config.costPreference,
+    const ranked = slowLast(
+      rankByTier(eligible, availability, NO_CAPS, config.quality, config.localPreference, config.costPreference),
+      isSlow,
     );
     const now = Date.now();
     const servesNow = (e: RegistryEntry): boolean => servesAt(e, now);
@@ -812,6 +840,9 @@ function buildControl(deps: BuildControlDeps): Control {
   const current = createSignal<ControlCurrent>(initial.current, { equals: sameCurrent });
   const progress = createSignal<number | null>(null);
   const candidates = createSignal<readonly ControlCandidate[]>(initial.candidates);
+  const slowNow = (): readonly ControlSlowModel[] =>
+    [...slow.all()].map(([id, tokensPerSecond]) => ({ id, tokensPerSecond }));
+  const slowModels = createSignal<readonly ControlSlowModel[]>(slowNow());
 
   // outranksCurrent: compare a candidate entry against the current pick
   // via the same tier function as ranking. Two-entry compare keeps the
@@ -833,13 +864,16 @@ function buildControl(deps: BuildControlDeps): Control {
     const fromId = current.get().id;
     const fromEntry = allEntries.find((e) => e.id === fromId);
     if (fromEntry === undefined) return true;
-    const ranked = rankByTier(
-      [fromEntry, target],
-      availability,
-      NO_CAPS,
-      config.quality,
-      config.localPreference,
-      config.costPreference,
+    const ranked = slowLast(
+      rankByTier(
+        [fromEntry, target],
+        availability,
+        NO_CAPS,
+        config.quality,
+        config.localPreference,
+        config.costPreference,
+      ),
+      isSlow,
     );
     return ranked[0]?.id === target.id;
   };
@@ -877,6 +911,11 @@ function buildControl(deps: BuildControlDeps): Control {
     if (keptEntry !== undefined) current.set(describe(keptEntry, Date.now()));
   };
   health.onChange(refresh);
+  // A new slow mark moves the model behind the others, so the ranking is read again.
+  slow.onChange(() => {
+    slowModels.set(slowNow());
+    refresh();
+  });
 
   if (prepare) {
     wirePrepareIntoControl(
@@ -906,6 +945,7 @@ function buildControl(deps: BuildControlDeps): Control {
     current,
     progress,
     candidates,
+    slow: slowModels,
     on,
     warm,
     with: (overrides) => withOverrides(ctx, raw, overrides),

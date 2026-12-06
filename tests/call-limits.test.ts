@@ -9,9 +9,16 @@ import * as publicApi from '../src';
 import { createWebllmAdapter } from '../src/adapters/webllm';
 import type { AvailabilitySnapshot } from '../src/availability';
 import { resolveConfig } from '../src/config';
-import { FailedFinishError, InvalidProviderConfigError, LocalCallStalledError, RouterError } from '../src/errors';
+import {
+  FailedFinishError,
+  InvalidProviderConfigError,
+  LocalCallSlowError,
+  LocalCallStalledError,
+  RouterError,
+} from '../src/errors';
 import { createEvents, type EventMap } from '../src/events';
-import { createHealth, type Health } from '../src/health';
+import { createHealth, createSlowMarks, type Health, type SlowMarks } from '../src/health';
+import { slowLast } from '../src/pipeline/ranking';
 import type { Registry, RegistryEntry } from '../src/registry';
 import { createRouter, type RouterConfig } from '../src/router';
 import { resultOfParts } from '../src/streaming';
@@ -84,6 +91,7 @@ interface Harness {
   readonly engine: FakeEngine;
   readonly cloud: { calls: () => number };
   readonly health: Health;
+  readonly slow: SlowMarks;
   /** The names of the events the router emitted, in order. */
   readonly order: (keyof EventMap)[];
   readonly starts: EventMap['attempt-start'][];
@@ -100,6 +108,9 @@ const harness = (
     local?: RegistryEntry;
     /** The model the router gets for the local entry. Default: the model of the fake engine. */
     localModel?: LanguageModelV4;
+    /** The model the router gets for the cloud entry. Default: one that answers at once. */
+    cloudModel?: LanguageModelV4;
+    slow?: SlowMarks;
   } = {},
 ): Harness => {
   const clock = createFakeClock(1_000);
@@ -109,7 +120,7 @@ const harness = (
   const entries = opts.withCloud === false ? [local] : [local, CLOUD];
   const models = new Map<ModelId, LanguageModelV4>([
     [local.id, opts.localModel ?? engine.model],
-    [CLOUD.id, cloud.model],
+    [CLOUD.id, opts.cloudModel ?? cloud.model],
   ]);
   const events = createEvents();
   const order: (keyof EventMap)[] = [];
@@ -128,9 +139,11 @@ const harness = (
   record('call-stalled', stalls);
   record('call-slow', slows);
   const health = createHealth();
+  const slow = opts.slow ?? createSlowMarks();
   const router = createRouter({
     registry: registryOf(entries),
     health,
+    slow,
     config: { privacy: 'any', costCeiling: 'high', minLocalQuality: 0, ...opts.config },
     availability: AVAILABILITY,
     events,
@@ -148,6 +161,7 @@ const harness = (
     engine,
     cloud,
     health,
+    slow,
     order,
     starts,
     attempts,
@@ -497,7 +511,8 @@ describe('step B: the stall limit', () => {
   });
 
   it('doGenerate: a stall after the first token is a failed attempt, because nothing reached the caller', async () => {
-    const h = harness();
+    // The speed floor is off: it would leave this attempt first, 10 seconds after the token.
+    const h = harness({ config: { minLocalTokensPerSecond: 0 } });
     const pending = h.router.doGenerate(call());
     await settle();
     h.engine.calls[0]?.token('a');
@@ -508,7 +523,8 @@ describe('step B: the stall limit', () => {
   });
 
   it('tokens that keep coming for longer than the limit trip nothing', async () => {
-    const h = harness();
+    // One token every 5 seconds is below the default speed floor, which is not the subject here.
+    const h = harness({ config: { minLocalTokensPerSecond: 0 } });
     const pending = h.router.doGenerate(call());
     await settle();
     for (let i = 0; i < 30; i++) {
@@ -706,5 +722,203 @@ describe('step B: the configuration key and the public names', () => {
     expect(() => control.with({ localStallMs: -5 })).toThrow(InvalidProviderConfigError);
     expect(() => control.with({ localStallMs: 1_000 })).not.toThrow();
     expect(publicApi.LocalCallStalledError).toBe(LocalCallStalledError);
+  });
+});
+
+describe('step C: the speed floor', () => {
+  /** One token now, then `count` more, one every `everyMs`. */
+  const write = async (h: Harness, count: number, everyMs: number, callIndex = 0): Promise<void> => {
+    h.engine.calls[callIndex]?.token('x');
+    for (let i = 0; i < count; i++) {
+      await h.clock.advance(everyMs);
+      h.engine.calls[callIndex]?.token('x');
+    }
+  };
+
+  it('doGenerate at 0.1 tokens per second with a cloud candidate: after the window the cloud answers', async () => {
+    const h = harness();
+    const pending = h.router.doGenerate(call());
+    await settle();
+    await write(h, 1, 9_000);
+    expect(await stateOf(pending)).toBe('pending');
+    expect(h.slows).toEqual([]);
+    await h.clock.advance(1_000);
+    const result = await pending;
+    expect(result.content).toEqual(CLOUD_ANSWER);
+    expect(h.slows).toEqual([{ id: LOCAL.id, tokensPerSecond: 0.1 }]);
+    expect(h.slow.speedOf(LOCAL.id)).toBe(0.1);
+    const failure = h.attempts[0]?.error;
+    expect(failure).toBeInstanceOf(LocalCallSlowError);
+    expect(failure instanceof LocalCallSlowError && [failure.model, failure.tokensPerSecond, failure.floor]).toEqual([
+      LOCAL.id,
+      0.1,
+      1,
+    ]);
+    // Slow is not broken: no cooldown.
+    expect(h.health.isHealthy(LOCAL.id, h.clock.now())).toBe(true);
+    // The engine was told to stop.
+    expect(h.engine.calls[0]?.options.abortSignal?.aborted).toBe(true);
+    expect(h.stalls).toEqual([]);
+    expect(h.clock.pending()).toBe(0);
+  });
+
+  it('doGenerate at 0.1 tokens per second with no other candidate: the call finishes, with the event and the mark', async () => {
+    const h = harness({ withCloud: false });
+    const pending = h.router.doGenerate(call());
+    await settle();
+    await write(h, 3, 9_000);
+    expect(h.slows).toEqual([{ id: LOCAL.id, tokensPerSecond: 0.1 }]);
+    expect(h.slow.speedOf(LOCAL.id)).toBe(0.1);
+    expect(await stateOf(pending)).toBe('pending');
+    h.engine.calls[0]?.finish();
+    const result = await pending;
+    expect(result.content).toEqual([{ type: 'text', text: 'xxxx' }]);
+    expect(h.attempts).toEqual([{ id: LOCAL.id, ok: true }]);
+  });
+
+  it('doStream at 0.1 tokens per second: the stream goes on to its end, with one event and the mark', async () => {
+    const h = harness();
+    const pending = h.router.doStream(call());
+    await settle();
+    h.engine.calls[0]?.token('x');
+    const { stream } = await pending;
+    const all = readAll(stream);
+    await h.clock.advance(9_000);
+    h.engine.calls[0]?.token('x');
+    await h.clock.advance(9_000);
+    h.engine.calls[0]?.token('x');
+    h.engine.calls[0]?.finish();
+    const parts = await all;
+    expect(parts.filter((p) => p.type === 'text-delta')).toHaveLength(3);
+    expect(h.slows).toEqual([{ id: LOCAL.id, tokensPerSecond: 0.1 }]);
+    expect(h.slow.speedOf(LOCAL.id)).toBe(0.1);
+    expect(h.cloud.calls()).toBe(0);
+  });
+
+  it('a fast answer shorter than the window trips nothing', async () => {
+    const h = harness();
+    const pending = h.router.doGenerate(call());
+    await settle();
+    await write(h, 4, 200);
+    h.engine.calls[0]?.finish();
+    await pending;
+    await h.clock.advance(30_000);
+    expect(h.slows).toEqual([]);
+    expect(h.slow.all().size).toBe(0);
+    expect(h.clock.pending()).toBe(0);
+  });
+
+  it('a short fast stream that the consumer has not read when the window ends trips nothing', async () => {
+    const h = harness();
+    const pending = h.router.doStream(call());
+    await settle();
+    await write(h, 2, 100);
+    h.engine.calls[0]?.finish();
+    const { stream } = await pending;
+    await h.clock.advance(30_000);
+    expect(h.slows).toEqual([]);
+    expect(await readAll(stream)).toHaveLength(4);
+  });
+
+  it('a slow reader of a fast stream does not make the model slow', async () => {
+    const h = harness();
+    const pending = h.router.doStream(call());
+    await settle();
+    await write(h, 40, 250);
+    const { stream } = await pending;
+    const reader = stream.getReader();
+    await reader.read();
+    await h.clock.advance(30_000);
+    expect(h.slows).toEqual([]);
+    reader.releaseLock();
+  });
+
+  it('a model at the floor is not slow, and one just below it is', async () => {
+    const at = harness({ withCloud: false });
+    void at.router.doGenerate(call());
+    await settle();
+    await write(at, 10, 999);
+    await at.clock.advance(1_000);
+    expect(at.slows).toEqual([]);
+
+    const below = harness({ withCloud: false });
+    void below.router.doGenerate(call());
+    await settle();
+    await write(below, 9, 1_100);
+    await below.clock.advance(100);
+    expect(below.slows).toEqual([{ id: LOCAL.id, tokensPerSecond: 0.9 }]);
+  });
+
+  it('minLocalTokensPerSecond sets the floor, and 0 turns it off', async () => {
+    const high = harness({ withCloud: false, config: { minLocalTokensPerSecond: 5 } });
+    void high.router.doGenerate(call());
+    await settle();
+    await write(high, 20, 400);
+    await high.clock.advance(2_000);
+    expect(high.slows).toEqual([{ id: LOCAL.id, tokensPerSecond: 2 }]);
+
+    const off = harness({ config: { minLocalTokensPerSecond: 0 } });
+    void off.router.doGenerate(call());
+    await settle();
+    await write(off, 2, 9_000);
+    expect(off.slows).toEqual([]);
+    expect(off.cloud.calls()).toBe(0);
+  });
+
+  it('a model marked slow ranks after a model that is not, and serves when it is alone', async () => {
+    const slow = createSlowMarks();
+    slow.mark(LOCAL.id, 0.1);
+    const h = harness({ slow });
+    const result = await h.router.doGenerate(call());
+    expect(result.content).toEqual(CLOUD_ANSWER);
+    expect(h.starts).toEqual([{ id: CLOUD.id }]);
+    expect(h.engine.calls).toHaveLength(0);
+
+    const alone = harness({ slow, withCloud: false });
+    const pending = alone.router.doGenerate(call());
+    await settle();
+    alone.engine.calls[0]?.token('still here');
+    alone.engine.calls[0]?.finish();
+    expect((await pending).content).toEqual([{ type: 'text', text: 'still here' }]);
+  });
+
+  it('a slow model that is tried after a failed cloud model runs to its end: no candidate is left to move to', async () => {
+    const slow = createSlowMarks();
+    slow.mark(LOCAL.id, 0.1);
+    const down: LanguageModelV4 = {
+      specificationVersion: 'v4',
+      provider: 'fake-cloud',
+      modelId: 'down',
+      supportedUrls: {},
+      doGenerate: () => Promise.reject(new Error('cloud is down')),
+      doStream: () => Promise.reject(new Error('cloud is down')),
+    };
+    const h = harness({ slow, cloudModel: down });
+    const pending = h.router.doGenerate(call());
+    await settle();
+    await write(h, 2, 9_000);
+    h.engine.calls[0]?.finish();
+    expect((await pending).content).toEqual([{ type: 'text', text: 'xxx' }]);
+    expect(h.slows).toEqual([{ id: LOCAL.id, tokensPerSecond: 0.1 }]);
+  });
+
+  it('slowLast keeps the order inside each group', () => {
+    const a = entry('anthropic/a');
+    const b = entry('anthropic/b');
+    const c = entry('anthropic/c');
+    const d = entry('anthropic/d');
+    expect(slowLast([a, b, c, d], (e) => e === a || e === c).map((e) => e.id)).toEqual([b.id, d.id, a.id, c.id]);
+    expect(slowLast([a, b], () => true).map((e) => e.id)).toEqual([a.id, b.id]);
+  });
+
+  it('the configuration key, the default and the public names', () => {
+    const cloudOnly = { providers: { anthropic: 'sk-ant-test' } };
+    expect(resolveConfig({ ...cloudOnly, minLocalTokensPerSecond: 3 }).minLocalTokensPerSecond).toBe(3);
+    expect(() => resolveConfig({ ...cloudOnly, minLocalTokensPerSecond: -1 })).toThrow(InvalidProviderConfigError);
+    expect(publicApi.DEFAULT_MIN_LOCAL_TOKENS_PER_SECOND).toBe(1);
+    expect(publicApi.LocalCallSlowError).toBe(LocalCallSlowError);
+    const { control } = publicApi.aiRouter({ ...cloudOnly, minLocalTokensPerSecond: 3 });
+    expect(control.slow.get()).toEqual([]);
+    expect(() => control.with({ minLocalTokensPerSecond: -2 })).toThrow(InvalidProviderConfigError);
   });
 });
