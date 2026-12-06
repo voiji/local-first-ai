@@ -168,7 +168,9 @@ describe('createEnginePackage', () => {
     const mod = await pkg.load();
     expect(mod.prebuiltAppConfig.model_list.length).toBeGreaterThan(0);
     expect(pkg.refused()).toBe(false);
-  });
+    // The first import of the engine package parses a large module: about 1 s
+    // of CPU on a quiet machine. Nothing waits on real time, so the limit is wide.
+  }, 60_000);
 });
 
 describe('lazyModel', () => {

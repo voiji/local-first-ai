@@ -720,7 +720,11 @@ describe('the floor in the router', () => {
     expect(cases).toBeGreaterThanOrEqual(1000);
     expect(floorChangedTheList / cases).toBeGreaterThan(0.2);
     expect(exactCases / cases).toBeGreaterThan(0.25);
-  });
+    // 1000 cases of pure CPU work: 0.6 s on a quiet machine, nothing waits on
+    // real time. At a load average of 40 or more the default 5 s limit measures
+    // the machine, not the code, so the limit is wide. The run count stays at
+    // 1000 because `cases` above must reach it.
+  }, 120_000);
 });
 
 /**

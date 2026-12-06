@@ -210,7 +210,9 @@ describe('local adapters: identity and builders', () => {
     expect(await webllmAdapter.isSupported()).toBe(false);
     expect(await webllmAdapter.isCached(modelIdOrThrow('webllm/some-model'))).toBe(false);
     expect(await transformersJsAdapter.isCached(modelIdOrThrow('transformers-js/some/model'))).toBe(false);
-  });
+    // The first call imports the engine packages: about 1 s of CPU on a quiet
+    // machine. Nothing waits on real time, so the limit is wide.
+  }, 60_000);
 
   it('each builder returns a v4 model for the suffix it was asked for', () => {
     const prompt = promptApiAdapter.createProvider().languageModel('text', { hasGPU: false });
