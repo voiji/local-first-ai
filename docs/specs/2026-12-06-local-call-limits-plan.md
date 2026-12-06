@@ -87,5 +87,6 @@ Each step ends in its own commits. If a step needs a behavior that this plan doe
 - [x] step B (`localStallMs`, `LocalCallStalledError`, `call-stalled`, the engine mark in `CallQueue.stalled`)
 - [x] step C (`minLocalTokensPerSecond`, `LocalCallSlowError`, `call-slow`, `control.slow`, `slowLast`)
 - [x] docs (`README.md`, `CHANGELOG.md`, `docs/DESIGN.md`, the lane report)
+- [x] review fixes, round one (the ten items of the reviewer. The lane report lists them under "Review fixes, round one")
 - [ ] review
 - [ ] merge, sweep, gates

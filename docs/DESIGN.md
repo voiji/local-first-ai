@@ -106,6 +106,7 @@ interface Control {
   on(event: 'upgrade',             handler: (e: { from: string; to: string }) => void): () => void;
   on(event: 'attempt',             handler: (e: { id: string; ok: boolean; error?: unknown }) => void): () => void;
   on(event: 'attempt-start',       handler: (e: { id: string }) => void): () => void;
+  on(event: 'attempt-aborted',     handler: (e: { id: string; reason: unknown }) => void): () => void;
   on(event: 'call-stalled',        handler: (e: { id: string; phase: LocalCallPhase; silentMs: number }) => void): () => void;
   on(event: 'call-slow',           handler: (e: { id: string; tokensPerSecond: number }) => void): () => void;
   on(event: 'prep-slow',           handler: (e: { target: string; elapsedMs: number }) => void): () => void;
@@ -386,15 +387,26 @@ The engine of a call that was left:
 
 `doGenerate` on these two engines runs on `doStream`. `generateOnStream` reads the stream to its end and `resultOfParts` builds the result. Without it no token is visible, and a healthy answer longer than the limit reads as a stall. Nothing reaches the caller before the end, so a failure at any point is a failed attempt.
 
+A `doGenerate` call that carries tools is the exception (`generateOnProvider`). The stream of the WebLLM provider drops the text that follows a tool call, and its `doGenerate` keeps that text. Such a call runs on the `doGenerate` of the provider. No token is visible there. So the stall limit covers the queue and the load only, and the speed is not measured. A caller abort still wins at once.
+
+Two more rules of the stall limit:
+
+- `stallVerdict` in `src/streaming.ts` is the one place that decides what a stall does to the attempt. It gets the phase and whether a later candidate serves. Today every stall fails the attempt. The other verdict keeps the attempt and starts the count again.
+- If the stall timer fires more than 5 seconds late, the device slept. The watch starts the count again from that moment, one time. A second late timer with no sign of life in between is a stall.
+
+Each `attempt-start` event is closed by exactly one event. It is `attempt` for an answer or a failure, and `attempt-aborted` for a caller abort.
+
 The speed floor (`minLocalTokensPerSecond`, default 1):
 
-- The watch counts output parts at the moment the engine produces them. A slow reader does not make a model slow.
-- The speed is the count of the tokens after the first one, over 10 seconds from the first one. It is measured once per call.
-- An answer that ends inside the 10 seconds is not measured.
+- The watch counts the characters of text at the moment the engine produces them. A slow reader does not make a model slow.
+- A stream part is not a token. WebLLM sends about one token per part, and transformers.js sends about one word.
+- The speed is an estimate: the characters after the first output part, over 4, over the real time since that part. It is measured once per call, 10 seconds after the first output part.
+- An answer that ends inside the 10 seconds is not measured. A window that the device slept through is not measured.
 - Below the floor the router emits `call-slow` and writes a slow mark (`SlowMarks` in `src/health.ts`).
 - A slow mark is not a health record. The model stays healthy. `slowLast` in `src/pipeline/ranking.ts` puts every slow model after every model that is not slow, after the tiers are applied.
-- If another candidate follows, a `doGenerate` attempt is left with `LocalCallSlowError`. It marks no health.
+- If a later candidate is in no health cooldown at that moment (`laterServes`), a `doGenerate` attempt is left with `LocalCallSlowError`. It marks no health.
 - A stream goes on. `control.slow` lists the marks.
+- A slow mark can move `control.current` to another model. `moveOf` in `src/pipeline/ranking.ts` tells that move from an upgrade, and the `upgrade` event fires for an upgrade only.
 
 ---
 

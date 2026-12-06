@@ -273,6 +273,10 @@ A local engine can stop answering, and it can answer very slowly. The router han
 
 **The stall limit.** The router counts the time since the last sign of life of the engine. A sign of life is one of these: the call gets its turn on the engine, the load reports progress, the load ends, a token arrives. A long download that reports progress is not a stall. A call that waits behind another call hears the signs of that call.
 
+The engine gives no sign of life while it reads the prompt, before the first token. A long prompt on a slow device can take longer than the limit there. If your prompts are long, raise `localStallMs`.
+
+If the device sleeps, the stall timer runs late. The router then starts the count again one time, so a sleep alone is not a stall.
+
 When the engine is silent for `localStallMs`, the router stops waiting:
 
 - Before the first token reached you, the attempt fails with `LocalCallStalledError` and the next candidate answers.
@@ -280,21 +284,25 @@ When the engine is silent for `localStallMs`, the router stops waiting:
 - `phase` says where the call was: `'queue'`, `'load'`, `'first-token'` or `'generation'`.
 - The `call-stalled` event fires each time.
 
-The router cannot stop a local engine. The call that it left keeps the engine until that call ends. Until then, every model of that engine reads as not available. A call on one of them is refused at once with the same error. When the call ends, its answer is dropped and the models are available again. If the call never ends, the models stay unavailable until the page reloads.
+The router cannot stop a local engine. A stall holds the whole engine, not one model. The call that the router left keeps the engine until that call ends. Until then, every model of that engine reads as not available. A call on one of them is refused at once with the same error. When the call ends, its answer is dropped and the models are available again. If the call never ends, the models stay unavailable until the page reloads.
 
-**The speed floor.** The router measures the speed of a local model once per call, over the 10 seconds after the first token. One output part of the stream counts as one token. An answer that ends sooner is not measured.
+**The speed floor.** The router measures the speed of a local model once per call, 10 seconds after the first token. An answer that ends sooner is not measured.
+
+The speed is an estimate. The engines report no token count during a stream. The router counts the characters of text after the first output, and four characters count as one token. It divides by the time since the first token.
 
 If the speed is below `minLocalTokensPerSecond`:
 
-- The `call-slow` event fires with the measured speed, and the model appears in `control.slow`.
+- The `call-slow` event fires with the estimated speed, and the model appears in `control.slow`.
 - A slow model ranks after every model that is not slow. If no other model can serve, the slow model still serves.
-- If there is another candidate, a `generateText` call moves to it at once. The slow attempt is recorded with `LocalCallSlowError`. If there is none, the call runs to its end.
-- If the slow model is the one in `control.current` and another model can serve, `control.current` moves to that model and `upgrade` fires.
+- If a later candidate is in no cooldown, a `generateText` call moves to it at once. The slow attempt is recorded with `LocalCallSlowError`. If there is none, the call runs to its end.
+- If the slow model is the one in `control.current` and another model can serve, `control.current` moves to that model. No `upgrade` event fires for this move.
 - With `streamText`, the stream goes on, because its tokens reached you.
 
-A slow mark lasts until the page reloads.
+The router gives up the slow answer for the later candidate. If every later candidate then fails, the call fails with `RouterError`, and the slow answer is lost. The `attempts` of the error start with the `LocalCallSlowError`.
 
-With `generateText`, the router runs a local model on the stream of the engine and gives you one result at the end. That is how it sees each token.
+A slow mark lasts until the page reloads. The router does not measure a marked model again in that time, so a mark from one bad moment stays.
+
+With `generateText`, the router runs a local model on the stream of the engine and gives you one result at the end. That is how it sees each token. A call with tools is the exception. It runs on the `doGenerate` of the engine, because the WebLLM stream drops the text after a tool call. For such a call the speed is not measured, and the stall limit covers the queue and the load only.
 
 An abort from your `abortSignal` ends a call on WebLLM or transformers.js at once. An engine that does not answer the abort changes nothing in this. On the Prompt API, the browser handles the abort.
 
@@ -306,9 +314,10 @@ A failed model goes into a cooldown and is skipped for a short time. An abort fr
 
 | Event | When it fires | Payload |
 |---|---|---|
-| `upgrade` | `control.current` moves to a model that ranks higher. The usual case: a downloaded local model takes over. The second case: a model that is not slow replaces a slow one. | `{ from, to }` |
-| `attempt-start` | An attempt starts, before the model is asked. `attempt` follows at the end of the attempt. | `{ id }` |
-| `attempt` | Each attempt of a call, failed or not. | `{ id, ok, error? }` |
+| `upgrade` | `control.current` moves to a model that ranks higher. The usual case: a downloaded local model takes over. A move away from a model that was marked slow fires no `upgrade`. | `{ from, to }` |
+| `attempt-start` | An attempt starts, before the model is asked. One `attempt` or one `attempt-aborted` closes it. | `{ id }` |
+| `attempt` | Each attempt of a call, failed or not. For a stream, `ok: true` fires at the first output, not at the end. | `{ id, ok, error? }` |
+| `attempt-aborted` | Your `abortSignal` ended an attempt. No `attempt` event follows for that attempt. | `{ id, reason }` |
 | `call-stalled` | The stall limit ended the wait for a local model. | `{ id, phase, silentMs }` |
 | `call-slow` | A local model wrote fewer tokens per second than the speed floor. It fires once for each call. | `{ id, tokensPerSecond }` |
 | `prep-slow` | A background download still runs after `prep.budgetMs` (60 seconds by default). It fires once for each download, and the download goes on. | `{ target, elapsedMs }` |
