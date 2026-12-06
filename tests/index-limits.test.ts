@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import type { LanguageModelV4GenerateResult } from '@ai-sdk/provider';
 import {
+  type AiRouterOptions,
   aiRouter,
   type CallSlowEvent,
   type CallStalledEvent,
@@ -13,6 +14,7 @@ import {
   LocalCallSlowError,
   type UpgradeEvent,
 } from '../src';
+import type { BuildContext } from '../src/adapters/types';
 import type { AvailabilitySnapshot } from '../src/availability';
 import { type ModelId, modelIdOrThrow } from '../src/types/branded';
 import { anthropicEndpoint } from './helpers/anthropic-endpoint';
@@ -66,15 +68,32 @@ interface Rig {
   readonly upgrades: UpgradeEvent[];
   /** The id of every attempt that started, in order. */
   readonly starts: string[];
+  /** The build context of every model that the router asked the local builder for, in order. */
+  readonly built: { readonly suffix: string; readonly ctx: BuildContext }[];
 }
 
 const rig = (
   config: Partial<Config>,
-  opts: { cached: readonly ModelId[]; cloud?: boolean; device?: AvailabilitySnapshot['device'] },
+  opts: {
+    cached: readonly ModelId[];
+    cloud?: boolean;
+    device?: AvailabilitySnapshot['device'];
+    /** Default `'off'`: no preparation. `undefined` here is the default of `aiRouter()`, with its own loader. */
+    prep?: AiRouterOptions['prep'] | 'default';
+    localWorkers?: AiRouterOptions['localWorkers'];
+    /**
+     * Where a `doGenerate` of the engine runs. Default `'stream'`, where the
+     * test writes tokens. `'provider'` is WebLLM: the loader of `aiRouter()`
+     * calls `doGenerate` of the model, which then reaches `engine.generates`.
+     */
+    generateOn?: 'stream' | 'provider';
+  },
 ): Rig => {
   const clock = createFakeClock(SECOND);
   const engines = new Map<string, FakeEngine>();
   const endpoint = anthropicEndpoint();
+  const built: Rig['built'] = [];
+  const prep = opts.prep ?? 'off';
   const r = aiRouter(
     {
       providers: {
@@ -85,13 +104,16 @@ const rig = (
     },
     {
       availability: { device: opts.device ?? roomy, cachedModels: new Set(opts.cached) },
-      prep: 'off',
+      ...(prep !== 'default' && { prep }),
+      ...(opts.localWorkers !== undefined && { localWorkers: opts.localWorkers }),
       internals: {
         clock,
         localBuilders: {
           webllm: {
-            languageModel: (suffix) => {
-              const made = engines.get(suffix) ?? createFakeEngine({ id: suffix });
+            languageModel: (suffix, ctx) => {
+              built.push({ suffix, ctx });
+              const made =
+                engines.get(suffix) ?? createFakeEngine({ id: suffix, generateOn: opts.generateOn ?? 'stream' });
               engines.set(suffix, made);
               return made.model;
             },
@@ -123,6 +145,7 @@ const rig = (
     stalls,
     upgrades,
     starts,
+    built,
   };
 };
 
@@ -463,21 +486,87 @@ describe('the upgrade event', () => {
     );
     expect(r.control.current.get().id).toBe(CLOUD);
     const upgrades: UpgradeEvent[] = [];
+    const currentSeen: ControlCurrent[] = [];
     r.control.on('upgrade', (e) => upgrades.push(e));
+    r.control.current.subscribe((c) => currentSeen.push(c));
     const upgraded = untilEvent(r.control, 'upgrade');
     r.control.warm();
     const { from, to } = await upgraded;
     expect(from).toBe(CLOUD);
     expect(to.startsWith('webllm/')).toBe(true);
-    expect(r.control.current.get()).toEqual({
-      id: to,
+    const onLocal: ControlCurrent = { id: to, provider: 'webllm', local: true, degraded: false, belowFloor: false };
+    expect(r.control.current.get()).toEqual(onLocal);
+    await settle();
+    expect(upgrades).toEqual([{ from: CLOUD, to }]);
+    // One change of `current`, to a model that serves now.
+    expect(currentSeen).toEqual([onLocal]);
+  });
+
+  it('the loader of aiRouter() prepares the target on its own engine: one generation of one token, then the upgrade', async () => {
+    const h = rig({}, { cached: [], prep: 'default', generateOn: 'provider' });
+    const prepErrors: unknown[] = [];
+    h.control.on('prep-error', (e) => prepErrors.push(e));
+    expect(h.control.current.get().id).toBe(CLOUD);
+    const statusSeen: ('ready' | 'preparing')[] = [];
+    h.control.status.subscribe((s) => statusSeen.push(s));
+
+    h.control.warm();
+    await settle();
+    // The target is the best WebLLM model that this device loads.
+    const target = modelIdOrThrow('webllm/Qwen3.5-9B-q4f16_1-MLC');
+    expect(h.built).toEqual([{ suffix: 'Qwen3.5-9B-q4f16_1-MLC', ctx: { hasGPU: true } }]);
+    expect(h.engine(target).generates).toHaveLength(1);
+    expect(h.engine(target).generates[0]?.options.maxOutputTokens).toBe(1);
+    expect(h.control.status.get()).toBe('preparing');
+    expect(h.upgrades).toEqual([]);
+
+    h.engine(target).generates[0]?.answer([{ type: 'text', text: 'x' }]);
+    await settle();
+    expect(prepErrors).toEqual([]);
+    expect(h.upgrades).toEqual([{ from: CLOUD, to: target }]);
+    expect(h.control.current.get()).toEqual({
+      id: target,
       provider: 'webllm',
       local: true,
       degraded: false,
       belowFloor: false,
     });
+    expect(statusSeen).toEqual(['preparing', 'ready']);
+    expect(h.control.progress.get()).toBeNull();
+
+    // The next call runs on the prepared model.
+    const next = h.model.doGenerate(call());
     await settle();
-    expect(upgrades).toEqual([{ from: CLOUD, to }]);
+    expect(h.engine(target).generates).toHaveLength(2);
+    h.engine(target).generates[1]?.answer([{ type: 'text', text: 'local answer' }]);
+    expect(textOf(await next)).toBe('local answer');
+  });
+});
+
+describe('what the local builder gets from aiRouter()', () => {
+  // A Worker that does nothing. The router only passes it on.
+  const fakeWorker = (): Worker => ({ postMessage: () => {}, terminate: () => {} }) as unknown as Worker;
+
+  it('a call asks for the model by the id without the adapter prefix, with the GPU flag of the device', async () => {
+    const h = rig({}, { cached: [BIG] });
+    void h.model.doGenerate(call());
+    await settle();
+    expect(h.built).toEqual([{ suffix: 'Qwen3.5-4B-q4f16_1-MLC', ctx: { hasGPU: true } }]);
+  });
+
+  it('localWorkers reaches the builder, for a call and for a preparation', async () => {
+    const worker = fakeWorker();
+    const h = rig({}, { cached: [BIG], localWorkers: { webllm: worker } });
+    void h.model.doGenerate(call());
+    await settle();
+    expect(h.built).toHaveLength(1);
+    expect(h.built[0]?.ctx.workers?.webllm).toBe(worker);
+
+    const prepared = rig({}, { cached: [], prep: 'default', generateOn: 'provider', localWorkers: { webllm: worker } });
+    prepared.control.warm();
+    await settle();
+    expect(prepared.built).toHaveLength(1);
+    expect(prepared.built[0]?.ctx.workers?.webllm).toBe(worker);
   });
 });
 
