@@ -760,6 +760,27 @@ describe('the start of the generation that shows no token, for the bound of the 
     expect((await queued).content).toEqual(CLOUD_ANSWER);
   });
 
+  it('of a generation that began when another ended is kept: the call that ended takes away only its own', async () => {
+    const h = harness({ engine: opaque() });
+    const first = h.router.doGenerate(call());
+    // The second call gets the turn when the first ends, and never ends.
+    void h.router.doGenerate(call());
+    await settle();
+    h.engine.generates[0]?.answer(TEXT);
+    await first;
+    await settle();
+    expect(h.engine.generates).toHaveLength(2);
+    await h.clock.advance(4 * MINUTE + 30 * SECOND);
+    const late = h.router.doGenerate(call());
+    await settle();
+    await h.clock.advance(MINUTE - SECOND);
+    expect(h.stalls).toEqual([]);
+    await h.clock.advance(SECOND);
+    // The second generation is five and a half minutes old, so the exemption is over.
+    expect(h.stalls).toEqual([{ id: LOCAL.id, phase: 'queue', silentMs: MINUTE }]);
+    expect((await late).content).toEqual(CLOUD_ANSWER);
+  });
+
   it('is kept when a call that only waited in the queue leaves: the next call still counts from the generation', async () => {
     const h = harness({ engine: opaque() });
     // The first call holds the turn and never ends.
@@ -777,6 +798,32 @@ describe('the start of the generation that shows no token, for the bound of the 
     await settle();
     await h.clock.advance(MINUTE);
     // The generation is five and a half minutes old, so the exemption is over.
+    expect(h.stalls).toEqual([{ id: LOCAL.id, phase: 'queue', silentMs: MINUTE }]);
+    expect((await late).content).toEqual(CLOUD_ANSWER);
+  });
+
+  it('is kept when a call leaves that heard the generation start from the queue', async () => {
+    const h = harness({ engine: opaque() });
+    const first = h.router.doGenerate(call());
+    // The second call holds the turn after the first, and never ends.
+    void h.router.doGenerate(call());
+    await settle();
+    // The third call arrives while the first generates, so the next start it hears is the second's.
+    const stop = new AbortController();
+    const waited = h.router.doGenerate(call(stop.signal));
+    await settle();
+    h.engine.generates[0]?.answer(TEXT);
+    await first;
+    await settle();
+    expect(h.engine.generates).toHaveLength(2);
+    await h.clock.advance(10 * SECOND);
+    const reason = new StopPressed('stop');
+    stop.abort(reason);
+    expect(await stateOf(waited)).toEqual({ err: reason });
+    await h.clock.advance(4 * MINUTE + 20 * SECOND);
+    const late = h.router.doGenerate(call());
+    await settle();
+    await h.clock.advance(MINUTE);
     expect(h.stalls).toEqual([{ id: LOCAL.id, phase: 'queue', silentMs: MINUTE }]);
     expect((await late).content).toEqual(CLOUD_ANSWER);
   });

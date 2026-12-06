@@ -354,9 +354,10 @@ const NOTHING = (): void => undefined;
 /**
  * When the generation that shows no token began, per engine. The call that
  * runs it writes the time (`generateOnProvider`), and a call in the queue
- * behind it reads the time for the bound of its exemption.
+ * behind it reads the time for the bound of its exemption. The value is an
+ * object so that a call takes away only the time that it wrote itself.
  */
-const opaqueSince = new WeakMap<EngineCalls, number>();
+const opaqueSince = new WeakMap<EngineCalls, { readonly at: number }>();
 
 function watchEngineCall(
   deps: RouterDeps,
@@ -443,7 +444,7 @@ function watchEngineCall(
     // A generation that the router did not start has no known start: the last
     // sign of life of the engine stands in. Past the bound the call ahead is
     // taken for hung, and the stall rule applies.
-    const exemptMs = OPAQUE_QUEUE_STALL_LIMITS * stallMs - (deps.now() - (opaqueSince.get(engine) ?? lastSign));
+    const exemptMs = OPAQUE_QUEUE_STALL_LIMITS * stallMs - (deps.now() - (opaqueSince.get(engine)?.at ?? lastSign));
     if (exemptMs > 0 && engine.opaque() && engine.phaseOf(ctrl.signal) === 'queue') {
       armStall(Math.min(stallMs, exemptMs));
       return;
@@ -750,23 +751,25 @@ export async function generateOnProvider(
   const watch = watchEngineCall(deps, entry, engine, options, { by: 'provider-generate', canMoveOn });
   const given = watch.optionsFor(options);
   const signal = given.abortSignal;
-  let generationStart: number | undefined;
+  let generationStart: { readonly at: number } | undefined;
   const offStart = engine.onAlive((sign) => {
     if (sign.kind !== 'generating' || signal === undefined) return;
     if (engine.phaseOf(signal) !== 'generation' || generationStart !== undefined) return;
-    generationStart = deps.now();
+    generationStart = { at: deps.now() };
     opaqueSince.set(engine, generationStart);
   });
   try {
     const result = await watch.wait(model.doGenerate(given));
-    if (generationStart !== undefined) speedAfterCall(deps, entry, result, deps.now() - generationStart);
+    if (generationStart !== undefined) speedAfterCall(deps, entry, result, deps.now() - generationStart.at);
     return result;
   } catch (err) {
     throw watch.own() ?? err;
   } finally {
     offStart();
-    // The engine runs one call at a time, so the time is this call's own.
-    if (generationStart !== undefined) opaqueSince.delete(engine);
+    // The engine gives the turn to the next call before this line runs. That
+    // call can have written its own start by now, and its start stays. A call
+    // that never generated wrote none, and so it takes none away.
+    if (opaqueSince.get(engine) === generationStart) opaqueSince.delete(engine);
     watch.end();
   }
 }
