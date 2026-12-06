@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'bun:test';
-import type { LanguageModelV4 } from '@ai-sdk/provider';
 import * as v from 'valibot';
-import { CatalogJsonSchema } from '../src/adapters/catalog';
+import { CatalogJsonSchema, type TransformersDtype } from '../src/adapters/catalog';
 import {
   buildTransformersSettings,
   createTransformersJsAdapter,
+  type LoadableModel,
   pickTransformersDevice,
   type TransformersSettings,
 } from '../src/adapters/transformers-js';
@@ -136,12 +136,23 @@ function adapterRecording() {
   const seen: { suffix: string; settings: TransformersSettings }[] = [];
   const adapter = createTransformersJsAdapter((suffix, settings) => {
     seen.push({ suffix, settings });
-    const model: LanguageModelV4 = {
+    const model: LoadableModel = {
       specificationVersion: 'v4',
       provider: 'transformers-js',
       modelId: suffix,
       supportedUrls: {},
-      doGenerate: () => Promise.reject(new Error('not called')),
+      availability: () => Promise.resolve('downloadable'),
+      createSessionWithProgress: () => Promise.resolve(model),
+      doGenerate: () =>
+        Promise.resolve({
+          content: [{ type: 'text', text: 'ok' }],
+          finishReason: { unified: 'stop', raw: undefined },
+          usage: {
+            inputTokens: { total: 1, noCache: 1, cacheRead: undefined, cacheWrite: undefined },
+            outputTokens: { total: 1, text: 1, reasoning: undefined },
+          },
+          warnings: [],
+        }),
       doStream: () => Promise.reject(new Error('not called')),
     };
     return model;
@@ -174,8 +185,11 @@ describe('the real rows on a snapshot with a GPU', () => {
       });
       expect(seen).toHaveLength(1);
       expect(seen[0]?.settings.device).toBe(device);
-      const dtypes = { [QWEN]: { webgpu: 'uint8', wasm: 'q8' }, [SMOL]: { webgpu: 'q4', wasm: 'uint8' } };
-      expect(seen[0]?.settings.dtype).toBe(dtypes[suffix]?.[device]);
+      const dtypes = new Map<string, { webgpu: TransformersDtype; wasm: TransformersDtype }>([
+        [QWEN, { webgpu: 'uint8', wasm: 'q8' }],
+        [SMOL, { webgpu: 'q4', wasm: 'uint8' }],
+      ]);
+      expect(seen[0]?.settings.dtype).toBe(dtypes.get(suffix)?.[device]);
     });
   }
 
@@ -201,7 +215,7 @@ describe('the Worker tenant key follows the same device as the settings', () => 
     const model = adapter
       .createProvider()
       .languageModel(QWEN, { hasGPU: true, browserEngine: 'gecko', workers: { 'transformers-js': worker } });
-    await model.doGenerate({ prompt: [{ role: 'user', content: [{ type: 'text', text: 'x' }] }] }).catch(() => {});
+    await model.doGenerate({ prompt: [{ role: 'user', content: [{ type: 'text', text: 'x' }] }] });
     const qwen = entryOf(adapter, QWEN);
     expect(adapter.canLoadEntry(qwen, snapshot('gecko'))).toBe(true);
     expect(adapter.canLoadEntry(qwen, snapshot('chromium'))).toBe(false);
