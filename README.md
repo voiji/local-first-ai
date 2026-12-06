@@ -300,7 +300,7 @@ If the speed is below `minLocalTokensPerSecond`:
 
 The router gives up the slow answer for the later candidate. If every later candidate then fails, the call fails with `RouterError`, and the slow answer is lost. The `attempts` of the error start with the `LocalCallSlowError`.
 
-A slow mark lasts until the page reloads. The router does not measure a marked model again in that time, so a mark from one bad moment stays.
+A slow mark lasts until the page reloads. The router never removes a mark, and a later fast answer does not clear it. So a mark from one bad moment stays.
 
 With `generateText`, the router runs a local model on the stream of the engine and gives you one result at the end. That is how it sees each token. A call with tools is the exception. It runs on the `doGenerate` of the engine, because the WebLLM stream drops the text after a tool call. For such a call the speed is not measured, and the stall limit covers the queue and the load only.
 

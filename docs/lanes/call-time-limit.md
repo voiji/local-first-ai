@@ -156,7 +156,7 @@ This section is the seam confirmation of the plan. The implementer wrote it befo
 
 1. `AGENTS.md` is absent from the lane. `CLAUDE.md` holds the code policy that applies.
 2. `src/adapters/types.ts` is not on the allowlist of this lane, so `BuildContext` cannot carry the limit or a callback into an adapter. The router owns the timer. The adapter reports signs of life by model, the way `watchLoadProgress` does (`src/adapters/serial-model.ts:250`).
-3. `src/prepare.ts` is not on the allowlist. Its `DEFAULT_BUDGET_MS` literal stays. `src/index.ts` passes the shared default to it, so the literal is never reached from `aiRouter()`.
+3. `src/prepare.ts` was not on the allowlist of the first build. Its `DEFAULT_BUDGET_MS` literal stayed until round one of the review removed it. `src/index.ts` passes the shared default to it, so the literal is never reached from `aiRouter()`.
 4. No timer is injected anywhere in `src/`. This lane adds `setTimer` beside `now` in `RouterDeps`.
 5. The committed stream is pull-driven. A consumer that stops reading looks like a silent engine to a watchdog that counts reads. The watchdog counts time only while a read of the router waits for the provider.
 6. The WebLLM provider reports the raw finish reason `stop` for a stream that ended on the token limit. Its `doGenerate` reports `length`. The unified reason is `stop` in both. Both local providers put a text part in every `doGenerate` result, also for empty text. A stream with no text has no text part.
@@ -195,7 +195,7 @@ Each one is the reversible choice. The owner can change each one.
 6. **A second error class, `LocalCallSlowError`.** An attempt that the router leaves needs an error for its record and for the `attempt` event. A slow attempt marks no health.
 7. **The speed is measured once per call.** The moment is 10 seconds after the first token. A model that slows down later in a long answer is not seen.
 8. **One token is four characters of text.** The providers report no token count during a stream. Round one of the review replaced the first rule, "one output part is one token".
-9. **The default of the preparation budget comes from `DEFAULT_LOCAL_STALL_MS`.** `src/index.ts` passes it. `localStallMs` does not move the budget. The literal in `src/prepare.ts` stays, because that file is not on the allowlist.
+9. **The default of the preparation budget comes from `DEFAULT_LOCAL_STALL_MS`.** `src/index.ts` passes it. `localStallMs` does not move the budget. Since round one of the review, `src/prepare.ts` reads the same constant and holds no literal.
 10. **Models in tests that are plain objects get no limit.** The 68 existing `createRouter` call sites pass such models. They keep their exact behavior and start no timer.
 11. **A call that is refused because the engine is held marks health too.** The refusal is the stall error itself. The candidate gets the 30 second `timeout` cooldown. The two older refusals mark nothing. Only a pinned call or a sibling model in the same call reaches this path.
 12. **A slow mark can move `control.current`.** Round one of the review removed the `upgrade` event for this move. The rest of this item is the state before that. Take a slow mark on the model in `control.current`. If another model can serve, `control.current` moves to that model. The event name fits a move to a cloud model only loosely. The other option is to move `control.current` with no event. The README row of `upgrade` now names this case.
@@ -233,7 +233,7 @@ An independent reviewer read the branch. These are the ten items and what was do
 9. **Tests.** The error path of the stream tap has a test. The move of `control.current` has tests of `moveOf` only. See "Not done".
 10. **README.** It names the silent prompt processing, the mark that is not measured again, and the stall that holds the whole engine.
 
-The stall decision is in one function, `stallVerdict` in `src/streaming.ts`. It gets the phase and whether a later candidate serves. It answers `'fail'` for every stall today. If the owner picks "emit the event and keep waiting" for a case, that case returns `'wait'`, and the watch starts the count again. The behavior of a stall in the `load` or `first-token` phase with no other candidate did not change in this round.
+The stall decision is in one function, `stallVerdict` in `src/streaming.ts`. It gets the phase and whether a later candidate serves. It answers `'fail'` for every stall today. If the owner picks "emit the event and keep waiting" for a case, that case returns `'wait'`, and the watch starts the count again. The behavior of a stall in the `load` or `first-token` phase with no other candidate did not change in this round. The `'wait'` branch has no test, because no stall takes it today.
 
 ### Existing tests
 
@@ -249,7 +249,7 @@ A sleeping device and a throttled background tab are not measured. A timer that 
 
 The mark of a held engine is seen only by a router that used the engine. `RouterError.stalled` is not set on a second router of the same page that never called the engine.
 
-When the router leaves a slow `doGenerate` attempt and every later candidate fails, the call fails. The slow model was able to finish the answer. The plan says to leave the attempt, so the lane did.
+If the router leaves a slow `doGenerate` attempt and every later candidate then fails, the call fails. The slow model was able to finish the answer. Round one of the review narrowed this case: the router leaves the attempt only for a candidate that is in no health cooldown. A candidate that fails for the first time in this call is still not seen.
 
 The stall limit on a real Worker path is not tested. The rule that the call keeps its turn is the same code as with no Worker.
 

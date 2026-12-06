@@ -1183,9 +1183,13 @@ describe('review round one', () => {
       h.engine.calls[0]?.token('one');
       return pending;
     })();
+    const signs: string[] = [];
+    h.engine.queue.onAlive((sign) => signs.push(sign.kind));
     const broke = new Error('the engine broke in the middle');
     h.engine.calls[0]?.fail(broke);
     expect(await stateOf(readAll(stream))).toEqual({ err: broke });
+    // The tap reports the end of the call itself. Without it the call reads as running.
+    expect(signs).toEqual(['end']);
     expect(h.clock.pending()).toBe(0);
     // The turn on the engine is free: the next call reaches the provider.
     const next = h.router.doGenerate(call());
