@@ -262,3 +262,43 @@ The `typicalFirstTokenMs` of Qwen2.5-1.5B is now 3400. It is the warm first toke
 The two places in `src/index.ts` that build a `BuildContext` do not pass `browserEngine` yet. They are `prepBuildCtx` and `buildModelAndControl`. This lane may not edit that file. Until each place adds `...(device.browserEngine !== undefined && { browserEngine: device.browserEngine })`, a model that the router builds gets no engine, and it loads on WebGPU as before. The availability gate already reads the engine from the snapshot. A browser run in Zen has not been done, because this lane ran no browser.
 
 The existing expectations of `tests/device-probe-env.test.ts` now include `browserEngine` where the test sets a known user agent.
+
+## Zen second run
+
+This run measures Qwen2.5-1.5B again in Zen, on both devices, with one cold call and one warm call in the same page. It replaces row 4 of the first table, which came from a disturbed run.
+
+Setup:
+
+- Zen 1.25.1b, headed, a new profile for each case. The lane held the profile open for 45 s on the page before the case, as in the first run. Each case started with an empty web cache.
+- The bundle `playwright-dist/ai-router.js` was built from the lane at `62585e7`.
+- The calls go through the router, with `doStream` and `maxOutputTokens: 60`. The cold prompt and the warm prompt are the prompts of the first run.
+- Each call has a limit of 10 minutes. At the limit the page aborts the call through `abortSignal`.
+- `wasm`: the snapshot has `hasGPU: false`. The file is `model_quantized.onnx` (dtype `q8`), and no WebGPU device was requested.
+- `webgpu`: the adapter at `62585e7` picks `wasm` for this model in Gecko, from the measured speeds in the catalog. To measure `webgpu`, the lane removed `browserEngine` from the snapshot. The file is `model_uint8.onnx`, and `requestDevice` was called once.
+- `tabBudgetMB` is 1000000 in both cases.
+- Free disk space before the downloads: 51.0 GB and 50.9 GB.
+
+| Device | dtype | Call | First token s | Tokens | Tokens/s | Call time s | Ended by | Visible and loaded for the whole call |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| wasm | q8 | cold | 41.4 | 53 | 0.61 | 127.3 | the model (`stop`) | yes |
+| wasm | q8 | warm | 5.8 | 47 | 0.25 | 187.9 | the model (`stop`) | yes |
+| webgpu | uint8 | cold | 69.1 | 37 | 0.068 | 607.8 | the 10 minute limit | yes |
+| webgpu | uint8 | warm | 35.4 | 43 | 0.075 | 608.7 | the 10 minute limit | yes |
+
+"Tokens/s" is the number of tokens minus one, divided by the time from the first token to the last token. The cold first token time includes the download (about 22 s) and the load.
+
+Tries: each case took one try. No run was discarded. In both runs the page reported `visible` in every state report, sent no `visibilitychange`, `pagehide` or `beforeunload` event, and its content process was present at the last sample.
+
+Observed:
+
+- `wasm` is faster than `webgpu` in Zen for this model. The factor is 8.9 for the cold call (0.605 against 0.068) and 3.4 for the warm call (0.253 against 0.075).
+- The `webgpu` rate is stable: 0.068 and 0.075 here, and 0.07 in the first run. The content process is at 3.4 and 4.7 percent CPU on average, and the GPU process at about 3.4 percent. `mapAsync` was called 11526 times for 80 tokens.
+- The `wasm` rate is not stable. The cold call ran at 0.61 tokens per second with the content process at 94 percent CPU on average. The warm call ran at 0.25 tokens per second with the content process at 49 percent CPU on average. The first run gave 0.26.
+- Both `wasm` answers ended before 60 tokens, because the model stopped. Both `webgpu` answers ended at the limit, and the abort worked: the stream closed 8 to 9 s after the limit.
+- No error, no device loss and no console message in either run.
+
+Inferred: the lower `wasm` rate in the warm call comes from less CPU time for the page, not from the call being warm. Other work ran on the machine at the same time. The lane did not observe what took the CPU time.
+
+Not measured: a second clean run of each case, so the spread of the `wasm` rate between 0.25 and 0.61 has two points only. A `webgpu` answer of 60 tokens was not completed, because it needs about 14 minutes at this rate.
+
+Raw files, in the `results` directory of the scratchpad named in "Raw result files": `second-wasm-t1.json` and `second-webgpu-t1.json`, each with a `.summary.txt`. The scripts are `zen-case2.mjs` and `run2.sh` at the top level of that scratchpad. The profiles and the model files are deleted. The lease is free.
