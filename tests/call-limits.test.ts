@@ -116,16 +116,20 @@ const harness = (
     cloudModel?: LanguageModelV4;
     slow?: SlowMarks;
     availability?: AvailabilitySnapshot;
+    /** More models, after the local one in the registry. */
+    more?: readonly { readonly entry: RegistryEntry; readonly model: LanguageModelV4 }[];
   } = {},
 ): Harness => {
   const clock = createFakeClock(1_000);
   const engine = opts.engine ?? createFakeEngine();
   const cloud = cloudModel();
   const local = opts.local ?? LOCAL;
-  const entries = opts.withCloud === false ? [local] : [local, CLOUD];
+  const more = opts.more ?? [];
+  const entries = [local, ...more.map((m) => m.entry), ...(opts.withCloud === false ? [] : [CLOUD])];
   const models = new Map<ModelId, LanguageModelV4>([
     [local.id, opts.localModel ?? engine.model],
     [CLOUD.id, opts.cloudModel ?? cloud.model],
+    ...more.map((m): [ModelId, LanguageModelV4] => [m.entry.id, m.model]),
   ]);
   const events = createEvents();
   const order: (keyof EventMap)[] = [];
@@ -504,27 +508,6 @@ describe('step B: the stall limit', () => {
     expect(new LocalCallStalledError('m', 'load', 1).name).toBe('LocalCallStalledError');
   });
 
-  it('a stream that stalls after the first token ends with the error, and no other candidate is tried', async () => {
-    const h = harness();
-    const pending = h.router.doStream(call());
-    await settle();
-    h.engine.calls[0]?.token('a');
-    const { stream } = await pending;
-    const reader = stream.getReader();
-    expect((await reader.read()).value).toEqual({ type: 'text-delta', id: 't', delta: 'a' });
-    const next = reader.read();
-    await h.clock.advance(MINUTE - 1);
-    expect(await stateOf(next)).toBe('pending');
-    await h.clock.advance(1);
-    const err = errOf(await stateOf(next));
-    expect(err).toBeInstanceOf(LocalCallStalledError);
-    expect(err instanceof LocalCallStalledError && err.phase).toBe('generation');
-    expect(h.stalls).toEqual([{ id: LOCAL.id, phase: 'generation', silentMs: MINUTE }]);
-    expect(h.cloud.calls()).toBe(0);
-    expect(h.attempts).toEqual([{ id: LOCAL.id, ok: true }]);
-    expect(h.health.isHealthy(LOCAL.id, h.clock.now())).toBe(false);
-  });
-
   it('doGenerate: a stall after the first token is a failed attempt, because nothing reached the caller', async () => {
     // The speed floor is off: it would leave this attempt first, 10 seconds after the token.
     const h = harness({ config: { minLocalTokensPerSecond: 0 } });
@@ -701,13 +684,13 @@ describe('step B: the engine of an abandoned call', () => {
     expect(adapter.canLoadEntry(LOCAL, AVAILABILITY)).toBe(true);
   });
 
-  it('with no other candidate, the error of the next call names the engine that is held', async () => {
-    const local = harness({ withCloud: false });
-    const first = Promise.resolve(local.router.doGenerate(call()));
-    // It rejects while the clock moves, before the test reads it.
-    first.catch(() => undefined);
-    await local.clock.advance(MINUTE);
-    const failure = errOf(await stateOf(first));
+  it('a call that is refused because the engine is held fails with an error that names the engine', async () => {
+    // The first call leaves the stalled engine for the cloud. The pinned call
+    // that follows has the held local model as its one candidate.
+    const h = harness();
+    await Promise.all([h.router.doGenerate(call()), h.clock.advance(MINUTE)]);
+    const pinned = createRouter({ ...h.deps, config: { ...h.deps.config, pin: LOCAL.id } });
+    const failure = errOf(await stateOf(pinned.doGenerate(call())));
     expect(failure).toBeInstanceOf(RouterError);
     expect(failure instanceof RouterError && failure.attempts[0]?.error).toBeInstanceOf(LocalCallStalledError);
     expect(failure instanceof RouterError && failure.stalled).toBeInstanceOf(LocalCallStalledError);
@@ -1219,5 +1202,166 @@ describe('review round one: the move of control.current', () => {
     expect(moveOf([LOCAL, CLOUD], CLOUD, slowIs())).toBe('stay');
     expect(moveOf([LOCAL, CLOUD], LOCAL, slowIs(LOCAL))).toBe('stay');
     expect(moveOf([LOCAL, CLOUD], LOCAL, slowIs(LOCAL, CLOUD))).toBe('upgrade');
+  });
+});
+
+describe('the owner rule: a stall moves on when another model can serve, and otherwise waits and reports', () => {
+  const MINUTE = 60_000;
+
+  it('local only: an engine that is silent for five minutes and then answers gives the answer, with an event each minute', async () => {
+    const h = harness({ withCloud: false });
+    const pending = h.router.doGenerate(call());
+    await settle();
+    await h.clock.advance(5 * MINUTE - 1_000);
+    expect(await stateOf(pending)).toBe('pending');
+    expect(h.stalls).toEqual([
+      { id: LOCAL.id, phase: 'first-token', silentMs: MINUTE },
+      { id: LOCAL.id, phase: 'first-token', silentMs: 2 * MINUTE },
+      { id: LOCAL.id, phase: 'first-token', silentMs: 3 * MINUTE },
+      { id: LOCAL.id, phase: 'first-token', silentMs: 4 * MINUTE },
+    ]);
+    // The call is the live call of the engine: not left, not aborted, no mark.
+    expect(h.engine.calls[0]?.options.abortSignal?.aborted).toBe(false);
+    expect(h.engine.queue.stalled()).toBeNull();
+    expect(h.health.isHealthy(LOCAL.id, h.clock.now())).toBe(true);
+    h.engine.calls[0]?.token('here at last');
+    h.engine.calls[0]?.finish();
+    expect((await pending).content).toEqual([{ type: 'text', text: 'here at last' }]);
+    expect(h.attempts).toEqual([{ id: LOCAL.id, ok: true }]);
+    expect(h.slows).toEqual([]);
+    expect(h.slow.all().size).toBe(0);
+    expect(h.clock.pending()).toBe(0);
+    await h.clock.advance(10 * MINUTE);
+    expect(h.stalls).toHaveLength(4);
+  });
+
+  it('the mirror: with a healthy cloud candidate the same silence fails over at one minute', async () => {
+    const h = harness();
+    const pending = h.router.doGenerate(call());
+    await settle();
+    await h.clock.advance(MINUTE);
+    expect((await pending).content).toEqual(CLOUD_ANSWER);
+    expect(h.stalls).toEqual([{ id: LOCAL.id, phase: 'first-token', silentMs: MINUTE }]);
+    expect(h.attempts[0]?.error).toBeInstanceOf(LocalCallStalledError);
+    expect(h.engine.queue.stalled()).toBeInstanceOf(LocalCallStalledError);
+  });
+
+  it('a later candidate in a cooldown cannot serve: the call waits, and does not fail over', async () => {
+    const h = harness();
+    const pending = h.router.doGenerate(call());
+    await settle();
+    // The cloud fails for another call, 45 seconds in. Its cooldown is 30 seconds.
+    await h.clock.advance(45_000);
+    h.health.mark(CLOUD.id, 'network', h.clock.now());
+    expect(h.health.isHealthy(CLOUD.id, h.clock.now() + 15_000)).toBe(false);
+    await h.clock.advance(15_000);
+    expect(h.stalls).toEqual([{ id: LOCAL.id, phase: 'first-token', silentMs: MINUTE }]);
+    expect(await stateOf(pending)).toBe('pending');
+    expect(h.cloud.calls()).toBe(0);
+    h.engine.calls[0]?.token('local');
+    h.engine.calls[0]?.finish();
+    expect((await pending).content).toEqual([{ type: 'text', text: 'local' }]);
+    expect(h.clock.pending()).toBe(0);
+  });
+
+  it('a later model of the same engine cannot serve a stalled engine: the call waits', async () => {
+    const engine = createFakeEngine();
+    const sibling = createFakeEngine({ queue: engine.queue, id: 'sibling' });
+    const LOCAL_B = entry('webllm/local-b', { provider: 'webllm', local: true, quality: 0.55, costTier: 'free' });
+    const h = harness({
+      withCloud: false,
+      engine,
+      more: [{ entry: LOCAL_B, model: sibling.model }],
+      availability: { ...AVAILABILITY, cachedModels: new Set([LOCAL.id, LOCAL_B.id]) },
+    });
+    const pending = h.router.doGenerate(call());
+    await settle();
+    expect(h.starts).toEqual([{ id: LOCAL.id }]);
+    await h.clock.advance(2 * MINUTE);
+    expect(h.stalls).toHaveLength(2);
+    expect(await stateOf(pending)).toBe('pending');
+    engine.calls[0]?.token('same engine');
+    engine.calls[0]?.finish();
+    expect((await pending).content).toEqual([{ type: 'text', text: 'same engine' }]);
+    expect(h.starts).toEqual([{ id: LOCAL.id }]);
+  });
+
+  it('local only: a load and a queue that go silent wait too, and a sign of life starts the count again', async () => {
+    const h = harness({ withCloud: false, engine: createFakeEngine({ loaded: false }) });
+    const first = h.router.doGenerate(call());
+    const second = h.router.doGenerate(call());
+    await settle();
+    await h.clock.advance(50_000);
+    h.engine.progress(0.5);
+    await h.clock.advance(50_000);
+    expect(h.stalls).toEqual([]);
+    await h.clock.advance(10_000);
+    expect(h.stalls).toEqual([
+      { id: LOCAL.id, phase: 'load', silentMs: MINUTE },
+      { id: LOCAL.id, phase: 'queue', silentMs: MINUTE },
+    ]);
+    h.engine.finishLoad();
+    await settle();
+    h.engine.calls[0]?.token('one');
+    h.engine.calls[0]?.finish();
+    expect((await first).content).toEqual([{ type: 'text', text: 'one' }]);
+    await settle();
+    h.engine.calls[1]?.token('two');
+    h.engine.calls[1]?.finish();
+    expect((await second).content).toEqual([{ type: 'text', text: 'two' }]);
+    expect(h.clock.pending()).toBe(0);
+  });
+
+  it('a caller abort wins at once while the call waits on, and no event follows it', async () => {
+    const h = harness({ withCloud: false });
+    const stop = new AbortController();
+    const pending = h.router.doGenerate(call(stop.signal));
+    await settle();
+    await h.clock.advance(2 * MINUTE);
+    expect(h.stalls).toHaveLength(2);
+    const reason = new StopPressed('cancel');
+    stop.abort(reason);
+    expect(await stateOf(pending)).toEqual({ err: reason });
+    expect(h.clock.pending()).toBe(0);
+    await h.clock.advance(5 * MINUTE);
+    expect(h.stalls).toHaveLength(2);
+    expect(h.aborts).toEqual([{ id: LOCAL.id, reason }]);
+  });
+
+  it('doStream, local only, before the first token: the call waits, and the stream comes when the engine wakes up', async () => {
+    const h = harness({ withCloud: false });
+    const pending = h.router.doStream(call());
+    await settle();
+    await h.clock.advance(MINUTE);
+    expect(h.stalls).toEqual([{ id: LOCAL.id, phase: 'first-token', silentMs: MINUTE }]);
+    expect(await stateOf(pending)).toBe('pending');
+    h.engine.calls[0]?.token('awake');
+    h.engine.calls[0]?.finish();
+    const parts = await readAll((await pending).stream);
+    expect(parts.filter((p) => p.type === 'text-delta')).toHaveLength(1);
+    expect(h.clock.pending()).toBe(0);
+  });
+
+  it('a stream that goes silent after its first token does not end with an error: it reports and waits, cloud or no cloud', async () => {
+    const h = harness({ config: { minLocalTokensPerSecond: 0 } });
+    const pending = h.router.doStream(call());
+    await settle();
+    h.engine.calls[0]?.token('one');
+    const { stream } = await pending;
+    const all = readAll(stream);
+    await h.clock.advance(2 * MINUTE);
+    expect(h.stalls).toEqual([
+      { id: LOCAL.id, phase: 'generation', silentMs: MINUTE },
+      { id: LOCAL.id, phase: 'generation', silentMs: 2 * MINUTE },
+    ]);
+    expect(await stateOf(all)).toBe('pending');
+    expect(h.health.isHealthy(LOCAL.id, h.clock.now())).toBe(true);
+    expect(h.engine.queue.stalled()).toBeNull();
+    h.engine.calls[0]?.token('two');
+    h.engine.calls[0]?.finish();
+    const parts = await all;
+    expect(parts.filter((p) => p.type === 'text-delta')).toHaveLength(2);
+    expect(h.cloud.calls()).toBe(0);
+    expect(h.clock.pending()).toBe(0);
   });
 });

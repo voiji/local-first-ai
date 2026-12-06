@@ -201,14 +201,16 @@ export interface Config {
   /**
    * The stall limit of a call on a local engine (WebLLM, transformers.js), in
    * milliseconds. When the engine gives no sign of life for this long, the
-   * router stops waiting. A sign of life is the grant of the turn on the
+   * `call-stalled` event fires. A sign of life is the grant of the turn on the
    * engine, a progress report of the load, the end of the load, or a token.
    * So a long download that reports progress is no stall.
    *
-   * Before the first token reached the caller, the attempt fails with
-   * `LocalCallStalledError` and the router goes on to the next candidate. After
-   * it, the stream ends with that error. The engine is not stopped: its models
-   * read as not available until the call that was left ends.
+   * The router moves on when another model can serve, and otherwise it waits
+   * and reports. To move on, the attempt fails with `LocalCallStalledError`
+   * and the next candidate answers. The engine is not stopped: its models read
+   * as not available until the call that was left ends. A call that waits
+   * fires `call-stalled` again after each further limit. A stream whose first
+   * token reached the caller always waits.
    *
    * Default: `60_000`, exported from the package as `DEFAULT_LOCAL_STALL_MS`.
    * `0` turns the limit off. Cloud models and the Prompt API have no limit.

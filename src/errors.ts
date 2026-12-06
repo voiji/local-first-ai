@@ -214,8 +214,8 @@ const PHASE_TEXT: Readonly<Record<LocalCallPhase, string>> = {
 };
 
 /**
- * A local call that the router gave up on, because its engine gave no sign of
- * life for the stall limit (`localStallMs`). A sign of life is the grant of the
+ * A local call that the router gave up on for another model, because its engine
+ * gave no sign of life for the stall limit (`localStallMs`). A sign of life is the grant of the
  * turn on the engine, a progress report of the load, the end of the load, or a
  * token. `model` is the id of the model of the call. `phase` says where the
  * call was. `silentMs` is the time since the last sign of life.
@@ -226,9 +226,11 @@ const PHASE_TEXT: Readonly<Record<LocalCallPhase, string>> = {
  * once with this same error. When the call ends, its answer is dropped and the
  * models read as available again.
  *
- * Before the first token reached the caller, the stall is a failed attempt and
- * the router goes on to the next candidate. After that, the stream ends with
- * this error. The router marks health with the kind `timeout` for it.
+ * The router gives up only when another model can serve the call and nothing
+ * of the attempt reached the caller. The stall is then a failed attempt, the
+ * router marks health with the kind `timeout`, and the next candidate answers.
+ * In every other case the call keeps waiting and only the `call-stalled` event
+ * fires, so no call fails with this error alone.
  *
  * Its name is not `AbortError`, and the router tests its own limit before the
  * abort rule (`isAbort`), so a stall is never read as an abort of the caller.

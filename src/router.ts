@@ -136,7 +136,7 @@ async function runFailover(
       // is visible to the stall limit and the speed floor.
       const engine = engineCallsOf(model);
       // A slow attempt is left only if a later candidate serves at that moment.
-      const canMoveOn = (): boolean => laterServes(deps, candidates, index);
+      const canMoveOn = (after: 'slow' | 'stall'): boolean => laterServes(deps, candidates, index, after);
       // A call with tools stays on the provider's `doGenerate` (`generateOnProvider`).
       const hasTools = (options.tools?.length ?? 0) > 0;
       if (engine !== undefined && !hasTools) {
@@ -184,11 +184,23 @@ async function runFailover(
  * True if a candidate after `index` serves at this moment: it is in no health
  * cooldown. The candidates of a call were healthy when the call began, and one
  * of them can fail for another call in the meantime. The router leaves a slow
- * attempt only for a candidate that serves.
+ * or a stalled attempt only for a candidate that serves.
+ *
+ * `after: 'stall'` leaves out the candidates of the same provider. A local
+ * provider has one engine, and the call that the router leaves keeps that
+ * engine. So a model of the same engine cannot serve after a stall.
  */
-export function laterServes(deps: RouterDeps, candidates: readonly RegistryEntry[], index: number): boolean {
+export function laterServes(
+  deps: RouterDeps,
+  candidates: readonly RegistryEntry[],
+  index: number,
+  after: 'slow' | 'stall',
+): boolean {
   const now = deps.now();
-  return candidates.slice(index + 1).some((e) => deps.health.isHealthy(e.id, now));
+  const provider = candidates[index]?.provider;
+  return candidates
+    .slice(index + 1)
+    .some((e) => deps.health.isHealthy(e.id, now) && (after === 'slow' || e.provider !== provider));
 }
 
 /**

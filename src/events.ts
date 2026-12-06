@@ -41,12 +41,20 @@ export interface AttemptAbortedEvent {
 }
 
 /**
- * Fires when the stall limit (`localStallMs`) ends the wait for a local model:
- * the engine gave no sign of life for the limit. `phase` says where the call
- * was, `silentMs` is the time since the last sign of life. Before the first
- * token reached the caller, an `attempt` event with `ok: false` and a
- * `LocalCallStalledError` follows. After it, the stream of the caller ends with
- * that error, and this event is the only one.
+ * Fires when a local engine gave no sign of life for the stall limit
+ * (`localStallMs`) while a call waits for it. `phase` says where the call is.
+ * `silentMs` is the time since the last sign of life, in milliseconds.
+ *
+ * What follows depends on the other models:
+ *
+ * - Another model can serve, and nothing of the attempt reached the caller:
+ *   the attempt fails. An `attempt` event with `ok: false` and a
+ *   `LocalCallStalledError` follows, and the next candidate answers.
+ * - No other model can serve, or the first token of a stream reached the
+ *   caller: the call keeps waiting. This event then repeats after each further
+ *   `localStallMs` of the same silence, and `silentMs` grows each time. A sign
+ *   of life starts the count again. The repeats stop when the call ends or the
+ *   caller aborts it.
  */
 export interface CallStalledEvent {
   readonly id: string;

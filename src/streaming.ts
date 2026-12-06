@@ -66,7 +66,7 @@ export async function streamWithFailover(
   const attempts: AttemptRecord[] = [];
   for (const [index, entry] of candidates.entries()) {
     deps.events?.emit('attempt-start', { id: entry.id });
-    const canMoveOn = (): boolean => laterServes(deps, candidates, index);
+    const canMoveOn = (after: 'slow' | 'stall'): boolean => laterServes(deps, candidates, index, after);
     const outcome = await tryCandidate(deps, entry, options, { by: 'stream', canMoveOn });
     if (outcome.kind === 'committed') {
       deps.events?.emitAttempt({ id: entry.id, ok: true });
@@ -100,17 +100,26 @@ type Outcome =
  */
 interface Reader {
   readonly by: 'stream' | 'generate' | 'provider-generate';
-  readonly canMoveOn: () => boolean;
+  readonly canMoveOn: (after: 'slow' | 'stall') => boolean;
 }
 
 /**
- * What a stall does to the attempt, after the `call-stalled` event. `'fail'`:
- * the attempt ends with the `LocalCallStalledError`. `'wait'`: the attempt goes
- * on, and the count starts again. This is the one place of that decision.
- * Today every stall fails the attempt.
+ * What a stall does to the attempt, after the `call-stalled` event. This is
+ * the one place of that decision.
+ *
+ * The owner's rule: the router moves on when another model can serve, and
+ * otherwise it waits and reports.
+ *
+ * - `'fail'`: the attempt ends with the `LocalCallStalledError`, and the next
+ *   candidate answers. Only when nothing of the attempt reached the caller
+ *   (`replaceable`) and a later candidate serves now (`canMoveOn`).
+ * - `'wait'`: the attempt goes on as the live call of the engine. Nothing is
+ *   aborted, held or marked. The event fires again after each further limit of
+ *   silence. A stream whose first token reached the caller always waits: the
+ *   router does not change the model in the middle of an answer.
  */
-function stallVerdict(_stall: { readonly phase: LocalCallPhase; readonly canMoveOn: boolean }): 'fail' | 'wait' {
-  return 'fail';
+function stallVerdict(stall: { readonly replaceable: boolean; readonly canMoveOn: boolean }): 'fail' | 'wait' {
+  return stall.replaceable && stall.canMoveOn ? 'fail' : 'wait';
 }
 
 /**
@@ -247,11 +256,12 @@ async function tryCandidate(
  * the engine (`EngineCalls.onAlive`), and only while the router waits for the
  * model (`wait`). A consumer that does not read a committed stream is not a
  * silent engine: no wait is open then, and each wait starts the count again.
- * When the count reaches `localStallMs`, the watch leaves with a
- * `LocalCallStalledError`, which is also the reason of the abort. The queue of
- * the engine reads that reason (`CallQueue.stalled`). The router emits
- * `call-stalled` for every stall. A stall after the parts began to reach the
- * caller has no failed attempt behind it, so the watch marks health itself.
+ * When the count reaches `localStallMs`, the router emits `call-stalled`, and
+ * `stallVerdict` decides. If another model can serve, the watch leaves with a
+ * `LocalCallStalledError`, which is also the reason of the abort, and the
+ * queue of the engine reads that reason (`CallQueue.stalled`). If none can,
+ * the watch keeps waiting, and the event fires again after each further
+ * `localStallMs` of the same silence, with the whole silence in `silentMs`.
  *
  * A stall timer that fires late (`LATE_TIMER_MS`) says that the device slept.
  * The count then starts again from now, once. A second late timer with no sign
@@ -409,16 +419,17 @@ function watchEngineCall(
     // is not a stall there. The phases only go forward: nothing is left to watch.
     if (readBy.by === 'provider-generate' && phase !== 'queue' && phase !== 'load') return;
     deps.events?.emit('call-stalled', { id: entry.id, phase, silentMs });
-    if (stallVerdict({ phase, canMoveOn: readBy.canMoveOn() }) === 'wait') {
-      lastSign = deps.now();
+    // The caller of `doStream` holds the stream after the commit. Everything
+    // else can still go to another candidate.
+    const replaceable = !(readBy.by === 'stream' && committed);
+    if (stallVerdict({ replaceable, canMoveOn: readBy.canMoveOn('stall') }) === 'wait') {
+      // The silence goes on from the same sign of life, so the next event
+      // reports the whole of it.
       armStall(stallMs);
       return;
     }
     const stall = new LocalCallStalledError(entry.id, phase, silentMs);
     own = stall;
-    // The caller of `doStream` holds the stream by now, so no failed attempt
-    // follows that would mark health.
-    if (readBy.by === 'stream' && committed) deps.health.mark(entry.id, 'timeout', deps.now());
     leave(stall);
   };
 
@@ -432,7 +443,7 @@ function watchEngineCall(
     if (tokensPerSecond >= floor) return;
     deps.events?.emit('call-slow', { id: entry.id, tokensPerSecond });
     deps.slow?.mark(entry.id, tokensPerSecond);
-    if (readBy.by !== 'generate' || !readBy.canMoveOn()) return;
+    if (readBy.by !== 'generate' || !readBy.canMoveOn('slow')) return;
     const slow = new LocalCallSlowError(entry.id, tokensPerSecond, floor);
     own = slow;
     leave(slow);
@@ -592,7 +603,7 @@ export async function generateOnStream(
   entry: RegistryEntry,
   model: LanguageModelV4,
   options: LanguageModelV4CallOptions,
-  canMoveOn: () => boolean,
+  canMoveOn: (after: 'slow' | 'stall') => boolean,
 ): Promise<Generated> {
   const start = deps.now();
   const outcome = await tryCandidate(deps, entry, options, { by: 'generate', canMoveOn }, model);
@@ -652,7 +663,7 @@ export async function generateOnProvider(
   model: LanguageModelV4,
   engine: EngineCalls,
   options: LanguageModelV4CallOptions,
-  canMoveOn: () => boolean,
+  canMoveOn: (after: 'slow' | 'stall') => boolean,
 ): Promise<LanguageModelV4GenerateResult> {
   const watch = watchEngineCall(deps, entry, engine, options, { by: 'provider-generate', canMoveOn });
   try {

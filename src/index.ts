@@ -196,8 +196,10 @@ export interface Control {
    *                     (id). One `'attempt'` or one `'attempt-aborted'` closes it.
    *   `'attempt-aborted'` fires when the caller's abort ends an attempt (id +
    *                     reason). No `'attempt'` follows for that attempt.
-   *   `'call-stalled'`  fires when the stall limit ends the wait for a local
-   *                     model (id + phase + silent ms). See `localStallMs`.
+   *   `'call-stalled'`  fires when a local engine was silent for the stall limit
+   *                     (id + phase + silent ms). The router moves on if another
+   *                     model can serve. Otherwise the call waits, and the event
+   *                     repeats after each further limit. See `localStallMs`.
    *   `'call-slow'`     fires once per call when a local model wrote fewer
    *                     tokens per second than `minLocalTokensPerSecond`
    *                     (id + estimated speed). The model is in `slow` from then on.
