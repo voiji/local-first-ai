@@ -63,8 +63,8 @@
         "wasm": 0.39
       },
       "gecko": {
-        "webgpu": 0.07,
-        "wasm": 0.26
+        "webgpu": 0.075,
+        "wasm": 0.25
       }
     }
   }

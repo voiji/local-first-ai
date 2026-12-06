@@ -109,7 +109,7 @@ describe('the catalog field measuredTokensPerSecond', () => {
     const byId = new Map(rows.map((r) => [r.id, r.measuredTokensPerSecond]));
     expect(byId.get(`transformers-js/${QWEN}`)).toEqual({
       chromium: { webgpu: 1.35, wasm: 0.39 },
-      gecko: { webgpu: 0.07, wasm: 0.26 },
+      gecko: { webgpu: 0.075, wasm: 0.25 },
     });
     expect(byId.get(`transformers-js/${SMOL}`)).toEqual({
       chromium: { webgpu: 30.4 },
