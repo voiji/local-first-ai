@@ -6,27 +6,33 @@ The run is Stryker with the test command of `stryker.config.json`, restricted to
 
 ## Survivors before and after
 
-| File | Allowed | Given, 203271a | Lane run, 203271a | Lane run, 91795f0 |
-| --- | --- | --- | --- | --- |
-| `src/streaming.ts` | 5 | 140 | 146, and 4 timeouts | 53, and 4 timeouts |
-| `src/adapters/serial-model.ts` | 22 | 44 | 39, and 1 timeout | 17, and 2 timeouts |
-| `src/router.ts` | 2 | 9 | 9 | 4 |
-| `src/config.ts` | 21 | 23 | 23 | 21 |
-| `src/errors.ts` | 7 | 9 | 16 | 7 |
-| `src/pipeline/ranking.ts` | 4 | 5 | 6 | 5 |
+| File | Allowed | Given, 203271a | Lane run, 203271a | Lane run, 91795f0 | Now, 71f12d3 |
+| --- | --- | --- | --- | --- | --- |
+| `src/streaming.ts` | 5 | 140 | 146, and 4 timeouts | 53, and 4 timeouts | 51 |
+| `src/adapters/serial-model.ts` | 22 | 44 | 39, and 1 timeout | 17, and 2 timeouts | 17 |
+| `src/router.ts` | 2 | 9 | 9 | 4 | 4 |
+| `src/config.ts` | 21 | 23 | 23 | 21 | 21 |
+| `src/errors.ts` | 7 | 9 | 16 | 7 | 7 |
+| `src/pipeline/ranking.ts` | 4 | 5 | 6 | 5 | 5 |
 
 "Given" is the list that the coordinator handed over. "Lane run, 203271a" is a run of the six files in this lane before any change. "Lane run, 91795f0" is a run of the six files on a clean tree at that commit, with nothing else running on the machine. A timeout is a mutant that made a loop endless. Stryker counts it as killed.
+
+The last column is not a full run. Two tests came after the full run, at 71f12d3. A run restricted to lines 198 and 626 of `src/streaming.ts` at that commit killed all 5 mutants of those lines. Two of the 5 were survivors of the full run, so the count is 53 less 2. The other files have no change after 91795f0.
+
+`src/streaming.ts` is above 25. All 51 have a class: 25 are equivalent, and 26 sit in code that can never matter, which this lane had to report and not delete.
 
 Every survivor of the last run has a class below, with one exception. The survivors of old code in `src/config.ts`, `src/errors.ts` and `src/pipeline/ranking.ts` are inside the allowed number and have no class.
 
 ## Finding: a mutation run under load reports false kills
 
-The two runs at 203271a disagree. 18 mutants survived in the lane run and not in the given list. 8 survived in the given list and not in the lane run. The cause is two tests that depend on real time.
+The two runs at 203271a disagree. 18 mutants survived in the lane run and not in the given list. 8 survived in the given list and not in the lane run. For the lane run the cause is known: two tests that depend on real time.
 
 - `tests/prepare.test.ts`, "a load that ends inside the budget is never reported as slow". It has a real budget of 30 ms. In the lane run at 203271a it failed for 14 mutants of the six files.
 - `tests/local-floor.test.ts`, "property: the floor holds back every local entry below it while a cloud entry is eligible, and no other entry". Under load it ran for more than the 5 seconds that a test has. It failed for 10 mutants.
 
-Six of those kills are of mutants that are equivalent by proof, for example `{ once: true }` to `{}` at `src/adapters/serial-model.ts:359`. The lane run at 203271a had load: other commands ran beside it. The run at 91795f0 had none, and no mutant was killed by either test. So a count from a loaded machine is too low, and the ratchet can move with no change to the tree. The given count of 9 for `src/errors.ts` is an example: the lane run found 16, and 3 of the extra ones were at the new line `src/errors.ts:463`.
+Six of those kills were looked at one by one. All six are survivors in the given list, and each was killed by one of the two tests above. So all six are false kills. Three are equivalent by proof, for example `{ once: true }` to `{}` at `src/adapters/serial-model.ts:359`. Three were real survivors that the new tests now kill, at `src/adapters/serial-model.ts:404`, `410` and `800`. The lane run at 203271a had load: other commands ran beside it. The run at 91795f0 had none, and no mutant was killed by either test. So a count from a loaded machine is too low, and the ratchet can move with no change to the tree.
+
+Why the given list lacks 18 survivors is not known. This lane has no report of that run. Load is one candidate. One example is `src/errors.ts`: the given count is 9 and the lane run found 16. Three of the extra ones were at the new line `src/errors.ts:463`. The first of them was put into the source by hand, and the whole suite of that commit passed.
 
 ## Category 3: bugs that the survivors showed, fixed
 
@@ -56,7 +62,7 @@ Each item names survivors of the last run. No code was deleted.
 
 An equivalent mutant behaves the same for every input the code can receive. No test was written for these.
 
-`src/streaming.ts`, 27 survivors.
+`src/streaming.ts`, 25 survivors.
 
 - `124:49`, `376:25`, `476:65`. The value `'fail'` is only compared with `'wait'`, and the argument `'stall'` is only compared with `'slow'`. An empty string gives the same answers.
 - `606:18`, `696:20`. No code compares an outcome with `'attempt'`. It is the outcome that is neither committed, generated nor aborted.
@@ -64,7 +70,7 @@ An equivalent mutant behaves the same for every input the code can receive. No t
 - `422:43`. `onCallerAbort` runs only from a listener on `caller`, or after a test that `caller` exists.
 - `405:22`, `472:9`. `measureAgain` before the first output part is not read: the first part starts the measure whatever its value.
 - `321:9`, `321:15`. `left` of `NO_WATCH`. `undefined` is false in the one place that reads it. With `true`, the router cancels a stream that has already failed, which does nothing.
-- `626:11`, `628:13`. One more pull that puts nothing in the stream, and an item of the replay list that is never undefined.
+- `628:13`. An item of the replay list is never undefined.
 - `619:9`, `620:16`. A second `releaseLock` on a reader does nothing.
 - `756:39`. The signal of the watch is never undefined.
 - `757:52`. A call hears one `generating` sign while it generates.
@@ -73,7 +79,7 @@ An equivalent mutant behaves the same for every input the code can receive. No t
 - `800:7`, twice. With a floor of 0 the next test, `tokensPerSecond >= floor`, returns in every case.
 - `578:13`. The count of open waits is 0 or 1, so it is 0 whenever a wait ends.
 - `164:9`, `584:10`. When the watch left with its own limit, the rejection of the wait is that same error, and the caller is not aborted. So the abort rule gives the same failed attempt.
-- `198:7`, `221:9`. At `198` the stream of the provider is at its end, so the phase is `over` and no timer is left. At `221` the signal of the caller is aborted, so `leave` ended the watch before.
+- `221:9`. The signal of the caller is aborted there, so `leave` ended the watch before.
 
 `src/adapters/serial-model.ts`, 16 survivors.
 
@@ -91,15 +97,15 @@ An equivalent mutant behaves the same for every input the code can receive. No t
 
 ## Tests added, by behavior
 
-78 tests in two new files. The test setup of `tests/call-limits.test.ts` moved to `tests/helpers/limits-harness.ts` with no change to a test. It gained three options: a router with no event emitter and no slow marks, a clock that starts at a given time, and a router with no timer. `tests/helpers/fake-engine.ts` counts how often the provider model is asked for its load state.
+80 tests in two new files. The test setup of `tests/call-limits.test.ts` moved to `tests/helpers/limits-harness.ts` with no change to a test. It gained three options: a router with no event emitter and no slow marks, a clock that starts at a given time, and a router with no timer. `tests/helpers/fake-engine.ts` counts how often the provider model is asked for its load state.
 
-`tests/limits-mutants.test.ts`, 56 tests through the router.
+`tests/limits-mutants.test.ts`, 58 tests through the router.
 
 - The speed estimate counts reasoning and tool input text, and a tool call part adds no token.
 - Cleanup on every exit. The exits are an error part before output, a failed finish before output, and a caller abort before and after the first token. Two more are a caller abort of a stream that nobody reads, and a cancel of the consumer. After each, the engine writes on, the fake clock holds no timer, and no event follows.
 - A caller that was aborted on arrival never reaches the engine, on all three paths.
-- An abort of the caller after a call ended does not reach the provider: `doStream`, `doGenerate` on the stream, `doGenerate` on the provider, a stream that failed.
-- The stall timer: a queued call that hears no sign starts again once after a sleep. A timer that is exactly five seconds late counts as on time. No timer waits while nobody reads. A generation that shows no token is watched no longer after its first limit. The bound of the queue exemption that falls inside a limit.
+- An abort of the caller after a call ended does not reach the provider: `doStream`, `doGenerate` on the stream, `doGenerate` on the provider, a stream that failed, a stream that closed before output.
+- The stall timer: a queued call that hears no sign starts again once after a sleep. A timer that is exactly five seconds late counts as on time. No timer waits while nobody reads. After the consumer read the first token, the router reads on, and a silent engine is reported. A generation that shows no token is watched no longer after its first limit. The bound of the queue exemption that falls inside a limit.
 - The default timer: with no timer given, `setTimeout` is set and cleared. The two functions of the page are replaced for the test, so no real timer runs.
 - The speed window. A timer that is exactly five seconds late. The restart after a sleep. The restart after a stall between tokens, with one timer only. The tokens of another call. The stall limit off. A clock that reads the time of day. A silence exactly as long as the limit.
 - A router with no listeners still fails over after a stall and after a slow call, and marks no health for the slow one.
@@ -122,7 +128,11 @@ An equivalent mutant behaves the same for every input the code can receive. No t
 
 ## Verification
 
-`bun run lint` and `bun run typecheck` are green at 91795f0. `bun test` ran three times: 1678 pass and 0 fail each time. Each new test was also run against the mutants that it is for, changed by hand in the source, before the last Stryker run.
+`bun run lint` and `bun run typecheck` are green at 71f12d3. `bun test` ran three times there: 1680 pass and 0 fail each time. Each new test was also run against the mutants that it is for, changed by hand in the source, before the last Stryker run.
+
+## Three choices near the rules of the lane
+
+One test replaces `globalThis.setTimeout` and `globalThis.clearTimeout` for its own time, to hold the default timer of the router with no real timer. Five tests call `createCallQueue` and `createWorkerOwners` directly: the queue and the Worker rule are what the adapters are made of, and the router cannot reach those cases. One test calls `resultOfParts` with an error part, which the router never passes to it.
 
 ## Not done
 
