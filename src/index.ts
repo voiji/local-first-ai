@@ -1,5 +1,6 @@
 import { type LanguageModelV4, LoadSettingError } from '@ai-sdk/provider';
 import { ADAPTERS } from './adapters';
+import { buildContextOf } from './adapters/build-context';
 import type { BuildContext, LanguageModelBuilder, LocalAdapterId } from './adapters/types';
 import { type AvailabilitySnapshot, canLoad, isAvailable, NO_AVAILABILITY } from './availability';
 import { LOCAL_ADAPTER_TO_KEY, parseConfig, type ResolvedConfig, resolveConfig } from './config';
@@ -452,10 +453,7 @@ export function aiRouter(input: Config, opts: AiRouterOptions = {}): { model: La
     builders.has(e.provider),
   );
   const prepTarget = prepTargets[0];
-  const prepBuildCtx: BuildContext = {
-    hasGPU: liveAvailability.device.hasGPU,
-    ...(opts.localWorkers && { workers: opts.localWorkers }),
-  };
+  const prepBuildCtx = buildContextOf(liveAvailability.device, opts.localWorkers);
   const prepCfg = normalizePrep(opts.prep);
   const declaredPrepMode = prepCfg.mode;
   const respectsConnection = prepCfg.respectsConnection;
@@ -550,10 +548,7 @@ function buildModelAndControl(
   config: RouterConfig,
   raw: Config,
 ): { model: LanguageModelV4; control: Control } {
-  const buildCtx: BuildContext = {
-    hasGPU: ctx.availability.device.hasGPU,
-    ...(ctx.workers && { workers: ctx.workers }),
-  };
+  const buildCtx = buildContextOf(ctx.availability.device, ctx.workers);
   const baseModel = createRouter({
     registry: ctx.resolved.registry,
     health: ctx.health,

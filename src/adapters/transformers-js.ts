@@ -5,9 +5,10 @@ import type { AvailabilitySnapshot } from '../availability';
 import { getGPU } from '../dom-glue';
 import { isAbort, LocalEngineUnusableError } from '../errors';
 import { fitsMemoryBudget } from '../memory-budget';
+import type { BrowserEngine } from '../probes/device';
 import type { RegistryEntry } from '../registry';
 import type { ModelId } from '../types/branded';
-import { type CatalogJsonEntry, CatalogJsonSchema, toRegistryEntry } from './catalog';
+import { type CatalogJsonEntry, CatalogJsonSchema, type MeasuredTokensPerSecond, toRegistryEntry } from './catalog';
 import {
   createCallQueue,
   createEnginePackage,
@@ -59,8 +60,29 @@ const DTYPE_BY_SUFFIX: ReadonlyMap<string, DtypePair> = new Map(
     .filter((p): p is [string, DtypePair] => p !== null),
 );
 
+/** The measured speeds of each catalog model, by model suffix. Only rows that state them are here. */
+const MEASURED_BY_SUFFIX: ReadonlyMap<string, MeasuredTokensPerSecond> = new Map(
+  parsedCatalog
+    .map((e): [string, MeasuredTokensPerSecond] | null =>
+      e.measuredTokensPerSecond !== undefined
+        ? [e.id.slice('transformers-js/'.length), e.measuredTokensPerSecond]
+        : null,
+    )
+    .filter((p): p is [string, MeasuredTokensPerSecond] => p !== null),
+);
+
 /**
- * Pick the ONNX runtime device. transformers.js 3.x removed `'cpu'` as
+ * Pick the ONNX runtime device. This is the ONE function that decides it.
+ * `buildTransformersSettings` (the provider settings and the Worker tenant)
+ * and `canLoad` (the Worker rule behind availability) both call it.
+ *
+ * With no GPU the answer is `wasm`. With a GPU, and with a measured speed on
+ * BOTH devices for this browser engine, the answer is the faster device. In
+ * every other case it is `webgpu`: an unknown engine, an engine with no
+ * numbers, a speed for one device only, or a tie.
+ *
+ * The measured speeds exist only in the catalog JSON.
+ transformers.js 3.x removed `'cpu'` as
  * a browser device — only `'wasm'` and `'webgpu'` are valid in-browser.
  * `@browser-ai/transformers-js`'s default `resolveDevice` still returns
  * `'cpu'` when `navigator.gpu` is absent (Android Kiwi, Firefox without
@@ -70,8 +92,15 @@ const DTYPE_BY_SUFFIX: ReadonlyMap<string, DtypePair> = new Map(
  *
  * Exported pure for unit testing.
  */
-export function pickTransformersDevice(hasGPU: boolean): 'webgpu' | 'wasm' {
-  return hasGPU ? 'webgpu' : 'wasm';
+export function pickTransformersDevice(
+  hasGPU: boolean,
+  measured?: MeasuredTokensPerSecond,
+  engine?: BrowserEngine,
+): 'webgpu' | 'wasm' {
+  if (!hasGPU) return 'wasm';
+  const speeds = engine === 'chromium' ? measured?.chromium : engine === 'gecko' ? measured?.gecko : undefined;
+  if (speeds?.webgpu !== undefined && speeds.wasm !== undefined && speeds.wasm > speeds.webgpu) return 'wasm';
+  return 'webgpu';
 }
 
 /** The settings the adapter gives the provider for one model. */
@@ -83,14 +112,19 @@ export interface TransformersSettings {
 
 /**
  * Build the per-call settings object for transformers-js: device
- * derived from `hasGPU`, the entry's build for that device kind when the
+ * derived from `hasGPU`, the browser engine and the row's measured speeds (see
+ * `pickTransformersDevice`), the entry's build for that device kind when the
  * catalog names one, optional Worker forwarded from
  * `ctx.workers['transformers-js']`. With no `dtype` none is sent, and
  * transformers.js picks its own default for the device. Exported pure so the
  * routing decision is testable without instantiating the underlying provider.
  */
-export function buildTransformersSettings(ctx: BuildContext, dtype?: DtypePair): TransformersSettings {
-  const device = pickTransformersDevice(ctx.hasGPU);
+export function buildTransformersSettings(
+  ctx: BuildContext,
+  dtype?: DtypePair,
+  measured?: MeasuredTokensPerSecond,
+): TransformersSettings {
+  const device = pickTransformersDevice(ctx.hasGPU, measured, ctx.browserEngine);
   const worker = ctx.workers?.['transformers-js'];
   return {
     device,
@@ -259,7 +293,7 @@ export function createTransformersJsAdapter(
   const models = new Map<string, { readonly worker: Worker | undefined; readonly model: LanguageModelV4 }>();
 
   const modelFor = (suffix: string, ctx: BuildContext): LanguageModelV4 => {
-    const settings = buildTransformersSettings(ctx, DTYPE_BY_SUFFIX.get(suffix));
+    const settings = buildTransformersSettings(ctx, DTYPE_BY_SUFFIX.get(suffix), MEASURED_BY_SUFFIX.get(suffix));
     const tenant = tenantOf(`${ENGINE}/${suffix}`, settings.device);
     const key = tenant.key;
     const hit = models.get(key);
@@ -274,6 +308,14 @@ export function createTransformersJsAdapter(
     return model;
   };
 
+  /** The device an entry loads on for this snapshot: the same decision `modelFor` takes. */
+  const deviceFor = (id: string, av: AvailabilitySnapshot): TransformersSettings['device'] =>
+    pickTransformersDevice(
+      av.device.hasGPU,
+      MEASURED_BY_SUFFIX.get(id.slice(ENGINE.length + 1)),
+      av.device.browserEngine,
+    );
+
   /**
    * The one gate behind `canLoadEntry` and `isEntryAvailable`. The Worker rule
    * reads the build the entry loads on this device, as an attempt does.
@@ -283,7 +325,7 @@ export function createTransformersJsAdapter(
     // A stall limit left the engine with a call that has not ended (`CallQueue.stalled`).
     queue.stalled() === null &&
     !enginePackage.refused() &&
-    !owners.blocks(tenantOf(entry.id, pickTransformersDevice(av.device.hasGPU)).key) &&
+    !owners.blocks(tenantOf(entry.id, deviceFor(entry.id, av)).key) &&
     av.transformersJs === true &&
     fitsMemoryBudget(entry, av);
 

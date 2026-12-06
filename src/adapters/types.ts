@@ -1,5 +1,6 @@
 import type { LanguageModelV4 } from '@ai-sdk/provider';
 import type { AvailabilitySnapshot } from '../availability';
+import type { BrowserEngine } from '../probes/device';
 import type { RegistryEntry } from '../registry';
 import type { ProviderApiConfig } from '../schemas';
 import type { ModelId } from '../types/branded';
@@ -58,10 +59,14 @@ export type LocalAdapterId = 'transformers-js' | 'webllm';
  *   no-WebGPU browsers where WASM monopolizes the main thread, and
  *   helpful on WebGPU paths during shader compile stalls.
  *
+ * `browserEngine` — optional. The transformers-js adapter reads it with the
+ *   measured speeds of a row to pick the faster device. Absent means unknown.
+ *
  * Add fields here as new adapter constraints surface.
  */
 export interface BuildContext {
   readonly hasGPU: boolean;
+  readonly browserEngine?: BrowserEngine;
   readonly workers?: Readonly<Partial<Record<LocalAdapterId, Worker>>>;
 }
 
