@@ -30,7 +30,7 @@ import { warmUpLoader, wrapWithPrepTrigger } from './prep-trigger';
 import { createPrepare, type Prepare, type PrepareDeps, type PrepareStatus } from './prepare';
 import { type RankContext, resolveScore } from './quality';
 import type { RegistryEntry } from './registry';
-import { createRouter, DEFAULT_LOCAL_STALL_MS, type RouterConfig } from './router';
+import { createRouter, DEFAULT_LOCAL_STALL_MS, type RouterConfig, type RouterDeps } from './router';
 import type { Config } from './schemas';
 import { createSignal, type Signal } from './signal';
 import { type ModelId, modelId } from './types/branded';
@@ -322,6 +322,18 @@ export interface AiRouterOptions {
    * `LocalWorkerHeldError` until the page reloads.
    */
   readonly localWorkers?: Readonly<Partial<Record<LocalAdapterId, Worker>>>;
+
+  /**
+   * Test seam. Not part of the public surface, and it can change in any
+   * release. `localBuilders` replaces the provider of a local adapter by
+   * adapter id: the adapters' own providers need a browser. `clock` is the
+   * clock and the timer of the router, and the clock of `control`. Absent:
+   * the adapters' own providers, `Date.now` and the `setTimeout` of the page.
+   */
+  readonly internals?: {
+    readonly localBuilders?: Readonly<Partial<Record<string, LanguageModelBuilder>>>;
+    readonly clock?: Pick<RouterDeps, 'now' | 'setTimer'>;
+  };
 }
 
 /**
@@ -390,6 +402,7 @@ interface RouterCtx {
   readonly prepTarget?: RegistryEntry;
   readonly prepMode: 'sequential' | 'concurrent' | 'off';
   readonly workers?: Readonly<Partial<Record<LocalAdapterId, Worker>>>;
+  readonly clock: Pick<RouterDeps, 'now' | 'setTimer'>;
 }
 
 /**
@@ -450,7 +463,8 @@ export function aiRouter(input: Config, opts: AiRouterOptions = {}): { model: La
   };
 
   const health = createHealth({ storage: createSessionHealthStorage(SESSION_HEALTH_KEY) });
-  const builders = createBuilders(resolved);
+  const clock = opts.internals?.clock ?? { now: () => Date.now() };
+  const builders = createBuilders(resolved, opts.internals?.localBuilders);
   const events = createEvents();
   // The preparation targets follow the root configuration: its policy, its
   // floor, and its `quality` override resolved outside any one call.
@@ -520,12 +534,12 @@ export function aiRouter(input: Config, opts: AiRouterOptions = {}): { model: La
       // health. An engine that is unusable refuses every one of its models,
       // so its other targets are not started: one event reports the engine.
       if (!isLocalRefusal(s.error.cause)) {
-        health.mark(failedId, s.error.kind, Date.now());
+        health.mark(failedId, s.error.kind, clock.now());
       } else if (s.error.cause instanceof LocalEngineUnusableError) {
         const engine = prepTargets.find((e) => e.id === failedId)?.provider;
         for (const e of prepTargets) if (e.provider === engine) tried.add(e.id);
       }
-      const now = Date.now();
+      const now = clock.now();
       const next = prepTargets.find((e) => !tried.has(e.id) && health.isHealthy(e.id, now));
       events.emitPrepError({ id: failedId, error: s.error, final: next === undefined });
       if (next !== undefined) {
@@ -543,6 +557,7 @@ export function aiRouter(input: Config, opts: AiRouterOptions = {}): { model: La
     availability: liveAvailability,
     builders,
     events,
+    clock,
     prepMode,
     ...(prepare && { prepare }),
     ...(prepTarget && { prepTarget }),
@@ -565,7 +580,7 @@ function buildModelAndControl(
     events: ctx.events,
     config,
     resolveModel: (entry) => resolveModel(ctx.builders, entry, buildCtx),
-    now: () => Date.now(),
+    ...ctx.clock,
   });
   const model =
     ctx.prepare && ctx.prepTarget && ctx.prepMode !== 'off'
@@ -684,7 +699,10 @@ function defaultEngineLoader(
  */
 type Builders = ReadonlyMap<string, LanguageModelBuilder>;
 
-function createBuilders(resolved: ResolvedConfig): Builders {
+function createBuilders(
+  resolved: ResolvedConfig,
+  localBuilders?: Readonly<Partial<Record<string, LanguageModelBuilder>>>,
+): Builders {
   const out = new Map<string, LanguageModelBuilder>();
   const local = resolved.providers.local;
   for (const adapter of ADAPTERS) {
@@ -697,7 +715,7 @@ function createBuilders(resolved: ResolvedConfig): Builders {
     }
     const key = LOCAL_ADAPTER_TO_KEY[adapter.id];
     if (key !== undefined && local[key]) {
-      out.set(adapter.id, adapter.createProvider());
+      out.set(adapter.id, localBuilders?.[adapter.id] ?? adapter.createProvider());
     }
   }
   return out;
@@ -803,7 +821,7 @@ function buildControl(deps: BuildControlDeps): Control {
       rankByTier(eligible, availability, NO_CAPS, config.quality, config.localPreference, config.costPreference),
       isSlow,
     );
-    const now = Date.now();
+    const now = ctx.clock.now();
     const servesNow = (e: RegistryEntry): boolean => servesAt(e, now);
     const cs: readonly ControlCandidate[] = ranked.map((e) => ({
       id: e.id,
@@ -915,7 +933,7 @@ function buildControl(deps: BuildControlDeps): Control {
     // `recompute` named another model that is no improvement. `current`
     // keeps its model, and says what is true of that model now.
     const keptEntry = allEntries.find((e) => e.id === prev.id);
-    if (keptEntry !== undefined) current.set(describe(keptEntry, Date.now()));
+    if (keptEntry !== undefined) current.set(describe(keptEntry, ctx.clock.now()));
   };
   health.onChange(refresh);
   // A new slow mark moves the model behind the others, so the ranking is read again.
