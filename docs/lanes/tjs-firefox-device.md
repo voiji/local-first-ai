@@ -1,0 +1,187 @@
+# Lane tjs-firefox-device (board row ai-router-8k3)
+
+A measurement lane. It changed no file under `src/`, no catalog and no test. This report is the only file it adds.
+
+## The claim under test
+
+The owner saw this in a Gecko browser on this Mac (Apple M1 Pro, 32 GB): `maxStorageBuffersPerShaderStage` is 9, `transformers-js/onnx-community/Qwen2.5-1.5B-Instruct` on `webgpu` never answers, and the same model answers on `wasm`.
+
+## Short answer
+
+- Observed: the adapter limit is 9 in Zen and in Playwright Firefox.
+- Observed: Qwen2.5-1.5B on `webgpu` with the catalog dtype `uint8` loads and generates in Zen. The first token arrives after 79.6 s. After that it produces 0.07 tokens per second (one token every 13.8 s). It did not finish 60 tokens in 6 minutes. No error and no event arrives. The browser is almost idle the whole time.
+- Observed: Qwen2.5-1.5B on `wasm` with the catalog dtype `q8` produces 0.26 tokens per second in Zen, 3.7 times the `webgpu` rate. The run did not complete, because something outside the run unloaded the page at 97 s.
+- Observed: SmolLM2-360M answers on both devices. `webgpu` with `q4` gives 8.3 tokens per second. `wasm` with `uint8` gives 0.8 tokens per second.
+- Observed: the two other single-file builds of Qwen2.5-1.5B do not give a usable answer on `webgpu` in Zen. `q4` fails at session creation with `std::bad_alloc`. `q4f16` returns unreadable text.
+- Inferred: the owner's "never answered" is a generation that is too slow to end, not a load that hangs. An answer of 500 tokens at this rate takes about 2 hours.
+
+## Browser and version
+
+All numbers in the case table come from Zen, the owner's browser application.
+
+- Application: `/Applications/Zen.app`, `Mozilla Zen 1.25.1b`, Gecko milestone 161.0.1, build 20261204042412.
+- `navigator.userAgent` has the Firefox form with `rv:161.0` and `Firefox/161.0` and the platform `Macintosh, Intel Mac OS X 10.15`. The exact string is in `zen-probe.json`.
+- Profile: a fresh profile directory that the lane created. The owner's profile was not used, read or changed.
+- Preferences: the lane set only first-run, telemetry and update preferences. It did not set `dom.webgpu.enabled`. WebGPU is on by default in this Zen.
+- Window: headed. No Playwright and no remote protocol. The page drives itself and posts its state to a local script.
+- Page: the lane's built bundle `playwright-dist/ai-router.js`, served on port 3219. The page calls the library's real router: `aiRouter({ providers: { local: { transformersJs: true } }, pin: <model> }, { availability, prep: 'off' })`, then `model.doStream` with `maxOutputTokens: 60`.
+- `crossOriginIsolated` is false on this page. `navigator.deviceMemory` is absent. `navigator.hardwareConcurrency` is 8.
+- Libraries in the bundle: `@huggingface/transformers` 4.2.0, `@browser-ai/transformers-js` 3.0.5, `onnxruntime-web` 1.26.0-dev.20260416.
+
+Playwright's own Firefox (build 1543, Firefox 155.0, a Nightly build) was tried first. It is not the owner's Zen. Its results are in the section "Earlier runs" below.
+
+## Adapter values
+
+| Value | Zen 1.25.1b (Gecko 161) | Playwright Firefox 155.0, headed |
+| --- | --- | --- |
+| `navigator.gpu` | present | present |
+| `requestAdapter()` | an adapter | an adapter |
+| `maxStorageBuffersPerShaderStage` | 9 | 9 |
+| `maxComputeWorkgroupStorageSize` | 32768 | not recorded |
+| `maxStorageBufferBindingSize` | 2147483644 | not recorded |
+| `maxBufferSize` | 2147483644 | 2147483644 |
+| `shader-f16` in `adapter.features` | yes | yes |
+| `probeDevice().webllmGpuBlocked` | `maxStorageBuffersPerShaderStage`, required 10, actual 9 | the same |
+| `probeDevice().memoryGB` and `tabBudgetMB` | 8 and 4096 | 8 and 4096 |
+
+Playwright Firefox 155.0 headless returns no adapter. The console says "WebGPU is disabled by blocklist." The preference `gfx.webgpu.ignore-blocklist` did not change that.
+
+The owner's reading of the limit (9), of `hasGPU: true`, of the 2048 MB maximum buffer and of the absent `deviceMemory` is confirmed.
+
+## Cases
+
+Each case is one browser launch and one page. The limit is 6 minutes from the first report of the page. The device is forced through the availability snapshot (`hasGPU` false for `wasm`). `tabBudgetMB` is set to 1000000 in every case. Each case starts with an empty web cache, so the first call includes the download.
+
+`doStream` resolves at the first token. The load is therefore not a separate number. "Load s" is the cold first token time minus the warm first token time. "First token s" is cold, then warm.
+
+| Model | Device | dtype | Download s | Load s | First token s | Tokens/s | Outcome |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| SmolLM2-360M-Instruct-ONNX | webgpu | q4 (catalog) | 6.5 | 9.5 | 10.0, then 0.5 | 8.3, then 5.6 | answered, 44 and 6 tokens, cold call 15.2 s in total |
+| SmolLM2-360M-Instruct-ONNX | wasm | uint8 (catalog) | 6.8 | 12.7 | 20.8, then 8.1 | 0.80, then 0.51 | answered, 52 and 39 tokens, cold call 84.5 s in total |
+| Qwen2.5-1.5B-Instruct | webgpu | uint8 (catalog) | 23.1 | no warm call | 79.6 | 0.07 | no finish in 360 s, 21 tokens at the limit, no error, no event |
+| Qwen2.5-1.5B-Instruct | wasm | q8 (catalog) | 22.0 | no warm call | 57.5 | 0.26 | 10 tokens, then the page was unloaded at 97.4 s by something outside the run |
+| Qwen2.5-1.5B-Instruct | webgpu | q4 (variation) | 25.2 | fails | none | none | error at 45.0 s: `RouterError: all-exhausted`, session creation fails with `ERROR_CODE: 6, ERROR_MESSAGE: std::bad_alloc` |
+| Qwen2.5-1.5B-Instruct | webgpu | q4f16 (variation) | 17.5 | not valid | 69.4, then 31.9 | not valid | "answered" with unreadable text, the page was hidden from 3.3 s |
+
+Notes on the rows:
+
+- Rows 1, 2, 3 and 5 ran with the page visible from start to end and no unload event.
+- Row 4 is the second attempt. The first attempt was unloaded 9.1 s after the start, before the download.
+- Row 6 is the third attempt. The first two were hidden and unloaded before the session existed. In the third the page was hidden from 3.3 s, so its times are not valid. Its text is valid as an observation: one text part of 61 characters such as `'Ex"'(#)./*+(/'(4&/!0"44*2!+!/` for the first prompt, and `Please'4-/,02)("'2$--+,4)0*%!` for the second.
+- Rows 5 and 6 bypass the catalog. The lane served a copy of the bundle in which the `webgpu` dtype of the Qwen row is replaced. The copy is in the scratchpad, not in the repository. The router path is otherwise the same.
+- The Hugging Face repository ships these single-file builds for Qwen2.5-1.5B: `bnb4`, `int8`, `q4`, `q4f16`, `quantized`, `uint8`. `fp16` and the full model use an external data file of 3.1 GB and 6.2 GB.
+
+## Where the webgpu stall sits
+
+It sits in generation. It is not in the download, and it is not in session creation.
+
+Observed in the undisturbed Zen run of Qwen2.5-1.5B, `webgpu`, `uint8` (`zen-qwen-webgpu.json`):
+
+- Download: `model_uint8.onnx` (1.58 GB) ends at 23.1 s. No request fails.
+- Session: `requestDevice` at 40.1 s, the first `createBuffer` at 45.0 s, 43 shader modules and 43 compute pipelines, all resolved. No `uncapturederror`, no error scope error, no device loss.
+- Generation: the `attempt ... ok=true` control event and the first token arrive at 79.6 s. Tokens then arrive every 13.8 s on average (21 tokens between 79.7 s and 355.3 s).
+- The text is readable English. It begins "To provide an accurate explanation, I need more context".
+- GPU calls: `GPUBuffer.mapAsync` is called 3086 times and resolves 3085 times in the run. That is 9.8 calls per second during generation and about 136 calls per token.
+- CPU, sampled with `ps` every 3 s for the processes of this browser only: the content process of the page averages 3.5 percent (maximum 9.2). The GPU process averages 3.0 percent. The parent process is at 0.1 percent. The browser is idle, not busy.
+- Main thread: a 100 ms timer in the page never ran more than 167 ms late during generation. The page stays responsive.
+- Console and page errors: none.
+
+Observed for comparison, SmolLM2-360M, `webgpu`, `q4` (`zen-smol-webgpu.json`): 66 `mapAsync` calls for 50 tokens, which is 1.3 calls per token, and 8.3 tokens per second. The GPU process is at about 40 percent.
+
+Observed for the Qwen `q4f16` build: 121 `mapAsync` calls for the two calls together.
+
+Inferred from these numbers:
+
+- The `uint8` build reads data back from the GPU about 136 times per token. The `q4` build of SmolLM2 does it about once per token.
+- One read back with the work around it takes about 0.1 s in this browser. The rate is 9.8 per second, and the CPU and the GPU process are idle. 136 read backs at 0.1 s each is the 13.8 s per token.
+- The likely cause: part of the `uint8` graph does not run on the WebGPU provider. Each layer then moves tensors between the GPU and the CPU. The lane did not read the node assignment of the session. This cause is not observed.
+- The wait is on read backs, which is why nothing is busy and nothing fails.
+- With `doGenerate` the caller sees nothing until the last token. At 13.8 s per token an answer of 500 tokens takes about 1 hour 55 minutes. That fits "hours, no event, no error".
+
+## What the three variations show
+
+1. Qwen `webgpu` with `q4` (1.79 GB): session creation fails at 45.0 s with `std::bad_alloc`. The router reports `all-exhausted (1 attempts)`. This is a clear error, and the peak memory of the content process is 5607 MB.
+2. Qwen `webgpu` with `q4f16` (1.22 GB): the session loads and the call ends, and the text is unreadable. `shader-f16` is present on the adapter.
+3. SmolLM2 `webgpu` with `q4` against Qwen `webgpu` with `uint8`: WebGPU itself works in this browser. The slow path follows the `uint8` build.
+
+No fourth variation ran. A Worker was not tried.
+
+## What the unmodified snapshot does
+
+Observed: `probeDevice()` in Zen gives `memoryGB: 8` and `tabBudgetMB: 4096`, because `deviceMemory` is absent. The Qwen row has `peakMemoryMB` 4529. With the unmodified snapshot and the model pinned, `control.current` for the Qwen row has `degraded: true`. For the SmolLM2 row it has `degraded: false`. The lane did not run a call with the unmodified snapshot.
+
+## Disturbances during the session
+
+These are observed facts about the machine, and they limit what the numbers mean.
+
+- The disk filled up during the first Zen batch (124 MB free of 460 GB). The lane's own browser profiles held 4.8 GB of model files at that moment. The lane deleted its profiles. Later the free space was 59 GB, which the lane did not cause.
+- The session scratchpad was emptied by something outside the lane while a case ran. All raw files of the first runs were lost. The lane wrote its scripts again and ran every Zen case again.
+- Before the lane added lifecycle beacons, three Zen launches on fresh profiles lost their page 4 s, 19 s and 61 s after the start. Two of those browsers then exited without a signal from the lane. Their files were overwritten by the later runs.
+- With the beacons, 6 of 11 Zen launches had the page hidden or unloaded during the run. The page reported `visibilitychange hidden`, `beforeunload` and `pagehide` through `sendBeacon`. In one launch Zen printed "Window move completed without beginning". No other Zen instance was running on the machine.
+- A hidden page ran its timers at one per second or slower. One hidden SmolLM2 `wasm` run produced 6 tokens in 4 minutes. The lane deleted the file of that run before the second attempt.
+- Inferred: a person or another tool acted on the lane's browser window. The lane did not observe who.
+- A disturbed case ran again. The table marks the rows that are not from an undisturbed run.
+
+## Earlier runs, raw files lost
+
+The lane read these numbers from its own summaries before the scratchpad was emptied. No file backs them now. Free disk space was not recorded for them.
+
+Playwright Firefox 155.0 (build 1543), headed, through the same router calls:
+
+| Model | Device | dtype | First token s | Tokens/s | Outcome |
+| --- | --- | --- | --- | --- | --- |
+| SmolLM2-360M | wasm | uint8 | 31.3, then 3.5 | 0.74, then 1.6 | answered |
+| SmolLM2-360M | webgpu | q4 | 10.7, then 0.8 | 6.8, then 6.1 | answered, files from the cache |
+| SmolLM2-360M | webgpu | q4 | 17.8, then 0.6 | 6.0, then 5.5 | answered, fresh profile |
+| SmolLM2-360M | webgpu | q4 | none | none | the page target was lost about 30 s after the start, once, with no crash file |
+| Qwen2.5-1.5B | webgpu | uint8 | none | none | the download failed at 97.5 s with `NS_ERROR_NET_PARTIAL_TRANSFER`, then `RouterError: all-exhausted` at 142.6 s |
+| Qwen2.5-1.5B | wasm | q8 | none | none | the page closed at 26 s, during the download |
+
+Inferred: Playwright Firefox does not get through a 1.58 GB download on this machine. Its parent process grew past 2 GB during the download. Both devices failed in the same phase, so this says nothing about `webgpu` against `wasm`.
+
+The first Zen batch, before the disk filled up:
+
+- SmolLM2 `webgpu`: first token 14.3 s, 8.2 tokens per second. This agrees with the table.
+- SmolLM2 `wasm`: first token 11.5 s, 3.4 tokens per second, content process at about 100 percent CPU. The later run in the table gives 0.8 tokens per second with the content process at 28 percent. Other agents used the machine at the same time. The `wasm` rate on this machine is not stable between runs.
+- Qwen `webgpu` `uint8`: first token 83.7 s, 7 tokens by 152.9 s, 1093 `mapAsync` calls, content process at 2 to 5 percent CPU. Then the content process was gone at about 164 s. This agrees with the table.
+
+## Not measured
+
+A complete Qwen2.5-1.5B answer on `wasm` was not measured. The best run gave a first token at 57.5 s and 10 tokens at 0.26 tokens per second before the page was unloaded. The owner's statement that `wasm` answers is supported by that rate and is not confirmed to the last token.
+
+Valid times for the `q4f16` build on `webgpu` were not measured, because the page was hidden in the only run that reached generation. Whether its unreadable text repeats with a visible page was not measured.
+
+The node assignment of the ONNX session was not read, so the cause of the 136 read backs per token is inferred and not observed.
+
+No run used a Worker. No run used a page with cross-origin isolation, so `wasm` ran without threads. The owner's application was not run, and it is not known whether it uses a Worker or cross-origin isolation.
+
+Stock Firefox was not measured, because none is installed. Chrome was not measured, as instructed. Whether the same `uint8` build is also slow on `webgpu` outside Gecko is therefore not known.
+
+Playwright Firefox was not run again after the scratchpad was emptied, so its numbers have no raw file. Its values of `maxComputeWorkgroupStorageSize` and `maxStorageBufferBindingSize` were not recorded.
+
+The cause of the lost pages (content process gone, page unloaded, page hidden) was not found. No crash file was written in any of those runs.
+
+## Raw result files
+
+Directory: `/private/tmp/claude-501/-Users-wporoslo-my-dev-apps-smart-llm/6214b2b7-7a18-4b41-94ad-c6c63d0d720f/scratchpad/tjs-firefox/`
+
+The result files are in its subdirectory `results`. The scripts and `bundles` are at its top level.
+
+- `zen-probe.json`: adapter limits and features in Zen.
+- `zen-smol-webgpu.json`, `zen-smol-wasm.json`, `zen-qwen-webgpu.json`: table rows 1 to 3.
+- `zen-qwen-wasm-retry.json`: table row 4. `zen-qwen-wasm.json` is the first attempt.
+- `zen-qwen-webgpu-q4.json`: table row 5.
+- `zen-qwen-webgpu-q4f16-try3.json`: table row 6. `zen-qwen-webgpu-q4f16.json` and `zen-qwen-webgpu-q4f16-retry.json` are the two disturbed attempts.
+- `*.summary.txt`: one line of summary for each case.
+- `zen-case.mjs`, `run-zen.sh`, `batch.sh`, `sum.py`: the scripts. `bundles/`: the two bundle copies with a changed dtype.
+
+Each JSON holds the page state, the beacon of each token with its time, and the counts and times of the WebGPU calls. It also holds the `ps` samples of the browser processes every 3 s, the free disk space, the page lifecycle events and the stderr of the browser.
+
+This directory is a session scratchpad. It was emptied once during this session, and it can be emptied again.
+
+## Process notes
+
+- Browser runs took the lease with `scripts/e2e-lease.sh with tjs-firefox-device`. The lease is free now.
+- The lane stopped only processes that it started. No browser process of the lane is running. The lane's browser profiles are deleted.
+- `playwright-dist/ai-router.js` was built from the lane's `src/` at `5e766c2`. It is ignored by git.
+- No `bd` command, no push, no merge and no gate run.
