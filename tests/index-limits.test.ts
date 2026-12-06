@@ -12,6 +12,7 @@ import {
   DEFAULT_LOCAL_STALL_MS,
   DEFAULT_MIN_LOCAL_TOKENS_PER_SECOND,
   LocalCallSlowError,
+  type PrepSlowEvent,
   type UpgradeEvent,
 } from '../src';
 import type { BuildContext } from '../src/adapters/types';
@@ -567,6 +568,27 @@ describe('what the local builder gets from aiRouter()', () => {
     await settle();
     expect(prepared.built).toHaveLength(1);
     expect(prepared.built[0]?.ctx.workers?.webllm).toBe(worker);
+    // The load goes on. Its budget timer is on the clock of the test, not on the page.
+    expect(prepared.clock.pending()).toBe(1);
+  });
+});
+
+describe('the budget of a preparation runs on the clock of the router', () => {
+  it('prep-slow fires when the budget passes on that clock, with the time of that clock', async () => {
+    const h = rig({}, { cached: [], prep: { budgetMs: 5_000 }, generateOn: 'provider' });
+    const target = modelIdOrThrow('webllm/Qwen3.5-9B-q4f16_1-MLC');
+    const slow: PrepSlowEvent[] = [];
+    h.control.on('prep-slow', (e) => slow.push(e));
+    h.control.warm();
+    await h.clock.advance(4_999);
+    expect(slow).toEqual([]);
+    await h.clock.advance(1);
+    expect(slow).toEqual([{ target, elapsedMs: 5_000 }]);
+    // The load is not stopped. It ends, and the model is current.
+    h.engine(target).generates[0]?.answer([{ type: 'text', text: 'x' }]);
+    await settle();
+    expect(h.control.current.get().id).toBe(target);
+    expect(h.clock.pending()).toBe(0);
   });
 });
 

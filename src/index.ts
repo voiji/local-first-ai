@@ -327,8 +327,9 @@ export interface AiRouterOptions {
    * Test seam. Not part of the public surface, and it can change in any
    * release. `localBuilders` replaces the provider of a local adapter by
    * adapter id: the adapters' own providers need a browser. `clock` is the
-   * clock and the timer of the router, and the clock of `control`. Absent:
-   * the adapters' own providers, `Date.now` and the `setTimeout` of the page.
+   * clock and the timer of the router and of a preparation, and the clock of
+   * `control`. Absent: the adapters' own providers, `Date.now` and the
+   * `setTimeout` of the page.
    */
   readonly internals?: {
     readonly localBuilders?: Readonly<Partial<Record<string, LanguageModelBuilder>>>;
@@ -464,7 +465,7 @@ export function aiRouter(input: Config, opts: AiRouterOptions = {}): { model: La
 
   const health = createHealth({ storage: createSessionHealthStorage(SESSION_HEALTH_KEY) });
   const clock = opts.internals?.clock ?? { now: () => Date.now() };
-  const builders = createBuilders(resolved, opts.internals?.localBuilders);
+  const builders = createBuilders(resolved, opts.internals);
   const events = createEvents();
   // The preparation targets follow the root configuration: its policy, its
   // floor, and its `quality` override resolved outside any one call.
@@ -628,6 +629,7 @@ function buildPrepare(
   const baseLoader: PrepareDeps['loadEngine'] = opts.loadEngine ?? defaultEngineLoader(builders, byId, buildCtx);
   const loader: PrepareDeps['loadEngine'] = opts.crossTab ? withCrossTab(opts.crossTab, baseLoader) : baseLoader;
   return createPrepare({
+    ...opts.internals?.clock,
     loadEngine: loader,
     // One default for "a minute with nothing to show": the stall limit of a
     // call and the budget of a preparation. `localStallMs` does not move the
@@ -699,10 +701,7 @@ function defaultEngineLoader(
  */
 type Builders = ReadonlyMap<string, LanguageModelBuilder>;
 
-function createBuilders(
-  resolved: ResolvedConfig,
-  localBuilders?: Readonly<Partial<Record<string, LanguageModelBuilder>>>,
-): Builders {
+function createBuilders(resolved: ResolvedConfig, internals?: AiRouterOptions['internals']): Builders {
   const out = new Map<string, LanguageModelBuilder>();
   const local = resolved.providers.local;
   for (const adapter of ADAPTERS) {
@@ -715,7 +714,7 @@ function createBuilders(
     }
     const key = LOCAL_ADAPTER_TO_KEY[adapter.id];
     if (key !== undefined && local[key]) {
-      out.set(adapter.id, localBuilders?.[adapter.id] ?? adapter.createProvider());
+      out.set(adapter.id, internals?.localBuilders?.[adapter.id] ?? adapter.createProvider());
     }
   }
   return out;
