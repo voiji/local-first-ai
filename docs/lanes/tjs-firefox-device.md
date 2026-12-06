@@ -216,3 +216,19 @@ Inferred: the `uint8` build of Qwen2.5-1.5B has the same readback pattern in bot
 Answer: the slowness of case 1 is mostly specific to Gecko in its size, since Chrome runs the same row 25 times faster, but the row is also slow in Chrome, with 18 times fewer tokens per second than SmolLM2 and 138 readbacks per token, so the `uint8` dtype is a second cause.
 
 Not measured: case 4 (`q4f16` and `q4` on `webgpu` in Chrome) was not run, because the rule for it needed a rate under 1 token per second. The `doGenerate` call was not run. Only one run per case was made, so the spread between runs is not known. Headed Chrome was not tried.
+
+### Chrome control run, other builds of Qwen2.5-1.5B on webgpu
+
+The repository `onnx-community/Qwen2.5-1.5B-Instruct` ships these files in `onnx/`: `model_bnb4` 1706 MB, `model_int8` 1579 MB, `model_q4` 1788 MB, `model_q4f16` 1222 MB, `model_quantized` 1579 MB, `model_uint8` 1579 MB, `model_fp16.onnx` with an external `model_fp16.onnx_data` of 3104 MB, and `model.onnx` with `model.onnx_data` of 6208 MB. The fp16 data file is over 2 GB, so fp16 was not run. Same Chrome 158, same harness, fresh profile per case, dtype replaced in a copy of the bundle. The browser does not report the transfer size of the model file (the value is 0), so the size column is the repository file size.
+
+| Build | Files fetched MB | First token s (cold, warm) | Tokens/s (cold, warm) | `mapAsync` per token | Outcome | First 100 characters |
+| --- | --- | --- | --- | --- | --- | --- |
+| uint8 (catalog, case 1) | 1579 | 44.3, 3.4 | 1.79, 1.35 | 138 | readable | `The color of the sky can vary depending on atmospheric conditions and weather patterns.` |
+| q4f16 | 1222 | 30.8, 0.8 | not valid, 2 tokens in each call | 30 (121 calls for 4 tokens) | unreadable, the calls end after 2 tokens | `.';\n1"!/F.00%34.,..--/43,).'3(/%!-#0'&-/!'#'&"'$%#,4%33#!.%1+.)` |
+| q4 | 1788 | none | none | none | session creation fails with `std::bad_alloc`, `RouterError: all-exhausted`, device destroyed | none |
+
+Console errors: only the same `404` as before. No `uncapturederror`.
+
+Observed: the two other builds do what they did in Zen. `q4f16` gives unreadable text and `q4` fails at session creation, so the failure follows the build and not the browser. The `mapAsync` count per token of `q4f16` rests on 4 tokens and is not reliable.
+
+Not measured: `bnb4`, `int8` and `quantized` on `webgpu`, fp16 with its external data file, and a repeat of any case.
