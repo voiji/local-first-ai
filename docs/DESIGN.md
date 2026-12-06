@@ -387,7 +387,7 @@ The engine of a call that was left:
 - A call that no other model can serve is not refused. The watch says so to the engine (`EngineCalls.waitBehindHold`), the call waits for its turn, and `call-stalled` reports the wait. A pinned call is such a call.
 - The mark is for the engine, not for one model, because the queue is one per engine.
 - A late answer has no reader. The promise of the call that was left settles into a race that is over. On the Worker path of transformers.js the kept turn is what stops a late message from reaching a later call.
-- An abort of the caller alone marks nothing. If the engine never answers it, the next call stalls in the queue after the limit. If the router then moves on, that stall marks the engine.
+- An abort of the caller alone marks nothing. If the engine never answers it, the next call stalls in the queue after the limit. If the router then moves on, that stall marks the engine. A WebLLM `doGenerate` that holds the turn is the exception: the call behind it waits with no event.
 
 `doGenerate` on transformers.js runs on `doStream`. `generateOnStream` reads the stream to its end and `resultOfParts` builds the result. Without it no token is visible, and a healthy answer longer than the limit reads as a stall. Nothing reaches the caller before the end, so a failure at any point is a failed attempt.
 
@@ -397,6 +397,8 @@ The engine of a call that was left:
 - The generation is opaque (`EngineCalls.opaque`). A call that waits in the queue behind it is not silent: the watch does not count that wait, emits nothing and holds nothing.
 - The speed is read after the call (`speedAfterCall`): the output tokens of `usage` over the time of the generation. Nothing is estimated. A generation shorter than 10 seconds or a result with no token count is not measured.
 - Below the floor the model is marked slow for later calls. The call itself is never left.
+- The time of the generation includes the time that the engine reads the prompt. A long prompt with a short answer can read as slow.
+- A generation that never ends reports nothing, and neither does a call that waits behind it.
 
 So mid-call failover for a slow model exists for `doGenerate` on transformers.js only. A stream never changes its model after the first token, on either engine.
 
@@ -417,6 +419,7 @@ The speed floor (`minLocalTokensPerSecond`, default 1):
 - The watch asks 10 seconds after the first output part. If that window holds no text, it asks again one window later, and the whole time counts. The first window that holds text decides, once per call.
 - An answer that ends inside the 10 seconds is not measured. After a timer that ran late, because the device slept, the measure starts again.
 - A total silence after the first output part is never a speed. The stall limit reports it.
+- After a `call-stalled` event in the generation phase, the next output part starts the measure again, from zero tokens.
 - Below the floor the router emits `call-slow` and writes a slow mark (`SlowMarks` in `src/health.ts`).
 - A slow mark is not a health record. The model stays healthy. `slowLast` in `src/pipeline/ranking.ts` puts every slow model after every model that is not slow, after the tiers are applied.
 - If a later candidate serves at that moment (`laterServes`), a `doGenerate` attempt is left with `LocalCallSlowError`. To serve, the candidate must be in no health cooldown, and its adapter must say that it is available or can load. It marks no health.

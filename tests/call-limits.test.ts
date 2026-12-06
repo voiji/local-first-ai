@@ -398,6 +398,8 @@ describe('step A: doGenerate on a local engine runs on the stream of the engine'
       request: { body: 'b' },
       response: { id: 'r1', modelId: 'm', headers: { a: '1' } },
     });
+    // The usage of the finish part is passed on as it is, not rebuilt.
+    expect(result?.usage).toBe(usage);
   });
 
   it('resultOfParts gives nothing for a stream with no finish part', () => {
@@ -736,6 +738,9 @@ describe('step B: the engine of an abandoned call', () => {
     expect(h.clock.pending()).toBe(0);
   });
 
+  // This harness asks the adapters of the page, which hold nothing, so the
+  // local model is still offered here. In production the adapter does not offer
+  // a model of a held engine, so only the pinned case above runs there.
   it('a call whose other candidate is in a cooldown waits at a held engine too', async () => {
     const h = harness();
     await Promise.all([h.router.doGenerate(call()), h.clock.advance(MINUTE)]);
@@ -1434,6 +1439,43 @@ describe('the owner rule: a stall moves on when another model can serve, and oth
     expect(h.slow.all().size).toBe(0);
     expect(h.attempts).toEqual([{ id: LOCAL.id, ok: true }]);
     expect(h.clock.pending()).toBe(0);
+  });
+
+  it('a call that stalls after its first token and then writes fast is not slow: the measure starts again at the next output', async () => {
+    const h = harness({ withCloud: false });
+    const pending = h.router.doGenerate(call());
+    await settle();
+    h.engine.calls[0]?.token('one');
+    await h.clock.advance(2 * MINUTE);
+    expect(h.stalls).toHaveLength(2);
+    // Fast text for 15 seconds: 40 characters each second, which is 10 tokens.
+    for (let i = 0; i < 15; i++) {
+      h.engine.calls[0]?.token('abcdefghij'.repeat(4));
+      await h.clock.advance(1_000);
+    }
+    expect(h.slows).toEqual([]);
+    expect(h.slow.all().size).toBe(0);
+    h.engine.calls[0]?.finish();
+    await pending;
+    expect(h.attempts).toEqual([{ id: LOCAL.id, ok: true }]);
+    expect(h.clock.pending()).toBe(0);
+  });
+
+  it('a call that is slow after a stall is still slow: the new measure runs over its own window', async () => {
+    const h = harness({ withCloud: false });
+    void h.router.doGenerate(call());
+    await settle();
+    h.engine.calls[0]?.token('one');
+    await h.clock.advance(MINUTE);
+    expect(h.stalls).toHaveLength(1);
+    // Nine tokens in the window of ten seconds, below the floor of one.
+    for (let i = 0; i < 12; i++) {
+      h.engine.calls[0]?.token('abcd');
+      await h.clock.advance(1_000);
+    }
+    expect(h.slows).toHaveLength(1);
+    expect(h.slows[0]?.tokensPerSecond).toBeLessThan(2);
+    expect(h.slows[0]?.tokensPerSecond).toBeGreaterThan(0.5);
   });
 
   it('a call that waits moves on at the next limit if a model can serve by then', async () => {

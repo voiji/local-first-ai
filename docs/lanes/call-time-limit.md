@@ -190,7 +190,7 @@ Each one is the reversible choice. The owner can change each one.
 
 1. **The limits apply to WebLLM and transformers.js only.** They apply to a model that `loadFirst` handed out. The Prompt API keeps its behavior. See "Open fork" below.
 2. **The mark is for the engine, not for one model.** The plan says "the stalled model is unavailable". The queue is one per engine, so every model of the engine waits behind the call that was left. All of them read as not available.
-3. **A caller abort alone marks nothing.** Take a mark that follows every abort. A call right after a pressed stop button then goes to the cloud. On a router with local models only, that call fails. If the engine never answers the abort, the next call stalls in the queue after the limit. If the router then moves on, that stall marks the engine.
+3. **A caller abort alone marks nothing.** Take a mark that follows every abort. A call right after a pressed stop button then goes to the cloud. On a router with local models only, that call fails. If the engine never answers the abort, the next call stalls in the queue after the limit. If the router then moves on, that stall marks the engine. Since round three, a call behind a WebLLM `doGenerate` is the exception: it waits with no event.
 4. **A stall that makes the router move on marks health with the kind `timeout`.** The cooldown is 30 seconds. After the call that was left ends and the cooldown is over, the router asks the model again.
 5. **Slow marks are kept in memory.** They last until the page reloads. They are not written to `sessionStorage`, so a reload measures the model again.
 6. **A second error class, `LocalCallSlowError`.** An attempt that the router leaves needs an error for its record and for the `attempt` event. A slow attempt marks no health.
@@ -249,7 +249,7 @@ The owner decided: if another model can serve, the router moves on, and otherwis
 
 Three tests of this lane changed for the rule. The test "a stream that stalls after the first token ends with the error" is replaced by a test that the stream reports and waits. The test "with no other candidate, the error of the next call names the engine that is held" has a new setup. A first call moves on to the cloud, and a pinned call then reaches the held engine. The test of a candidate in a cooldown now marks the cloud 45 seconds in, because the cooldown is 30 seconds. No test from before the lane changed.
 
-A window of the speed measure with no text at all is not measured. A model that writes one token and then goes silent is stalled, not slow, so a call that recovers has no slow mark. This is a choice of the lane for item 5 of the owner's message. Before it, such a call got a slow mark 10 seconds after its first token.
+A window of the speed measure with no text at all decides nothing, and since round three the next window asks again. A model that writes one token and then goes silent is stalled, not slow, so a call that recovers has no slow mark. This is a choice of the lane for item 5 of the owner's message. Before it, such a call got a slow mark 10 seconds after its first token.
 
 A call that waits asks again at each further limit. If a model can serve by then, for example after its cooldown, the router moves on at that limit.
 
@@ -273,7 +273,7 @@ Item D. A speed window with no text is asked again one window later, and the who
 
 Item E. `estimateTokens` in `src/router.ts` counts each Han, Hiragana, Katakana or Hangul character as one token and every four other characters as one token. The rule is stated at `LOCAL_CHARS_PER_TOKEN` and in the README.
 
-Item F. A call that arrives at a held engine and that another model can serve is refused with `LocalEngineHeldError`. The class extends `LocalCallStalledError` and is a refusal, so no health is marked. A call that no other model can serve waits in the queue (`EngineCalls.waitBehindHold`) and reports `call-stalled`. A pinned call and a call whose other candidate is in a cooldown have tests.
+Item F. A call that arrives at a held engine and that another model can serve is refused with `LocalEngineHeldError`. The class extends `LocalCallStalledError` and is a refusal, so no health is marked. A call that no other model can serve waits in the queue (`EngineCalls.waitBehindHold`) and reports `call-stalled`. A pinned call and a call whose other candidate is in a cooldown have tests. Only the pinned test runs a path that production can take. The cooldown test passes because its setup asks the adapters of the page, which hold nothing. The real adapter does not offer a model of a held engine, as the paragraph "Open in item F" says.
 
 Item G. The doc of `moveOf` now says who fires `upgrade` for which answer. The code did not change. The README has the sentence on `minLocalQuality`.
 
@@ -287,7 +287,13 @@ Open in item F. If the pool of a call that is not pinned is empty because the en
 
 The warm-up call of a preparation (`src/prep-trigger.ts`) is refused at a held engine with `LocalEngineHeldError`. The test shows that. Nothing starts that preparation again by itself after the hold ends. `src/index.ts` marks health for the failed target from the classified kind, which is `timeout`, and goes to the next target or stops. A fix needs `src/prepare.ts` or `src/prep-trigger.ts`, which are not on the allowlist for this.
 
-A window of the speed measure counts the whole time since the first output. So a call that stalls after its first token and then writes on can be marked slow at a later window. A call that recovers and ends at once is not marked.
+A window of the speed measure counts the whole time since the first output. So a call that stalled after its first token and then wrote on was marked slow at a later window. The last review named this conflict with the owner rule. Now a `call-stalled` event in the generation phase starts the measure again at the next output part, from zero tokens. Two tests cover it: fast text after two minutes of silence gives no slow mark, and slow text after a stall is still marked. Both failed before the change. A gap of 13 seconds never reaches the stall limit, so the test of item D did not change.
+
+Two limits of WebLLM `doGenerate` follow from item A and item C, and the README states both. A generation that never ends reports nothing, and every call behind it in the queue waits with no event. This is the first symptom of the lane, on that one path. The speed after the call counts the time that the engine reads the prompt. So a long prompt with a short answer can mark a healthy model slow.
+
+The section "Chrome check of the limits" describes the build before round three. Its findings 1 and 2 are item A. The unit test through the adapter pins the fix, and no browser run after the fix exists. Cases A, B, D, E, F and H of its table ran WebLLM `generateText` on the stream path, which that call no longer takes.
+
+For transformers.js, the claim that the stream path gives the same usage and finish reason rests on two things. The test of `resultOfParts` asserts that both fields of the finish part pass through untouched. That the provider puts the same values in its finish part is read from its code, not tested.
 
 ### Existing tests
 

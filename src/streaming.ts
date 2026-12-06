@@ -378,6 +378,8 @@ function watchEngineCall(
   /** When the speed timer that waits now is due. */
   let speedDueAt = 0;
   let cancelSpeedCheck = NOTHING;
+  /** True from a `call-stalled` event of this call until its next output part. */
+  let stalledInGeneration = false;
   const floor = deps.config.minLocalTokensPerSecond ?? DEFAULT_MIN_LOCAL_TOKENS_PER_SECOND;
   let giveUp: (reason: unknown) => void = () => undefined;
   const gaveUp = new Promise<never>((_resolve, reject) => {
@@ -437,6 +439,7 @@ function watchEngineCall(
     // is not a stall there. The phases only go forward: nothing is left to watch.
     if (readBy.by === 'provider-generate' && phase !== 'queue' && phase !== 'load') return;
     deps.events?.emit('call-stalled', { id: entry.id, phase, silentMs });
+    if (phase === 'generation') stalledInGeneration = true;
     // The caller of `doStream` holds the stream after the commit. Everything
     // else can still go to another candidate.
     const replaceable = !(readBy.by === 'stream' && committed);
@@ -496,12 +499,18 @@ function watchEngineCall(
       return;
     }
     if (sign.kind !== 'part' || phase !== 'generation' || !isCommitPart(sign.part)) return;
-    if (wroteToken) {
+    if (wroteToken && !stalledInGeneration) {
       tokens += estimateTokens(textOf(sign.part));
       return;
     }
+    // The first output part, or the first one after a reported stall. The
+    // silence of a stall is not a speed: the measure starts here, from zero.
     wroteToken = true;
+    stalledInGeneration = false;
+    tokens = 0;
     firstTokenAt = deps.now();
+    cancelSpeedCheck();
+    cancelSpeedCheck = NOTHING;
     if (floor > 0) armSpeed();
   });
 

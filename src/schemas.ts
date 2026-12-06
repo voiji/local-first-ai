@@ -218,14 +218,16 @@ export interface Config {
   localStallMs?: number;
   /**
    * The speed floor of a local model (WebLLM, transformers.js), in tokens per
-   * second. The router measures the speed once per call, over the 10 seconds
-   * after the first token. An answer that ends sooner is not measured.
+   * second. On a stream the router estimates the speed from the text, 10
+   * seconds after the first token, once per call. An answer that ends sooner is
+   * not measured. A WebLLM `doGenerate` is measured after the call, from the
+   * token count of the engine.
    *
    * Below the floor the router emits `call-slow` and marks the model slow
    * (`control.slow`). A slow model ranks after every model that is not slow,
-   * and still serves when no other model can. A `doGenerate` call moves to the
-   * next candidate at once when there is one. A stream goes on, because its
-   * tokens reached the caller.
+   * and still serves when no other model can. A `doGenerate` call on
+   * transformers.js moves to the next candidate at once when one can serve. A
+   * stream goes on, because its tokens reached the caller.
    *
    * Default: `1`, exported from the package as
    * `DEFAULT_MIN_LOCAL_TOKENS_PER_SECOND`. `0` turns the floor off.

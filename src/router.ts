@@ -153,9 +153,10 @@ async function runFailover(
     let onStream: Awaited<ReturnType<typeof generateOnStream>> | undefined;
     try {
       const model = deps.resolveModel(entry);
-      // A model of a local engine that reports its calls (WebLLM and
-      // transformers.js) runs on the stream of the engine, so that each token
-      // is visible to the stall limit and the speed floor.
+      // A model of a local engine that says `generateOn: 'stream'`
+      // (transformers.js) runs on the stream of the engine, so that each token
+      // is visible to the stall limit and the speed floor. WebLLM says
+      // `'provider'`: its stream gives a poorer result.
       const engine = engineCallsOf(model);
       // A slow attempt is left only if a later candidate serves at that moment.
       const canMoveOn = (after: 'slow' | 'stall'): boolean => laterServes(deps, candidates, index, after);

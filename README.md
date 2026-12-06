@@ -301,11 +301,11 @@ try {
 }
 ```
 
-`showNotice` and `render` are functions of your application.
+`showNotice` and `render` are functions of your application. On WebLLM, `generateText` reports a silent queue and a silent load only. If a silent generation must show the notice there, use `streamText`.
 
 The router cannot stop a local engine. When the router moves on, the stall holds the whole engine, not one model. The call that the router left keeps the engine until that call ends. Until then, every model of that engine reads as not available. A call that arrives in that time and that another model can serve is refused at once with `LocalEngineHeldError`. The router marks no cooldown for that refusal. A call that no other model can serve waits in the queue of the engine, and `call-stalled` reports the wait. When the call that was left ends, its answer is dropped and the models are available again. If the call never ends, the models stay unavailable until the page reloads.
 
-**The speed floor.** The router measures the speed of a local model once per call. On a stream it asks 10 seconds after the first token. An answer that ends sooner is not measured. If no more text arrived by then, the router asks again 10 seconds later, and the whole time since the first token counts. So a model that writes one token every 13 seconds is measured as slow. A model that writes nothing more at all is a stall, not a slow model.
+**The speed floor.** The router measures the speed of a local model once per call. On a stream it asks 10 seconds after the first token. An answer that ends sooner is not measured. If no more text arrived by then, the router asks again 10 seconds later, and the whole time since the first token counts. So a model that writes one token every 13 seconds is measured as slow. A model that writes nothing more at all is a stall, not a slow model. After a `call-stalled` event in the `'generation'` phase, the measure starts again at the next output.
 
 On a stream the speed is an estimate, because the engines report no token count during a stream. The router counts the text after the first output. Each Chinese, Japanese or Korean character (Han, Hiragana, Katakana, Hangul) counts as one token. Every four other characters count as one token. The router divides by the time since the first token.
 
@@ -333,6 +333,8 @@ What the router can see during a call differs by engine:
 | `generateText` with tools, both engines | the `doGenerate` of the engine | queue and load only | measured after the call |
 
 WebLLM `generateText` stays on the `doGenerate` of the engine, because the WebLLM stream drops the token usage and the finish reason. So a slow WebLLM `generateText` call is never left in the middle. If it was below the floor, `call-slow` fires after the call, and the model is marked slow for later calls. A generation shorter than 10 seconds is not measured. A result with no output token count is not measured. A call that waits in the queue behind such a generation is not a stall.
+
+Two limits follow for WebLLM `generateText`. A generation that never ends reports nothing, and every call behind it in the queue waits with no event. Only your abort ends such a call. The time of the generation includes the time that the engine reads the prompt. So a long prompt with a short answer can mark a healthy model slow.
 
 An abort from your `abortSignal` ends a call on WebLLM or transformers.js at once. An engine that does not answer the abort changes nothing in this. On the Prompt API, the browser handles the abort.
 
