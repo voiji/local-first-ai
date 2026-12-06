@@ -74,7 +74,8 @@ export class RouterError extends Error {
     /**
      * Set when a local engine of the router is held by a call that a stall
      * limit gave up on. The models of that engine are not offered until that
-     * call ends. The message then ends with the model of that call.
+     * call ends. The message then ends with the model whose call stalled. After
+     * a stall in the queue, that is the model that waited, not the one that ran.
      */
     public readonly stalled?: LocalCallStalledError,
   ) {
@@ -90,7 +91,7 @@ export class RouterError extends Error {
     const stallNote =
       stalled === undefined
         ? ''
-        : `; a local engine is held by an abandoned call of '${stalled.model}' that stalled, so its models are not offered until that call ends`;
+        : `; a call on local model '${stalled.model}' stalled and its engine is still held by a call that has not ended, so the models of that engine are not offered until it ends`;
     super(
       `ai-router: ${reason} (${attempts.length} attempts)${floorNote}${gpuNote}${stallNote}`,
       lastError !== undefined ? { cause: lastError } : undefined,

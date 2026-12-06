@@ -147,8 +147,8 @@ This section is the seam confirmation of the plan. The implementer wrote it befo
 
 ### Confirmed seams
 
-- **Turns.** `createCallQueue` gives one turn at a time (`src/adapters/serial-model.ts:403-443`). `serialModel` releases the turn when the generate promise settles (lines 162-164) or when the provider stream ends (`untilEnd`, line 497). `loadFirst` races the caller against `left` (line 376), so a caller can leave while the queued promise keeps the turn. Nothing reads that state: the adapter still answers `canLoadEntry` with true.
-- **Commit.** `tryCandidate` commits on the first output part or on a normal `finish` part (`src/streaming.ts:135`). The committed stream is pull-driven (`buildCommittedStream`, line 178). It reads the provider only when the consumer reads.
+- **Turns.** `createCallQueue` gives one turn at a time (`src/adapters/serial-model.ts:403-443`). `serialModel` releases the turn at the end of the generate promise (lines 162-164) or of the provider stream (`untilEnd`, line 497). `loadFirst` races the caller against `left` (line 376), so a caller can leave while the queued promise keeps the turn. Nothing reads that state: the adapter still answers `canLoadEntry` with true.
+- **Commit.** `tryCandidate` commits on the first output part or on a normal `finish` part (`src/streaming.ts:135`). The committed stream is pull-driven (`buildCommittedStream`, line 178). Each read of the consumer causes one read of the provider.
 - **Health and `degraded`.** `degraded` is `!servesAt` (`src/index.ts:738`). `servesAt` is `health.isHealthy` and `isAvailable` (line 713). A health record is a kind and an end time (`src/health.ts:12-15`). A slow mark in that record reads as a cooldown, so the slow mark needs its own store.
 - **Clocks in tests.** The router takes `now` in `RouterDeps` (`src/router.ts:59`, `tests/router.test.ts:64`). No source file injects a timer. `src/prepare.ts:136` calls `setTimeout`, and `tests/prepare.test.ts:7` waits real milliseconds.
 
@@ -189,13 +189,15 @@ Each one is the reversible choice. The owner can change each one.
 1. **The limits apply to WebLLM and transformers.js only.** They apply to a model that `loadFirst` handed out. The Prompt API keeps its behavior. See "Open fork" below.
 2. **The mark is for the engine, not for one model.** The plan says "the stalled model is unavailable". The queue is one per engine, so every model of the engine waits behind the call that was left. All of them read as not available.
 3. **A caller abort alone marks nothing.** Take a mark that follows every abort. A call right after a pressed stop button then goes to the cloud. On a router with local models only, that call fails. If the engine never answers the abort, the next call stalls in the queue after the limit, and that stall marks the engine.
-4. **A stall marks health with the kind `timeout`.** The cooldown is 30 seconds. After the call that was left ends, the router asks the model again when the cooldown is over.
+4. **A stall marks health with the kind `timeout`.** The cooldown is 30 seconds. After the call that was left ends and the cooldown is over, the router asks the model again.
 5. **Slow marks are kept in memory.** They last until the page reloads. They are not written to `sessionStorage`, so a reload measures the model again.
 6. **A second error class, `LocalCallSlowError`.** An attempt that the router leaves needs an error for its record and for the `attempt` event. A slow attempt marks no health.
-7. **The speed is measured once per call**, when 10 seconds have passed since the first token. A model that slows down later in a long answer is not seen.
+7. **The speed is measured once per call.** The moment is 10 seconds after the first token. A model that slows down later in a long answer is not seen.
 8. **One token is one output part of the stream.** The providers report no token count during a stream.
 9. **The default of the preparation budget comes from `DEFAULT_LOCAL_STALL_MS`.** `src/index.ts` passes it. `localStallMs` does not move the budget. The literal in `src/prepare.ts` stays, because that file is not on the allowlist.
-10. **Models in tests that are plain objects get no limit.** The 68 existing `createRouter` call sites pass such models, so they keep their exact behavior and start no timer.
+10. **Models in tests that are plain objects get no limit.** The 68 existing `createRouter` call sites pass such models. They keep their exact behavior and start no timer.
+11. **A call that is refused because the engine is held marks health too.** The refusal is the stall error itself. The candidate gets the 30 second `timeout` cooldown. The two older refusals mark nothing. Only a pinned call or a sibling model in the same call reaches this path.
+12. **A slow mark can move `control.current`, and `upgrade` then fires.** Take a slow mark on the model in `control.current`. If another model can serve, `control.current` moves to that model. The event name fits a move to a cloud model only loosely. The other option is to move `control.current` with no event. The README row of `upgrade` now names this case.
 
 ### Deviations from the plan
 
@@ -209,7 +211,7 @@ Each one is the reversible choice. The owner can change each one.
 
 The Prompt API adapter has no queue and no load step of its own. The provider creates the session inside the call. If the browser has not downloaded the model, the first call downloads it and reports nothing. A stall limit of 60 seconds ends that call during the download, and each later call does the same.
 
-Option 1: no limit for the Prompt API. This is what the lane built. A stalled Prompt API call waits without end, as before.
+Option 1: no limit for the Prompt API. This is what the lane built. A stalled Prompt API call waits without end, as before. The rule that an abort wins at once does not apply there either. The browser handles the abort of a Prompt API call.
 
 Option 2: route the Prompt API through `loadFirst`. The load then reports progress, and both limits apply. The cost is that calls on the Prompt API run one at a time, which they do not today.
 
@@ -225,7 +227,7 @@ No existing test was changed. One existing test, `createPrepare > a load that en
 
 `control.slow` is tested for its first value only. A test that marks a model through `aiRouter()` needs a local engine, and `bun test` has none. The marks themselves are tested through `createRouter`.
 
-A sleeping device and a throttled background tab are not measured. A timer that the browser delays makes a stall fire later, not sooner. A device that sleeps for longer than the limit during a load can read as a stall when it wakes.
+A sleeping device and a throttled background tab are not measured. A timer that the browser delays makes a stall fire later, not sooner. A device that sleeps for longer than the limit during a load can read as a stall after it wakes.
 
 The mark of a held engine is seen only by a router that used the engine. `RouterError.stalled` is not set on a second router of the same page that never called the engine.
 
@@ -233,4 +235,8 @@ When the router leaves a slow `doGenerate` attempt and every later candidate fai
 
 The stall limit on a real Worker path is not tested. The rule that the call keeps its turn is the same code as with no Worker.
 
-A stall before the first token can leave a generation that nobody reads. The provider call has started by then and waits for the engine. If the engine wakes up, WebLLM runs that generation to its end, because it registers its abort listener after the signal has aborted. The engine stays marked for that time and the answer is dropped. Nothing in this lane shortens that generation.
+The rule "one output part is one token" is not measured for transformers.js. The lane report measured text deltas of WebLLM only. The tool call reader of both providers holds text back while it looks for a tool call. The parts of such an answer arrive in groups. A measured speed can then be lower than the real one.
+
+The move of `control.current` after a slow mark is read from the code and has no test. `bun test` has no local engine to mark through `aiRouter()`.
+
+A stall before the first token can leave a generation that nobody reads. The provider call started before the stall and waits for the engine. If the engine wakes up, WebLLM runs that generation to its end. It registers its abort listener after the abort of the signal, so the listener never runs. The engine stays marked for that time and the answer is dropped. Nothing in this lane shortens that generation.

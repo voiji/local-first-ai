@@ -258,7 +258,7 @@ A call fails with `RouterError` in two cases. Its `reason` says which.
 - `attempts`: the full record of each attempt, with the original error and its class.
 - `heldBack`: the numbers `{ count, minLocalQuality }`. It is set only for a call where the floor held local models back.
 
-If a local engine is held by a call that stalled, the message ends with the model of that call, and `stalled` carries the `LocalCallStalledError`.
+If a local engine is held after a stall, the message ends with the model whose call stalled. `stalled` then carries the `LocalCallStalledError`.
 
 Four errors of local engines show up as the cause of an attempt:
 
@@ -288,14 +288,15 @@ If the speed is below `minLocalTokensPerSecond`:
 
 - The `call-slow` event fires with the measured speed, and the model appears in `control.slow`.
 - A slow model ranks after every model that is not slow. If no other model can serve, the slow model still serves.
-- With `generateText`, the call moves to the next candidate at once, if there is one. The slow attempt is recorded with `LocalCallSlowError`. If there is none, the call runs to its end.
+- If there is another candidate, a `generateText` call moves to it at once. The slow attempt is recorded with `LocalCallSlowError`. If there is none, the call runs to its end.
+- If the slow model is the one in `control.current` and another model can serve, `control.current` moves to that model and `upgrade` fires.
 - With `streamText`, the stream goes on, because its tokens reached you.
 
 A slow mark lasts until the page reloads.
 
 With `generateText`, the router runs a local model on the stream of the engine and gives you one result at the end. That is how it sees each token.
 
-An abort from your `abortSignal` ends a call on a local engine at once, also when the engine does not answer the abort.
+An abort from your `abortSignal` ends a call on WebLLM or transformers.js at once. An engine that does not answer the abort changes nothing in this. On the Prompt API, the browser handles the abort.
 
 With `streamText`, a failed call does not throw out of the `for await` loop. `ai` passes the error to the `onError` option. With `generateText`, the call rejects with the error.
 
@@ -305,8 +306,8 @@ A failed model goes into a cooldown and is skipped for a short time. An abort fr
 
 | Event | When it fires | Payload |
 |---|---|---|
-| `upgrade` | A downloaded local model takes over. | `{ from, to }` |
-| `attempt-start` | An attempt starts, before the model is asked. `attempt` follows when it has settled. | `{ id }` |
+| `upgrade` | `control.current` moves to a model that ranks higher. The usual case: a downloaded local model takes over. The second case: a model that is not slow replaces a slow one. | `{ from, to }` |
+| `attempt-start` | An attempt starts, before the model is asked. `attempt` follows at the end of the attempt. | `{ id }` |
 | `attempt` | Each attempt of a call, failed or not. | `{ id, ok, error? }` |
 | `call-stalled` | The stall limit ended the wait for a local model. | `{ id, phase, silentMs }` |
 | `call-slow` | A local model wrote fewer tokens per second than the speed floor. It fires once for each call. | `{ id, tokensPerSecond }` |

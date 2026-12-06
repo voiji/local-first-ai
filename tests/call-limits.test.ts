@@ -6,6 +6,7 @@ import type {
   LanguageModelV4StreamPart,
 } from '@ai-sdk/provider';
 import * as publicApi from '../src';
+import { createTransformersJsAdapter } from '../src/adapters/transformers-js';
 import { createWebllmAdapter } from '../src/adapters/webllm';
 import type { AvailabilitySnapshot } from '../src/availability';
 import { resolveConfig } from '../src/config';
@@ -20,7 +21,7 @@ import { createEvents, type EventMap } from '../src/events';
 import { createHealth, createSlowMarks, type Health, type SlowMarks } from '../src/health';
 import { slowLast } from '../src/pipeline/ranking';
 import type { Registry, RegistryEntry } from '../src/registry';
-import { createRouter, type RouterConfig } from '../src/router';
+import { createRouter, type RouterConfig, type RouterDeps, routerFailure } from '../src/router';
 import { resultOfParts } from '../src/streaming';
 import type { ModelId } from '../src/types/branded';
 import { createFakeClock, type FakeClock, settle } from './helpers/fake-clock';
@@ -87,6 +88,8 @@ const cloudModel = (): { model: LanguageModelV4; calls: () => number } => {
 
 interface Harness {
   readonly router: LanguageModelV4;
+  /** What the router was made from, for a direct call of a router function. */
+  readonly deps: RouterDeps;
   readonly clock: FakeClock;
   readonly engine: FakeEngine;
   readonly cloud: { calls: () => number };
@@ -111,6 +114,7 @@ const harness = (
     /** The model the router gets for the cloud entry. Default: one that answers at once. */
     cloudModel?: LanguageModelV4;
     slow?: SlowMarks;
+    availability?: AvailabilitySnapshot;
   } = {},
 ): Harness => {
   const clock = createFakeClock(1_000);
@@ -140,12 +144,12 @@ const harness = (
   record('call-slow', slows);
   const health = createHealth();
   const slow = opts.slow ?? createSlowMarks();
-  const router = createRouter({
+  const deps: RouterDeps = {
     registry: registryOf(entries),
     health,
     slow,
     config: { privacy: 'any', costCeiling: 'high', minLocalQuality: 0, ...opts.config },
-    availability: AVAILABILITY,
+    availability: opts.availability ?? AVAILABILITY,
     events,
     now: clock.now,
     setTimer: clock.setTimer,
@@ -154,9 +158,11 @@ const harness = (
       if (model === undefined) throw new Error(`test setup: no model for ${e.id}`);
       return model;
     },
-  });
+  };
+  const router = createRouter(deps);
   return {
     router,
+    deps,
     clock,
     engine,
     cloud,
@@ -696,7 +702,62 @@ describe('step B: the engine of an abandoned call', () => {
     expect(failure).toBeInstanceOf(RouterError);
     expect(failure instanceof RouterError && failure.attempts[0]?.error).toBeInstanceOf(LocalCallStalledError);
     expect(failure instanceof RouterError && failure.stalled).toBeInstanceOf(LocalCallStalledError);
-    expect(failure instanceof Error && failure.message).toContain("held by an abandoned call of 'webllm/local-a'");
+    expect(failure instanceof Error && failure.message).toBe(
+      "ai-router: all-exhausted (1 attempts); a call on local model 'webllm/local-a' stalled and its engine is still held by a call that has not ended, so the models of that engine are not offered until it ends",
+    );
+  });
+
+  it('a call that finds no candidate while the engine is held fails with an error that says so', async () => {
+    const { h } = adapted();
+    const pending = h.router.doGenerate(call());
+    await h.clock.advance(MINUTE);
+    await pending;
+    // The pool of the next call is empty when the adapter of the page holds
+    // the mark. `routerFailure` builds the error of that call.
+    const none = routerFailure(h.deps, call(), []);
+    expect(none.reason).toBe('no-eligible-candidates');
+    expect(h.attempts[0]?.error).toBe(none.stalled);
+    expect(none.stalled).toBeInstanceOf(LocalCallStalledError);
+    expect(none.message).toBe(
+      "ai-router: no-eligible-candidates (0 attempts); a call on local model 'webllm/local-a' stalled and its engine is still held by a call that has not ended, so the models of that engine are not offered until it ends",
+    );
+    // With the engine free again, the error has no such ending.
+    h.engine.calls[0]?.finish();
+    await settle();
+    h.engine.calls[1]?.finish();
+    await settle();
+    expect(routerFailure(h.deps, call(), []).message).toBe('ai-router: no-eligible-candidates (0 attempts)');
+  });
+
+  it('transformers.js: after a stall the model reads as unavailable, and as available again when the call ends', async () => {
+    const TJS = entry('transformers-js/local-t', {
+      provider: 'transformers-js',
+      local: true,
+      quality: 0.6,
+      costTier: 'free',
+    });
+    const av: AvailabilitySnapshot = { ...AVAILABILITY, cachedModels: new Set([TJS.id]), transformersJs: true };
+    const fake = createFakeEngine();
+    const adapter = createTransformersJsAdapter(() => fake.inner);
+    const model = adapter.createProvider().languageModel('local-t', GPU_CTX);
+    const h = harness({ engine: fake, local: TJS, localModel: model, availability: av });
+    expect(adapter.canLoadEntry(TJS, av)).toBe(true);
+
+    const pending = h.router.doGenerate(call());
+    await h.clock.advance(MINUTE);
+    expect((await pending).content).toEqual(CLOUD_ANSWER);
+    expect(h.stalls).toEqual([{ id: TJS.id, phase: 'first-token', silentMs: MINUTE }]);
+    expect(adapter.canLoadEntry(TJS, av)).toBe(false);
+    expect(adapter.isEntryAvailable(TJS, av)).toBe(false);
+    expect(errOf(await stateOf(model.doGenerate(call())))).toBeInstanceOf(LocalCallStalledError);
+    expect(fake.calls).toHaveLength(1);
+
+    // The engine wakes up. The late answer has no reader, and the engine is free.
+    fake.calls[0]?.token('late answer');
+    fake.calls[0]?.finish();
+    await settle();
+    expect(adapter.canLoadEntry(TJS, av)).toBe(true);
+    expect(fake.calls).toHaveLength(1);
   });
 });
 

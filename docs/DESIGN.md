@@ -337,6 +337,8 @@ The router does not queue calls. Two `generateText({ model, ... })` calls in fli
 
 `AbortSignal` from the AI SDK is forwarded to the chosen candidate. An error from a candidate is an abort when the caller's own `abortSignal` is aborted (whatever the error is, so `AbortSignal.timeout(...)` and any abort reason count), or when the error is named `AbortError` (a `DOMException` or a plain `Error`). An abort propagates the original error, marks no candidate health and tries no further candidate; the consumer asked to stop, that's not a candidate failure. Anything else is a candidate failure: a `DOMException` named `TimeoutError` while the caller's signal is not aborted is the provider's own timeout, so the router marks health and fails over. One function, `isAbort` in `src/errors.ts`, holds this rule.
 
+WebLLM and transformers.js differ in two points. The model gets a signal of the router. An abort of the caller's signal aborts it. On an abort the call rejects at once with the reason of the caller's signal, not with an error of the engine. The section "The stall limit and the speed floor" gives the reason.
+
 ### Local engines
 
 A local engine is one of WebLLM, transformers.js and the Prompt API. Four rules apply to the first two.
@@ -391,7 +393,7 @@ The speed floor (`minLocalTokensPerSecond`, default 1):
 - An answer that ends inside the 10 seconds is not measured.
 - Below the floor the router emits `call-slow` and writes a slow mark (`SlowMarks` in `src/health.ts`).
 - A slow mark is not a health record. The model stays healthy. `slowLast` in `src/pipeline/ranking.ts` puts every slow model after every model that is not slow, after the tiers are applied.
-- A `doGenerate` attempt is left with `LocalCallSlowError` when another candidate follows. It marks no health.
+- If another candidate follows, a `doGenerate` attempt is left with `LocalCallSlowError`. It marks no health.
 - A stream goes on. `control.slow` lists the marks.
 
 ---
