@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import type { LanguageModelV4GenerateResult, LanguageModelV4StreamPart, LanguageModelV4Usage } from '@ai-sdk/provider';
+import { engineCallsOf } from '../src/adapters/serial-model';
 import type { AvailabilitySnapshot } from '../src/availability';
 import { FailedFinishError } from '../src/errors';
 import { createRouter } from '../src/router';
@@ -999,5 +1000,30 @@ describe('two models of one engine share the start of a generation that shows no
     expect(h.stalls).toEqual([{ id: SECOND_MODEL.id, phase: 'queue', silentMs: MINUTE }]);
     expect((await late).content).toEqual(CLOUD_ANSWER);
     expect(b.generates).toHaveLength(0);
+  });
+});
+
+describe('a caller abort at the end of a stream that failed its finish', () => {
+  it('doGenerate on the stream: the caller gets its own reason, and no other candidate is asked', async () => {
+    const h = harness();
+    const stop = new AbortController();
+    const reason = new StopPressed('stop');
+    // The caller leaves at the moment the engine ends its generation.
+    engineCallsOf(h.engine.model)?.onAlive((sign) => {
+      if (sign.kind === 'end') stop.abort(reason);
+    });
+    const outcome = h.router.doGenerate(call(stop.signal)).then(
+      (ok) => ({ ok }),
+      (err: unknown) => ({ err }),
+    );
+    await settle();
+    streamCall(h).token('hello');
+    await settle();
+    streamCall(h).part({ type: 'finish', finishReason: { unified: 'error', raw: 'broken' }, usage: USAGE });
+    streamCall(h).close();
+    await settle();
+    expect(await outcome).toEqual({ err: reason });
+    expect(h.attempts).toEqual([]);
+    expect(h.cloud.calls()).toBe(0);
   });
 });
