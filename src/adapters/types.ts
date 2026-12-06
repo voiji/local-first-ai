@@ -59,7 +59,10 @@ export type LocalAdapterId = 'transformers-js' | 'webllm';
  *   no-WebGPU browsers where WASM monopolizes the main thread, and
  *   helpful on WebGPU paths during shader compile stalls.
  *
- * `browserEngine` — optional. The transformers-js adapter reads it with the\n *   measured speeds of a row to pick the faster device. Absent means unknown.\n *\n * Add fields here as new adapter constraints surface.
+ * `browserEngine` — optional. The transformers-js adapter reads it with the
+ *   measured speeds of a row to pick the faster device. Absent means unknown.
+ *
+ * Add fields here as new adapter constraints surface.
  */
 export interface BuildContext {
   readonly hasGPU: boolean;
