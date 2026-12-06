@@ -6,30 +6,32 @@ The run is Stryker with the test command of `stryker.config.json`, restricted to
 
 ## Survivors before and after
 
-| File | Allowed | Given, 203271a | Lane run, 203271a | Lane run, 91795f0 | Final run, e48562a |
-| --- | --- | --- | --- | --- | --- |
-| `src/streaming.ts` | 5 | 140 | 146, and 4 timeouts | 53, and 4 timeouts | 52, and 4 timeouts |
-| `src/adapters/serial-model.ts` | 22 | 44 | 39, and 1 timeout | 17, and 2 timeouts | 16, and 1 timeout |
-| `src/router.ts` | 2 | 9 | 9 | 4 | 3 |
-| `src/config.ts` | 21 | 23 | 23 | 21 | not run again |
-| `src/errors.ts` | 7 | 9 | 16 | 7 | not run again |
-| `src/pipeline/ranking.ts` | 4 | 5 | 6 | 5 | not run again |
+| File | Allowed | Given, 203271a | Lane run, 203271a | Lane run, 91795f0 | Final run, e48562a | Now, d9364f1 |
+| --- | --- | --- | --- | --- | --- | --- |
+| `src/streaming.ts` | 5 | 140 | 146, and 4 timeouts | 53, and 4 timeouts | 52, and 4 timeouts | 49 |
+| `src/adapters/serial-model.ts` | 22 | 44 | 39, and 1 timeout | 17, and 2 timeouts | 16, and 1 timeout | 16 |
+| `src/router.ts` | 2 | 9 | 9 | 4 | 3 | 3 |
+| `src/config.ts` | 21 | 23 | 23 | 21 | not run again | 21 |
+| `src/errors.ts` | 7 | 9 | 16 | 7 | not run again | 7 |
+| `src/pipeline/ranking.ts` | 4 | 5 | 6 | 5 | not run again | 5 |
 
 "Given" is the list that the coordinator handed over. "Lane run, 203271a" is a run of the six files in this lane before any change. "Lane run, 91795f0" is a run of the six files on a clean tree at that commit. A timeout is a mutant that made a loop endless. Stryker counts it as killed.
 
 "Final run, e48562a" is a run of three files on a clean tree at that commit. The one minute load average was 6.50 at its start and 5.38 at its end. Before that the machine was busy with the Spotlight index of the system. The load average was 34.21 at 20:59 and 18.09 at 21:19, and the run waited. It fell to 6.46 at 21:25, and the run began then. The three other files have no change after 91795f0.
 
+The last column is not a full run. One test came after the final run, at d9364f1. A run restricted to lines 722 to 724 of `src/streaming.ts` at that commit killed all 8 mutants of those lines. Three of the 8 were survivors of the final run, so the count is 52 less 3. The load average was 18.37 during that short run, so each kill was read by name. The new test killed three, and tests of a failed finish after tokens killed five. None of those tests depends on real time.
+
 The final count of `src/streaming.ts` is 52 and not 51. The run at 91795f0 had one false kill, which the next section names. So the true count at 91795f0 was 54. Two tests at 71f12d3 killed two of the 54. No deletion in this lane removed a survivor of `src/streaming.ts`.
 
-Every survivor of the final run has a class below.
+Every survivor that is left has a class below.
 
 | File | Survivors | Equivalent | Guards that stay |
 | --- | --- | --- | --- |
-| `src/streaming.ts` | 52 | 25 | 27 |
+| `src/streaming.ts` | 49 | 25 | 24 |
 | `src/adapters/serial-model.ts` | 16 | 16 | 0 |
 | `src/router.ts` | 3 | 1 | 2 |
 
-`src/streaming.ts` and `src/router.ts` are above the allowed numbers. The cause is the 29 guards, which stay by the rule of the lane. The survivors of old code in `src/config.ts`, `src/errors.ts` and `src/pipeline/ranking.ts` are inside the allowed numbers and have no class.
+`src/streaming.ts` and `src/router.ts` are above the allowed numbers. The cause is the 26 guards, which stay by the rule of the lane. The survivors of old code in `src/config.ts`, `src/errors.ts` and `src/pipeline/ranking.ts` are inside the allowed numbers and have no class.
 
 ## Finding: a mutation run under load reports false kills
 
@@ -61,14 +63,17 @@ Each deletion removed whole lines and nothing else. Lint, typecheck and all 1681
 
 ## Category 3: guards that stay
 
-These 29 survivors are in guards. A guard is a test that has an effect only after a caller, a timer or a provider breaks a rule. No test in the suite breaks those rules, so the mutants live. The code stands as it was.
+These 26 survivors are in guards. A guard is a test that has an effect only after a caller, a timer or a provider breaks a rule. No test in the suite breaks those rules, so the mutants live. The code stands as it was.
 
 1. `src/streaming.ts:416`, `432`, `439` (two), `441`, `496` (two), `556` and `571` (five), thirteen survivors. `if (gone) return` in `leave`. `cancelStall()` in `armStall`. `if (over || gone) return` in both timer checks. `if (waits === 0) return`. `over = true`. The test in `wait`. Today `end()` cancels both timers and removes the listener, and the last wait that ends cancels the stall timer. The guards hold the same rules against a timer that fires twice, a watch that leaves twice and a wait that starts after the end.
 2. `src/streaming.ts:413`, one survivor. `gaveUp.catch(() => undefined)` is for a watch that leaves while nothing waits. Both callers of `watchEngineCall` call `wait` in the same step today. A later caller that waits one step later gets an unhandled rejection without this line.
-3. `src/streaming.ts:189` (three), `647` (three) and `587`, seven survivors. After the watch left, the router cancels the stream of the provider. `leave` aborts the signal that the provider holds, so a provider that obeys the signal sees nothing new. The cancel is for a provider that does not obey the signal.
-4. `src/streaming.ts:723`, three survivors. The test `signal?.aborted === true` after a failed finish in `generateOnStream`. A caller abort makes the watch leave, and the stream then fails before its end is read. The test is true only for an abort between the end of the stream and this line. No timer and no event of the page runs there. A test that aborts at the last sign of the engine did not reach the line. The first report called this code dead, and that was too strong. Without the line, a caller that aborted in that gap gets a failed attempt and a call to the next candidate.
-5. `src/streaming.ts:758`, three survivors. The test `sign.kind !== 'generating'` repeats the test of the next line. The first sign that a call hears while its phase is `generation` is its own `generating` sign. The line guards against an engine that sends another sign first. Its removal needs an edit of the line, which the rule of the lane does not allow.
-6. `src/router.ts:210`, two survivors. `onStream?.kind === 'aborted'` repeats `isAbort(err, options.abortSignal)`. Every `aborted` outcome was made while that test was true, and a signal does not go back. The line guards against a later change of one of the two tests. Its removal also needs an edit of the line.
+3. `src/streaming.ts:189` (three), `647` (three) and `587`, seven survivors. After the watch left, the router cancels the stream of the provider. `leave` aborts the signal that the provider holds, so a provider that obeys the signal sees nothing new. The cancel reaches the stream of `untilEnd`, which stops its buffer and never cancels its source. So no caller sees the cancel today. It stays for a stream that is not behind `untilEnd`.
+4. `src/streaming.ts:758`, three survivors. The test `sign.kind !== 'generating'` repeats the test of the next line. The first sign that a call hears while its phase is `generation` is its own `generating` sign. The line guards against an engine that sends another sign first. Its removal needs an edit of the line, which the rule of the lane does not allow.
+5. `src/router.ts:210`, two survivors. `onStream?.kind === 'aborted'` repeats `isAbort(err, options.abortSignal)`. Every `aborted` outcome was made while that test was true, and a signal does not go back. The line guards against a later change of one of the two tests. Its removal also needs an edit of the line.
+
+## A line that the first report called dead, and that is not
+
+`src/streaming.ts:723` is the test `signal?.aborted === true` after a failed finish in `generateOnStream`. It had three survivors. The first report said that the test is never true. That was wrong. A caller that aborts at the end sign of the engine reaches the line. With the line, the call rejects with the reason of the caller. Without it, the call rejects with a `FailedFinishError`. The line stays, and one test now holds it. Commit d9364f1, block "a caller abort at the end of a stream that failed its finish".
 
 ## Equivalent mutants
 
@@ -109,9 +114,9 @@ An equivalent mutant behaves the same for every input the code can receive. No t
 
 ## Tests added, by behavior
 
-81 tests in two new files. The test setup of `tests/call-limits.test.ts` moved to `tests/helpers/limits-harness.ts` with no change to a test. It gained three options: a router with no event emitter and no slow marks, a clock that starts at a given time, and a router with no timer. `tests/helpers/fake-engine.ts` counts how often the provider model is asked for its load state.
+82 tests in two new files. The test setup of `tests/call-limits.test.ts` moved to `tests/helpers/limits-harness.ts` with no change to a test. It gained three options: a router with no event emitter and no slow marks, a clock that starts at a given time, and a router with no timer. `tests/helpers/fake-engine.ts` counts how often the provider model is asked for its load state.
 
-`tests/limits-mutants.test.ts`, 59 tests through the router.
+`tests/limits-mutants.test.ts`, 60 tests through the router.
 
 - The speed estimate counts reasoning and tool input text, and a tool call part adds no token.
 - Cleanup on every exit. The exits are an error part before output, a failed finish before output, and a caller abort before and after the first token. Two more are a caller abort of a stream that nobody reads, and a cancel of the consumer. After each, the engine writes on, the fake clock holds no timer, and no event follows.
@@ -127,6 +132,7 @@ An equivalent mutant behaves the same for every input the code can receive. No t
 - The start time of a generation. It is forgotten at the end of the generation. It is kept after a queued call leaves, and across two generations in a row. Two models of one engine share it.
 - A later candidate serves only with the yes of its adapter. One test has a model that can load and is not in the cache. One has a model whose engine went away during the call.
 - A caller abort from a listener of a limit event wins.
+- A caller abort at the end of a stream that failed its finish gives the caller its own reason.
 
 `tests/limits-mutants-engine.test.ts`, 22 tests on what a local adapter hands the router.
 
@@ -140,7 +146,7 @@ An equivalent mutant behaves the same for every input the code can receive. No t
 
 ## Verification
 
-`bun run lint` and `bun run typecheck` are green at e48562a. `bun test` ran three times there: 1681 pass and 0 fail each time. Each new test was also run against the mutants that it is for, changed by hand in the source. The test of the start time per queue failed before its fix, with no stall event at t0 plus five limits.
+`bun run lint` and `bun run typecheck` are green at d9364f1. `bun test` ran three times there: 1682 pass and 0 fail each time. At e48562a, the commit of the final run, it was 1681 pass and 0 fail three times. Each new test was also run against the mutants that it is for, changed by hand in the source. The test of the start time per queue failed before its fix, with no stall event at t0 plus five limits.
 
 ## Three choices near the rules of the lane
 
@@ -148,4 +154,4 @@ One test replaces `globalThis.setTimeout` and `globalThis.clearTimeout` for its 
 
 ## Not done
 
-The 29 guards stand as they were, and their mutants survive. The survivors of old code in `src/config.ts` (21), `src/errors.ts` (7) and `src/pipeline/ranking.ts` (4) are inside the allowed numbers and have no class here. Those three files were not run again after 91795f0. The three tests that depend on real time are named and not changed. No baseline, no stamp, no board row and no gate was run or written: those belong to the coordinator on main.
+The 26 guards stand as they were, and their mutants survive. The survivors of old code in `src/config.ts` (21), `src/errors.ts` (7) and `src/pipeline/ranking.ts` (4) are inside the allowed numbers and have no class here. Those three files were not run again after 91795f0. The three tests that depend on real time are named and not changed. No baseline, no stamp, no board row and no gate was run or written: those belong to the coordinator on main.
