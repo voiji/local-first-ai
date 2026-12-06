@@ -35,7 +35,11 @@ export interface FakeCall {
 /** One `doGenerate` call that reached the fake provider. It never ends until the test ends it. */
 export interface FakeGenerate {
   readonly options: LanguageModelV4CallOptions;
-  answer(content: LanguageModelV4GenerateResult['content']): void;
+  /** End the call with this content. `over` replaces the usage and the finish reason of the result. */
+  answer(
+    content: LanguageModelV4GenerateResult['content'],
+    over?: Partial<Pick<LanguageModelV4GenerateResult, 'usage' | 'finishReason'>>,
+  ): void;
   fail(reason: unknown): void;
 }
 
@@ -52,7 +56,11 @@ export interface FakeEngine {
   readonly queue: CallQueue;
   /** Every `doStream` call that reached the provider, in order. */
   readonly calls: FakeCall[];
-  /** Every `doGenerate` call that reached the provider, in order. Only a call with tools gets there. */
+  /**
+   * Every `doGenerate` call that reached the provider, in order. A call with
+   * tools gets there, and every `doGenerate` of an engine made with
+   * `generateOn: 'provider'`.
+   */
   readonly generates: FakeGenerate[];
   /** How many loads started. */
   loads(): number;
@@ -64,7 +72,14 @@ export interface FakeEngine {
 export const NO_RULES: LoadRules = { refuse: () => {}, claim: () => {}, loadFailed: () => {} };
 
 export function createFakeEngine(
-  opts: { loaded?: boolean; queue?: CallQueue; rules?: LoadRules; id?: string } = {},
+  opts: {
+    loaded?: boolean;
+    queue?: CallQueue;
+    rules?: LoadRules;
+    id?: string;
+    /** Where `doGenerate` of the router runs. Default `'stream'`. WebLLM is `'provider'`. */
+    generateOn?: 'stream' | 'provider';
+  } = {},
 ): FakeEngine {
   let loaded = opts.loaded ?? true;
   let loads = 0;
@@ -91,14 +106,14 @@ export function createFakeEngine(
       });
     },
     doGenerate: (options) => {
-      if ((options.tools?.length ?? 0) === 0) {
+      if ((options.tools?.length ?? 0) === 0 && opts.generateOn !== 'provider') {
         return Promise.reject(new Error('fake engine: the router must call doStream'));
       }
       return new Promise<LanguageModelV4GenerateResult>((resolve, reject) => {
         generates.push({
           options,
-          answer: (content) =>
-            resolve({ content, finishReason: { unified: 'stop', raw: 'stop' }, usage: USAGE, warnings: [] }),
+          answer: (content, over) =>
+            resolve({ content, finishReason: { unified: 'stop', raw: 'stop' }, usage: USAGE, warnings: [], ...over }),
           fail: reject,
         });
       });
@@ -126,8 +141,13 @@ export function createFakeEngine(
   };
 
   // The progress callback of the two local adapters, word for word.
-  const model: LanguageModelV4 = loadFirst(inner, inner, queue, opts.rules ?? NO_RULES, (fraction) =>
-    reportLoadProgress(model, fraction),
+  const model: LanguageModelV4 = loadFirst(
+    inner,
+    inner,
+    queue,
+    opts.rules ?? NO_RULES,
+    (fraction) => reportLoadProgress(model, fraction),
+    { generateOn: opts.generateOn ?? 'stream' },
   );
 
   return {

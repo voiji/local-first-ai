@@ -402,6 +402,9 @@ export function createWebllmAdapter(
         loadFailed: () => owners.release(worker, tenant),
       },
       (fraction) => reportLoadProgress(model, fraction),
+      // The stream of the provider drops the usage and the finish reason of
+      // the engine. Its `doGenerate` keeps both, so `doGenerate` stays on it.
+      { generateOn: 'provider' },
     );
     models.set(suffix, { worker, model });
     return model;

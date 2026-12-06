@@ -21,7 +21,7 @@ import { createEvents, type EventMap } from '../src/events';
 import { createHealth, createSlowMarks, type Health, type SlowMarks } from '../src/health';
 import { moveOf, slowLast } from '../src/pipeline/ranking';
 import type { Registry, RegistryEntry } from '../src/registry';
-import { createRouter, type RouterConfig, type RouterDeps, routerFailure } from '../src/router';
+import { createRouter, estimateTokens, type RouterConfig, type RouterDeps, routerFailure } from '../src/router';
 import { resultOfParts } from '../src/streaming';
 import type { ModelId } from '../src/types/branded';
 import { createFakeClock, type FakeClock, settle } from './helpers/fake-clock';
@@ -594,19 +594,30 @@ describe('step B: the engine of an abandoned call', () => {
 
   /** The WebLLM adapter around a fake provider model, with its own queue and state. */
   const adapted = (loaded = true) => {
-    const fake = createFakeEngine({ loaded });
+    const fake = createFakeEngine({ loaded, generateOn: 'provider' });
     const adapter = createWebllmAdapter(() => fake.inner);
     const model = adapter.createProvider().languageModel('local-a', GPU_CTX);
     const h = harness({ engine: fake, localModel: model });
     return { fake, adapter, model, h };
   };
 
+  /**
+   * The answer of a stream call through the router, as content. On WebLLM a
+   * `doGenerate` runs on the provider's own `doGenerate`, which shows no token.
+   * So a stall after the load shows on a stream call only.
+   */
+  const streamed = async (h: Harness, signal?: AbortSignal): Promise<LanguageModelV4GenerateResult['content']> => {
+    const { stream } = await h.router.doStream(call(signal));
+    const text = (await readAll(stream)).map((part) => (part.type === 'text-delta' ? part.delta : '')).join('');
+    return [{ type: 'text', text }];
+  };
+
   it('after a stall the model reads as unavailable, and a call on it rejects at once with the stall', async () => {
     const { adapter, model, h } = adapted();
     expect(adapter.canLoadEntry(LOCAL, AVAILABILITY)).toBe(true);
-    const pending = h.router.doGenerate(call());
+    const pending = streamed(h);
     await h.clock.advance(MINUTE);
-    expect((await pending).content).toEqual(CLOUD_ANSWER);
+    expect(await pending).toEqual(CLOUD_ANSWER);
 
     expect(adapter.canLoadEntry(LOCAL, AVAILABILITY)).toBe(false);
     expect(adapter.isEntryAvailable(LOCAL, AVAILABILITY)).toBe(false);
@@ -619,9 +630,9 @@ describe('step B: the engine of an abandoned call', () => {
 
   it('when the abandoned call settles later, its answer reaches no call, and the model reads as available again', async () => {
     const { adapter, h } = adapted();
-    const stalled = h.router.doGenerate(call());
+    const stalled = streamed(h);
     await h.clock.advance(MINUTE);
-    expect((await stalled).content).toEqual(CLOUD_ANSWER);
+    expect(await stalled).toEqual(CLOUD_ANSWER);
     expect(adapter.canLoadEntry(LOCAL, AVAILABILITY)).toBe(false);
 
     // The engine wakes up and writes the answer of the call that was left.
@@ -639,13 +650,13 @@ describe('step B: the engine of an abandoned call', () => {
 
     // The health cooldown of the stall is over, so the router asks the model again.
     await h.clock.advance(MINUTE);
-    const next = h.router.doGenerate(call());
+    const next = streamed(h);
     await settle();
     expect(h.engine.calls).toHaveLength(3);
     expect(await stateOf(next)).toBe('pending');
     h.engine.calls[2]?.token('new answer');
     h.engine.calls[2]?.finish();
-    expect(okOf(await stateOf(next))).toMatchObject({ content: [{ type: 'text', text: 'new answer' }] });
+    expect(okOf(await stateOf(next))).toEqual([{ type: 'text', text: 'new answer' }]);
   });
 
   it('a stall during a load leaves the load running, and the call does not reach the engine when the load ends', async () => {
@@ -677,7 +688,7 @@ describe('step B: the engine of an abandoned call', () => {
   it('a caller abort alone does not mark the engine', async () => {
     const { adapter, h } = adapted();
     const stop = new AbortController();
-    const pending = h.router.doGenerate(call(stop.signal));
+    const pending = streamed(h, stop.signal);
     await settle();
     stop.abort(new StopPressed('stop'));
     expect(errOf(await stateOf(pending))).toBeInstanceOf(StopPressed);
@@ -701,7 +712,7 @@ describe('step B: the engine of an abandoned call', () => {
 
   it('a call that finds no candidate while the engine is held fails with an error that says so', async () => {
     const { h } = adapted();
-    const pending = h.router.doGenerate(call());
+    const pending = streamed(h);
     await h.clock.advance(MINUTE);
     await pending;
     // The pool of the next call is empty when the adapter of the page holds
@@ -1397,5 +1408,247 @@ describe('the owner rule: a stall moves on when another model can serve, and oth
     expect(parts.filter((p) => p.type === 'text-delta')).toHaveLength(2);
     expect(h.cloud.calls()).toBe(0);
     expect(h.clock.pending()).toBe(0);
+  });
+});
+
+describe('review round three', () => {
+  const SECOND = 1_000;
+  const usageOf = (input: number, output: number): LanguageModelV4GenerateResult['usage'] => ({
+    inputTokens: { total: input, noCache: undefined, cacheRead: undefined, cacheWrite: undefined },
+    outputTokens: { total: output, text: undefined, reasoning: undefined },
+  });
+  const TEXT: LanguageModelV4GenerateResult['content'] = [{ type: 'text', text: 'from the engine' }];
+  /** An engine whose `doGenerate` runs on the provider's own `doGenerate`, as WebLLM does. */
+  const opaque = (opts: { loaded?: boolean } = {}): FakeEngine => createFakeEngine({ ...opts, generateOn: 'provider' });
+
+  describe('A: an engine whose stream drops the usage keeps its own doGenerate', () => {
+    it('the result of the provider comes back untouched: usage, raw finish reason, content', async () => {
+      const h = harness({ engine: opaque() });
+      const pending = h.router.doGenerate(call());
+      await settle();
+      expect(h.engine.calls).toHaveLength(0);
+      expect(h.engine.generates).toHaveLength(1);
+      const usage = usageOf(42, 7);
+      const finishReason: LanguageModelV4GenerateResult['finishReason'] = { unified: 'length', raw: 'length' };
+      h.engine.generates[0]?.answer(TEXT, { usage, finishReason });
+      const result = await pending;
+      expect(result.usage).toBe(usage);
+      expect(result.finishReason).toBe(finishReason);
+      expect(result.content).toBe(TEXT);
+      expect(h.attempts).toEqual([{ id: LOCAL.id, ok: true }]);
+      expect(h.clock.pending()).toBe(0);
+    });
+
+    it('the WebLLM adapter: doGenerate gives the usage, the raw finish reason and the empty text part of the provider', async () => {
+      const fake = opaque();
+      const adapter = createWebllmAdapter(() => fake.inner);
+      const model = adapter.createProvider().languageModel('local-a', { hasGPU: true });
+      const h = harness({ engine: fake, localModel: model });
+      const pending = h.router.doGenerate(call());
+      await settle();
+      expect(fake.calls).toHaveLength(0);
+      expect(fake.generates).toHaveLength(1);
+      const usage = usageOf(42, 7);
+      const finishReason: LanguageModelV4GenerateResult['finishReason'] = { unified: 'length', raw: 'length' };
+      const empty: LanguageModelV4GenerateResult['content'] = [{ type: 'text', text: '' }];
+      fake.generates[0]?.answer(empty, { usage, finishReason });
+      const result = await pending;
+      expect(result.usage).toBe(usage);
+      expect(result.finishReason).toBe(finishReason);
+      expect(result.content).toEqual([{ type: 'text', text: '' }]);
+    });
+
+    it('the transformers.js adapter keeps doGenerate on the stream of the engine', async () => {
+      const fake = createFakeEngine();
+      const adapter = createTransformersJsAdapter(() => fake.inner);
+      const local = entry('transformers-js/local-t', {
+        provider: 'transformers-js',
+        local: true,
+        quality: 0.6,
+        costTier: 'free',
+      });
+      const model = adapter.createProvider().languageModel('local-t', { hasGPU: true });
+      const h = harness({
+        engine: fake,
+        local,
+        localModel: model,
+        availability: { ...AVAILABILITY, cachedModels: new Set([local.id]), transformersJs: true },
+      });
+      const pending = h.router.doGenerate(call());
+      await settle();
+      expect(fake.generates).toHaveLength(0);
+      expect(fake.calls).toHaveLength(1);
+      fake.calls[0]?.token('streamed');
+      fake.calls[0]?.finish();
+      expect((await pending).content).toEqual([{ type: 'text', text: 'streamed' }]);
+    });
+
+    it('no stall and no failover during a generation that shows no token', async () => {
+      const h = harness({ engine: opaque() });
+      const pending = h.router.doGenerate(call());
+      await settle();
+      await h.clock.advance(5 * 60 * SECOND);
+      expect(h.stalls).toEqual([]);
+      expect(await stateOf(pending)).toBe('pending');
+      h.engine.generates[0]?.answer(TEXT);
+      expect((await pending).content).toBe(TEXT);
+      expect(h.cloud.calls()).toBe(0);
+    });
+
+    it('the stall limit still covers the load of such an engine', async () => {
+      const h = harness({ engine: opaque({ loaded: false }) });
+      const pending = h.router.doGenerate(call());
+      await settle();
+      await h.clock.advance(60 * SECOND);
+      expect((await pending).content).toEqual(CLOUD_ANSWER);
+      expect(h.stalls).toEqual([{ id: LOCAL.id, phase: 'load', silentMs: 60 * SECOND }]);
+    });
+
+    it('the speed is measured after the call, from the usage: the call is never left, and the model is marked for later calls', async () => {
+      const h = harness({ engine: opaque() });
+      const pending = h.router.doGenerate(call());
+      await settle();
+      await h.clock.advance(20 * SECOND);
+      expect(h.slows).toEqual([]);
+      h.engine.generates[0]?.answer(TEXT, { usage: usageOf(42, 10) });
+      expect((await pending).content).toBe(TEXT);
+      expect(h.slows).toEqual([{ id: LOCAL.id, tokensPerSecond: 0.5 }]);
+      expect(h.slow.speedOf(LOCAL.id)).toBe(0.5);
+      expect(h.attempts).toEqual([{ id: LOCAL.id, ok: true }]);
+      expect(h.health.isHealthy(LOCAL.id, h.clock.now())).toBe(true);
+      // A later call asks the cloud first.
+      expect((await h.router.doGenerate(call())).content).toEqual(CLOUD_ANSWER);
+    });
+
+    it('after the call: a fast answer, a short answer and an answer with no usage mark nothing', async () => {
+      const run = async (seconds: number, usage: LanguageModelV4GenerateResult['usage']): Promise<Harness> => {
+        const h = harness({ engine: opaque() });
+        const pending = h.router.doGenerate(call());
+        await settle();
+        await h.clock.advance(seconds * SECOND);
+        h.engine.generates[0]?.answer(TEXT, { usage });
+        await pending;
+        return h;
+      };
+      expect((await run(20, usageOf(42, 100))).slows).toEqual([]);
+      // Shorter than the window: not measured, as on the stream path.
+      expect((await run(5, usageOf(42, 1))).slows).toEqual([]);
+      const unknown: LanguageModelV4GenerateResult['usage'] = {
+        inputTokens: { total: undefined, noCache: undefined, cacheRead: undefined, cacheWrite: undefined },
+        outputTokens: { total: undefined, text: undefined, reasoning: undefined },
+      };
+      expect((await run(20, unknown)).slows).toEqual([]);
+    });
+
+    it('the time of the load is not generation time', async () => {
+      const h = harness({ engine: opaque({ loaded: false }) });
+      const pending = h.router.doGenerate(call());
+      await settle();
+      for (let i = 1; i <= 4; i++) {
+        await h.clock.advance(30 * SECOND);
+        h.engine.progress(i / 5);
+      }
+      h.engine.finishLoad();
+      await settle();
+      await h.clock.advance(20 * SECOND);
+      h.engine.generates[0]?.answer(TEXT, { usage: usageOf(42, 40) });
+      await pending;
+      // 40 tokens in 20 seconds of generation, not in 140 seconds.
+      expect(h.slows).toEqual([]);
+    });
+  });
+
+  it('C: a call that waits in the queue behind a generation that shows no token is not stalled', async () => {
+    const h = harness({ engine: opaque() });
+    const first = h.router.doGenerate(call());
+    const second = h.router.doGenerate(call());
+    await settle();
+    expect(h.engine.generates).toHaveLength(1);
+    await h.clock.advance(180 * SECOND);
+    expect(h.stalls).toEqual([]);
+    expect(await stateOf(second)).toBe('pending');
+    h.engine.generates[0]?.answer(TEXT);
+    expect((await first).content).toBe(TEXT);
+    await settle();
+    expect(h.engine.generates).toHaveLength(2);
+    h.engine.generates[1]?.answer(TEXT);
+    expect((await second).content).toBe(TEXT);
+    expect(h.cloud.calls()).toBe(0);
+    expect(h.engine.queue.stalled()).toBeNull();
+    expect(h.health.isHealthy(LOCAL.id, h.clock.now())).toBe(true);
+    expect(h.attempts).toEqual([
+      { id: LOCAL.id, ok: true },
+      { id: LOCAL.id, ok: true },
+    ]);
+    expect(h.clock.pending()).toBe(0);
+  });
+
+  it('D: one token every 13 seconds is marked slow and left for the cloud at the second window', async () => {
+    const h = harness();
+    const pending = h.router.doGenerate(call());
+    await settle();
+    h.engine.calls[0]?.token('abcd');
+    await h.clock.advance(10 * SECOND);
+    // The first window holds no text after the first output: asked again.
+    expect(h.slows).toEqual([]);
+    expect(await stateOf(pending)).toBe('pending');
+    await h.clock.advance(3 * SECOND);
+    h.engine.calls[0]?.token('abcd');
+    await h.clock.advance(7 * SECOND);
+    expect((await pending).content).toEqual(CLOUD_ANSWER);
+    expect(h.slows).toEqual([{ id: LOCAL.id, tokensPerSecond: 0.05 }]);
+    expect(h.attempts[0]?.error).toBeInstanceOf(LocalCallSlowError);
+    expect(h.stalls).toEqual([]);
+    expect(h.clock.pending()).toBe(0);
+  });
+
+  it('E: Chinese, Japanese and Korean characters count as one token each', async () => {
+    expect(estimateTokens('abcdefgh')).toBe(2);
+    expect(estimateTokens('こんにちは')).toBe(5);
+    expect(estimateTokens('漢字 한글 カタカナ')).toBe(8.5);
+    expect(estimateTokens('')).toBe(0);
+
+    // A Japanese stream at 1.5 tokens per second: three characters every two seconds.
+    const h = harness({ withCloud: false });
+    void h.router.doGenerate(call());
+    await settle();
+    h.engine.calls[0]?.token('はい、');
+    for (let i = 0; i < 5; i++) {
+      await h.clock.advance(2 * SECOND);
+      h.engine.calls[0]?.token('こんに');
+    }
+    await h.clock.advance(5 * SECOND);
+    expect(h.slows).toEqual([]);
+  });
+
+  it('H: two local models of one engine: the slow one is left, and the other answers when the engine is free', async () => {
+    const engine = createFakeEngine();
+    const sibling = createFakeEngine({ queue: engine.queue, id: 'sibling' });
+    const LOCAL_B = entry('webllm/local-b', { provider: 'webllm', local: true, quality: 0.55, costTier: 'free' });
+    const h = harness({
+      withCloud: false,
+      engine,
+      more: [{ entry: LOCAL_B, model: sibling.model }],
+      availability: { ...AVAILABILITY, cachedModels: new Set([LOCAL.id, LOCAL_B.id]) },
+    });
+    const pending = h.router.doGenerate(call());
+    await settle();
+    engine.calls[0]?.token('abcd');
+    await h.clock.advance(5 * SECOND);
+    engine.calls[0]?.token('abcd');
+    await h.clock.advance(5 * SECOND);
+    expect(h.slows).toEqual([{ id: LOCAL.id, tokensPerSecond: 0.1 }]);
+    expect(h.starts).toEqual([{ id: LOCAL.id }, { id: LOCAL_B.id }]);
+    // The engine still runs the call that was left. The other model waits for it.
+    expect(sibling.calls).toHaveLength(0);
+    expect(engine.calls[0]?.options.abortSignal?.aborted).toBe(true);
+    engine.calls[0]?.close();
+    await settle();
+    expect(sibling.calls).toHaveLength(1);
+    sibling.calls[0]?.token('from the other model');
+    sibling.calls[0]?.finish();
+    expect((await pending).content).toEqual([{ type: 'text', text: 'from the other model' }]);
+    expect(h.attempts.map((a) => a.ok)).toEqual([false, true]);
+    expect(h.attempts[0]?.error).toBeInstanceOf(LocalCallSlowError);
   });
 });

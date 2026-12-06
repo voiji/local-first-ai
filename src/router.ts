@@ -77,12 +77,28 @@ export const DEFAULT_MIN_LOCAL_TOKENS_PER_SECOND = 1;
 export const LOCAL_SPEED_WINDOW_MS = 10_000;
 
 /**
- * The characters of generated text that count as one token in the speed of a
- * local model. The engines report no token count during a stream, and the size
- * of a stream part differs per engine. The same rule of thumb as
- * `estimateRequestedTokens`.
+ * The rule of the token estimate for the speed of a local model on its stream.
+ * The engines report no token count during a stream, and the size of a stream
+ * part differs per engine. So the router counts text: each Han, Hiragana,
+ * Katakana or Hangul character is one token, and every four other characters
+ * are one token. Chinese, Japanese and Korean text has about one token per
+ * character, and four characters per token is the rule of thumb for the rest
+ * (`estimateRequestedTokens`). This constant is the four.
  */
 export const LOCAL_CHARS_PER_TOKEN = 4;
+
+const ONE_TOKEN_CHARACTER = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
+
+/** The estimated token count of generated text. The rule is at `LOCAL_CHARS_PER_TOKEN`. */
+export function estimateTokens(text: string): number {
+  let whole = 0;
+  let others = 0;
+  for (const character of text) {
+    if (ONE_TOKEN_CHARACTER.test(character)) whole++;
+    else others += character.length;
+  }
+  return whole + others / LOCAL_CHARS_PER_TOKEN;
+}
 
 export interface RouterDeps {
   readonly registry: Registry;
@@ -106,6 +122,12 @@ export interface RouterDeps {
    * Default: `setTimeout`. A test passes a timer that it moves by hand.
    */
   setTimer?(run: () => void, ms: number): () => void;
+  /**
+   * Whether a model can serve at this moment, apart from its health. Default:
+   * the adapters of the page (`isAvailable` or `canLoad`), which is what
+   * `pickCandidates` asks. A test passes the answer of its own adapter.
+   */
+  canServe?(entry: RegistryEntry, availability: AvailabilitySnapshot): boolean;
 }
 
 export function createRouter(deps: RouterDeps): LanguageModelV4 {
@@ -137,9 +159,10 @@ async function runFailover(
       const engine = engineCallsOf(model);
       // A slow attempt is left only if a later candidate serves at that moment.
       const canMoveOn = (after: 'slow' | 'stall'): boolean => laterServes(deps, candidates, index, after);
-      // A call with tools stays on the provider's `doGenerate` (`generateOnProvider`).
+      // A call with tools stays on the provider's `doGenerate` (`generateOnProvider`),
+      // and so does every call on an engine whose stream gives a poorer result.
       const hasTools = (options.tools?.length ?? 0) > 0;
-      if (engine !== undefined && !hasTools) {
+      if (engine !== undefined && !hasTools && engine.generateOn === 'stream') {
         onStream = await generateOnStream(deps, entry, model, options, canMoveOn);
         if (onStream.kind === 'generated') {
           deps.events?.emitAttempt({ id: entry.id, ok: true });
@@ -182,7 +205,8 @@ async function runFailover(
 
 /**
  * True if a candidate after `index` serves at this moment: it is in no health
- * cooldown. The candidates of a call were healthy when the call began, and one
+ * cooldown, and its adapter says that it is available or can load now. A Worker
+ * that another model holds, for example, makes a model unable to load. The candidates of a call were healthy when the call began, and one
  * of them can fail for another call in the meantime. The router leaves a slow
  * or a stalled attempt only for a candidate that serves.
  *
@@ -197,10 +221,15 @@ export function laterServes(
   after: 'slow' | 'stall',
 ): boolean {
   const now = deps.now();
+  const availability = deps.availability ?? NO_AVAILABILITY;
+  const canServe = deps.canServe ?? ((e: RegistryEntry) => isAvailable(e, availability) || canLoad(e, availability));
   const provider = candidates[index]?.provider;
   return candidates
     .slice(index + 1)
-    .some((e) => deps.health.isHealthy(e.id, now) && (after === 'slow' || e.provider !== provider));
+    .some(
+      (e) =>
+        deps.health.isHealthy(e.id, now) && canServe(e, availability) && (after === 'slow' || e.provider !== provider),
+    );
 }
 
 /**

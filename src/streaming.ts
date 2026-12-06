@@ -20,8 +20,8 @@ import type { RegistryEntry } from './registry';
 import {
   DEFAULT_LOCAL_STALL_MS,
   DEFAULT_MIN_LOCAL_TOKENS_PER_SECOND,
+  estimateTokens,
   failedAttempt,
-  LOCAL_CHARS_PER_TOKEN,
   LOCAL_SPEED_WINDOW_MS,
   laterServes,
   pickCandidates,
@@ -129,15 +129,15 @@ function stallVerdict(stall: { readonly replaceable: boolean; readonly canMoveOn
  */
 const LATE_TIMER_MS = 5_000;
 
-/** The characters of generated text in a part. The speed estimate counts them. */
-function textLengthOf(part: LanguageModelV4StreamPart): number {
+/** The generated text in a part. The speed estimate counts its tokens (`estimateTokens`). */
+function textOf(part: LanguageModelV4StreamPart): string {
   switch (part.type) {
     case 'text-delta':
     case 'reasoning-delta':
     case 'tool-input-delta':
-      return part.delta.length;
+      return part.delta;
     default:
-      return 0;
+      return '';
   }
 }
 
@@ -267,20 +267,25 @@ async function tryCandidate(
  * The count then starts again from now, once. A second late timer with no sign
  * of life in between is a stall.
  *
- * The speed floor. The watch counts the characters of text that the engine
- * produces for this call, at the moment it produces them, so a slow reader
- * does not make a model slow. The size of a stream part is not a token: WebLLM
- * sends about one token per part, and transformers.js about one word. So the
- * speed is an estimate that does not depend on the parts: the characters after
- * the first output part, over `LOCAL_CHARS_PER_TOKEN`, over the time that
- * really passed since that part. It is measured once, `LOCAL_SPEED_WINDOW_MS`
- * after the first output part, if the engine still writes. An answer that
- * ended sooner is not measured, a window that the device slept through is not
- * measured, and a window with no text at all is not measured: that is silence,
- * which the stall limit reports. Below `minLocalTokensPerSecond` the router emits `call-slow`
- * and marks the model slow. A `doGenerate` attempt is then left with a
- * `LocalCallSlowError` if a later candidate serves now (`laterServes`). A
- * stream goes on, because its tokens reached the caller.
+ * The speed floor. The watch counts the text that the engine produces for
+ * this call, at the moment it produces it, so a slow reader does not make a
+ * model slow. The size of a stream part is not a token: WebLLM sends about one
+ * token per part, and transformers.js about one word. So the speed is an
+ * estimate that does not depend on the parts: the tokens of the text after the
+ * first output part (`estimateTokens`), over the time that really passed since
+ * that part. It is asked `LOCAL_SPEED_WINDOW_MS` after the first output part,
+ * if the engine still writes. A window with no text yet is asked again one
+ * window later, and the whole time then counts, so a model that writes one
+ * token every 13 seconds is measured. The first window that holds text decides,
+ * once. An answer that ended sooner is not measured. After a timer that ran
+ * late (the device slept), the measure starts again. Below
+ * `minLocalTokensPerSecond` the router emits `call-slow` and marks the model
+ * slow. A `doGenerate` attempt is then left with a `LocalCallSlowError` if a
+ * later candidate serves now (`laterServes`). A stream goes on, because its
+ * tokens reached the caller.
+ *
+ * A total silence after the first output part is never measured as a speed.
+ * The stall limit reports it.
  */
 interface CallWatch {
   /** The options for the model: the caller's, with the signal of the watch. */
@@ -364,9 +369,11 @@ function watchEngineCall(
   let stallDueAt = 0;
   /** True from a late stall timer until the next sign of life. */
   let sleptOnce = false;
-  /** The characters of text after the first output part. */
-  let chars = 0;
+  /** The estimated tokens of the text after the first output part. */
+  let tokens = 0;
   let firstTokenAt = 0;
+  /** When the speed timer that waits now is due. */
+  let speedDueAt = 0;
   let cancelSpeedCheck = NOTHING;
   const floor = deps.config.minLocalTokensPerSecond ?? DEFAULT_MIN_LOCAL_TOKENS_PER_SECOND;
   let giveUp: (reason: unknown) => void = () => undefined;
@@ -403,6 +410,13 @@ function watchEngineCall(
     if (over || gone) return;
     // Nobody waits for the model: the count starts with the next wait.
     if (waits === 0) return;
+    // The call that has the turn runs on the provider's `doGenerate`, which
+    // shows no token. A wait in the queue behind it is not silence.
+    if (engine.opaque() && engine.phaseOf(ctrl.signal) === 'queue') {
+      lastSign = deps.now();
+      armStall(stallMs);
+      return;
+    }
     // The timer ran late: the device slept. Its silence is not the engine's.
     if (deps.now() - stallDueAt > LATE_TIMER_MS && !sleptOnce) {
       sleptOnce = true;
@@ -434,16 +448,28 @@ function watchEngineCall(
     leave(stall);
   };
 
+  const armSpeed = (): void => {
+    speedDueAt = deps.now() + LOCAL_SPEED_WINDOW_MS;
+    cancelSpeedCheck = setTimer(checkSpeed, LOCAL_SPEED_WINDOW_MS);
+  };
+
   const checkSpeed = (): void => {
     cancelSpeedCheck = NOTHING;
     if (over || gone) return;
-    const elapsedMs = deps.now() - firstTokenAt;
-    // The timer ran late: the device slept through the window. Not measured.
-    if (elapsedMs > LOCAL_SPEED_WINDOW_MS + LATE_TIMER_MS) return;
-    // No text at all after the first output part is silence, not a speed. The
-    // stall limit owns silence, so an engine that wakes up again has no mark.
-    if (chars === 0) return;
-    const tokensPerSecond = chars / LOCAL_CHARS_PER_TOKEN / (elapsedMs / 1000);
+    // The timer ran late: the device slept. The measure starts again from now.
+    if (deps.now() - speedDueAt > LATE_TIMER_MS) {
+      firstTokenAt = deps.now();
+      tokens = 0;
+      armSpeed();
+      return;
+    }
+    // No text yet after the first output part: there is nothing to divide.
+    // The next window asks again, and then the whole time counts.
+    if (tokens === 0) {
+      armSpeed();
+      return;
+    }
+    const tokensPerSecond = tokens / ((deps.now() - firstTokenAt) / 1000);
     if (tokensPerSecond >= floor) return;
     deps.events?.emit('call-slow', { id: entry.id, tokensPerSecond });
     deps.slow?.mark(entry.id, tokensPerSecond);
@@ -468,12 +494,12 @@ function watchEngineCall(
     }
     if (sign.kind !== 'part' || phase !== 'generation' || !isCommitPart(sign.part)) return;
     if (wroteToken) {
-      chars += textLengthOf(sign.part);
+      tokens += estimateTokens(textOf(sign.part));
       return;
     }
     wroteToken = true;
     firstTokenAt = deps.now();
-    if (floor > 0) cancelSpeedCheck = setTimer(checkSpeed, LOCAL_SPEED_WINDOW_MS);
+    if (floor > 0) armSpeed();
   });
 
   const end = (): void => {
@@ -656,8 +682,13 @@ export async function generateOnStream(
  * the WebLLM provider drops the text that follows a tool call, and its
  * `doGenerate` keeps it.
  *
- * No token is visible on this path. So the speed is not measured, and the
- * stall limit covers the queue and the load only. A caller abort still wins at
+ * Every `doGenerate` on an engine with `generateOn: 'provider'` runs here too
+ * (WebLLM): the stream of that provider drops the usage and the finish reason,
+ * and a result must not get worse.
+ *
+ * No token is visible on this path. So the speed is measured after the call
+ * (`speedAfterCall`), the call is never left for being slow, and the stall
+ * limit covers the queue and the load only. A caller abort still wins at
  * once. It throws what ended the wait: the limit of the router that fired, the
  * reason of the caller's abort, or the error of the provider.
  */
@@ -670,13 +701,50 @@ export async function generateOnProvider(
   canMoveOn: (after: 'slow' | 'stall') => boolean,
 ): Promise<LanguageModelV4GenerateResult> {
   const watch = watchEngineCall(deps, entry, engine, options, { by: 'provider-generate', canMoveOn });
+  const given = watch.optionsFor(options);
+  const signal = given.abortSignal;
+  let generationStart: number | undefined;
+  const offStart = engine.onAlive((sign) => {
+    if (sign.kind !== 'generating' || signal === undefined) return;
+    if (engine.phaseOf(signal) === 'generation') generationStart ??= deps.now();
+  });
   try {
-    return await watch.wait(model.doGenerate(watch.optionsFor(options)));
+    const result = await watch.wait(model.doGenerate(given));
+    if (generationStart !== undefined) speedAfterCall(deps, entry, result, deps.now() - generationStart);
+    return result;
   } catch (err) {
     throw watch.own() ?? err;
   } finally {
+    offStart();
     watch.end();
   }
+}
+
+/**
+ * The speed floor for a call that ran on the provider's `doGenerate`. No token
+ * was visible during the call, so the speed is read afterward: the output
+ * tokens that the engine reports in `usage`, over the time of the generation.
+ * That time includes the reading of the prompt. Below the floor the router
+ * emits `call-slow` and marks the model slow for later calls. The call itself
+ * is never left: its answer is already here.
+ *
+ * Nothing is estimated. A result with no output token count is not measured.
+ * A generation shorter than `LOCAL_SPEED_WINDOW_MS` is not measured, as on the
+ * stream path.
+ */
+function speedAfterCall(
+  deps: RouterDeps,
+  entry: RegistryEntry,
+  result: LanguageModelV4GenerateResult,
+  generationMs: number,
+): void {
+  const floor = deps.config.minLocalTokensPerSecond ?? DEFAULT_MIN_LOCAL_TOKENS_PER_SECOND;
+  const written = result.usage.outputTokens.total;
+  if (floor <= 0 || written === undefined || generationMs < LOCAL_SPEED_WINDOW_MS) return;
+  const tokensPerSecond = written / (generationMs / 1000);
+  if (tokensPerSecond >= floor) return;
+  deps.events?.emit('call-slow', { id: entry.id, tokensPerSecond });
+  deps.slow?.mark(entry.id, tokensPerSecond);
 }
 
 /**

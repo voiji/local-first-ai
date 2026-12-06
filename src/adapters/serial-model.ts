@@ -344,6 +344,7 @@ export function loadFirst(
   queue: CallQueue,
   rules: LoadRules,
   onProgress?: LoadProgressListener,
+  opts: { readonly generateOn?: EngineCalls['generateOn'] } = {},
 ): LanguageModelV4 {
   const loaded = async (signal: AbortSignal | undefined, leave: (reason: unknown) => void): Promise<void> => {
     rules.refuse();
@@ -389,11 +390,17 @@ export function loadFirst(
       withCalls(calls, {
         doGenerate: async (o) => {
           phase('load');
+          let counted = false;
           try {
             await loaded(o.abortSignal, leave);
             phase('generation');
+            // The provider's `doGenerate` shows no token until it ends.
+            opaqueRuns.set(queue, (opaqueRuns.get(queue) ?? 0) + 1);
+            counted = true;
+            queue.alive({ kind: 'generating' });
             return await calls.doGenerate(o);
           } finally {
+            if (counted) opaqueRuns.set(queue, (opaqueRuns.get(queue) ?? 1) - 1);
             phase('over');
             queue.alive({ kind: 'end' });
           }
@@ -429,6 +436,8 @@ export function loadFirst(
     onAlive: queue.onAlive,
     phaseOf: (signal) => callPhases.get(signal),
     stalled: queue.stalled,
+    generateOn: opts.generateOn ?? 'stream',
+    opaque: () => (opaqueRuns.get(queue) ?? 0) > 0,
   });
   return model;
 }
@@ -440,11 +449,13 @@ export type CallPhase = 'queue' | 'load' | 'generation' | 'over';
  * A sign of life of an engine: something that only a working engine does.
  * `'turn'` is the grant of the queue turn to a call. `'progress'` is a fraction
  * that the load step reported. `'loaded'` is the end of a load. `'part'` is a
- * part that the provider stream of the running call produced. `'end'` is the
- * end of the provider call that had the turn.
+ * part that the provider stream of the running call produced. `'generating'`
+ * is the start of a generation on the provider's `doGenerate`, which gives no
+ * other sign until it ends. `'end'` is the end of the provider call that had
+ * the turn.
  */
 export type EngineSign =
-  | { readonly kind: 'turn' | 'progress' | 'loaded' | 'end' }
+  | { readonly kind: 'turn' | 'progress' | 'loaded' | 'generating' | 'end' }
   | { readonly kind: 'part'; readonly part: LanguageModelV4StreamPart };
 
 /** What the router can ask about a model that `loadFirst` handed out. See `engineCallsOf`. */
@@ -459,8 +470,22 @@ export interface EngineCalls {
   phaseOf(signal: AbortSignal): CallPhase | undefined;
   /** The stall that left the engine with an abandoned call, or `null`. See `CallQueue.stalled`. */
   stalled(): LocalCallStalledError | null;
+  /**
+   * Where a `doGenerate` of the router runs on this model. `'stream'`: on
+   * `doStream`, where each token is visible. `'provider'`: on the provider's
+   * own `doGenerate`, for an engine whose stream gives a poorer result. The
+   * stream of the WebLLM provider drops the usage and the finish reason.
+   */
+  readonly generateOn: 'stream' | 'provider';
+  /**
+   * True while a generation runs on the provider's `doGenerate` on this
+   * engine. It shows no token, so a silent engine says nothing in that time.
+   */
+  opaque(): boolean;
 }
 
+/** How many generations run on the provider's `doGenerate`, per engine queue. */
+const opaqueRuns = new WeakMap<CallQueue, number>();
 const callPhases = new WeakMap<AbortSignal, CallPhase>();
 const engineCalls = new WeakMap<LanguageModelV4, EngineCalls>();
 
