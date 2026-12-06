@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'bun:test';
-import { classifyMemoryByUA, classifyTabBudgetMB, probeDevice } from '../src/probes/device';
+import { classifyBrowserEngine, classifyMemoryByUA, classifyTabBudgetMB, probeDevice } from '../src/probes/device';
 
 /**
  * `probeDevice()` reads four things off `navigator`: `deviceMemory`,
@@ -49,26 +49,56 @@ const linuxWebKit =
 describe('probeDevice reads memory from the browser', () => {
   it('uses navigator.deviceMemory when the browser states it, and half of it as the tab budget', async () => {
     setNavigator({ deviceMemory: 4, userAgent: desktopChrome, maxTouchPoints: 0, gpu: undefined });
-    expect(await probeDevice()).toStrictEqual({ hasGPU: false, gpuMaxBuffer: 0, memoryGB: 4, tabBudgetMB: 2048 });
+    expect(await probeDevice()).toStrictEqual({
+      hasGPU: false,
+      gpuMaxBuffer: 0,
+      memoryGB: 4,
+      tabBudgetMB: 2048,
+      browserEngine: 'chromium',
+    });
   });
 
   it('a stated deviceMemory wins over what the user agent suggests', async () => {
     // A phone user agent alone would be classified as 4 GB.
     setNavigator({ deviceMemory: 8, userAgent: iosFirefox, maxTouchPoints: 5, gpu: undefined });
-    expect(await probeDevice()).toStrictEqual({ hasGPU: false, gpuMaxBuffer: 0, memoryGB: 8, tabBudgetMB: 4096 });
+    expect(await probeDevice()).toStrictEqual({
+      hasGPU: false,
+      gpuMaxBuffer: 0,
+      memoryGB: 8,
+      tabBudgetMB: 4096,
+      browserEngine: 'webkit',
+    });
   });
 
   it('falls back to the user agent when deviceMemory is absent (Safari, Firefox)', async () => {
     setNavigator({ deviceMemory: undefined, userAgent: iosSafari, maxTouchPoints: 5, gpu: undefined });
-    expect(await probeDevice()).toStrictEqual({ hasGPU: false, gpuMaxBuffer: 0, memoryGB: 4, tabBudgetMB: 500 });
+    expect(await probeDevice()).toStrictEqual({
+      hasGPU: false,
+      gpuMaxBuffer: 0,
+      memoryGB: 4,
+      tabBudgetMB: 500,
+      browserEngine: 'webkit',
+    });
 
     setNavigator({ deviceMemory: undefined, userAgent: macSafari, maxTouchPoints: 0, gpu: undefined });
-    expect(await probeDevice()).toStrictEqual({ hasGPU: false, gpuMaxBuffer: 0, memoryGB: 8, tabBudgetMB: 1500 });
+    expect(await probeDevice()).toStrictEqual({
+      hasGPU: false,
+      gpuMaxBuffer: 0,
+      memoryGB: 8,
+      tabBudgetMB: 1500,
+      browserEngine: 'webkit',
+    });
   });
 
   it('passes maxTouchPoints on: an iPad in desktop mode is a 4 GB device with the iPad tab cap', async () => {
     setNavigator({ deviceMemory: undefined, userAgent: macSafari, maxTouchPoints: 5, gpu: undefined });
-    expect(await probeDevice()).toStrictEqual({ hasGPU: false, gpuMaxBuffer: 0, memoryGB: 4, tabBudgetMB: 1000 });
+    expect(await probeDevice()).toStrictEqual({
+      hasGPU: false,
+      gpuMaxBuffer: 0,
+      memoryGB: 4,
+      tabBudgetMB: 1000,
+      browserEngine: 'webkit',
+    });
   });
 
   it('reports no memory figure at all when the browser gives neither deviceMemory nor a user agent', async () => {
@@ -89,6 +119,7 @@ describe('probeDevice reads memory from the browser', () => {
       gpuMaxBuffer: 4_294_967_296,
       memoryGB: 16,
       tabBudgetMB: 8192,
+      browserEngine: 'chromium',
     });
   });
 
@@ -138,5 +169,49 @@ describe('classifyTabBudgetMB at its boundaries', () => {
     expect(classifyTabBudgetMB(macSafari, 2, 16)).toBe(1000);
     // A touch-screen Linux desktop on a WebKit browser gets the desktop cap.
     expect(classifyTabBudgetMB(linuxWebKit, 10, 16)).toBe(1500);
+  });
+});
+
+const zen = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:161.0) Gecko/20100101 Firefox/161.0';
+const edge =
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36 Edg/120.0.0.0';
+const iosChrome =
+  'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/120.0 Mobile/15E148 Safari/604.1';
+
+describe('classifyBrowserEngine', () => {
+  it('reads gecko from a Firefox user agent and from a Zen user agent', () => {
+    expect(classifyBrowserEngine(desktopFirefox)).toBe('gecko');
+    expect(classifyBrowserEngine(zen)).toBe('gecko');
+  });
+
+  it('reads chromium from Chrome and from Edge', () => {
+    expect(classifyBrowserEngine(desktopChrome)).toBe('chromium');
+    expect(classifyBrowserEngine(edge)).toBe('chromium');
+  });
+
+  it('reads webkit from Safari and from every browser on iOS', () => {
+    expect(classifyBrowserEngine(macSafari)).toBe('webkit');
+    expect(classifyBrowserEngine(iosSafari)).toBe('webkit');
+    expect(classifyBrowserEngine(iosFirefox)).toBe('webkit');
+    expect(classifyBrowserEngine(iosEdge)).toBe('webkit');
+    expect(classifyBrowserEngine(iosChrome)).toBe('webkit');
+  });
+
+  it('reads nothing from an unknown user agent', () => {
+    expect(classifyBrowserEngine('curl/8.0')).toBeUndefined();
+    expect(classifyBrowserEngine('Mozilla/5.0 (compatible; Something/1.0)')).toBeUndefined();
+    expect(classifyBrowserEngine('')).toBeUndefined();
+  });
+});
+
+describe('probeDevice carries the browser engine', () => {
+  it('a Zen user agent gives gecko', async () => {
+    setNavigator({ deviceMemory: undefined, userAgent: zen, maxTouchPoints: 0, gpu: undefined });
+    expect((await probeDevice()).browserEngine).toBe('gecko');
+  });
+
+  it('an unknown user agent leaves the field absent, not guessed', async () => {
+    setNavigator({ deviceMemory: 8, userAgent: 'curl/8.0', maxTouchPoints: 0, gpu: undefined });
+    expect('browserEngine' in (await probeDevice())).toBe(false);
   });
 });

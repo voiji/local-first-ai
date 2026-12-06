@@ -232,3 +232,19 @@ Console errors: only the same `404` as before. No `uncapturederror`.
 Observed: the two other builds do what they did in Zen. `q4f16` gives unreadable text and `q4` fails at session creation, so the failure follows the build and not the browser. The `mapAsync` count per token of `q4f16` rests on 4 tokens and is not reliable.
 
 Not measured: `bnb4`, `int8` and `quantized` on `webgpu`, fp16 with its external data file, and a repeat of any case.
+
+## Implementation
+
+The seam scan ran before task 1, at commit `a4f8420`. It found these surprises.
+
+The file `AGENTS.md` is not in this worktree. Git untracked it in commit `ee744aa`. The five code rules were read from `CLAUDE.md` instead.
+
+The adapter does not see the snapshot at build time. `pickTransformersDevice` has three callers: `buildTransformersSettings` (through `modelFor`), and `canLoad` (twice, through `tenantOf`). `modelFor` receives a `BuildContext` that holds only `hasGPU` and the Workers. `src/index.ts` builds that context in two places from `availability.device.hasGPU`: `prepBuildCtx` and `buildModelAndControl`. The browser engine reaches the adapter at build time only if those two places pass it on. That edit is outside the files that this lane may change.
+
+The memory gate does not depend on the device. `fitsMemoryBudget` reads `peakMemoryMB`, which the catalog states for the larger build. Only the dtype and the Worker tenant key depend on the device.
+
+The catalog schema is `CatalogJsonEntrySchemaImpl` in `src/adapters/catalog.ts`, with the hand-kept interface `CatalogJsonEntry`. The adapter reads `dtype` through `DTYPE_BY_SUFFIX`. The `BuildContext` type is in `src/adapters/types.ts`. `DeviceCapabilities` is in `src/probes/device.ts`.
+
+`src/probes/device.ts` reads the user agent in `readNavigatorMemory`, `readTabBudgetMB` and `isSafari`. Tests in `tests/device-probe-env.test.ts` compare the whole capabilities object with `toStrictEqual`. A new engine field changes those expected objects wherever the test sets a known user agent.
+
+`scripts/verify-local-catalogs.ts` parses rows with `CatalogJsonSchema`. It does not list row keys, so a new optional field cannot break it.
