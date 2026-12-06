@@ -1,10 +1,25 @@
 import { describe, expect, it } from 'bun:test';
 import { createPrepare, type PrepareDeps, type PrepareStatus } from '../src/prepare';
 import { type ModelId, modelIdOrThrow } from '../src/types/branded';
+import { untilSignal } from './helpers/await-signal';
+import { createFakeClock, type FakeClock, settle } from './helpers/fake-clock';
 
 const TARGET = modelIdOrThrow('webllm/Qwen3.5-0.8B-q4f16_1-MLC');
 
-const wait = (ms: number) => new Promise<void>((res) => setTimeout(res, ms));
+/**
+ * No test here waits on real time. The budget timer and the clock of the run
+ * come from a fake clock that the test moves by hand, and a test that waits
+ * for the run to move waits on the status, never on elapsed time. So machine
+ * load cannot change what a test sees.
+ */
+const clocked = (clock: FakeClock, deps: PrepareDeps): PrepareDeps => ({
+  ...deps,
+  now: clock.now,
+  setTimer: clock.setTimer,
+});
+
+/** A preparation whose budget timer a fake clock holds, so that no real timer is left behind. */
+const fresh = (deps: PrepareDeps) => createPrepare(clocked(createFakeClock(), deps));
 
 const collectStatuses = (prep: ReturnType<typeof createPrepare>): PrepareStatus[] => {
   const seen: PrepareStatus[] = [prep.status.get()];
@@ -18,11 +33,16 @@ const successDeps = (options: { progressSteps?: number; budgetMs?: number } = {}
     const steps = options.progressSteps ?? 4;
     for (let i = 1; i <= steps; i++) {
       if (signal.aborted) throw new DOMException('aborted', 'AbortError');
-      await wait(2);
+      // A step of the load takes no clock time: it only lets other work run.
+      await settle();
       onProgress(i / steps);
     }
   },
 });
+
+const ready = (prep: ReturnType<typeof createPrepare>) => untilSignal(prep.status, (s) => s.state === 'ready');
+const downgraded = (prep: ReturnType<typeof createPrepare>) =>
+  untilSignal(prep.status, (s) => s.state === 'downgraded');
 
 const hangingDeps = (budgetMs: number): PrepareDeps => ({
   budgetMs,
@@ -35,22 +55,22 @@ const hangingDeps = (budgetMs: number): PrepareDeps => ({
 
 describe('createPrepare', () => {
   it("starts in 'idle' status", () => {
-    const prep = createPrepare(successDeps());
+    const prep = fresh(successDeps());
     expect(prep.status.get()).toEqual({ state: 'idle' });
   });
 
   it("transitions to 'preparing' with progress 0 on start", async () => {
-    const prep = createPrepare(successDeps());
+    const prep = fresh(successDeps());
     prep.start(TARGET);
     expect(prep.status.get()).toEqual({ state: 'preparing', target: TARGET, progress: 0 });
-    await wait(20);
+    await ready(prep);
   });
 
   it("progress callbacks update status incrementally and end on 'ready'", async () => {
-    const prep = createPrepare(successDeps({ progressSteps: 4 }));
+    const prep = fresh(successDeps({ progressSteps: 4 }));
     const seen = collectStatuses(prep);
     prep.start(TARGET);
-    await wait(50);
+    await ready(prep);
     const finalStatus = prep.status.get();
     expect(finalStatus).toEqual({ state: 'ready', target: TARGET });
     const progresses = seen
@@ -65,29 +85,35 @@ describe('createPrepare', () => {
     const slow: { target: ModelId; elapsedMs: number }[] = [];
     let signalSeen: AbortSignal | undefined;
     let finish: () => void = () => {};
-    const prep = createPrepare({
-      budgetMs: 30,
-      loadEngine: (_target, signal) => {
-        signalSeen = signal;
-        return new Promise<void>((resolve) => {
-          finish = resolve;
-        });
-      },
-      onSlow: (target, elapsedMs) => slow.push({ target, elapsedMs }),
-    });
+    const clock = createFakeClock();
+    const prep = createPrepare(
+      clocked(clock, {
+        budgetMs: 30,
+        loadEngine: (_target, signal) => {
+          signalSeen = signal;
+          return new Promise<void>((resolve) => {
+            finish = resolve;
+          });
+        },
+        onSlow: (target, elapsedMs) => slow.push({ target, elapsedMs }),
+      }),
+    );
     const seen = collectStatuses(prep);
     prep.start(TARGET);
-    await wait(120);
+    // One millisecond inside the budget: nothing is reported.
+    await clock.advance(29);
+    expect(slow).toEqual([]);
+    await clock.advance(91);
 
     // Four budgets later: one report, and the run still loads.
     expect(slow.length).toBe(1);
     expect(slow[0]?.target).toBe(TARGET);
-    expect(slow[0]?.elapsedMs).toBeGreaterThanOrEqual(30);
+    expect(slow[0]?.elapsedMs).toBe(30);
     expect(signalSeen?.aborted).toBe(false);
     expect(prep.status.get()).toEqual({ state: 'preparing', target: TARGET, progress: 0 });
 
     finish();
-    await wait(20);
+    await ready(prep);
     expect(prep.status.get()).toEqual({ state: 'ready', target: TARGET });
     expect(seen).toEqual([
       { state: 'idle' },
@@ -99,17 +125,23 @@ describe('createPrepare', () => {
 
   it("a load that fails after the budget ends 'downgraded' with reason 'error'", async () => {
     let fail: (err: unknown) => void = () => {};
-    const prep = createPrepare({
-      budgetMs: 10,
-      loadEngine: () =>
-        new Promise<void>((_resolve, reject) => {
-          fail = reject;
-        }),
-    });
+    const clock = createFakeClock();
+    const slow: number[] = [];
+    const prep = createPrepare(
+      clocked(clock, {
+        budgetMs: 10,
+        loadEngine: () =>
+          new Promise<void>((_resolve, reject) => {
+            fail = reject;
+          }),
+        onSlow: (_target, elapsedMs) => slow.push(elapsedMs),
+      }),
+    );
     prep.start(TARGET);
-    await wait(40);
+    await clock.advance(40);
+    expect(slow).toEqual([10]);
     fail(new Error('out of memory'));
-    await wait(20);
+    await downgraded(prep);
     const s = prep.status.get();
     expect(s.state).toBe('downgraded');
     if (s.state === 'downgraded') {
@@ -120,19 +152,26 @@ describe('createPrepare', () => {
 
   it('a load that ends inside the budget is never reported as slow', async () => {
     const slow: ModelId[] = [];
-    const prep = createPrepare({ ...successDeps({ budgetMs: 30 }), onSlow: (target) => slow.push(target) });
+    const clock = createFakeClock();
+    const prep = createPrepare(
+      clocked(clock, { ...successDeps({ budgetMs: 30 }), onSlow: (target) => slow.push(target) }),
+    );
     prep.start(TARGET);
-    await wait(100);
+    await ready(prep);
     expect(prep.status.get()).toEqual({ state: 'ready', target: TARGET });
+    // The load ended with the clock at zero. The budget timer is gone, so even
+    // a clock that runs far past the budget reports nothing.
+    expect(clock.pending()).toBe(0);
+    await clock.advance(100);
     expect(slow).toEqual([]);
   });
 
   it("transitions to 'downgraded' with reason 'aborted' when abort() is called", async () => {
-    const prep = createPrepare(hangingDeps(60_000));
+    const prep = fresh(hangingDeps(60_000));
     prep.start(TARGET);
-    await wait(5);
+    await settle();
     prep.abort();
-    await wait(20);
+    await downgraded(prep);
     const s = prep.status.get();
     expect(s.state).toBe('downgraded');
     if (s.state === 'downgraded') expect(s.reason).toBe('aborted');
@@ -143,9 +182,9 @@ describe('createPrepare', () => {
       budgetMs: 60_000,
       loadEngine: () => Promise.reject(new Error('out of memory')),
     };
-    const prep = createPrepare(deps);
+    const prep = fresh(deps);
     prep.start(TARGET);
-    await wait(20);
+    await downgraded(prep);
     const s = prep.status.get();
     expect(s.state).toBe('downgraded');
     if (s.state === 'downgraded') expect(s.reason).toBe('error');
@@ -160,16 +199,16 @@ describe('createPrepare', () => {
         return new Promise<void>(() => {});
       },
     };
-    const prep = createPrepare(deps);
+    const prep = fresh(deps);
     prep.start(TARGET);
     prep.start(TARGET);
     prep.start(TARGET);
-    await wait(5);
+    await settle();
     expect(calls).toBe(1);
   });
 
   it('abort() on idle status is a no-op (no throw, no state change)', () => {
-    const prep = createPrepare(successDeps());
+    const prep = fresh(successDeps());
     expect(() => prep.abort()).not.toThrow();
     expect(prep.status.get()).toEqual({ state: 'idle' });
   });
@@ -179,9 +218,9 @@ describe('createPrepare', () => {
       budgetMs: 60_000,
       loadEngine: () => Promise.reject(new Error('out of memory')),
     };
-    const prep = createPrepare(deps);
+    const prep = fresh(deps);
     prep.start(TARGET);
-    await wait(20);
+    await downgraded(prep);
     const s = prep.status.get();
     expect(s.state).toBe('downgraded');
     if (s.state === 'downgraded') {
@@ -198,9 +237,9 @@ describe('createPrepare', () => {
         throw new Error('synchronous boom');
       },
     };
-    const prep = createPrepare(deps);
+    const prep = fresh(deps);
     prep.start(TARGET);
-    await wait(20);
+    await downgraded(prep);
     const s = prep.status.get();
     expect(s.state).toBe('downgraded');
     if (s.state === 'downgraded') {
@@ -215,9 +254,9 @@ describe('createPrepare', () => {
       budgetMs: 60_000,
       loadEngine: () => Promise.reject(err),
     };
-    const prep = createPrepare(deps);
+    const prep = fresh(deps);
     prep.start(TARGET);
-    await wait(20);
+    await downgraded(prep);
     const s = prep.status.get();
     if (s.state === 'downgraded') {
       expect(s.error?.kind).toBe('rate-limit');
@@ -230,9 +269,9 @@ describe('createPrepare', () => {
       budgetMs: 60_000,
       loadEngine: () => Promise.reject(new Error('boom')),
     };
-    const prep = createPrepare(deps);
+    const prep = fresh(deps);
     prep.start(TARGET);
-    await wait(20);
+    await downgraded(prep);
     expect(prep.status.get()).toMatchObject({ state: 'downgraded', reason: 'error' });
     prep.exhaust();
     const after = prep.status.get();
@@ -254,7 +293,7 @@ describe('createPrepare', () => {
 
   it('an unhandled rejection of other code does not end the preparation, and the load ends ready', async () => {
     let finish: () => void = () => {};
-    const prep = createPrepare({
+    const prep = fresh({
       budgetMs: 60_000,
       loadEngine: () =>
         new Promise<void>((resolve) => {
@@ -263,27 +302,27 @@ describe('createPrepare', () => {
       ownsRejection: (reason) => reason instanceof EngineError,
     });
     prep.start(TARGET);
-    await wait(5);
+    await settle();
     dispatchRejection(new Error('analytics beacon failed'));
-    await wait(20);
+    await settle();
     expect(prep.status.get()).toEqual({ state: 'preparing', target: TARGET, progress: 0 });
     finish();
-    await wait(5);
+    await ready(prep);
     expect(prep.status.get()).toEqual({ state: 'ready', target: TARGET });
   });
 
   it('an owned unhandled rejection fails the preparation with its classification', async () => {
-    const prep = createPrepare({
+    const prep = fresh({
       budgetMs: 60_000,
       // Never settles: the listener is the only path to a failure.
       loadEngine: () => new Promise<void>(() => {}),
       ownsRejection: (reason) => reason instanceof EngineError,
     });
     prep.start(TARGET);
-    await wait(5);
+    await settle();
     const cause = new EngineError('Response constructor: cannot create Response larger than 2 GB');
     dispatchRejection(cause);
-    await wait(20);
+    await downgraded(prep);
     const s = prep.status.get();
     expect(s.state).toBe('downgraded');
     if (s.state === 'downgraded') {

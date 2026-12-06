@@ -39,6 +39,17 @@ export interface PrepareDeps {
    */
   readonly budgetMs?: number;
   /**
+   * The clock for `elapsedMs`, in milliseconds. Default: `Date.now`. A test
+   * passes a clock that it moves by hand.
+   */
+  now?(): number;
+  /**
+   * Run `run` once after `ms` milliseconds. Returns the function that cancels
+   * it. The budget uses it. Default: `setTimeout`. A test passes a timer that
+   * it moves by hand, with `now` as its clock.
+   */
+  setTimer?(run: () => void, ms: number): () => void;
+  /**
    * Called at most once per run, when the run still loads after `budgetMs`.
    * `elapsedMs` is the time since `start`, never less than `budgetMs`.
    */
@@ -75,7 +86,7 @@ export interface Prepare {
 export function createPrepare(deps: PrepareDeps): Prepare {
   const status = createSignal<PrepareStatus>({ state: 'idle' });
   let abortCtrl: AbortController | null = null;
-  let timer: ReturnType<typeof setTimeout> | null = null;
+  let cancelTimer: (() => void) | null = null;
   let rejectionUnsub: (() => void) | null = null;
   // One loader at a time. A run can end while its loader still runs: an owned
   // rejection ends it. The loader of the next run starts when that loader has
@@ -92,9 +103,9 @@ export function createPrepare(deps: PrepareDeps): Prepare {
   };
 
   const cleanup = (): void => {
-    if (timer !== null) {
-      clearTimeout(timer);
-      timer = null;
+    if (cancelTimer !== null) {
+      cancelTimer();
+      cancelTimer = null;
     }
     detach();
     abortCtrl = null;
@@ -131,8 +142,15 @@ export function createPrepare(deps: PrepareDeps): Prepare {
     // Nor does the timer of a run that was aborted: the abort was reported
     // already, and a loader that ignores it keeps the run in `preparing`.
     const budgetMs = deps.budgetMs ?? DEFAULT_LOCAL_STALL_MS;
-    const startedAt = Date.now();
-    timer = setTimeout(() => {
+    const setBudgetTimer =
+      deps.setTimer ??
+      ((run: () => void, ms: number): (() => void) => {
+        const id = setTimeout(run, ms);
+        return () => clearTimeout(id);
+      });
+    const now = (): number => deps.now?.() ?? Date.now();
+    const startedAt = now();
+    cancelTimer = setBudgetTimer(() => {
       if (abortCtrl !== ctrl) return;
       // From here on only the loader ends the run. The listener has had the
       // whole budget, and a longer time only gives a rejection of other code
@@ -141,7 +159,7 @@ export function createPrepare(deps: PrepareDeps): Prepare {
       if (ctrl.signal.aborted) return;
       // The wall clock can be set back while the timer waits. The timer
       // itself says that at least the budget has passed.
-      deps.onSlow?.(target, Math.max(budgetMs, Date.now() - startedAt));
+      deps.onSlow?.(target, Math.max(budgetMs, now() - startedAt));
     }, budgetMs);
 
     const signal = ctrl.signal;
