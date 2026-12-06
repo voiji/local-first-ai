@@ -8,7 +8,14 @@ import {
   type LoadRules,
 } from '../src/adapters/serial-model';
 import { resolveConfig } from '../src/config';
-import { LocalCallSlowError, LocalCallStalledError, LocalEngineHeldError, LocalWorkerHeldError } from '../src/errors';
+import {
+  classifyError,
+  LocalCallSlowError,
+  LocalCallStalledError,
+  LocalEngineHeldError,
+  LocalWorkerHeldError,
+  RouterError,
+} from '../src/errors';
 import { moveOf } from '../src/pipeline/ranking';
 import { settle } from './helpers/fake-clock';
 import { createFakeEngine, type FakeEngine } from './helpers/fake-engine';
@@ -315,6 +322,41 @@ describe('the small ones: the errors, the configuration, the router and the rank
     expect(said('load')).toBe(`${head}during the load of the model${tail}`);
     expect(said('first-token')).toBe(`${head}before the first token${tail}`);
     expect(said('generation')).toBe(`${head}between two tokens${tail}`);
+  });
+
+  it('the slow error says the speed and the floor', () => {
+    expect(new LocalCallSlowError('webllm/local-a', 0.5, 1).message).toBe(
+      "ai-router: local model 'webllm/local-a' wrote 0.5 tokens per second, below the floor of 1, so the call moved to the next candidate",
+    );
+  });
+
+  it('a stall is a timeout for health, and the attempt record of a failed call says so', async () => {
+    const down = new Error('the cloud is down');
+    const h = harness({
+      cloudModel: {
+        specificationVersion: 'v4',
+        provider: 'fake-cloud',
+        modelId: 'cloud',
+        supportedUrls: {},
+        doGenerate: () => Promise.reject(down),
+        doStream: () => Promise.reject(down),
+      },
+    });
+    const pending = h.router.doGenerate(call()).then(
+      () => undefined,
+      (err: unknown) => err,
+    );
+    await settle();
+    await h.clock.advance(MINUTE);
+    const failure = await pending;
+    expect(failure).toBeInstanceOf(RouterError);
+    const attempts = failure instanceof RouterError ? failure.attempts : [];
+    const stall = attempts[0]?.error;
+    expect(stall).toBeInstanceOf(LocalCallStalledError);
+    expect(attempts[0]?.classification).toEqual({ kind: 'timeout', cause: stall });
+    expect(
+      classifyError(new LocalEngineHeldError(new LocalCallStalledError('webllm/local-a', 'load', MINUTE))).kind,
+    ).toBe('timeout');
   });
 
   it('each error of a call limit has its own name', () => {

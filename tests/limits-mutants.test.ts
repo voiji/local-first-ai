@@ -578,7 +578,8 @@ describe('doGenerate on the stream of the engine: the ends of a call', () => {
 
   it('a failed finish after tokens says that it is the generation that finished', async () => {
     const h = harness();
-    const pending = h.router.doGenerate(call());
+    // The caller brings a signal and does not abort it: the failure is not an abort.
+    const pending = h.router.doGenerate(call(new AbortController().signal));
     await settle();
     streamCall(h).token('half');
     streamCall(h).part({ type: 'finish', finishReason: { unified: 'error', raw: 'broken' }, usage: USAGE });
