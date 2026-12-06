@@ -1,3 +1,129 @@
 # Lane limits-mutants
 
-Tests for the call limits of a local call, written from the survivors of a mutation run. The run is Stryker, restricted to six files. The counts, the tests, the equivalent mutants and the findings are in the sections below.
+Tests for the call limits of a local call, written from the survivors of a mutation run. A mutation run changes the code in small ways. Each change is a mutant. If no test fails, the mutant survives.
+
+The run is Stryker with the test command of `stryker.config.json`, restricted to six files. No baseline and no stamp was written. The lane branched from main at 203271a.
+
+## Survivors before and after
+
+| File | Allowed | Given, 203271a | Lane run, 203271a | Lane run, 91795f0 |
+| --- | --- | --- | --- | --- |
+| `src/streaming.ts` | 5 | 140 | 146, and 4 timeouts | 53, and 4 timeouts |
+| `src/adapters/serial-model.ts` | 22 | 44 | 39, and 1 timeout | 17, and 2 timeouts |
+| `src/router.ts` | 2 | 9 | 9 | 4 |
+| `src/config.ts` | 21 | 23 | 23 | 21 |
+| `src/errors.ts` | 7 | 9 | 16 | 7 |
+| `src/pipeline/ranking.ts` | 4 | 5 | 6 | 5 |
+
+"Given" is the list that the coordinator handed over. "Lane run, 203271a" is a run of the six files in this lane before any change. "Lane run, 91795f0" is a run of the six files on a clean tree at that commit, with nothing else running on the machine. A timeout is a mutant that made a loop endless. Stryker counts it as killed.
+
+Every survivor of the last run has a class below, with one exception. The survivors of old code in `src/config.ts`, `src/errors.ts` and `src/pipeline/ranking.ts` are inside the allowed number and have no class.
+
+## Finding: a mutation run under load reports false kills
+
+The two runs at 203271a disagree. 18 mutants survived in the lane run and not in the given list. 8 survived in the given list and not in the lane run. The cause is two tests that depend on real time.
+
+- `tests/prepare.test.ts`, "a load that ends inside the budget is never reported as slow". It has a real budget of 30 ms. In the lane run at 203271a it failed for 14 mutants of the six files.
+- `tests/local-floor.test.ts`, "property: the floor holds back every local entry below it while a cloud entry is eligible, and no other entry". Under load it ran for more than the 5 seconds that a test has. It failed for 10 mutants.
+
+Six of those kills are of mutants that are equivalent by proof, for example `{ once: true }` to `{}` at `src/adapters/serial-model.ts:359`. The lane run at 203271a had load: other commands ran beside it. The run at 91795f0 had none, and no mutant was killed by either test. So a count from a loaded machine is too low, and the ratchet can move with no change to the tree. The given count of 9 for `src/errors.ts` is an example: the lane run found 16, and 3 of the extra ones were at the new line `src/errors.ts:463`.
+
+## Category 3: bugs that the survivors showed, fixed
+
+Both fixes are in `src/streaming.ts`. Each had a failing test first.
+
+1. A caller abort from inside a listener of `call-stalled` or `call-slow` did not win. The event listener aborted the caller, and the watch left with the reason of the abort. Then the watch recorded its own limit all the same. With a cloud candidate, the stalled attempt was recorded as failed, health was marked, and the cloud answered a caller that had left. On the slow path the call rejected with a `LocalCallSlowError` in place of the reason of the abort. The mutant at `src/streaming.ts:164` pointed there: with the test of the own limit removed, the abort rule gave the right answer. The fix is one line after each event, at `src/streaming.ts:471` and `src/streaming.ts:517`. A watch that left stops there. Commit b868069. Three tests in `tests/limits-mutants.test.ts`, block "a caller abort from inside a listener of a limit event wins".
+2. A generation on the `doGenerate` of the provider lost its start time. This happened to each generation that began at the end of another one. The engine gives the turn to the next call before the `finally` of the call that ended runs. So the call that ended deleted the time that the next call had just written. A call in the queue behind the second generation then counted the bound of its exemption from its own arrival. The rule is the start of the generation. It reported up to five stall limits late. The fix: the time is kept as an object, and a call deletes only the object that it wrote (`src/streaming.ts:360`, `src/streaming.ts:772`). Commit 91795f0. Two tests in the block "the start of the generation that shows no token".
+
+## Category 3: a bug that is not fixed
+
+The start time of a generation that shows no token is kept per model, and the queue is per engine. `opaqueSince` in `src/streaming.ts:360` has the `EngineCalls` object as its key. `loadFirst` makes one such object per model (`src/adapters/serial-model.ts:440`). `opaque()` reads a count per queue, so it is true for every model of the engine. This was measured in this lane with two models on one queue. A generation of model A was four and a half minutes old. A call on model B arrived behind it. The call did not report after one stall limit. It reported five limits after its own arrival. The comment at `src/streaming.ts:443` says that the bound counts from the start of the generation. The fix needs a key per queue, which `EngineCalls` does not give. That is a change of the interface between the two files, so it is reported and not made.
+
+## Category 3: code that can never matter
+
+Each item names survivors of the last run. No code was deleted.
+
+1. `src/streaming.ts:721`, three survivors. The test `signal?.aborted === true` after a failed finish in `generateOnStream` is never true. A caller abort makes the watch leave, and the stream then fails before its end is read. Between the last read and this line no other code runs.
+2. `src/streaming.ts:415`, `431`, `438` (two), `440`, `494` (two), `554` and `569` (four), twelve survivors. These are guards. `if (gone) return` in `leave`. `cancelStall()` in `armStall`. `if (over || gone) return` in both timer checks. `if (waits === 0) return`. `over = true`. The `!over && !gone` half of the test in `wait`. `end()` cancels both timers and removes the listener, and the last wait that ends cancels the stall timer. So no timer runs after the end, no wait starts after the end, and only one stall timer exists at a time. The guards repeat what the cancels already hold.
+3. `src/streaming.ts:412`, one survivor. `gaveUp.catch(() => undefined)` is for a watch that leaves while nothing waits. Both callers of `watchEngineCall` call `wait` in the same step, and `Promise.race` gives the promise a handler there.
+4. `src/streaming.ts:189` (three), `645` (three) and `585`, seven survivors. When the watch has left, the router cancels the stream of the provider. `leave` has already aborted the signal that the provider holds, so the provider sees nothing new. The cancel only stops the buffer of `untilEnd` from growing, which no caller sees.
+5. `src/streaming.ts:756`, three survivors. The test `sign.kind !== 'generating'` repeats the test of the next line. The first sign that a call hears while its phase is `generation` is its own `generating` sign.
+6. `src/router.ts:210`, two survivors. `onStream?.kind === 'aborted'` repeats `isAbort(err, options.abortSignal)`. Every `aborted` outcome was made while that test was true, and a signal does not go back.
+7. `src/router.ts:321`, one survivor. With three values undefined, the line returns `new RouterError(attempts, reason)`. The next line gives the same error for the same values.
+8. `src/adapters/serial-model.ts:545`, one survivor. The `cancel` of `tapped` is never called. `untilEnd` reads the stream of `tapped` and never cancels it.
+
+## Equivalent mutants
+
+An equivalent mutant behaves the same for every input the code can receive. No test was written for these.
+
+`src/streaming.ts`, 27 survivors.
+
+- `124:49`, `376:25`, `476:65`. The value `'fail'` is only compared with `'wait'`, and the argument `'stall'` is only compared with `'slow'`. An empty string gives the same answers.
+- `606:18`, `696:20`. No code compares an outcome with `'attempt'`. It is the outcome that is neither committed, generated nor aborted.
+- `564:57`, `564:65`. `{ once: true }` on an abort listener. A signal aborts once.
+- `422:43`. `onCallerAbort` runs only from a listener on `caller`, or after a test that `caller` exists.
+- `405:22`, `472:9`. `measureAgain` before the first output part is not read: the first part starts the measure whatever its value.
+- `321:9`, `321:15`. `left` of `NO_WATCH`. `undefined` is false in the one place that reads it. With `true`, the router cancels a stream that has already failed, which does nothing.
+- `626:11`, `628:13`. One more pull that puts nothing in the stream, and an item of the replay list that is never undefined.
+- `619:9`, `620:16`. A second `releaseLock` on a reader does nothing.
+- `756:39`. The signal of the watch is never undefined.
+- `757:52`. A call hears one `generating` sign while it generates.
+- `763:9`. A result means that the generation began, so its start is known.
+- `768:5`. A listener that stays returns at its first two tests: the phase of its call is `over`, or its start is known.
+- `800:7`, twice. With a floor of 0 the next test, `tokensPerSecond >= floor`, returns in every case.
+- `578:13`. The count of open waits is 0 or 1, so it is 0 whenever a wait ends.
+- `164:9`, `584:10`. When the watch left with its own limit, the rejection of the wait is that same error, and the caller is not aborted. So the abort rule gives the same failed attempt.
+- `198:7`, `221:9`. At `198` the stream of the provider is at its end, so the phase is `over` and no timer is left. At `221` the signal of the caller is aborted, so `leave` ended the watch before.
+
+`src/adapters/serial-model.ts`, 16 survivors.
+
+- `357:39`, `600:43`, `632:19`, `633:16`. `signal?.reason` inside a listener that only that signal can call.
+- `359` (two), `601` (two), `640` (two). `{ once: true }` on an abort listener.
+- `380:19`. With no signal, `holdWaiters.has(undefined)` is false, which is what the removed test gave.
+- `408:49`. The count is 1 whenever a call that was counted ends, so `?? 1` and `&& 1` both give 1.
+- `700:11`, `703:11`. After a cancel of the consumer, `controller.close()` throws into the catch below, and `controller.error()` on a closed stream does nothing. `release()` runs in both cases.
+- `702:15`. A stream that failed does not call `cancel`, so `ended` is not read after a failure.
+- `800:11`. With no Worker, `held.delete(undefined)` removes nothing, and the set of the holder is not empty.
+
+`src/router.ts`, 1 survivor: `244:20`. `index` is the place of a candidate of the loop, so the entry exists.
+
+`src/pipeline/ranking.ts`, 1 survivor: `117:10`. The line runs only for a target that is the first entry of the ranking after `slowLast`, so the ranking is not empty.
+
+## Tests added, by behavior
+
+78 tests in two new files. The test setup of `tests/call-limits.test.ts` moved to `tests/helpers/limits-harness.ts` with no change to a test. It gained three options: a router with no event emitter and no slow marks, a clock that starts at a given time, and a router with no timer. `tests/helpers/fake-engine.ts` counts how often the provider model is asked for its load state.
+
+`tests/limits-mutants.test.ts`, 56 tests through the router.
+
+- The speed estimate counts reasoning and tool input text, and a tool call part adds no token.
+- Cleanup on every exit. The exits are an error part before output, a failed finish before output, and a caller abort before and after the first token. Two more are a caller abort of a stream that nobody reads, and a cancel of the consumer. After each, the engine writes on, the fake clock holds no timer, and no event follows.
+- A caller that was aborted on arrival never reaches the engine, on all three paths.
+- An abort of the caller after a call ended does not reach the provider: `doStream`, `doGenerate` on the stream, `doGenerate` on the provider, a stream that failed.
+- The stall timer: a queued call that hears no sign starts again once after a sleep. A timer that is exactly five seconds late counts as on time. No timer waits while nobody reads. A generation that shows no token is watched no longer after its first limit. The bound of the queue exemption that falls inside a limit.
+- The default timer: with no timer given, `setTimeout` is set and cleared. The two functions of the page are replaced for the test, so no real timer runs.
+- The speed window. A timer that is exactly five seconds late. The restart after a sleep. The restart after a stall between tokens, with one timer only. The tokens of another call. The stall limit off. A clock that reads the time of day. A silence exactly as long as the limit.
+- A router with no listeners still fails over after a stall and after a slow call, and marks no health for the slow one.
+- `doGenerate` on the stream. A caller abort after the first token. An error part after the first token. A stream with no finish part. An answer of reasoning alone. The words of a failed finish.
+- The result of the parts. No key beyond the four fields. The response metadata and the provider metadata. A block that ended and an id that comes again. Raw and ping parts, and an error part.
+- The speed after a call: a generation shorter than the window, exactly as long as the window, a model exactly at the floor, the time in the queue.
+- The start time of a generation. It is forgotten at the end of the generation. It is kept after a queued call leaves, and across two generations in a row.
+- A later candidate serves only with the yes of its adapter. One test has a model that can load and is not in the cache. One has a model whose engine went away during the call.
+- A caller abort from a listener of a limit event wins.
+
+`tests/limits-mutants-engine.test.ts`, 22 tests on what a local adapter hands the router.
+
+- The signs of life in order, with the phase of the call at each sign. One test is for `doStream` with a load, and one for `doGenerate` on the provider. One is for a call that the caller left during the load.
+- The load step asks the rules again in the turn, before and after it asks the provider.
+- An abort after the load is the business of the provider.
+- The count of generations that show no token: a call that left before its generation takes nothing off, and a generation that ended counts no more.
+- The queue. A second release does nothing. A stall after the turn ended holds nothing. A call that waited and was then aborted takes no other call out of the queue.
+- A Worker runs one model: a second claim, a release by another model, a release with nothing held.
+- The small ones. The words of the stall error per phase, the words of the slow error, and the names of the errors. A stall is a timeout in the attempt record. No configuration key for a limit that was not given. The name of the router. An empty ranking.
+
+## Verification
+
+`bun run lint` and `bun run typecheck` are green at 91795f0. `bun test` ran three times: 1678 pass and 0 fail each time. Each new test was also run against the mutants that it is for, changed by hand in the source, before the last Stryker run.
+
+## Not done
+
+The bug of the start time per model is reported above and has no fix and no test, because a test of it fails today. The dead code and the repeated guards are listed and stand as they were. The survivors of old code in `src/config.ts` (21), `src/errors.ts` (7) and `src/pipeline/ranking.ts` (4) are inside the allowed numbers and have no class here. The two tests that depend on real time are named and not changed. No baseline, no stamp, no board row and no gate was run or written: those belong to the coordinator on main.
