@@ -803,3 +803,62 @@ describe('a later candidate serves only if its adapter says so at that moment', 
     expect(other.calls).toHaveLength(0);
   });
 });
+
+describe('a caller abort from inside a listener of a limit event wins, as every abort does', () => {
+  /** How the call ended. The handlers are there before the clock moves, where the call rejects. */
+  const outcomeOf = (pending: PromiseLike<unknown>): Promise<{ ok: unknown } | { err: unknown }> =>
+    Promise.resolve(pending).then(
+      (ok) => ({ ok }),
+      (err: unknown) => ({ err }),
+    );
+
+  it('call-stalled: the call rejects with the reason, the attempt is aborted, and no other candidate is tried', async () => {
+    const h = harness();
+    const stop = new AbortController();
+    const reason = new StopPressed('stop');
+    h.deps.events?.on('call-stalled', () => stop.abort(reason));
+    const pending = outcomeOf(h.router.doGenerate(call(stop.signal)));
+    await settle();
+    await h.clock.advance(MINUTE);
+    expect(await pending).toEqual({ err: reason });
+    expect(h.order).toEqual(['attempt-start', 'call-stalled', 'attempt-aborted']);
+    expect(h.aborts).toEqual([{ id: LOCAL.id, reason }]);
+    expect(h.cloud.calls()).toBe(0);
+    expect(h.health.isHealthy(LOCAL.id, h.clock.now())).toBe(true);
+    expect(h.engine.queue.stalled()).toBeNull();
+    expect(h.clock.pending()).toBe(0);
+  });
+
+  it('call-stalled on a stream before its first token: the same', async () => {
+    const h = harness();
+    const stop = new AbortController();
+    const reason = new StopPressed('stop');
+    h.deps.events?.on('call-stalled', () => stop.abort(reason));
+    const pending = outcomeOf(h.router.doStream(call(stop.signal)));
+    await settle();
+    await h.clock.advance(MINUTE);
+    expect(await pending).toEqual({ err: reason });
+    expect(h.order).toEqual(['attempt-start', 'call-stalled', 'attempt-aborted']);
+    expect(h.cloud.calls()).toBe(0);
+  });
+
+  it('call-slow: the call rejects with the reason and not with the slow error, and no other candidate is tried', async () => {
+    const h = harness();
+    const stop = new AbortController();
+    const reason = new StopPressed('stop');
+    h.deps.events?.on('call-slow', () => stop.abort(reason));
+    const pending = outcomeOf(h.router.doGenerate(call(stop.signal)));
+    await settle();
+    streamCall(h).token('abcd');
+    await h.clock.advance(5 * SECOND);
+    streamCall(h).token('abcd');
+    await h.clock.advance(5 * SECOND);
+    expect(await pending).toEqual({ err: reason });
+    expect(h.order).toEqual(['attempt-start', 'call-slow', 'attempt-aborted']);
+    expect(h.aborts).toEqual([{ id: LOCAL.id, reason }]);
+    expect(h.cloud.calls()).toBe(0);
+    // The speed was measured before the abort, so the mark stays.
+    expect(h.slow.speedOf(LOCAL.id)).toBe(0.1);
+    expect(h.clock.pending()).toBe(0);
+  });
+});

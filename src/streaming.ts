@@ -465,6 +465,9 @@ function watchEngineCall(
     // is not a stall there. The phases only go forward: nothing is left to watch.
     if (readBy.by === 'provider-generate' && phase !== 'queue' && phase !== 'load') return;
     deps.events?.emit('call-stalled', { id: entry.id, phase, silentMs });
+    // A listener of the event can abort the caller. The watch has left then
+    // with the reason of the abort, and the stall must not replace it.
+    if (gone) return;
     if (phase === 'generation') measureAgain = true;
     // The caller of `doStream` holds the stream after the commit. Everything
     // else can still go to another candidate.
@@ -509,6 +512,8 @@ function watchEngineCall(
     if (tokensPerSecond >= floor) return;
     deps.events?.emit('call-slow', { id: entry.id, tokensPerSecond });
     deps.slow?.mark(entry.id, tokensPerSecond);
+    // A listener of the event or of the mark can abort the caller. The abort wins.
+    if (gone) return;
     if (readBy.by !== 'generate' || !readBy.canMoveOn('slow')) return;
     const slow = new LocalCallSlowError(entry.id, tokensPerSecond, floor);
     own = slow;
