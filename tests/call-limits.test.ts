@@ -19,7 +19,7 @@ import {
 } from '../src/errors';
 import { createEvents, type EventMap } from '../src/events';
 import { createHealth, createSlowMarks, type Health, type SlowMarks } from '../src/health';
-import { slowLast } from '../src/pipeline/ranking';
+import { moveOf, slowLast } from '../src/pipeline/ranking';
 import type { Registry, RegistryEntry } from '../src/registry';
 import { createRouter, type RouterConfig, type RouterDeps, routerFailure } from '../src/router';
 import { resultOfParts } from '../src/streaming';
@@ -99,6 +99,7 @@ interface Harness {
   readonly order: (keyof EventMap)[];
   readonly starts: EventMap['attempt-start'][];
   readonly attempts: EventMap['attempt'][];
+  readonly aborts: EventMap['attempt-aborted'][];
   readonly stalls: EventMap['call-stalled'][];
   readonly slows: EventMap['call-slow'][];
 }
@@ -130,6 +131,7 @@ const harness = (
   const order: (keyof EventMap)[] = [];
   const starts: EventMap['attempt-start'][] = [];
   const attempts: EventMap['attempt'][] = [];
+  const aborts: EventMap['attempt-aborted'][] = [];
   const stalls: EventMap['call-stalled'][] = [];
   const slows: EventMap['call-slow'][] = [];
   const record = <E extends keyof EventMap>(event: E, into: EventMap[E][]): void => {
@@ -140,6 +142,7 @@ const harness = (
   };
   record('attempt-start', starts);
   record('attempt', attempts);
+  record('attempt-aborted', aborts);
   record('call-stalled', stalls);
   record('call-slow', slows);
   const health = createHealth();
@@ -171,6 +174,7 @@ const harness = (
     order,
     starts,
     attempts,
+    aborts,
     stalls,
     slows,
   };
@@ -245,6 +249,9 @@ describe('step A: an attempt is visible when it starts, and an abort always wins
     stop.abort(reason);
     expect(await stateOf(pending)).toEqual({ err: reason });
     expect(h.cloud.calls()).toBe(0);
+    // The abort closes the attempt with its own event, and with no `attempt` event.
+    expect(h.order).toEqual(['attempt-start', 'attempt-aborted']);
+    expect(h.aborts).toEqual([{ id: LOCAL.id, reason }]);
     expect(h.attempts).toEqual([]);
     expect(h.health.isHealthy(LOCAL.id, h.clock.now())).toBe(true);
     expect(h.clock.pending()).toBe(0);
@@ -259,6 +266,8 @@ describe('step A: an attempt is visible when it starts, and an abort always wins
     stop.abort(reason);
     expect(await stateOf(pending)).toEqual({ err: reason });
     expect(h.cloud.calls()).toBe(0);
+    expect(h.order).toEqual(['attempt-start', 'attempt-aborted']);
+    expect(h.aborts).toEqual([{ id: LOCAL.id, reason }]);
   });
 
   it('doStream: a caller abort after the first token ends the stream at once with the abort reason', async () => {
@@ -787,12 +796,12 @@ describe('step B: the configuration key and the public names', () => {
 });
 
 describe('step C: the speed floor', () => {
-  /** One token now, then `count` more, one every `everyMs`. */
+  /** One token of four characters now, then `count` more, one every `everyMs`. */
   const write = async (h: Harness, count: number, everyMs: number, callIndex = 0): Promise<void> => {
-    h.engine.calls[callIndex]?.token('x');
+    h.engine.calls[callIndex]?.token('abcd');
     for (let i = 0; i < count; i++) {
       await h.clock.advance(everyMs);
-      h.engine.calls[callIndex]?.token('x');
+      h.engine.calls[callIndex]?.token('abcd');
     }
   };
 
@@ -833,7 +842,7 @@ describe('step C: the speed floor', () => {
     expect(await stateOf(pending)).toBe('pending');
     h.engine.calls[0]?.finish();
     const result = await pending;
-    expect(result.content).toEqual([{ type: 'text', text: 'xxxx' }]);
+    expect(result.content).toEqual([{ type: 'text', text: 'abcd'.repeat(4) }]);
     expect(h.attempts).toEqual([{ id: LOCAL.id, ok: true }]);
   });
 
@@ -841,13 +850,13 @@ describe('step C: the speed floor', () => {
     const h = harness();
     const pending = h.router.doStream(call());
     await settle();
-    h.engine.calls[0]?.token('x');
+    h.engine.calls[0]?.token('abcd');
     const { stream } = await pending;
     const all = readAll(stream);
     await h.clock.advance(9_000);
-    h.engine.calls[0]?.token('x');
+    h.engine.calls[0]?.token('abcd');
     await h.clock.advance(9_000);
-    h.engine.calls[0]?.token('x');
+    h.engine.calls[0]?.token('abcd');
     h.engine.calls[0]?.finish();
     const parts = await all;
     expect(parts.filter((p) => p.type === 'text-delta')).toHaveLength(3);
@@ -959,7 +968,7 @@ describe('step C: the speed floor', () => {
     await settle();
     await write(h, 2, 9_000);
     h.engine.calls[0]?.finish();
-    expect((await pending).content).toEqual([{ type: 'text', text: 'xxx' }]);
+    expect((await pending).content).toEqual([{ type: 'text', text: 'abcd'.repeat(3) }]);
     expect(h.slows).toEqual([{ id: LOCAL.id, tokensPerSecond: 0.1 }]);
   });
 
@@ -981,5 +990,230 @@ describe('step C: the speed floor', () => {
     const { control } = publicApi.aiRouter({ ...cloudOnly, minLocalTokensPerSecond: 3 });
     expect(control.slow.get()).toEqual([]);
     expect(() => control.with({ minLocalTokensPerSecond: -2 })).toThrow(InvalidProviderConfigError);
+  });
+});
+
+describe('review round one', () => {
+  const TOOLS: LanguageModelV4CallOptions['tools'] = [
+    { type: 'function', name: 'lookup', inputSchema: { type: 'object', properties: {} } },
+  ];
+  const withTools = (abortSignal?: AbortSignal): LanguageModelV4CallOptions => ({ ...call(abortSignal), tools: TOOLS });
+
+  it('the speed is an estimate from the text length, whatever the size of the stream parts', async () => {
+    // Forty characters in one part: ten tokens in ten seconds, which is the floor.
+    const words = harness({ withCloud: false });
+    void words.router.doGenerate(call());
+    await settle();
+    words.engine.calls[0]?.token('first ');
+    await words.clock.advance(5_000);
+    words.engine.calls[0]?.token('x'.repeat(40));
+    await words.clock.advance(5_000);
+    expect(words.slows).toEqual([]);
+
+    // Ten parts of one character: 2.5 tokens in ten seconds.
+    const letters = harness({ withCloud: false });
+    void letters.router.doGenerate(call());
+    await settle();
+    letters.engine.calls[0]?.token('first ');
+    for (let i = 0; i < 10; i++) {
+      await letters.clock.advance(900);
+      letters.engine.calls[0]?.token('x');
+    }
+    await letters.clock.advance(1_000);
+    expect(letters.slows).toEqual([{ id: LOCAL.id, tokensPerSecond: 0.25 }]);
+  });
+
+  it('the speed is over the time that really passed since the first token', async () => {
+    const h = harness({ withCloud: false });
+    void h.router.doGenerate(call());
+    await settle();
+    h.engine.calls[0]?.token('first ');
+    h.engine.calls[0]?.token('x'.repeat(24));
+    await settle();
+    // The timer of the window runs two seconds late.
+    await h.clock.sleep(12_000);
+    expect(h.slows).toEqual([{ id: LOCAL.id, tokensPerSecond: 0.5 }]);
+  });
+
+  it('a device that slept through the speed window is not measured', async () => {
+    const h = harness();
+    const pending = h.router.doGenerate(call());
+    await settle();
+    h.engine.calls[0]?.token('first ');
+    await settle();
+    await h.clock.sleep(600_000);
+    expect(h.slows).toEqual([]);
+    expect(h.slow.all().size).toBe(0);
+    h.engine.calls[0]?.finish();
+    expect((await pending).content).toEqual([{ type: 'text', text: 'first ' }]);
+  });
+
+  it('a slow doGenerate goes on to its end when the later candidate went into a cooldown', async () => {
+    const h = harness();
+    const pending = h.router.doGenerate(call());
+    await settle();
+    // The cloud was healthy when the call began. It fails for another call now.
+    h.health.mark(CLOUD.id, 'network', h.clock.now());
+    h.engine.calls[0]?.token('abcd');
+    await h.clock.advance(10_000);
+    expect(h.slows).toEqual([{ id: LOCAL.id, tokensPerSecond: 0 }]);
+    expect(await stateOf(pending)).toBe('pending');
+    h.engine.calls[0]?.token('abcd');
+    h.engine.calls[0]?.finish();
+    expect((await pending).content).toEqual([{ type: 'text', text: 'abcdabcd' }]);
+    expect(h.cloud.calls()).toBe(0);
+    expect(h.attempts).toEqual([{ id: LOCAL.id, ok: true }]);
+  });
+
+  it('doGenerate with tools uses the doGenerate of the provider, and its result comes back whole', async () => {
+    const h = harness();
+    const pending = h.router.doGenerate(withTools());
+    await settle();
+    expect(h.engine.calls).toHaveLength(0);
+    expect(h.engine.generates).toHaveLength(1);
+    expect(h.engine.generates[0]?.options.tools).toEqual(TOOLS);
+    // A generation gives no sign of life here, so no limit applies to it.
+    await h.clock.advance(300_000);
+    expect(h.stalls).toEqual([]);
+    expect(h.slows).toEqual([]);
+    expect(await stateOf(pending)).toBe('pending');
+    const content: LanguageModelV4GenerateResult['content'] = [
+      { type: 'text', text: 'text before, ' },
+      { type: 'tool-call', toolCallId: 'c1', toolName: 'lookup', input: '{}' },
+      { type: 'text', text: 'and text after the tool call' },
+    ];
+    h.engine.generates[0]?.answer(content);
+    expect((await pending).content).toEqual(content);
+    expect(h.attempts).toEqual([{ id: LOCAL.id, ok: true }]);
+    expect(h.cloud.calls()).toBe(0);
+    expect(h.clock.pending()).toBe(0);
+  });
+
+  it('doGenerate with tools: the stall limit covers the load, and a caller abort wins at once', async () => {
+    const stalled = harness({ engine: createFakeEngine({ loaded: false }) });
+    const pending = stalled.router.doGenerate(withTools());
+    await settle();
+    expect(stalled.engine.loads()).toBe(1);
+    await stalled.clock.advance(60_000);
+    expect((await pending).content).toEqual(CLOUD_ANSWER);
+    expect(stalled.stalls).toEqual([{ id: LOCAL.id, phase: 'load', silentMs: 60_000 }]);
+
+    const h = harness();
+    const stop = new AbortController();
+    const aborted = h.router.doGenerate(withTools(stop.signal));
+    await settle();
+    expect(h.engine.generates).toHaveLength(1);
+    const reason = new StopPressed('stop');
+    stop.abort(reason);
+    expect(await stateOf(aborted)).toEqual({ err: reason });
+    expect(h.cloud.calls()).toBe(0);
+    expect(h.clock.pending()).toBe(0);
+  });
+
+  it('a caller abort of a cloud attempt closes it with attempt-aborted too', async () => {
+    const hang = (o: LanguageModelV4CallOptions): Promise<never> =>
+      new Promise((_resolve, reject) => o.abortSignal?.addEventListener('abort', () => reject(o.abortSignal?.reason)));
+    const hangs: LanguageModelV4 = {
+      specificationVersion: 'v4',
+      provider: 'fake-cloud',
+      modelId: 'hangs',
+      supportedUrls: {},
+      doGenerate: hang,
+      doStream: hang,
+    };
+    const reason = new StopPressed('stop');
+    const runs: ((router: LanguageModelV4, o: LanguageModelV4CallOptions) => PromiseLike<unknown>)[] = [
+      (router, o) => router.doGenerate(o),
+      (router, o) => router.doStream(o),
+    ];
+    for (const run of runs) {
+      const stop = new AbortController();
+      const slow = createSlowMarks();
+      slow.mark(LOCAL.id, 0.1);
+      const h = harness({ slow, cloudModel: hangs });
+      const pending = run(h.router, call(stop.signal));
+      await settle();
+      stop.abort(reason);
+      expect(await stateOf(pending)).toEqual({ err: reason });
+      expect(h.order).toEqual(['attempt-start', 'attempt-aborted']);
+      expect(h.aborts).toEqual([{ id: CLOUD.id, reason }]);
+    }
+  });
+
+  it('doGenerate with no tools: an answer with no text has an empty text part, as the provider gives it', async () => {
+    const h = harness();
+    const pending = h.router.doGenerate(call());
+    await settle();
+    h.engine.calls[0]?.finish();
+    expect((await pending).content).toEqual([{ type: 'text', text: '' }]);
+  });
+
+  it('a stall timer that fires late, after a sleep of the device, starts the count again once', async () => {
+    const h = harness({ engine: createFakeEngine({ loaded: false }) });
+    const pending = h.router.doGenerate(call());
+    await settle();
+    await h.clock.advance(30_000);
+    await h.clock.sleep(600_000);
+    expect(h.stalls).toEqual([]);
+    expect(await stateOf(pending)).toBe('pending');
+    // The engine is still silent a whole limit after the device woke up.
+    await h.clock.advance(59_999);
+    expect(h.stalls).toEqual([]);
+    await h.clock.advance(1);
+    expect(h.stalls).toEqual([{ id: LOCAL.id, phase: 'load', silentMs: 60_000 }]);
+    expect((await pending).content).toEqual(CLOUD_ANSWER);
+  });
+
+  it('a second sleep with no sign of life in between does not hold the stall back again', async () => {
+    const h = harness({ engine: createFakeEngine({ loaded: false }) });
+    const pending = h.router.doGenerate(call());
+    await settle();
+    await h.clock.sleep(600_000);
+    expect(h.stalls).toEqual([]);
+    await h.clock.sleep(600_000);
+    expect(h.stalls).toEqual([{ id: LOCAL.id, phase: 'load', silentMs: 600_000 }]);
+    expect((await pending).content).toEqual(CLOUD_ANSWER);
+  });
+
+  it('a provider stream that fails after the commit ends the call on the engine: the error reaches the reader and the turn is free', async () => {
+    const h = harness({ withCloud: false });
+    const { stream } = await (async () => {
+      const pending = h.router.doStream(call());
+      await settle();
+      h.engine.calls[0]?.token('one');
+      return pending;
+    })();
+    const broke = new Error('the engine broke in the middle');
+    h.engine.calls[0]?.fail(broke);
+    expect(await stateOf(readAll(stream))).toEqual({ err: broke });
+    expect(h.clock.pending()).toBe(0);
+    // The turn on the engine is free: the next call reaches the provider.
+    const next = h.router.doGenerate(call());
+    await settle();
+    expect(h.engine.calls).toHaveLength(2);
+    h.engine.calls[1]?.token('two');
+    h.engine.calls[1]?.finish();
+    expect((await next).content).toEqual([{ type: 'text', text: 'two' }]);
+  });
+});
+
+describe('review round one: the move of control.current', () => {
+  const slowIs =
+    (...slow: readonly RegistryEntry[]) =>
+    (e: RegistryEntry) =>
+      slow.includes(e);
+
+  it('a target that ranks first with no slow mark is an upgrade', () => {
+    expect(moveOf([LOCAL, CLOUD], LOCAL, slowIs())).toBe('upgrade');
+  });
+
+  it('a target that ranks first only because the other model is marked slow is a move, not an upgrade', () => {
+    expect(moveOf([LOCAL, CLOUD], CLOUD, slowIs(LOCAL))).toBe('move');
+  });
+
+  it('a target that does not rank first stays out, and so does a target that is marked slow itself', () => {
+    expect(moveOf([LOCAL, CLOUD], CLOUD, slowIs())).toBe('stay');
+    expect(moveOf([LOCAL, CLOUD], LOCAL, slowIs(LOCAL))).toBe('stay');
+    expect(moveOf([LOCAL, CLOUD], LOCAL, slowIs(LOCAL, CLOUD))).toBe('upgrade');
   });
 });

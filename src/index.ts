@@ -8,6 +8,7 @@ import { type CrossTab, withCrossTab } from './cross-tab';
 import { addConnectionChangeListener, getNavigatorConnection } from './dom-glue';
 import { isLocalRefusal, LocalEngineUnusableError } from './errors';
 import {
+  type AttemptAbortedEvent,
   type AttemptEvent,
   type AttemptStartEvent,
   type CallSlowEvent,
@@ -23,7 +24,7 @@ import {
 import { createHealth, createSessionHealthStorage, createSlowMarks, type Health, type SlowMarks } from './health';
 import { NO_CAPS } from './pipeline/constants';
 import { filterEligible, isBelowLocalFloor, type ScoreFn } from './pipeline/policy';
-import { rankByTier, slowLast } from './pipeline/ranking';
+import { moveOf, rankByTier, slowLast } from './pipeline/ranking';
 import { pickPrepTargets } from './prep-targets';
 import { warmUpLoader, wrapWithPrepTrigger } from './prep-trigger';
 import { createPrepare, type Prepare, type PrepareDeps, type PrepareStatus } from './prepare';
@@ -63,6 +64,7 @@ export {
   RouterError,
 } from './errors';
 export type {
+  AttemptAbortedEvent,
   AttemptEvent,
   AttemptStartEvent,
   CallSlowEvent,
@@ -144,6 +146,7 @@ export type ControlEventMap = {
   upgrade: UpgradeEvent;
   attempt: AttemptEvent;
   'attempt-start': AttemptStartEvent;
+  'attempt-aborted': AttemptAbortedEvent;
   'call-stalled': CallStalledEvent;
   'call-slow': CallSlowEvent;
   'prep-error': PrepErrorEvent;
@@ -190,12 +193,14 @@ export interface Control {
    *   `'upgrade'`       fires when prep completes and `current` swaps
    *   `'attempt'`       fires per failover attempt (id + ok + optional error)
    *   `'attempt-start'` fires when an attempt starts, before the model is asked
-   *                     (id). `'attempt'` follows when the attempt has settled.
+   *                     (id). One `'attempt'` or one `'attempt-aborted'` closes it.
+   *   `'attempt-aborted'` fires when the caller's abort ends an attempt (id +
+   *                     reason). No `'attempt'` follows for that attempt.
    *   `'call-stalled'`  fires when the stall limit ends the wait for a local
    *                     model (id + phase + silent ms). See `localStallMs`.
    *   `'call-slow'`     fires once per call when a local model wrote fewer
    *                     tokens per second than `minLocalTokensPerSecond`
-   *                     (id + measured speed). The model is in `slow` from then on.
+   *                     (id + estimated speed). The model is in `slow` from then on.
    *   `'prep-error'`    fires per prep-target failure (id + classified error +
    *                     `final` flag). When `final: true` the prep rotation
    *                     driver has exhausted its candidate list.
@@ -853,25 +858,26 @@ function buildControl(deps: BuildControlDeps): Control {
   // never serves it. The preparation target follows the root configuration,
   // so a child with a cloud model and a floor above the target sees a model
   // become ready that it cannot use.
-  const outranksCurrent = (target: RegistryEntry): boolean => {
-    if (config.pin !== undefined) return false;
-    if (!eligibleNow().includes(target)) return false;
+  //
+  // `moveToward` says which kind of move it is (`moveOf`): a move that only a
+  // slow mark explains takes `current` along and is no upgrade.
+  const moveToward = (target: RegistryEntry): 'upgrade' | 'move' | 'stay' => {
+    if (config.pin !== undefined) return 'stay';
+    if (!eligibleNow().includes(target)) return 'stay';
     const fromId = current.get().id;
     const fromEntry = allEntries.find((e) => e.id === fromId);
-    if (fromEntry === undefined) return true;
-    const ranked = slowLast(
-      rankByTier(
-        [fromEntry, target],
-        availability,
-        NO_CAPS,
-        config.quality,
-        config.localPreference,
-        config.costPreference,
-      ),
-      isSlow,
+    if (fromEntry === undefined) return 'upgrade';
+    const ranked = rankByTier(
+      [fromEntry, target],
+      availability,
+      NO_CAPS,
+      config.quality,
+      config.localPreference,
+      config.costPreference,
     );
-    return ranked[0]?.id === target.id;
+    return moveOf(ranked, target, isSlow);
   };
+  const outranksCurrent = (target: RegistryEntry): boolean => moveToward(target) !== 'stay';
 
   // Refresh on any state change that could shift ranking — recompute
   // candidates, then check whether recompute's preferred pick strictly
@@ -895,9 +901,12 @@ function buildControl(deps: BuildControlDeps): Control {
       return;
     }
     const nextEntry = allEntries.find((e) => e.id === next.current.id);
-    if (nextEntry !== undefined && outranksCurrent(nextEntry)) {
+    const move = nextEntry === undefined ? 'stay' : moveToward(nextEntry);
+    if (move !== 'stay') {
       current.set(next.current);
-      events.emitUpgrade({ from: prev.id, to: next.current.id });
+      // `upgrade` says that a better model is ready. A move that only a slow
+      // mark on the current model explains is not that: `call-slow` reported it.
+      if (move === 'upgrade') events.emitUpgrade({ from: prev.id, to: next.current.id });
       return;
     }
     // `recompute` named another model that is no improvement. `current`

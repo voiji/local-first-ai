@@ -14,13 +14,30 @@ export interface AttemptEvent {
 
 /**
  * Fires when the router starts an attempt on a candidate, before it asks the
- * model anything. The `attempt` event for the same candidate follows when the
- * attempt has settled. An attempt on a local model can wait for a long time in
- * between (a queue, a load), and this event is what says which model the call
- * waits for.
+ * model anything. Exactly one event for the same candidate closes it:
+ *
+ * - `attempt` with `ok: true`, when the answer is the caller's. For a stream
+ *   that is the first output part, not the end of the stream.
+ * - `attempt` with `ok: false`, when the attempt failed.
+ * - `attempt-aborted`, when the caller's abort ended the attempt.
+ *
+ * An attempt on a local model can wait for a long time in between (a queue, a
+ * load), and this event is what says which model the call waits for.
  */
 export interface AttemptStartEvent {
   readonly id: string;
+}
+
+/**
+ * Fires when the caller's abort ends an attempt that `attempt-start` opened.
+ * No `attempt` event follows for it, no health is marked and no other
+ * candidate is tried. `reason` is what the call rejects with. An abort after
+ * the `attempt` event of a stream (the stream was the caller's by then) fires
+ * nothing.
+ */
+export interface AttemptAbortedEvent {
+  readonly id: string;
+  readonly reason: unknown;
 }
 
 /**
@@ -39,8 +56,12 @@ export interface CallStalledEvent {
 
 /**
  * Fires once per call when a local model wrote fewer tokens per second than
- * the floor (`minLocalTokensPerSecond`). `tokensPerSecond` is the measured
- * speed. The model is marked slow from then on (`control.slow`).
+ * the floor (`minLocalTokensPerSecond`). The model is marked slow from then on
+ * (`control.slow`).
+ *
+ * `tokensPerSecond` is an estimate, not a token count of the engine: the
+ * characters of text that the model wrote after its first output part, over
+ * four, over the seconds that passed since that part.
  */
 export interface CallSlowEvent {
   readonly id: string;
@@ -127,6 +148,7 @@ export type EventMap = {
   upgrade: UpgradeEvent;
   attempt: AttemptEvent;
   'attempt-start': AttemptStartEvent;
+  'attempt-aborted': AttemptAbortedEvent;
   'call-stalled': CallStalledEvent;
   'call-slow': CallSlowEvent;
   'prep-error': PrepErrorEvent;
@@ -159,6 +181,7 @@ export function createEvents(): EventEmitter {
     upgrade: new Set(),
     attempt: new Set(),
     'attempt-start': new Set(),
+    'attempt-aborted': new Set(),
     'call-stalled': new Set(),
     'call-slow': new Set(),
     'prep-error': new Set(),

@@ -93,6 +93,25 @@ export function slowLast(
 }
 
 /**
+ * What `target` is to the other model of `ranked`, the pair in the order of
+ * `rankByTier`. `'upgrade'`: `target` ranks first by tier and quality, and no
+ * slow mark puts it behind. `'move'`: `target` ranks first only because the
+ * other model is marked slow. `'stay'`: `target` does not rank first.
+ *
+ * `control.current` goes to the target for `'upgrade'` and for `'move'`. Only
+ * `'upgrade'` fires the `upgrade` event: the event says that a better model is
+ * ready, and `call-slow` already reported the slow mark.
+ */
+export function moveOf(
+  ranked: readonly RegistryEntry[],
+  target: RegistryEntry,
+  isSlow: (entry: RegistryEntry) => boolean,
+): 'upgrade' | 'move' | 'stay' {
+  if (slowLast(ranked, isSlow)[0]?.id !== target.id) return 'stay';
+  return ranked[0]?.id === target.id ? 'upgrade' : 'move';
+}
+
+/**
  * Resolve `localPreference` against the actual ranking inputs:
  *
  *   - Explicit `'latency'` or `'quality'` is honored verbatim.

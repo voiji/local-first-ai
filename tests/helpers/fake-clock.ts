@@ -10,6 +10,11 @@ export interface FakeClock {
    * moment, in order, and the promises that it settles run before the next one.
    */
   advance(ms: number): Promise<void>;
+  /**
+   * The device sleeps for `ms`: the clock jumps, and no timer runs in between.
+   * Then each timer that is due runs, late, at the time after the jump.
+   */
+  sleep(ms: number): Promise<void>;
   /** The number of timers that wait. */
   pending(): number;
 }
@@ -58,6 +63,19 @@ export function createFakeClock(startAt = 0): FakeClock {
       }
       time = until;
       await settle();
+    },
+    async sleep(ms) {
+      await settle();
+      time += ms;
+      for (;;) {
+        const id = nextDue(time);
+        if (id === undefined) break;
+        const timer = timers.get(id);
+        timers.delete(id);
+        if (timer === undefined) continue;
+        timer.run();
+        await settle();
+      }
     },
     pending: () => timers.size,
   };

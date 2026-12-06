@@ -249,8 +249,8 @@ export class LocalCallStalledError extends Error {
 /**
  * A `doGenerate` attempt on a local model that the router gave up on, because
  * the model wrote fewer tokens per second than the floor
- * (`minLocalTokensPerSecond`) and another candidate was there to serve the
- * call. Nothing had reached the caller. `tokensPerSecond` is the measured
+ * (`minLocalTokensPerSecond`) and a later candidate was able to serve the
+ * call. Nothing had reached the caller. `tokensPerSecond` is the estimated
  * speed, `floor` is the floor that applied.
  *
  * The model is not broken, so the router marks no health for it. It marks the

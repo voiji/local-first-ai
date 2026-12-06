@@ -1,6 +1,7 @@
 import type {
   LanguageModelV4,
   LanguageModelV4CallOptions,
+  LanguageModelV4GenerateResult,
   LanguageModelV4StreamPart,
   LanguageModelV4Usage,
 } from '@ai-sdk/provider';
@@ -31,6 +32,13 @@ export interface FakeCall {
   fail(reason: unknown): void;
 }
 
+/** One `doGenerate` call that reached the fake provider. It never ends until the test ends it. */
+export interface FakeGenerate {
+  readonly options: LanguageModelV4CallOptions;
+  answer(content: LanguageModelV4GenerateResult['content']): void;
+  fail(reason: unknown): void;
+}
+
 /**
  * A provider model that does only what the test tells it. A load never ends
  * until `finishLoad`, and a stream never ends until `finish` or `fail`: the
@@ -44,6 +52,8 @@ export interface FakeEngine {
   readonly queue: CallQueue;
   /** Every `doStream` call that reached the provider, in order. */
   readonly calls: FakeCall[];
+  /** Every `doGenerate` call that reached the provider, in order. Only a call with tools gets there. */
+  readonly generates: FakeGenerate[];
   /** How many loads started. */
   loads(): number;
   /** Report a download fraction of the running load, as the adapter passes it on. */
@@ -61,6 +71,7 @@ export function createFakeEngine(
   let endLoad: () => void = () => {};
   let onProgress: ((fraction: number) => void) | undefined;
   const calls: FakeCall[] = [];
+  const generates: FakeGenerate[] = [];
   const queue = opts.queue ?? createCallQueue();
 
   const inner: LoadableModel = {
@@ -79,7 +90,19 @@ export function createFakeEngine(
         };
       });
     },
-    doGenerate: () => Promise.reject(new Error('fake engine: the router must call doStream')),
+    doGenerate: (options) => {
+      if ((options.tools?.length ?? 0) === 0) {
+        return Promise.reject(new Error('fake engine: the router must call doStream'));
+      }
+      return new Promise<LanguageModelV4GenerateResult>((resolve, reject) => {
+        generates.push({
+          options,
+          answer: (content) =>
+            resolve({ content, finishReason: { unified: 'stop', raw: 'stop' }, usage: USAGE, warnings: [] }),
+          fail: reject,
+        });
+      });
+    },
     doStream: async (options) => {
       let controller: ReadableStreamDefaultController<LanguageModelV4StreamPart> | undefined;
       const stream = new ReadableStream<LanguageModelV4StreamPart>({
@@ -112,6 +135,7 @@ export function createFakeEngine(
     model,
     queue,
     calls,
+    generates,
     loads: () => loads,
     progress: (fraction) => onProgress?.(fraction),
     finishLoad: () => endLoad(),

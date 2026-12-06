@@ -24,7 +24,7 @@ import { diagnoseEligibility, filterEligible, localFloorOf, type PolicyConfig, t
 import { rankByTier, slowLast } from './pipeline/ranking';
 import { type QualityFn, resolveScore } from './quality';
 import type { Registry, RegistryEntry } from './registry';
-import { generateOnStream, heldEngineOf, streamWithFailover } from './streaming';
+import { generateOnProvider, generateOnStream, heldEngineOf, streamWithFailover } from './streaming';
 import type { ModelId } from './types/branded';
 
 export interface RouterConfig extends PolicyConfig {
@@ -76,6 +76,14 @@ export const DEFAULT_MIN_LOCAL_TOKENS_PER_SECOND = 1;
  */
 export const LOCAL_SPEED_WINDOW_MS = 10_000;
 
+/**
+ * The characters of generated text that count as one token in the speed of a
+ * local model. The engines report no token count during a stream, and the size
+ * of a stream part differs per engine. The same rule of thumb as
+ * `estimateRequestedTokens`.
+ */
+export const LOCAL_CHARS_PER_TOKEN = 4;
+
 export interface RouterDeps {
   readonly registry: Registry;
   readonly health: Health;
@@ -126,9 +134,12 @@ async function runFailover(
       // A model of a local engine that reports its calls (WebLLM and
       // transformers.js) runs on the stream of the engine, so that each token
       // is visible to the stall limit and the speed floor.
-      if (engineCallsOf(model) !== undefined) {
-        // A slow attempt is left only when a candidate is there to go on to.
-        const canMoveOn = index < candidates.length - 1;
+      const engine = engineCallsOf(model);
+      // A slow attempt is left only if a later candidate serves at that moment.
+      const canMoveOn = (): boolean => laterServes(deps, candidates, index);
+      // A call with tools stays on the provider's `doGenerate` (`generateOnProvider`).
+      const hasTools = (options.tools?.length ?? 0) > 0;
+      if (engine !== undefined && !hasTools) {
         onStream = await generateOnStream(deps, entry, model, options, canMoveOn);
         if (onStream.kind === 'generated') {
           deps.events?.emitAttempt({ id: entry.id, ok: true });
@@ -140,7 +151,10 @@ async function runFailover(
         deps.events?.emitAttempt({ id: entry.id, ok: false, error: onStream.attempt.error });
         continue;
       }
-      const result = await model.doGenerate(options);
+      const result =
+        engine === undefined
+          ? await model.doGenerate(options)
+          : await generateOnProvider(deps, entry, model, engine, options, canMoveOn);
       if (isFailedFinish(result.finishReason)) {
         // A failed finish is a failed attempt, by the same rule as a stream that
         // finishes before any output (`isFailedFinish`). Nothing reached the caller,
@@ -154,13 +168,27 @@ async function runFailover(
       deps.events?.emitAttempt({ id: entry.id, ok: true });
       return result;
     } catch (err) {
-      if (onStream?.kind === 'aborted' || isAbort(err, options.abortSignal)) throw err;
+      if (onStream?.kind === 'aborted' || isAbort(err, options.abortSignal)) {
+        deps.events?.emit('attempt-aborted', { id: entry.id, reason: err });
+        throw err;
+      }
       attempts.push(failedAttempt(deps, entry, err, start));
       deps.events?.emitAttempt({ id: entry.id, ok: false, error: err });
     }
   }
 
   throw routerFailure(deps, options, attempts);
+}
+
+/**
+ * True if a candidate after `index` serves at this moment: it is in no health
+ * cooldown. The candidates of a call were healthy when the call began, and one
+ * of them can fail for another call in the meantime. The router leaves a slow
+ * attempt only for a candidate that serves.
+ */
+export function laterServes(deps: RouterDeps, candidates: readonly RegistryEntry[], index: number): boolean {
+  const now = deps.now();
+  return candidates.slice(index + 1).some((e) => deps.health.isHealthy(e.id, now));
 }
 
 /**
