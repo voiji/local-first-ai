@@ -193,3 +193,26 @@ This directory is a session scratchpad. It was emptied once during this session,
 - The lane stopped only processes that it started. No browser process of the lane is running. The lane's browser profiles are deleted.
 - `playwright-dist/ai-router.js` was built from the lane's `src/` at `5e766c2`. It is ignored by git.
 - No `bd` command, no push, no merge and no gate run.
+
+## Chrome control run
+
+Observed: the same Qwen2.5-1.5B row on `webgpu` with `uint8` answers at 1.8 tokens per second in Google Chrome. Zen gave 0.07. The count of `mapAsync` readbacks per token is the same in both browsers.
+
+Browser: Google Chrome 158.0.8127.108, driven by Playwright with `channel: 'chrome'`, headless, with `--enable-unsafe-webgpu`, on the same Apple M1 Pro. Each case ran in a fresh profile, so the first call includes the download. The page, the router calls and the 60 token limit are the same as in the Zen cases. The limit per case was 5 minutes. Adapter in Chrome: `maxStorageBuffersPerShaderStage` 10, `maxBufferSize` 4294967292, `shader-f16` present. `probeDevice()` gives `memoryGB` 32 and `tabBudgetMB` 16384. Raw files are in `tjs-chrome/results/` of the session scratchpad.
+
+| Case | Model | Device | dtype | Load and first token s (cold, warm) | Tokens/s (cold, warm) | Outcome | First 100 characters |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | Qwen2.5-1.5B-Instruct | webgpu | uint8 (catalog) | 44.3, 3.4 | 1.79, 1.35 | answered, 54 and 45 tokens, finished with `stop`, cold call 74.0 s in total | `The color of the sky can vary depending on atmospheric conditions and weather patterns.` followed by `One reason that th` |
+| 2 | Qwen2.5-1.5B-Instruct | wasm | q8 (catalog) | 59.7, 7.3 | 0.52, 0.39 | answered, 50 and 35 tokens | `The sky appears blue due to scattering of sunlight. When sunlight enters Earth's atmosphere and reac` |
+| 3 | SmolLM2-360M-Instruct-ONNX | webgpu | q4 (catalog) | 11.8, 0.1 | 32.0, 30.4 | answered, 43 and 49 tokens | `The sky is blue because the Earth reflects sunlight in the direct path we see it from, whi` |
+| 4 | not run | | | | | case 1 is above 1 token per second | |
+
+Console errors: none in any case except one `404` for a resource that is not a model file, probably the favicon. No `uncapturederror`, no device loss, no `RouterError`.
+
+Observed for case 1: `mapAsync` was called 13673 times for 99 generated tokens, which is 138 calls per token. Zen showed about 136 calls per token. The content process of the page used 98 to 323 percent CPU during generation, and Zen showed 3.5 percent. SmolLM2 on `webgpu` in Chrome produced 109 `mapAsync` calls for 92 tokens.
+
+Inferred: the `uint8` build of Qwen2.5-1.5B has the same readback pattern in both browsers, so a part of its graph likely does not run on the WebGPU provider. Chrome runs each readback about 25 times faster than Zen, so Chrome stays usable at 1.8 tokens per second and Zen does not.
+
+Answer: the slowness of case 1 is mostly specific to Gecko in its size, since Chrome runs the same row 25 times faster, but the row is also slow in Chrome, with 18 times fewer tokens per second than SmolLM2 and 138 readbacks per token, so the `uint8` dtype is a second cause.
+
+Not measured: case 4 (`q4f16` and `q4` on `webgpu` in Chrome) was not run, because the rule for it needed a rate under 1 token per second. The `doGenerate` call was not run. Only one run per case was made, so the spread between runs is not known. Headed Chrome was not tried.
