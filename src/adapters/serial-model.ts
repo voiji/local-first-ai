@@ -549,7 +549,6 @@ function tapped<T>(source: ReadableStream<T>, onPart: (part: T) => void, onEnd: 
         controller.error(reason);
       }
     },
-    cancel: (reason) => reader.cancel(reason),
   });
 }
 
