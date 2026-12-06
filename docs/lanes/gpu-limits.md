@@ -7,7 +7,7 @@
 - `src/adapters/webllm.ts`: `canLoad` returns false when `webllmGpuBlocked` is set. This is the seam that already gates `hasGPU` and `gpuMaxBuffer`. Selection, `control` and `pickPrepTargets` all read it, so no download starts.
 - `src/errors.ts`: `RouterError` takes a fourth optional argument `gpuBlock`. The message gains a suffix only when it is set. No existing message changed.
 - `src/router.ts`: `routerFailure` passes `gpuBlock` when the snapshot is blocked and the registry holds a WebLLM entry.
-- `tests/webllm-gpu-limits.test.ts`: 16 new tests.
+- `tests/webllm-gpu-limits.test.ts`: 17 new tests.
 - `README.md` known limits and `CHANGELOG.md`: one entry each.
 
 ## Seam surprises

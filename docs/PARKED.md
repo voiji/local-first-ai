@@ -359,8 +359,8 @@ clean tree, with the reason written into that file. Raising it to record a
 measured defect is legitimate growth (see "A deferral may not rest on THE BOARD
 BEING FULL" above).
 
-The board and the baseline ship empty, so the first row ever added needs that
-raise. With no board row, no suppression file to scan and no parked marker but
+A new install starts with an empty board and an empty baseline, so the first row
+ever added needs that raise. With no board row, no suppression file to scan and no parked marker but
 the canary, the gate reports nothing to hold (a `skip`), not as a pass. Where the
 installer listed a suppression file (a lint config or an allowlist), the gate
 scans it and the canary and reads `ok`.

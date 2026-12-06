@@ -52,7 +52,7 @@ for await (const chunk of result.textStream) write(chunk);
 // 2. The first answer ends. The router then starts to download one local
 //    model in the background: the best one that fits the device.
 //    `control.status` reads 'preparing' during the download.
-// 3. The download ends inside its time limit. The 'upgrade' event fires,
+// 3. The download ends. The 'upgrade' event fires,
 //    and `control.current` names the local model. Later calls get their
 //    answer from the device. A stream that is in progress stays on the
 //    model that started it.

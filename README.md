@@ -71,7 +71,7 @@ const { model, control } = aiRouter(
 In a browser page with WebGPU, this then happens:
 
 1. The first call. No local model is in the cache, so the cloud model answers at once.
-2. The first answer ends. The router starts to download one local model in the background. It picks the best model that fits the device and that passes the floor. With a memory budget of 4096 MB and the floor at 0, that model is a Llama 3.2 model with 1 billion parameters today.
+2. The first answer ends. The router starts to download one local model in the background. It picks the best model that fits the device and that passes the floor.
 3. The download ends. The `upgrade` event fires. Later answers come from the device.
 4. The next visit. The model is in the cache, so the first answer comes from the device.
 
