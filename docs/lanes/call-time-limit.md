@@ -178,6 +178,7 @@ Public names:
 | `LocalCallPhase` | type | `'queue'`, `'load'`, `'first-token'`, `'generation'` |
 | `attempt-start`, `call-stalled`, `call-slow` | events | types `AttemptStartEvent`, `CallStalledEvent`, `CallSlowEvent` |
 | `attempt-aborted` | event | type `AttemptAbortedEvent`, `{ id, reason }` |
+| `LocalEngineHeldError` | error class | `stall`, plus the fields of `LocalCallStalledError`, which it extends |
 | `control.slow` | signal | a list of `{ id, tokensPerSecond }`, empty at the start |
 | `RouterError.stalled` | field | set while a local engine is held by a call that stalled |
 
@@ -194,7 +195,7 @@ Each one is the reversible choice. The owner can change each one.
 5. **Slow marks are kept in memory.** They last until the page reloads. They are not written to `sessionStorage`, so a reload measures the model again.
 6. **A second error class, `LocalCallSlowError`.** An attempt that the router leaves needs an error for its record and for the `attempt` event. A slow attempt marks no health.
 7. **The speed is measured once per call.** The moment is 10 seconds after the first token. A model that slows down later in a long answer is not seen.
-8. **One token is four characters of text.** The providers report no token count during a stream. Round one of the review replaced the first rule, "one output part is one token".
+8. **One token is four characters of text.** The providers report no token count during a stream. Round one of the review replaced the first rule, "one output part is one token". Round three counts each Chinese, Japanese or Korean character as one token.
 9. **The default of the preparation budget comes from `DEFAULT_LOCAL_STALL_MS`.** `src/index.ts` passes it. `localStallMs` does not move the budget. Since round one of the review, `src/prepare.ts` reads the same constant and holds no literal.
 10. **Models in tests that are plain objects get no limit.** The 68 existing `createRouter` call sites pass such models. They keep their exact behavior and start no timer.
 11. **A call that is refused because the engine is held marks health too.** The refusal is the stall error itself. The candidate gets the 30 second `timeout` cooldown. The two older refusals mark nothing. Only a pinned call or a sibling model in the same call reaches this path.
@@ -202,8 +203,8 @@ Each one is the reversible choice. The owner can change each one.
 
 ### Deviations from the plan
 
-- `doGenerate` on the two engines runs on `doStream` from step A on, not from step C on. The stall limit needs the tokens too. A healthy answer that takes longer than the limit reads as a stall without them.
-- The result of such a `doGenerate` is built from stream parts. On WebLLM the raw finish reason of an answer that ended on the token limit is `stop`, not `length`. An answer with no text has one empty text part, as before.
+- `doGenerate` on transformers.js runs on `doStream` from step A on, not from step C on. Round three of the review put WebLLM back on the `doGenerate` of the provider. The stall limit needs the tokens too. A healthy answer that takes longer than the limit reads as a stall without them.
+- The result of such a `doGenerate` is built from stream parts. On WebLLM that cost the usage and the raw finish reason `length`, which Chrome showed, so round three took WebLLM off this path. An answer with no text has one empty text part, as before.
 - If another model can serve, a stall after the first token of a `doGenerate` is a failed attempt, and the next candidate answers. The plan names this case for streams only. Nothing reached the caller, so the router can go on.
 - The plumbing in `src/adapters/serial-model.ts` and the error classes were written before their tests. Every test of steps A, B and C was seen to fail before the router code of its step existed. The tests of the configuration keys passed on their first run, because the keys were written in the same edit.
 - A call that arrives while the engine is held rejects at once with the stall error. This includes the warm-up call of a preparation. A preparation that is already in the queue keeps waiting, as before.
@@ -256,9 +257,41 @@ For a stall, `laterServes` leaves out the models of the same provider. The owner
 
 A call on a local-only router can now wait without end. The application must offer the abort. The README shows a snippet for it.
 
+### Review fixes, round three
+
+A second review and the first Chrome run named eight items. This is what was done.
+
+Item A, the fallback branch. The stream of the WebLLM provider cannot deliver the usage or the finish reason. The evidence is in `node_modules/@browser-ai/web-llm/dist/index.mjs`, in `doStream`. The provider sets `stream_options: { include_usage: true }` itself. Its loop skips a chunk with no choice before it reads `chunk.usage`, and the usage chunk of MLC has no choice. The raw finish reason is fixed to `abort`, `tool-calls` or `stop`. There is no hook for either field. So WebLLM `doGenerate` runs on the `doGenerate` of the provider again, and its result is that of main. The adapter says `generateOn: 'provider'` to `loadFirst`. A test pins the result through the adapter: the usage object, the raw finish reason and the empty text part come back untouched. transformers.js stays on the stream. Its `doGenerate` and its `doStream` read one generation stream, and both report the usage and the raw reason `stop`.
+
+For a call on the `doGenerate` of the provider, the stall limit covers the queue and the load. The speed is read after the call, from `usage.outputTokens` over the time of the generation. The time of the load does not count. A generation shorter than 10 seconds and a result with no token count are not measured. The call is never left.
+
+Item B. `laterServes` also asks the adapter whether the later model is available or can load now. `RouterDeps.canServe` lets a test pass the answer of its own adapter. The test builds the exact case on the transformers.js adapter with a Worker: model A holds the Worker and is slow, model B is refused by the Worker, and the call returns the answer of A. WebLLM `doGenerate` has no mid-call move after item A, so the case cannot occur there.
+
+Item C. A generation on the `doGenerate` of the provider is opaque (`EngineCalls.opaque`). A call that waits in the queue behind it does not count that wait. The test holds a second call for three minutes behind the first. Both succeed with no `call-stalled` and no cooldown.
+
+Item D. A speed window with no text is asked again one window later, and the whole time since the first output counts. One token every 13 seconds is marked slow at the second window and left for the cloud.
+
+Item E. `estimateTokens` in `src/router.ts` counts each Han, Hiragana, Katakana or Hangul character as one token and every four other characters as one token. The rule is stated at `LOCAL_CHARS_PER_TOKEN` and in the README.
+
+Item F. A call that arrives at a held engine and that another model can serve is refused with `LocalEngineHeldError`. The class extends `LocalCallStalledError` and is a refusal, so no health is marked. A call that no other model can serve waits in the queue (`EngineCalls.waitBehindHold`) and reports `call-stalled`. A pinned call and a call whose other candidate is in a cooldown have tests.
+
+Item G. The doc of `moveOf` now says who fires `upgrade` for which answer. The code did not change. The README has the sentence on `minLocalQuality`.
+
+Item H. Two local models of one engine on the slow path have a test: the slow model is left, and the other model answers after the engine is free. The test of item D covers a gap between outputs that is longer than the window.
+
+Lane tests that changed in this round are these. Four tests of "the engine of an abandoned call" now make their stalled call a stream call. A WebLLM `doGenerate` shows no stall after the load. The test of the refusal on arrival expects a `LocalEngineHeldError` that carries the first stall, not the same object. Three tests of the arrival rule replace one test. Its name began "a call that is refused because the engine is held". No test from before the lane changed.
+
+The tests of this round were written before the code of their item. They were not run red first. Each rule was then removed in turn, and the test of that rule failed.
+
+Open in item F. If the pool of a call that is not pinned is empty because the engine is held, the call still fails at once. The real adapter answers `canLoadEntry` with false during the hold, so `pickCandidates` never offers the model. The call gets `RouterError` with `no-eligible-candidates` and the stalled note. The fix is a few lines in `pickCandidates`: if the pool is empty, offer the models whose engine is held. It has no honest test today, because `pickCandidates` asks the adapters of the page and a test cannot put a hold on those. Option 1: let `pickCandidates` use `RouterDeps.canServe` too, and then add the fallback with a test. Option 2: leave it, and the call fails at once with an error that names the hold.
+
+The warm-up call of a preparation (`src/prep-trigger.ts`) is refused at a held engine with `LocalEngineHeldError`. The test shows that. Nothing starts that preparation again by itself after the hold ends. `src/index.ts` marks health for the failed target from the classified kind, which is `timeout`, and goes to the next target or stops. A fix needs `src/prepare.ts` or `src/prep-trigger.ts`, which are not on the allowlist for this.
+
+A window of the speed measure counts the whole time since the first output. So a call that stalls after its first token and then writes on can be marked slow at a later window. A call that recovers and ends at once is not marked.
+
 ### Existing tests
 
-No test from before the lane was changed: not in the first build, not in round one of the review, not for the owner rule. One existing test, `createPrepare > a load that ends inside the budget is never reported as slow`, failed once in six full runs. It waits on a real timer of 100 ms. It passes alone and passed in the other five runs.
+No test from before the lane was changed: not in the first build, not in any review round, not for the owner rule. One existing test, `createPrepare > a load that ends inside the budget is never reported as slow`, failed once in six full runs. It waits on a real timer of 100 ms. It passes alone and passed in the other five runs.
 
 ### Not done
 
@@ -274,7 +307,7 @@ If the router leaves a slow `doGenerate` attempt and every later candidate then 
 
 The stall limit on a real Worker path is not tested. The rule that the call keeps its turn is the same code as with no Worker.
 
-The rule "four characters are one token" is an estimate and is not measured against a tokenizer. Text in Chinese, Japanese or Korean has fewer characters per token, so the estimate reads too low there. The tool call reader of both providers holds text back while it looks for a tool call. The parts of such an answer arrive in groups, and the estimate does not depend on the groups.
+The token estimate of the stream path is not measured against a tokenizer. Since round three, each Han, Hiragana, Katakana or Hangul character counts as one token. The tool call reader of both providers holds text back while it looks for a tool call. The parts of such an answer arrive in groups, and the estimate does not depend on the groups.
 
 The move of `control.current` after a slow mark has no test through `aiRouter()`. A slow mark needs a call on a local engine, and `aiRouter()` has no seam for a fake engine. The tests cover the decision (`moveOf`). The wiring in `buildControl` is read from the code.
 

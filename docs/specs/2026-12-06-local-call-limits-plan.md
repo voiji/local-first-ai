@@ -92,5 +92,6 @@ Each step ends in its own commits. If a step needs a behavior that this plan doe
 - [x] docs (`README.md`, `CHANGELOG.md`, `docs/DESIGN.md`, the lane report)
 - [x] review fixes, round one (the ten items of the reviewer. The lane report lists them under "Review fixes, round one")
 - [x] the owner rule for a stall (if another model can serve, move on, otherwise wait and report. The lane report has it under "The owner rule for a stall")
+- [x] review fixes, round three (items A to H. The lane report lists them under "Review fixes, round three")
 - [ ] review
 - [ ] merge, sweep, gates

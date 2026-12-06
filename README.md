@@ -265,6 +265,7 @@ Four errors of local engines show up as the cause of an attempt:
 - `LocalEngineUnusableError`: the engine is off until the page reloads.
 - `LocalWorkerHeldError`: the Worker of the engine already runs another model.
 - `LocalCallStalledError`: the engine gave no sign of life for the stall limit, and the router moved on to another model. It carries `model`, `phase` and `silentMs`.
+- `LocalEngineHeldError`: the call arrived at an engine that a stalled call still holds, and another model took the call. It carries `stall`, the `LocalCallStalledError` of that call.
 - `LocalCallSlowError`: the model wrote fewer tokens per second than the speed floor, and another candidate took the call. It carries `model`, `tokensPerSecond` and `floor`.
 
 ### Stalled and slow local models
@@ -302,25 +303,36 @@ try {
 
 `showNotice` and `render` are functions of your application.
 
-The router cannot stop a local engine. When the router moves on, the stall holds the whole engine, not one model. The call that the router left keeps the engine until that call ends. Until then, every model of that engine reads as not available. A call on one of them is refused at once with the same error. When the call ends, its answer is dropped and the models are available again. If the call never ends, the models stay unavailable until the page reloads.
+The router cannot stop a local engine. When the router moves on, the stall holds the whole engine, not one model. The call that the router left keeps the engine until that call ends. Until then, every model of that engine reads as not available. A call that arrives in that time and that another model can serve is refused at once with `LocalEngineHeldError`. The router marks no cooldown for that refusal. A call that no other model can serve waits in the queue of the engine, and `call-stalled` reports the wait. When the call that was left ends, its answer is dropped and the models are available again. If the call never ends, the models stay unavailable until the page reloads.
 
-**The speed floor.** The router measures the speed of a local model once per call, 10 seconds after the first token. An answer that ends sooner is not measured. A model that writes no text at all in that time is not measured: that is a stall.
+**The speed floor.** The router measures the speed of a local model once per call. On a stream it asks 10 seconds after the first token. An answer that ends sooner is not measured. If no more text arrived by then, the router asks again 10 seconds later, and the whole time since the first token counts. So a model that writes one token every 13 seconds is measured as slow. A model that writes nothing more at all is a stall, not a slow model.
 
-The speed is an estimate. The engines report no token count during a stream. The router counts the characters of text after the first output, and four characters count as one token. It divides by the time since the first token.
+On a stream the speed is an estimate, because the engines report no token count during a stream. The router counts the text after the first output. Each Chinese, Japanese or Korean character (Han, Hiragana, Katakana, Hangul) counts as one token. Every four other characters count as one token. The router divides by the time since the first token.
 
 If the speed is below `minLocalTokensPerSecond`:
 
 - The `call-slow` event fires with the estimated speed, and the model appears in `control.slow`.
 - A slow model ranks after every model that is not slow. If no other model can serve, the slow model still serves.
-- If a later candidate is in no cooldown, a `generateText` call moves to it at once. The slow attempt is recorded with `LocalCallSlowError`. If there is none, the call runs to its end.
+- If a later candidate is in no cooldown, a `generateText` call moves to it at once. The slow attempt is recorded with `LocalCallSlowError`. If there is none, the call runs to its end. A later candidate must also be able to load now: a model that a Worker refuses does not count.
 - If the slow model is the one in `control.current` and another model can serve, `control.current` moves to that model. No `upgrade` event fires for this move.
 - With `streamText`, the stream goes on, because its tokens reached you.
 
 The router gives up the slow answer for the later candidate. If every later candidate then fails, the call fails with `RouterError`, and the slow answer is lost. The `attempts` of the error start with the `LocalCallSlowError`.
 
+Take a lowered `minLocalQuality` and a cloud model. A local row that is measured below the speed floor is then left for the cloud after the window.
+
 A slow mark lasts until the page reloads. The router never removes a mark, and a later fast answer does not clear it. So a mark from one bad moment stays.
 
-With `generateText`, the router runs a local model on the stream of the engine and gives you one result at the end. That is how it sees each token. A call with tools is the exception. It runs on the `doGenerate` of the engine, because the WebLLM stream drops the text after a tool call. For such a call the speed is not measured, and the stall limit covers the queue and the load only.
+What the router can see during a call differs by engine:
+
+| Call | Where it runs | Stall limit | Speed floor |
+|---|---|---|---|
+| `streamText`, WebLLM or transformers.js | the stream of the engine | every phase | measured during the call, and the stream goes on |
+| `generateText`, transformers.js, no tools | the stream of the engine | every phase | measured during the call, and the call can move to another model |
+| `generateText`, WebLLM | the `doGenerate` of the engine | queue and load only | measured after the call, from the token count that the engine reports |
+| `generateText` with tools, both engines | the `doGenerate` of the engine | queue and load only | measured after the call |
+
+WebLLM `generateText` stays on the `doGenerate` of the engine, because the WebLLM stream drops the token usage and the finish reason. So a slow WebLLM `generateText` call is never left in the middle. If it was below the floor, `call-slow` fires after the call, and the model is marked slow for later calls. A generation shorter than 10 seconds is not measured. A result with no output token count is not measured. A call that waits in the queue behind such a generation is not a stall.
 
 An abort from your `abortSignal` ends a call on WebLLM or transformers.js at once. An engine that does not answer the abort changes nothing in this. On the Prompt API, the browser handles the abort.
 

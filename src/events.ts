@@ -67,9 +67,12 @@ export interface CallStalledEvent {
  * the floor (`minLocalTokensPerSecond`). The model is marked slow from then on
  * (`control.slow`).
  *
- * `tokensPerSecond` is an estimate, not a token count of the engine: the
- * characters of text that the model wrote after its first output part, over
- * four, over the seconds that passed since that part.
+ * On a stream, `tokensPerSecond` is an estimate, not a token count of the
+ * engine: the estimated tokens of the text that the model wrote after its
+ * first output part (`estimateTokens`, the rule is at `LOCAL_CHARS_PER_TOKEN`),
+ * over the seconds that passed since that part. For a call on the provider's
+ * `doGenerate` it is measured after the call: the output tokens that the
+ * engine reports, over the seconds of the generation.
  */
 export interface CallSlowEvent {
   readonly id: string;
