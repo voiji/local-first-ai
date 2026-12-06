@@ -2,6 +2,7 @@ import { describe, expect, it } from 'bun:test';
 import type { LanguageModelV4GenerateResult, LanguageModelV4StreamPart, LanguageModelV4Usage } from '@ai-sdk/provider';
 import type { AvailabilitySnapshot } from '../src/availability';
 import { FailedFinishError } from '../src/errors';
+import { createRouter } from '../src/router';
 import { resultOfParts } from '../src/streaming';
 import { settle } from './helpers/fake-clock';
 import { createFakeEngine, type FakeCall, type FakeEngine } from './helpers/fake-engine';
@@ -14,6 +15,7 @@ import {
   harness,
   LOCAL,
   readAll,
+  registryOf,
   StopPressed,
   stateOf,
 } from './helpers/limits-harness';
@@ -966,5 +968,36 @@ describe('a caller abort from inside a listener of a limit event wins, as every 
     // The speed was measured before the abort, so the mark stays.
     expect(h.slow.speedOf(LOCAL.id)).toBe(0.1);
     expect(h.clock.pending()).toBe(0);
+  });
+});
+
+describe('two models of one engine share the start of a generation that shows no token', () => {
+  it('a call on the second model, behind a generation of the first, reports at the bound of that generation', async () => {
+    const a = opaque();
+    const b = createFakeEngine({ generateOn: 'provider', queue: a.queue, id: 'b' });
+    const SECOND_MODEL = entry('webllm/local-b', { provider: 'webllm', local: true, quality: 0.55, costTier: 'free' });
+    const h = harness({
+      engine: a,
+      availability: { ...AVAILABILITY, cachedModels: new Set([LOCAL.id, SECOND_MODEL.id]) },
+      more: [{ entry: SECOND_MODEL, model: b.model }],
+    });
+    // A router of the same page that holds the second model and the cloud model.
+    const other = createRouter({ ...h.deps, registry: registryOf([SECOND_MODEL, CLOUD]) });
+    // The generation of the first model begins now and never ends.
+    void h.router.doGenerate(call());
+    await settle();
+    expect(a.generates).toHaveLength(1);
+    await h.clock.advance(4 * MINUTE);
+    const late = other.doGenerate(call());
+    await settle();
+    expect(h.starts).toEqual([{ id: LOCAL.id }, { id: SECOND_MODEL.id }]);
+    await h.clock.advance(MINUTE - SECOND);
+    expect(h.stalls).toEqual([]);
+    expect(await stateOf(late)).toBe('pending');
+    await h.clock.advance(SECOND);
+    // The generation is five limits old. The call waited for one of them.
+    expect(h.stalls).toEqual([{ id: SECOND_MODEL.id, phase: 'queue', silentMs: MINUTE }]);
+    expect((await late).content).toEqual(CLOUD_ANSWER);
+    expect(b.generates).toHaveLength(0);
   });
 });
