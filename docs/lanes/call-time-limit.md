@@ -281,3 +281,32 @@ The move of `control.current` after a slow mark has no test through `aiRouter()`
 A committed stream that nobody reads and nobody cancels keeps its listener on the engine. It also keeps its turn on the engine, by the queue rule that existed before this lane. Both end with the stream. A fix needs a way to see that a stream has no reader, and the platform gives none short of a `FinalizationRegistry`.
 
 A stall before the first token can leave a generation that nobody reads. The provider call started before the stall and waits for the engine. If the engine wakes up, WebLLM runs that generation to its end. It registers its abort listener after the abort of the signal, so the listener never runs. The engine stays marked for that time and the answer is dropped. Nothing in this lane shortens that generation.
+
+## Chrome check of the limits
+
+The check ran in Google Chrome 158.0.8127.108 (headless, installed build, through Playwright), with `--enable-unsafe-webgpu --enable-features=Vulkan`. Each profile was fresh. The page came from the lane fixture server on port 3207, with a bundle built from the lane. The device memory budget was set to 1 000 000 MB so that the memory rule held no model back. The harness, the result files and the event logs are in the session scratchpad under `call-limits-check/results/`. The console held no warning and no error in any case.
+
+| Case | Expectation | Observed | Result |
+| --- | --- | --- | --- |
+| A, SmolLM2 WebLLM, defaults, cold | Readable answers, `attempt-start` then `attempt` ok per call, no stall, no slow, `control.slow` empty | Three answers. "The capital of France is Paris." (8.2 s cold load), a 40-token stream, and the same sentence again (0.1 s). Three clean `attempt-start` and `attempt` pairs. No `call-stalled`, no `call-slow`, `control.slow` empty. `usage` holds empty objects. | PASS, with finding 1 |
+| B, Qwen3.5-2B WebLLM, defaults | Same as A, and no thinking text | Three readable answers, the first after a 24.6 s cold load. No `<think>` block and no text with "think" in any answer. Same events as A. | PASS, with finding 1 |
+| C, SmolLM2 transformers.js, webgpu | Same as A | `doGenerate` answered after a 11.8 s cold load, `doStream` gave 28 deltas. Clean event pairs, no stall, no slow. `usage` holds counts (42 in and 6 out). | PASS |
+| D, `maxOutputTokens: 5`, SmolLM2 WebLLM | Record the finish reason and usage | The answer "In the year 2" ended with unified `stop` and raw `stop`. `usage` holds empty objects. | Recorded, see finding 2 |
+| E, `localStallMs: 300`, cold, alone | The call succeeds, `call-stalled` fires during the load, no `RouterError` | The call answered after 7.3 s. 16 `call-stalled` events fired, 15 with phase `load` and 1 with phase `first-token`. `silentMs` ran from 303 up to 2105 and reset after each sign of life. No error. | PASS |
+| F, `minLocalTokensPerSecond: 100000`, Qwen3.5-2B, 400 tokens | The call returns its answer, `call-slow` fires once, `control.slow` lists the model | `generateText` shape: the 1 765 character answer returned after 14.8 s. One `call-slow` at 13.4 s with 39.1 tokens per second. `control.slow` held the model. A stream run gave one `call-slow` with 35.6 and the answer ran to its end. | PASS |
+| G, abort after 1 s, warm | Quick rejection, `attempt-aborted`, the next call succeeds | The call rejected with `AbortError` 1 ms after the abort. `attempt-aborted` fired once and no `attempt` followed. The next call answered in 169 ms. | PASS |
+| H, two calls at once | Both succeed with their own text, events pair | H1 answered "The capital of France is Paris" and H2 gave its own list of colours. Two `attempt-start` events, then two `attempt` ok events. | PASS |
+
+SmolLM2 finished the long story in 6.4 s, which is shorter than the 10 s window, so case F ran on Qwen3.5-2B as the task allows. SmolLM2 gave no `call-slow` in that run, as the documented rule says.
+
+### Findings
+
+1. **`usage` of WebLLM is empty after the lane change.** On `doGenerate` of WebLLM the result holds `{ inputTokens: {}, outputTokens: {}, raw: {} }` in cases A, B, D, E, F and H. The base commit `5e766c2` gave `inputTokens.total` 42 and `outputTokens.total` 7 for the same call, run in the same Chrome with a bundle built from the base. The streams of WebLLM have empty usage on both builds, so the generate path now carries what the stream carries. A caller that reads `usage.outputTokens.total` from `generateText` on WebLLM gets nothing. The transformers.js `doGenerate` is not affected (counts 42 and 6).
+2. **The raw finish reason of a truncated WebLLM answer is `stop`.** The base gave raw `length` for the 5-token call of case D and the lane gives raw `stop`. The unified reason is `stop` on both. The lane doc names this in Surprises, item 6. The run confirms it. The caller cannot tell a truncated answer from a finished one on WebLLM, with the unified reason or the raw one.
+3. **The speed estimate matches the real speed.** In the stream run of F, 396 text deltas arrived in 11.6 s after the first token, which is 34.2 tokens per second. The router reported 35.6, which is the estimate from characters over four. The estimate is 4 percent above the delta rate. The `usage` count was empty, so the comparison with `usage.outputTokens` was not possible.
+4. **The events carry the model id and no call id.** In case H the two `attempt-start` events and the two `attempt` events are identical in shape. A listener cannot pair an `attempt` with its call when two calls run on one model. The README documents the payload `{ id }`, so this is as documented.
+5. **`call-stalled` fires often during a healthy cold load at 300 ms.** The load reports progress in bursts with gaps of about 300 ms to 2 s. This is expected for the small limit of case E. The default of 60 s was never near a stall in cases A, B and C.
+
+### Not measured
+
+The default stall limit of 60 s never fired, because no call in Chrome was silent for that long. The move to another model after a stall or a slow mark needs a second model, and this machine has no cloud key, so only the wait path of both limits ran in a browser. A `doStream` with a caller abort was not run. Cases D and G ran on one machine and one Chrome build. Transformers.js ran on WebGPU only, and the case C stream got `finishReason` `stop` at 28 tokens against a limit of 40, which was not checked against the base.
