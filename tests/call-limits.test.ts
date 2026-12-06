@@ -23,7 +23,14 @@ import { createHealth, createSlowMarks, type Health, type SlowMarks } from '../s
 import { moveOf, slowLast } from '../src/pipeline/ranking';
 import { warmUpLoader } from '../src/prep-trigger';
 import type { Registry, RegistryEntry } from '../src/registry';
-import { createRouter, estimateTokens, type RouterConfig, type RouterDeps, routerFailure } from '../src/router';
+import {
+  createRouter,
+  estimateTokens,
+  LOCAL_SPEED_MIN_TOKENS,
+  type RouterConfig,
+  type RouterDeps,
+  routerFailure,
+} from '../src/router';
 import { resultOfParts } from '../src/streaming';
 import type { ModelId } from '../src/types/branded';
 import { createFakeClock, type FakeClock, settle } from './helpers/fake-clock';
@@ -1615,9 +1622,10 @@ describe('review round three', () => {
       const h = harness({ engine: opaque() });
       const pending = h.router.doGenerate(call());
       await settle();
-      await h.clock.advance(20 * SECOND);
+      // Round four: 100 tokens, because an answer under 64 tokens is not measured.
+      await h.clock.advance(200 * SECOND);
       expect(h.slows).toEqual([]);
-      h.engine.generates[0]?.answer(TEXT, { usage: usageOf(42, 10) });
+      h.engine.generates[0]?.answer(TEXT, { usage: usageOf(42, 100) });
       expect((await pending).content).toBe(TEXT);
       expect(h.slows).toEqual([{ id: LOCAL.id, tokensPerSecond: 0.5 }]);
       expect(h.slow.speedOf(LOCAL.id)).toBe(0.5);
@@ -1804,5 +1812,112 @@ describe('review round three', () => {
     expect((await pending).content).toEqual([{ type: 'text', text: 'from the other model' }]);
     expect(h.attempts.map((a) => a.ok)).toEqual([false, true]);
     expect(h.attempts[0]?.error).toBeInstanceOf(LocalCallSlowError);
+  });
+});
+
+describe('review round four', () => {
+  const SECOND = 1_000;
+  const usageOf = (output: number): LanguageModelV4GenerateResult['usage'] => ({
+    inputTokens: { total: 4000, noCache: undefined, cacheRead: undefined, cacheWrite: undefined },
+    outputTokens: { total: output, text: undefined, reasoning: undefined },
+  });
+  const TEXT: LanguageModelV4GenerateResult['content'] = [{ type: 'text', text: 'from the engine' }];
+  const opaque = (): FakeEngine => createFakeEngine({ generateOn: 'provider' });
+  const afterCall = async (seconds: number, output: number): Promise<Harness> => {
+    const h = harness({ engine: opaque() });
+    const pending = h.router.doGenerate(call());
+    await settle();
+    await h.clock.advance(seconds * SECOND);
+    h.engine.generates[0]?.answer(TEXT, { usage: usageOf(output) });
+    await pending;
+    return h;
+  };
+
+  it('1: a long prompt with a short answer is not measured: 20 seconds and 12 tokens mark nothing', async () => {
+    const h = await afterCall(20, 12);
+    expect(h.slows).toEqual([]);
+    expect(h.slow.all().size).toBe(0);
+  });
+
+  it('1: an answer of 64 tokens is long enough to measure, and one of 63 is not', async () => {
+    expect(LOCAL_SPEED_MIN_TOKENS).toBe(64);
+    const marked = await afterCall(200, 64);
+    expect(marked.slows).toEqual([{ id: LOCAL.id, tokensPerSecond: 0.32 }]);
+    expect(marked.slow.speedOf(LOCAL.id)).toBe(0.32);
+    expect((await afterCall(200, 63)).slows).toEqual([]);
+  });
+
+  it('2: behind a generation that shows no token and never ends, a queued call moves to the cloud at the bound', async () => {
+    const h = harness({ engine: opaque() });
+    // The first call holds the turn and never ends.
+    void h.router.doGenerate(call());
+    const second = h.router.doGenerate(call());
+    await settle();
+    expect(h.engine.generates).toHaveLength(1);
+    await h.clock.advance(5 * MINUTE - SECOND);
+    expect(h.stalls).toEqual([]);
+    expect(await stateOf(second)).toBe('pending');
+    await h.clock.advance(SECOND);
+    expect((await second).content).toEqual(CLOUD_ANSWER);
+    expect(h.stalls).toEqual([{ id: LOCAL.id, phase: 'queue', silentMs: 5 * MINUTE }]);
+  });
+
+  it('2: local only, the queued call reports at the bound and waits, and answers when the engine is free', async () => {
+    const h = harness({ engine: opaque(), withCloud: false });
+    const first = h.router.doGenerate(call());
+    const second = h.router.doGenerate(call());
+    await settle();
+    await h.clock.advance(5 * MINUTE - SECOND);
+    expect(h.stalls).toEqual([]);
+    await h.clock.advance(SECOND + MINUTE);
+    expect(h.stalls).toEqual([
+      { id: LOCAL.id, phase: 'queue', silentMs: 5 * MINUTE },
+      { id: LOCAL.id, phase: 'queue', silentMs: 6 * MINUTE },
+    ]);
+    expect(await stateOf(second)).toBe('pending');
+    h.engine.generates[0]?.answer(TEXT);
+    await first;
+    await settle();
+    h.engine.generates[1]?.answer(TEXT);
+    expect((await second).content).toBe(TEXT);
+  });
+
+  it('3: after a silence as long as the stall limit, no speed timer waits, and the next output starts one', async () => {
+    const h = harness({ withCloud: false });
+    const pending = h.router.doGenerate(call());
+    await settle();
+    h.engine.calls[0]?.token('one');
+    await h.clock.advance(30 * SECOND);
+    // The stall timer and the speed timer.
+    expect(h.clock.pending()).toBe(2);
+    await h.clock.advance(90 * SECOND);
+    // The stall rule owns the call: only its timer waits.
+    expect(h.clock.pending()).toBe(1);
+    h.engine.calls[0]?.token(' two');
+    await settle();
+    expect(h.clock.pending()).toBe(2);
+    h.engine.calls[0]?.finish();
+    await pending;
+    expect(h.slows).toEqual([]);
+    expect(h.clock.pending()).toBe(0);
+  });
+
+  it('3: a stream that nobody waits for stops its speed timer after the stall limit too', async () => {
+    const h = harness({ withCloud: false });
+    const { stream } = await (async () => {
+      const pending = h.router.doStream(call());
+      await settle();
+      h.engine.calls[0]?.token('one');
+      await settle();
+      return pending;
+    })();
+    await h.clock.advance(2 * MINUTE);
+    expect(h.clock.pending()).toBe(0);
+    h.engine.calls[0]?.token(' two');
+    await settle();
+    expect(h.clock.pending()).toBe(1);
+    h.engine.calls[0]?.finish();
+    await readAll(stream);
+    expect(h.clock.pending()).toBe(0);
   });
 });

@@ -77,6 +77,21 @@ export const DEFAULT_MIN_LOCAL_TOKENS_PER_SECOND = 1;
 export const LOCAL_SPEED_WINDOW_MS = 10_000;
 
 /**
+ * The speed that is read after a call (`speedAfterCall`) includes the time
+ * that the engine reads the prompt. The provider passes on no decode rate of
+ * the engine. So an answer with fewer output tokens than this is not measured:
+ * its time is mostly prompt reading, and an uncertain result marks nothing.
+ */
+export const LOCAL_SPEED_MIN_TOKENS = 64;
+
+/**
+ * A call that waits in the queue behind a generation that shows no token is
+ * not silent, for this many stall limits of that generation. After that the
+ * queued call follows the stall rule like any other.
+ */
+export const OPAQUE_QUEUE_STALL_LIMITS = 5;
+
+/**
  * The rule of the token estimate for the speed of a local model on its stream.
  * The engines report no token count during a stream, and the size of a stream
  * part differs per engine. So the router counts text: each Han, Hiragana,
@@ -206,9 +221,11 @@ async function runFailover(
 
 /**
  * True if a candidate after `index` serves at this moment: it is in no health
- * cooldown, and its adapter says that it is available or can load now. A Worker
- * that another model holds, for example, makes a model unable to load. The candidates of a call were healthy when the call began, and one
- * of them can fail for another call in the meantime. The router leaves a slow
+ * cooldown, and its adapter says that it is available or can load now. For
+ * example, while a Worker of an engine is held, the adapter says no for every
+ * model that is not the holder (`owners.blocks`). The candidates of a call
+ * were healthy when the call began, and one of them can fail for another call
+ * in the meantime. The router leaves a slow
  * or a stalled attempt only for a candidate that serves.
  *
  * `after: 'stall'` leaves out the candidates of the same provider. A local

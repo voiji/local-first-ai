@@ -387,22 +387,22 @@ The engine of a call that was left:
 - A call that no other model can serve is not refused. The watch says so to the engine (`EngineCalls.waitBehindHold`), the call waits for its turn, and `call-stalled` reports the wait. A pinned call is such a call.
 - The mark is for the engine, not for one model, because the queue is one per engine.
 - A late answer has no reader. The promise of the call that was left settles into a race that is over. On the Worker path of transformers.js the kept turn is what stops a late message from reaching a later call.
-- An abort of the caller alone marks nothing. If the engine never answers it, the next call stalls in the queue after the limit. If the router then moves on, that stall marks the engine. A WebLLM `doGenerate` that holds the turn is the exception: the call behind it waits with no event.
+- An abort of the caller alone marks nothing. If the engine never answers it, the next call stalls in the queue after the limit. If the router then moves on, that stall marks the engine. Behind a `doGenerate` that shows no token, the limit for the queue is longer (`OPAQUE_QUEUE_STALL_LIMITS`).
 
 `doGenerate` on transformers.js runs on `doStream`. `generateOnStream` reads the stream to its end and `resultOfParts` builds the result. Without it no token is visible, and a healthy answer longer than the limit reads as a stall. Nothing reaches the caller before the end, so a failure at any point is a failed attempt.
 
 `doGenerate` on WebLLM runs on the `doGenerate` of the provider (`generateOnProvider`). The stream of the WebLLM provider drops the usage chunk of the engine and reports the raw finish reason `stop` for every normal end. A result must not get worse, so the adapter says `generateOn: 'provider'` to `loadFirst`. No token is visible on that path. These rules follow:
 
 - The stall limit covers the queue and the load only.
-- The generation is opaque (`EngineCalls.opaque`). A call that waits in the queue behind it is not silent: the watch does not count that wait, emits nothing and holds nothing.
-- The speed is read after the call (`speedAfterCall`): the output tokens of `usage` over the time of the generation. Nothing is estimated. A generation shorter than 10 seconds or a result with no token count is not measured.
+- The generation is opaque (`EngineCalls.opaque`). A call that waits in the queue behind it is not silent, for `OPAQUE_QUEUE_STALL_LIMITS` (5) stall limits. The count runs from the last sign of life of the engine. After that bound the queued call follows the stall rule and reports with the phase `queue`.
+- The speed is read after the call (`speedAfterCall`): the output tokens of `usage` over the time of the generation. Nothing is estimated. A generation shorter than 10 seconds or a result with no token count is not measured. An answer with fewer than `LOCAL_SPEED_MIN_TOKENS` (64) output tokens is not measured.
 - Below the floor the model is marked slow for later calls. The call itself is never left.
-- The time of the generation includes the time that the engine reads the prompt. A long prompt with a short answer can read as slow.
-- A generation that never ends reports nothing, and neither does a call that waits behind it.
+- The time of the generation includes the time that the engine reads the prompt. The provider passes on no decode rate of the engine, so the router cannot take that time out. The 64 token minimum keeps a short answer after a long prompt unmarked.
+- A generation that never ends reports nothing itself.
 
 So mid-call failover for a slow model exists for `doGenerate` on transformers.js only. A stream never changes its model after the first token, on either engine.
 
-A `doGenerate` call that carries tools runs on the same path on both engines. The stream of the WebLLM provider drops the text that follows a tool call, and its `doGenerate` keeps that text. Such a call runs on the `doGenerate` of the provider. No token is visible there. So the stall limit covers the queue and the load only, and the speed is not measured. A caller abort still wins at once.
+A `doGenerate` call that carries tools runs on the same path on both engines. The stream of the WebLLM provider drops the text that follows a tool call, and its `doGenerate` keeps that text. Such a call runs on the `doGenerate` of the provider. No token is visible there. So such a call is opaque on transformers.js too: the stall limit covers the queue and the load only, and the speed is read after the call. A caller abort still wins at once.
 
 Two more rules of the stall limit:
 
@@ -416,7 +416,7 @@ The speed floor (`minLocalTokensPerSecond`, default 1):
 - The watch counts the text at the moment the engine produces it. A slow reader does not make a model slow.
 - A stream part is not a token. WebLLM sends about one token per part, and transformers.js sends about one word.
 - The speed on a stream is an estimate: the tokens of the text after the first output part (`estimateTokens`), over the real time since that part. The rule of the estimate is at `LOCAL_CHARS_PER_TOKEN` in `src/router.ts`.
-- The watch asks 10 seconds after the first output part. If that window holds no text, it asks again one window later, and the whole time counts. The first window that holds text decides, once per call.
+- The watch asks 10 seconds after the first output part. If that window holds no text, it asks again one window later, and the whole time counts. When the silence reaches the stall limit, the speed timer stops, and the next output part starts the measure again. The first window that holds text decides, once per call.
 - An answer that ends inside the 10 seconds is not measured. After a timer that ran late, because the device slept, the measure starts again.
 - A total silence after the first output part is never a speed. The stall limit reports it.
 - After a `call-stalled` event in the generation phase, the next output part starts the measure again, from zero tokens.

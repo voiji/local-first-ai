@@ -220,8 +220,10 @@ export interface Config {
    * The speed floor of a local model (WebLLM, transformers.js), in tokens per
    * second. On a stream the router estimates the speed from the text, 10
    * seconds after the first token, once per call. An answer that ends sooner is
-   * not measured. A WebLLM `doGenerate` is measured after the call, from the
-   * token count of the engine.
+   * not measured. A WebLLM `doGenerate`, and a `doGenerate` with tools on
+   * transformers.js too, shows no token during the call. It is measured after
+   * the call, from the token count of the engine, if the answer has at least 64
+   * output tokens.
    *
    * Below the floor the router emits `call-slow` and marks the model slow
    * (`control.slow`). A slow model ranks after every model that is not slow,

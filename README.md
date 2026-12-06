@@ -329,12 +329,14 @@ What the router can see during a call differs by engine:
 |---|---|---|---|
 | `streamText`, WebLLM or transformers.js | the stream of the engine | every phase | measured during the call, and the stream goes on |
 | `generateText`, transformers.js, no tools | the stream of the engine | every phase | measured during the call, and the call can move to another model |
-| `generateText`, WebLLM | the `doGenerate` of the engine | queue and load only | measured after the call, from the token count that the engine reports |
+| `generateText`, WebLLM | the `doGenerate` of the engine | queue and load only | measured after the call, from the token count that the engine reports, for an answer of 64 tokens or more |
 | `generateText` with tools, both engines | the `doGenerate` of the engine | queue and load only | measured after the call |
 
-WebLLM `generateText` stays on the `doGenerate` of the engine, because the WebLLM stream drops the token usage and the finish reason. So a slow WebLLM `generateText` call is never left in the middle. If it was below the floor, `call-slow` fires after the call, and the model is marked slow for later calls. A generation shorter than 10 seconds is not measured. A result with no output token count is not measured. A call that waits in the queue behind such a generation is not a stall.
+WebLLM `generateText` stays on the `doGenerate` of the engine, because the WebLLM stream drops the token usage and the finish reason. So a slow WebLLM `generateText` call is never left in the middle. If it was below the floor, `call-slow` fires after the call, and the model is marked slow for later calls. A generation shorter than 10 seconds is not measured. A result with no output token count is not measured. An answer with fewer than 64 output tokens is not measured.
 
-Two limits follow for WebLLM `generateText`. A generation that never ends reports nothing, and every call behind it in the queue waits with no event. Only your abort ends such a call. The time of the generation includes the time that the engine reads the prompt. So a long prompt with a short answer can mark a healthy model slow.
+The time of such a generation includes the time that the engine reads the prompt. A short answer is mostly prompt reading, and that is why the router does not measure it. A long prompt with an answer of 64 tokens or more can still read as slow.
+
+A call that waits in the queue behind such a generation is not a stall, for 5 times `localStallMs` of that generation. After that the queued call follows the stall limit, and `call-stalled` fires with the phase `'queue'`. If another model can serve, the call moves on. The generation itself never reports. Only your abort ends it.
 
 An abort from your `abortSignal` ends a call on WebLLM or transformers.js at once. An engine that does not answer the abort changes nothing in this. On the Prompt API, the browser handles the abort.
 

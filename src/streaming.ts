@@ -22,8 +22,10 @@ import {
   DEFAULT_MIN_LOCAL_TOKENS_PER_SECOND,
   estimateTokens,
   failedAttempt,
+  LOCAL_SPEED_MIN_TOKENS,
   LOCAL_SPEED_WINDOW_MS,
   laterServes,
+  OPAQUE_QUEUE_STALL_LIMITS,
   pickCandidates,
   type RouterDeps,
   routerFailure,
@@ -378,8 +380,12 @@ function watchEngineCall(
   /** When the speed timer that waits now is due. */
   let speedDueAt = 0;
   let cancelSpeedCheck = NOTHING;
-  /** True from a `call-stalled` event of this call until its next output part. */
-  let stalledInGeneration = false;
+  /**
+   * True if the next output part starts the speed measure again: after a
+   * `call-stalled` event of this call in the generation, and after a silence
+   * as long as the stall limit, which stops the speed timer.
+   */
+  let measureAgain = false;
   const floor = deps.config.minLocalTokensPerSecond ?? DEFAULT_MIN_LOCAL_TOKENS_PER_SECOND;
   let giveUp: (reason: unknown) => void = () => undefined;
   const gaveUp = new Promise<never>((_resolve, reject) => {
@@ -417,9 +423,12 @@ function watchEngineCall(
     if (waits === 0) return;
     // The call that has the turn runs on the provider's `doGenerate`, which
     // shows no token. A wait in the queue behind it is not silence.
-    if (engine.opaque() && engine.phaseOf(ctrl.signal) === 'queue') {
-      lastSign = deps.now();
-      armStall(stallMs);
+    // The exemption has a bound, counted from the last sign of life of the
+    // engine, which is the start of that generation or of this wait. Past the
+    // bound the call ahead is taken for hung, and the stall rule applies.
+    const exemptMs = OPAQUE_QUEUE_STALL_LIMITS * stallMs - (deps.now() - lastSign);
+    if (exemptMs > 0 && engine.opaque() && engine.phaseOf(ctrl.signal) === 'queue') {
+      armStall(Math.min(stallMs, exemptMs));
       return;
     }
     // The timer ran late: the device slept. Its silence is not the engine's.
@@ -439,7 +448,7 @@ function watchEngineCall(
     // is not a stall there. The phases only go forward: nothing is left to watch.
     if (readBy.by === 'provider-generate' && phase !== 'queue' && phase !== 'load') return;
     deps.events?.emit('call-stalled', { id: entry.id, phase, silentMs });
-    if (phase === 'generation') stalledInGeneration = true;
+    if (phase === 'generation') measureAgain = true;
     // The caller of `doStream` holds the stream after the commit. Everything
     // else can still go to another candidate.
     const replaceable = !(readBy.by === 'stream' && committed);
@@ -472,7 +481,10 @@ function watchEngineCall(
     // No text yet after the first output part: there is nothing to divide.
     // The next window asks again, and then the whole time counts.
     if (tokens === 0) {
-      armSpeed();
+      // A silence as long as the stall limit belongs to the stall rule. The
+      // speed timer stops here, and the next output part starts it again.
+      if (stallMs > 0 && deps.now() - lastSign >= stallMs) measureAgain = true;
+      else armSpeed();
       return;
     }
     const tokensPerSecond = tokens / ((deps.now() - firstTokenAt) / 1000);
@@ -499,14 +511,14 @@ function watchEngineCall(
       return;
     }
     if (sign.kind !== 'part' || phase !== 'generation' || !isCommitPart(sign.part)) return;
-    if (wroteToken && !stalledInGeneration) {
+    if (wroteToken && !measureAgain) {
       tokens += estimateTokens(textOf(sign.part));
       return;
     }
     // The first output part, or the first one after a reported stall. The
     // silence of a stall is not a speed: the measure starts here, from zero.
     wroteToken = true;
-    stalledInGeneration = false;
+    measureAgain = false;
     tokens = 0;
     firstTokenAt = deps.now();
     cancelSpeedCheck();
@@ -741,6 +753,9 @@ export async function generateOnProvider(
  * is never left: its answer is already here.
  *
  * Nothing is estimated. A result with no output token count is not measured.
+ * The provider passes on no decode rate of the engine, so the prompt reading
+ * cannot be taken out. An answer with fewer than `LOCAL_SPEED_MIN_TOKENS`
+ * output tokens is therefore not measured.
  * A generation shorter than `LOCAL_SPEED_WINDOW_MS` is not measured, as on the
  * stream path.
  */
@@ -753,6 +768,7 @@ function speedAfterCall(
   const floor = deps.config.minLocalTokensPerSecond ?? DEFAULT_MIN_LOCAL_TOKENS_PER_SECOND;
   const written = result.usage.outputTokens.total;
   if (floor <= 0 || written === undefined || generationMs < LOCAL_SPEED_WINDOW_MS) return;
+  if (written < LOCAL_SPEED_MIN_TOKENS) return;
   const tokensPerSecond = written / (generationMs / 1000);
   if (tokensPerSecond >= floor) return;
   deps.events?.emit('call-slow', { id: entry.id, tokensPerSecond });
