@@ -461,12 +461,14 @@ node scripts/check-engine-reach.mjs [packageRoot]   (planned in T5)
   or `./svelte` reaches a bare specifier matching
   ^(@browser-ai/(core|transformers-js|web-llm)|@huggingface/transformers|@mlc-ai/web-llm)(/|$).
   Exit 1 when no export was read or a walked file is missing. Prints every entry and what it reaches.
-  Positive control: exit 1 when an engine entry does not reach its own packages
+  Positive control: exit 1 when the JS of an engine entry does not reach its own packages
   (./webllm: @browser-ai/web-llm and @mlc-ai/web-llm, ./transformers-js: @browser-ai/transformers-js,
   ./prompt-api: @browser-ai/core). Without it, a change in how the build writes an import passes with nothing matched.
   One module instance: exit 1 when the record of loaded models or a module-level map of
   serial-model.ts is defined in more than one JS file of dist/.
 ```
+
+The run of T5 adds three things. The positive control reads the JS entry only: the types of an engine entry name no engine package, and that is right. The one-instance list also holds `LocalEnginePackageError`, because an application tests a load error with `instanceof`. Comments are removed from a .d.ts before the match (a doc comment shows an import line), and not from a JS file, where a removal that misread a regular expression literal could hide an import. The JS of `.` lists the bare specifier `ai-router/webllm`: it is the text of the refusal message, not an import, and it is not an engine package.
 
 Test intent: the red arm is recorded. The script exits 1 on the `dist/` of the base commit, with four engines for `.` and four for `./registry`. It exits 0 on the T4 `dist/`. The unit test feeds a two-file fixture where `index.js` imports a chunk file, which holds `import('@mlc-ai/web-llm')`, and expects exit 1. Then it moves the import into an engine entry and expects exit 0.
 
