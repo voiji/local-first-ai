@@ -17,6 +17,18 @@
     "./svelte": {
       "types": "./dist/svelte/index.d.ts",
       "import": "./dist/svelte/index.js"
+    },
+    "./webllm": {
+      "types": "./dist/webllm/index.d.ts",
+      "import": "./dist/webllm/index.js"
+    },
+    "./transformers-js": {
+      "types": "./dist/transformers-js/index.d.ts",
+      "import": "./dist/transformers-js/index.js"
+    },
+    "./prompt-api": {
+      "types": "./dist/prompt-api/index.d.ts",
+      "import": "./dist/prompt-api/index.js"
     }
   },
   "files": [

@@ -346,13 +346,21 @@ Files:
 - `scripts/clean-install-test.sh` (the type smoke only)
 
 ```ts
-// src/adapters/webllm.ts: the factory takes its packages and its record of loaded models, with no default.
+// src/adapters/webllm.ts: the factory has no default import of its packages. Two overloads:
+// a test model with optional packages, or no test model and the packages required.
+// A call with neither does not compile.
 export function createWebllmAdapter(
-  createModel: ((suffix: string, ctx: BuildContext) => LoadableModel) | undefined,
-  packages: WebllmPackages,
+  createModel: (suffix: string, ctx: BuildContext) => LoadableModel,
+  packages?: WebllmPackages,   // absent: an importer that rejects. A test model never reaches it.
   loaded?: LoadedModelsRecord, // unchanged: absent gives a test a record of its own
 ): LocalAdapter;
-// The same for createTransformersJsAdapter(createModel, importer, loaded?) and createPromptApiAdapter(importer).
+export function createWebllmAdapter(
+  createModel: undefined,
+  packages: WebllmPackages,
+  loaded?: LoadedModelsRecord,
+): LocalAdapter;
+// The same for createTransformersJsAdapter(createModel, importer?, loaded?).
+// createPromptApiAdapter(importer) has no test model, and its importer is required.
 // The `webllmAdapter`, `transformersJsAdapter` and `promptApiAdapter` singletons leave src/adapters/.
 
 // src/engines/webllm.ts (planned in T3): the only file with the two webllm specifiers.
@@ -367,7 +375,7 @@ export const webllm: LocalEngine = createWebllmAdapter(
 
 For this task only, `src/adapters/index.ts` imports the three constants from `src/engines/*` to keep `ADAPTERS` whole. The core still reaches the engines until T4. `examples/tsconfig.json` gets the three `paths`.
 `createCacheProbe`, `CacheProbe` and `CacheProbeOpts` are deleted, not moved. `examples/local-first.ts` uses `probeBrowser({ webllmCandidates })`, and T4 adds `local` to that call.
-Test intent: the tests that imported a singleton from `src/adapters/` import it from `src/engines/*`, with their assertions unchanged. In `tests/local-engine-packages.test.ts` these are "the real import of an installed engine package resolves" and "building the adapter and a model imports nothing". `bun run build` writes `dist/{webllm,transformers-js,prompt-api}/index.{js,d.ts}`.
+Test intent: the tests that imported a singleton from an adapter file import it from `src/engines/*` under its old name (`import { webllm as webllmAdapter }`), with their bodies and assertions unchanged. A test that imported a singleton from `src/adapters/index.ts` keeps that import until T4, because the index re-exports the engine constants under their old names. In `tests/local-engine-packages.test.ts` these are "the real import of an installed engine package resolves" and "building the adapter and a model imports nothing". `bun run build` writes `dist/{webllm,transformers-js,prompt-api}/index.{js,d.ts}`.
 
 ### T4. The public switch: `providers.local` takes engines
 

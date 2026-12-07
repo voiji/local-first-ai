@@ -15,7 +15,10 @@
     "paths": {
       "ai-router": ["../src/index.ts"],
       "ai-router/registry": ["../src/registry/index.ts"],
-      "ai-router/svelte": ["../src/svelte/index.ts"]
+      "ai-router/svelte": ["../src/svelte/index.ts"],
+      "ai-router/webllm": ["../src/engines/webllm.ts"],
+      "ai-router/transformers-js": ["../src/engines/transformers-js.ts"],
+      "ai-router/prompt-api": ["../src/engines/prompt-api.ts"]
     }
   },
   "include": ["**/*.ts"]

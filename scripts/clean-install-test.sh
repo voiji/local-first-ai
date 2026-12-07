@@ -55,7 +55,6 @@ cat > smoke.ts <<'EOF'
 import {
   type AvailabilitySnapshot,
   createBrowserCrossTab,
-  createCacheProbe,
   type Control,
   type ControlCandidate,
   type ControlCurrent,
@@ -68,6 +67,9 @@ import {
   aiRouter,
   type UpgradeEvent,
 } from 'ai-router';
+import { webllm } from 'ai-router/webllm';
+import { transformersJs } from 'ai-router/transformers-js';
+import { promptApi } from 'ai-router/prompt-api';
 
 void NO_DEVICE;
 void NO_AVAILABILITY;
@@ -92,7 +94,9 @@ void _id;
 void _upgrade;
 void _control;
 void probeDevice;
-void createCacheProbe;
+void webllm;
+void transformersJs;
+void promptApi;
 EOF
 
 cat > tsconfig.json <<'EOF'
