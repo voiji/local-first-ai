@@ -1,32 +1,12 @@
 import type { LanguageModelV4 } from '@ai-sdk/provider';
 import type { BrowserAIProvider } from '@browser-ai/core';
 import type { RegistryEntry } from '../registry';
-import { modelIdOrThrow } from '../types/branded';
+import { LOCAL_CATALOGS } from './local-catalogs';
 import { createEnginePackage } from './serial-model';
 import type { LanguageModelBuilder, LocalAdapter } from './types';
 
-const catalog: readonly RegistryEntry[] = [
-  {
-    id: modelIdOrThrow('prompt-api/text'),
-    provider: 'prompt-api',
-    local: true,
-    quality: 0.4,
-    // No published score covers Gemini Nano; the number is written by hand.
-    // It sits below the default floor (`DEFAULT_MIN_LOCAL_QUALITY`) on purpose.
-    qualitySource: 'estimated',
-    qualityRef: 'estimated: Gemini Nano in Chrome, no version, no published score',
-    // Browser-built-in engines aren't in OpenRouter either; capability
-    // fields declared at adapter level rather than aggregator-sourced.
-    capabilitySource: 'provider',
-    capabilities: { tools: false, vision: false, audio: false, json: false, contextWindow: 4_000 },
-    costTier: 'free',
-    frontier: false,
-    typicalFirstTokenMs: 100,
-    sizeMB: 0,
-    vramMB: 0,
-    builtIn: true,
-  },
-];
+/** The Prompt API row. It lives in the core catalog module (`LOCAL_CATALOGS`). */
+const catalog: readonly RegistryEntry[] = LOCAL_CATALOGS['prompt-api'];
 
 const ENGINE = 'prompt-api';
 

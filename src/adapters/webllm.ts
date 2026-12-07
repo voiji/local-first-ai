@@ -1,7 +1,6 @@
 import type { LanguageModelV4, LanguageModelV4CallOptions } from '@ai-sdk/provider';
 import type { WebLLMProvider, WebLLMSettings } from '@browser-ai/web-llm';
 import type { AppConfig } from '@mlc-ai/web-llm';
-import * as v from 'valibot';
 import type { AvailabilitySnapshot } from '../availability';
 import { getGPU } from '../dom-glue';
 import { failedFinishError } from '../errors';
@@ -14,7 +13,7 @@ import {
 } from '../memory-budget';
 import type { RegistryEntry } from '../registry';
 import type { ModelId } from '../types/branded';
-import { CatalogJsonSchema, toRegistryEntry } from './catalog';
+import { LOCAL_CATALOGS, WEBLLM_CATALOG_JSON } from './local-catalogs';
 import {
   createCallQueue,
   createEnginePackage,
@@ -27,7 +26,6 @@ import {
   withCalls,
 } from './serial-model';
 import type { BuildContext, LanguageModelBuilder, LocalAdapter } from './types';
-import catalogJson from './webllm-catalog.json';
 import { thinksByDefault, withoutThinking } from './webllm-thinking';
 
 /**
@@ -83,15 +81,8 @@ function buildAppConfigWithContextOverride(prebuilt: AppConfig, mlcId: string, c
   return { ...prebuilt, model_list };
 }
 
-/**
- * The catalog is kept by hand: a person edits `webllm-catalog.json`.
- * Every id is a record of MLC's `prebuiltAppConfig`, and each row
- * states where its quality number comes from (`qualitySource`).
- *
- * Check: `bun run scripts/verify-local-catalogs.ts`
- */
-const parsedCatalog = v.parse(CatalogJsonSchema, catalogJson);
-const catalog: readonly RegistryEntry[] = parsedCatalog.map((e) => toRegistryEntry(e, 'webllm'));
+/** The WebLLM rows. They live in the core catalog module (`LOCAL_CATALOGS`). */
+const catalog: readonly RegistryEntry[] = LOCAL_CATALOGS.webllm;
 
 /** Catalog id → catalog row, for the record of loaded models. */
 const ROW_BY_ID: ReadonlyMap<string, RegistryEntry> = new Map(catalog.map((e) => [e.id, e]));
@@ -102,7 +93,7 @@ const ROW_BY_ID: ReadonlyMap<string, RegistryEntry> = new Map(catalog.map((e) =>
  * load time. Built once at module load.
  */
 const CTX_BY_MLC_ID: ReadonlyMap<string, number> = new Map(
-  parsedCatalog.map((e): [string, number] => [e.id.slice('webllm/'.length), e.contextWindow]),
+  WEBLLM_CATALOG_JSON.map((e): [string, number] => [e.id.slice('webllm/'.length), e.contextWindow]),
 );
 
 /**

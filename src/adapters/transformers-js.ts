@@ -1,6 +1,5 @@
 import type { LanguageModelV4 } from '@ai-sdk/provider';
 import type { TransformersJSProvider } from '@browser-ai/transformers-js';
-import * as v from 'valibot';
 import type { AvailabilitySnapshot } from '../availability';
 import { getGPU } from '../dom-glue';
 import { isAbort, LocalEngineUnusableError } from '../errors';
@@ -14,7 +13,8 @@ import {
 import type { BrowserEngine } from '../probes/device';
 import type { RegistryEntry } from '../registry';
 import type { ModelId } from '../types/branded';
-import { type CatalogJsonEntry, CatalogJsonSchema, type MeasuredTokensPerSecond, toRegistryEntry } from './catalog';
+import type { CatalogJsonEntry, MeasuredTokensPerSecond } from './catalog';
+import { LOCAL_CATALOGS, TRANSFORMERS_JS_CATALOG_JSON } from './local-catalogs';
 import {
   createCallQueue,
   createEnginePackage,
@@ -26,25 +26,10 @@ import {
   reportLoadProgress,
   type WorkerTenant,
 } from './serial-model';
-import catalogJson from './transformers-js-catalog.json';
 import type { BuildContext, LanguageModelBuilder, LocalAdapter } from './types';
 
-/**
- * The catalog is kept by hand: a person edits
- * `transformers-js-catalog.json`. Each row names its ONNX build per
- * device kind (`dtype`), and its memory fields describe the larger of
- * those builds. The rule behind the memory fields is
- * `scripts/local-memory-rule.ts`. Each row states where its quality
- * number comes from (`qualitySource`).
- *
- * Catalog ids ARE the canonical ONNX repo paths transformers.js loads
- * — keeps the cache probe deterministic without a separate map.
- *
- * Check when HF mirrors rename or a row changes:
- *   bun run scripts/verify-local-catalogs.ts
- */
-const parsedCatalog = v.parse(CatalogJsonSchema, catalogJson);
-const catalog: readonly RegistryEntry[] = parsedCatalog.map((e) => toRegistryEntry(e, 'transformers-js'));
+/** The transformers.js rows. They live in the core catalog module (`LOCAL_CATALOGS`). */
+const catalog: readonly RegistryEntry[] = LOCAL_CATALOGS['transformers-js'];
 
 /** Catalog id → catalog row, for the record of loaded models. */
 const ROW_BY_ID: ReadonlyMap<string, RegistryEntry> = new Map(catalog.map((e) => [e.id, e]));
@@ -54,30 +39,24 @@ const ROW_BY_ID: ReadonlyMap<string, RegistryEntry> = new Map(catalog.map((e) =>
  * JSON's `baseModelId` field, so there is no second map to keep.
  */
 const BASE_MODEL_BY_CATALOG_ID: ReadonlyMap<string, string> = new Map(
-  parsedCatalog
-    .map((e): [string, string] | null => (e.baseModelId !== undefined ? [e.id, e.baseModelId] : null))
-    .filter((p): p is [string, string] => p !== null),
+  TRANSFORMERS_JS_CATALOG_JSON.map((e): [string, string] | null =>
+    e.baseModelId !== undefined ? [e.id, e.baseModelId] : null,
+  ).filter((p): p is [string, string] => p !== null),
 );
 
 /** The build each catalog model loads, per device kind, by model suffix. */
 type DtypePair = NonNullable<CatalogJsonEntry['dtype']>;
 const DTYPE_BY_SUFFIX: ReadonlyMap<string, DtypePair> = new Map(
-  parsedCatalog
-    .map((e): [string, DtypePair] | null =>
-      e.dtype !== undefined ? [e.id.slice('transformers-js/'.length), e.dtype] : null,
-    )
-    .filter((p): p is [string, DtypePair] => p !== null),
+  TRANSFORMERS_JS_CATALOG_JSON.map((e): [string, DtypePair] | null =>
+    e.dtype !== undefined ? [e.id.slice('transformers-js/'.length), e.dtype] : null,
+  ).filter((p): p is [string, DtypePair] => p !== null),
 );
 
 /** The measured speeds of each catalog model, by model suffix. Only rows that state them are here. */
 const MEASURED_BY_SUFFIX: ReadonlyMap<string, MeasuredTokensPerSecond> = new Map(
-  parsedCatalog
-    .map((e): [string, MeasuredTokensPerSecond] | null =>
-      e.measuredTokensPerSecond !== undefined
-        ? [e.id.slice('transformers-js/'.length), e.measuredTokensPerSecond]
-        : null,
-    )
-    .filter((p): p is [string, MeasuredTokensPerSecond] => p !== null),
+  TRANSFORMERS_JS_CATALOG_JSON.map((e): [string, MeasuredTokensPerSecond] | null =>
+    e.measuredTokensPerSecond !== undefined ? [e.id.slice('transformers-js/'.length), e.measuredTokensPerSecond] : null,
+  ).filter((p): p is [string, MeasuredTokensPerSecond] => p !== null),
 );
 
 /**
