@@ -62,7 +62,7 @@ Unit suite at base: `bun test tests/` 1765 pass, 0 fail, 89 files.
 | T5 oracle (b) | done. Red on the base package (exit 1), green on the T5 `dist/` (exit 0). `bun run build` runs it | `517ee38`, `aed790d`, `d723499` |
 | T6 oracle (a) | done. Red on the base tarball (exit 1 at the bun build of `app.js`), green on HEAD (exit 0) | `2977e4c`, `a4aab8d`, `b2051df` |
 | T7 oracle (c) | done. The full sweep passed at `b2051df` (6 passed, 0 failed, 8 skipped), and both `LOCAL_MODEL=1` arms passed under the lease. No source change: the Playwright edits landed in T4 and `b3d9b35` | none |
-| T8 documents | done. The drift test and `tests/examples-model-ids.test.ts` pass | see T8 notes |
+| T8 documents | done. The drift test and `tests/examples-model-ids.test.ts` pass | `9155fe5`, `438cf77`, `3856b27`, `a38c815`, `043782b`, `ff6e61f` |
 
 ## T1 notes
 
@@ -221,15 +221,18 @@ Files changed: `README.md`, `docs/DESIGN.md`, `docs/DEPLOYMENT.md`, `docs/ANTIPA
 - `docs/ANTIPATTERNS.md`: patterns 1, 2, 4 and 19. Pattern 4 names the throw when the snapshot did not ask an engine.
 - `CHANGELOG.md`: a section "Breaking: the local engines are subpath imports" under 1.0.0. It names the removal of `createCacheProbe`, `CacheProbe`, `CacheProbeOpts` and `LocalProviderConfig`, and the new types `LocalEngine` and `LocalEngineId`. The export lists and the `Config` block are updated.
 - `docs/ENGINES.md`: the status line says that the lane implemented it, and the absence marks on the new paths are removed, because the paths exist now.
+- `src/router.ts` (`043782b`): a comment of the loadable fallback named a user "with only `local: true` configured" and "prompt-api flags". It now names `local: [webllm]` and an engine. The comment change voids the e2e stamp, so the sweep ran again (see "Close-out").
+- `docs/ENGINES.md` (`ff6e61f`): the risk line on esbuild said the row "is boarded". The lane cannot write the board, so it now says that the lane report owes the row.
 - `CLAUDE.md` needed no edit: it names no `local: true`, no `createCacheProbe` and no `probeBrowser()` call. `git grep` over the tracked docs finds none of the three outside `CHANGELOG.md` (which names the removal) and `docs/ENGINES.md`.
 
 ## Close-out
 
-At `3856b27` (the last code commit is `b2051df`, and every later commit changes only docs):
+At `ff6e61f`, the last commit that changes a path the browser can reach (every later commit changes only this report):
 
 - `bun run ci`: exit 0. `bun test` ran 1800 tests across 92 files: 1800 pass, 0 fail (1765 at the base). The build ran `scripts/check-engine-reach.mjs` after tsup, exit 0.
-- `bun run gates`: exit 1 at `mutation-score`, as the brief expects in a lane. Every row before it: 15 ok (`dedupe-check`, `biome-check`, `slop-check`, `no-cast`, `ci-skips`, `e2e-discovery`, `e2e-freshness`, `hook-receipts`, `board-sync`, `parked-items`, `review-undone`, `lane-pending`, `type-laundering`, `baseline-commits`, `temp-dirs`), 4 skip with nothing to hold (`red-arms`, `breakpoints`, `mirrors`, `test-clones`), 1 FAIL (`mutation-score`, STALE). The `test` row finished in the background with exit 0, and the gate script did not report it, because an earlier row failed. `type-check` and `build` were not reported for the same reason. `bun run ci` covers both.
-- `e2e-freshness` passed on the stamp of the sweep at `b2051df`, with no bypass.
+- `bash scripts/e2e-full.sh`: exit 0, `6 passed, 0 failed, 8 skipped`, stamp at `ff6e61f`. The comment change of `043782b` voided the stamp of `b2051df`. The `LOCAL_MODEL=1` arms of T7 ran at `b2051df`, and no commit after it changes code.
+- `bun run gates`: exit 1 at `mutation-score`, as the brief expects in a lane. Every row before it: 15 ok (`dedupe-check`, `biome-check`, `slop-check`, `no-cast`, `ci-skips`, `e2e-discovery`, `e2e-freshness`, `hook-receipts`, `board-sync`, `parked-items`, `review-undone`, `lane-pending`, `type-laundering`, `baseline-commits`, `temp-dirs`), 4 skip with nothing to hold (`red-arms`, `breakpoints`, `mirrors`, `test-clones`), 1 FAIL (`mutation-score`, STALE). The gate script did not report `type-check`, `test` and `build`, because an earlier row failed. `bun run ci` covers all three.
+- `e2e-freshness` passed on the stamp, with no bypass.
 
 ## Deviations from the brief
 
@@ -237,6 +240,7 @@ At `3856b27` (the last code commit is `b2051df`, and every later commit changes 
 - T4 rewrote assertions in test files, and the brief allowed mechanical changes only. A test that read `providers.local` as a record, or that passed `local: true` or `local: false`, has no mechanical form under the new type. Each such file is in "Test files changed in T4" with what changed.
 - The Playwright edits moved from T7 to T4, because the type check of `playwright/` fails at T4 without them. `docs/ENGINES.md` says so in T7.
 - List F of the appendix adds five test files that no list held. `docs/ENGINES.md` names them.
+- `tests/check-engine-reach.test.ts` is a new file that no list of the spec names. It tests the T5 check script on fixture packages (8 cases), and the brief allows a new check script, so it is committed and named here.
 - `stryker.config.json` changed in `05e6d42` for the moved Prompt API catalog row. That is the moved-file case the brief allows.
 
 ## Left undone
