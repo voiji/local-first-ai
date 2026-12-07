@@ -1,0 +1,165 @@
+import { describe, expect, it } from 'bun:test';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { tempDir } from './helpers/temp-dir';
+
+const SCRIPT = join(import.meta.dir, '..', 'scripts', 'check-engine-reach.mjs');
+
+/** A child process per test. The limit is wide for a loaded machine, as in tests/no-cast.test.ts. */
+const SUBPROCESS_LIMIT_MS = 60_000;
+
+/** The module-level values the script wants defined once, as esbuild writes them. */
+const ONE_INSTANCE = [
+  'PAGE_LOADED_MODELS',
+  'loadWatchers',
+  'engineQueues',
+  'opaqueRuns',
+  'callPhases',
+  'holdWaiters',
+  'engineCalls',
+  'LocalEnginePackageError',
+];
+const STATE = ONE_INSTANCE.map((name) => `var ${name} = {};`).join('\n');
+
+const EXPORTS = {
+  '.': { types: './dist/index.d.ts', import: './dist/index.js' },
+  './webllm': { types: './dist/webllm/index.d.ts', import: './dist/webllm/index.js' },
+};
+
+/**
+ * A built package in a temp directory: the core entry, a chunk it imports, the
+ * WebLLM entry, and one file with the shared state. `files` replaces or adds files.
+ */
+function fixture(files: Record<string, string> = {}, exports: unknown = EXPORTS): string {
+  const root = tempDir('engine-reach-');
+  const all: Record<string, string> = {
+    'package.json': JSON.stringify({ name: 'fixture', exports }),
+    'dist/index.js': "import { a } from './chunk.js';\nexport { a };\n",
+    'dist/index.d.ts': 'export declare const a: number;\n',
+    'dist/chunk.js': "import './state.js';\nexport const a = 1;\n",
+    'dist/state.js': `${STATE}\n`,
+    'dist/webllm/index.js':
+      "import '../state.js';\nexport const w = () => [import('@browser-ai/web-llm'), import('@mlc-ai/web-llm')];\n",
+    'dist/webllm/index.d.ts': 'export declare const w: () => unknown;\n',
+    ...files,
+  };
+  for (const [path, text] of Object.entries(all)) {
+    mkdirSync(dirname(join(root, path)), { recursive: true });
+    writeFileSync(join(root, path), text);
+  }
+  return root;
+}
+
+async function run(root: string): Promise<{ exitCode: number; stdout: string; stderr: string }> {
+  const proc = Bun.spawn(['node', SCRIPT, root], { stdout: 'pipe', stderr: 'pipe' });
+  const exitCode = await proc.exited;
+  return { exitCode, stdout: await new Response(proc.stdout).text(), stderr: await new Response(proc.stderr).text() };
+}
+
+describe('check-engine-reach', () => {
+  it(
+    'fails when the core entry reaches an engine through a chunk, and names the chunk',
+    async () => {
+      const r = await run(
+        fixture({ 'dist/chunk.js': "import './state.js';\nexport const a = () => import('@mlc-ai/web-llm');\n" }),
+      );
+      expect(r.exitCode).toBe(1);
+      expect(r.stderr).toContain('FAIL . reaches @mlc-ai/web-llm in dist/chunk.js');
+    },
+    SUBPROCESS_LIMIT_MS,
+  );
+
+  it(
+    'passes when the same import lives in the engine entry',
+    async () => {
+      const r = await run(fixture());
+      expect(r.stderr).toBe('');
+      expect(r.exitCode).toBe(0);
+      expect(r.stdout).toContain('./webllm: ');
+    },
+    SUBPROCESS_LIMIT_MS,
+  );
+
+  it(
+    'fails when an engine entry does not reach its own packages (the positive control)',
+    async () => {
+      const r = await run(
+        fixture({
+          'dist/webllm/index.js': "import '../state.js';\nexport const w = () => import('@browser-ai/web-llm');\n",
+        }),
+      );
+      expect(r.exitCode).toBe(1);
+      expect(r.stderr).toContain('./webllm does not reach its own package @mlc-ai/web-llm');
+    },
+    SUBPROCESS_LIMIT_MS,
+  );
+
+  it(
+    'does not read an import line in a doc comment of a .d.ts',
+    async () => {
+      const r = await run(
+        fixture({
+          'dist/index.d.ts': "/** import { webllm } from '@browser-ai/web-llm' */\nexport declare const a: number;\n",
+        }),
+      );
+      expect(r.exitCode).toBe(0);
+    },
+    SUBPROCESS_LIMIT_MS,
+  );
+
+  it(
+    'fails when a type file of the core reaches an engine package',
+    async () => {
+      const r = await run(
+        fixture({ 'dist/index.d.ts': "import type { X } from '@browser-ai/core';\nexport declare const a: X;\n" }),
+      );
+      expect(r.exitCode).toBe(1);
+      expect(r.stderr).toContain('. (types) reaches @browser-ai/core');
+    },
+    SUBPROCESS_LIMIT_MS,
+  );
+
+  it(
+    'fails when a shared value is defined in two files, or in none',
+    async () => {
+      const twice = await run(
+        fixture({
+          'dist/webllm/index.js': `${STATE}\nexport const w = () => [import('@browser-ai/web-llm'), import('@mlc-ai/web-llm')];\n`,
+        }),
+      );
+      expect(twice.exitCode).toBe(1);
+      expect(twice.stderr).toContain('PAGE_LOADED_MODELS is defined in 2 JS files');
+
+      const none = await run(fixture({ 'dist/state.js': 'export {};\n' }));
+      expect(none.exitCode).toBe(1);
+      expect(none.stderr).toContain('engineCalls is defined in 0 JS files');
+    },
+    SUBPROCESS_LIMIT_MS,
+  );
+
+  it(
+    'counts a name that esbuild numbered for a collision as a definition',
+    async () => {
+      const r = await run(
+        fixture({ 'dist/chunk.js': "import './state.js';\nvar engineQueues2 = {};\nexport const a = 1;\n" }),
+      );
+      expect(r.exitCode).toBe(1);
+      expect(r.stderr).toContain('engineQueues is defined in 2 JS files');
+    },
+    SUBPROCESS_LIMIT_MS,
+  );
+
+  it(
+    'fails when a walked file is missing, and when no export is read',
+    async () => {
+      const missing = await run(fixture({ 'dist/index.js': "export * from './gone.js';\n" }));
+      expect(missing.exitCode).toBe(1);
+      expect(missing.stderr).toContain('the walked file dist/gone.js is missing');
+
+      const empty = await run(fixture({}, {}));
+      expect(empty.exitCode).toBe(1);
+      expect(empty.stderr).toContain('no export was read');
+    },
+    SUBPROCESS_LIMIT_MS,
+  );
+});
