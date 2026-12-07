@@ -250,6 +250,7 @@ The `examples/` directory has one file for each pattern.
   - `providers.local` is not a list of engines, for example `true`, an object of flags, or an `undefined` entry from a misspelled import. The message names the subpath import.
   - The snapshot came from `probeBrowser` and did not ask an engine of `providers.local`. The message names the engine. Pass the same list to `probeBrowser({ local })`.
   - `localWorkers` gives a Worker to an engine that is not in `providers.local`. The message names the engine.
+  - `localWorkers` gives a Worker to `prompt-api`, which takes no Worker. The message names the engine.
 - `MissingPinnedModelError`: no configured provider serves the pinned id.
 - `EmptyCandidatePoolError`: two cases. The first is `privacy: 'local'` with no local engine turned on. The second is a configuration whose providers have no model in the catalogs. Today that is `cerebras` alone.
 

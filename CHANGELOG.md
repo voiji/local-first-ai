@@ -12,7 +12,7 @@ This change came before the release. It breaks code written against the earlier 
 
 - `providers.local` takes the engines, not flags: `local: [webllm, transformersJs, promptApi]`, with `webllm` from `ai-router/webllm`, `transformersJs` from `ai-router/transformers-js` and `promptApi` from `ai-router/prompt-api`. `local: true`, an object of flags, and any other value throw `InvalidProviderConfigError`, and the message names the subpath import. The type `LocalProviderConfig` is removed. The new public types are `LocalEngine` (its members are internal) and `LocalEngineId`.
 - The core entries (`ai-router`, `ai-router/registry`, `ai-router/svelte`) import no engine package. Before, a browser bundle of an application with no engine package failed to build, with `Could not resolve` for each of the four engine packages. Now a bundle holds only the engines it imports.
-- `probeBrowser({ local })` takes the same list of engines and asks only those. The snapshot names them in `probedEngines`. `aiRouter()` throws `InvalidProviderConfigError` when that snapshot did not ask an engine of `providers.local`, and when `localWorkers` gives a Worker to an engine that is not in `providers.local`.
+- `probeBrowser({ local })` takes the same list of engines and asks only those. The snapshot names them in `probedEngines`. `aiRouter()` throws `InvalidProviderConfigError` when that snapshot did not ask an engine of `providers.local`, when `localWorkers` gives a Worker to an engine that is not in `providers.local`, and when it gives one to `prompt-api`, which takes no Worker.
 - `createCacheProbe`, `CacheProbe` and `CacheProbeOpts` are removed. `probeBrowser({ local, webllmCandidates })` asks about a shorter list of WebLLM models.
 
 ### What's in 1.0.0
