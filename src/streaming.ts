@@ -70,7 +70,7 @@ export async function streamWithFailover(
   for (const [index, entry] of candidates.entries()) {
     deps.events?.emit('attempt-start', { id: entry.id });
     const canMoveOn = (after: 'slow' | 'stall'): boolean => laterServes(deps, candidates, index, after);
-    const refused = memoryRefusal(deps, candidates, index, options);
+    const refused = memoryRefusal(deps, entry, index, options);
     const outcome: Outcome =
       refused !== undefined
         ? { kind: 'attempt', attempt: refused }

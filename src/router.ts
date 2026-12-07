@@ -166,7 +166,7 @@ async function runFailover(
   for (const [index, entry] of candidates.entries()) {
     const start = deps.now();
     deps.events?.emit('attempt-start', { id: entry.id });
-    const refused = memoryRefusal(deps, candidates, index, options);
+    const refused = memoryRefusal(deps, entry, index, options);
     if (refused !== undefined) {
       attempts.push(refused);
       deps.events?.emitAttempt({ id: entry.id, ok: false, error: refused.error });
@@ -234,7 +234,8 @@ async function runFailover(
  * models leave (`fitsMemoryBudgetAtCtx`, read from the live record) is refused
  * with `LocalMemoryBudgetError`. It is not built or loaded, and the refusal is
  * a failed attempt of the call that marks no health (`failedAttempt`). Returns
- * that attempt, or `undefined` when the candidate may be tried.
+ * that attempt, or `undefined` when the candidate may be tried. `entry` is the
+ * candidate at `index` in the list of the call.
  *
  * The first candidate is not asked again: the gate passed it a moment ago,
  * and a pinned call (one candidate, no gate) stays ungated. `doGenerate` and
@@ -242,12 +243,11 @@ async function runFailover(
  */
 export function memoryRefusal(
   deps: RouterDeps,
-  candidates: readonly RegistryEntry[],
+  entry: RegistryEntry,
   index: number,
   options: LanguageModelV4CallOptions,
 ): AttemptRecord | undefined {
-  const entry = candidates[index];
-  if (index === 0 || entry === undefined) return undefined;
+  if (index === 0) return undefined;
   const availability = deps.availability ?? NO_AVAILABILITY;
   if (fitsMemoryBudgetAtCtx(entry, availability, estimateRequestedTokens(options))) return undefined;
   return failedAttempt(deps, entry, new LocalMemoryBudgetError(entry.id, entry.peakMemoryMB), deps.now());
