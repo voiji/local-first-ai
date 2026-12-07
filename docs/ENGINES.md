@@ -352,7 +352,8 @@ Files:
 // A call with neither does not compile.
 export function createWebllmAdapter(
   createModel: (suffix: string, ctx: BuildContext) => LoadableModel,
-  packages?: WebllmPackages,   // absent: an importer that rejects. A test model never reaches it.
+  packages?: WebllmPackages,   // absent: an importer that rejects. The probes still read it (isCached;
+                               // isSupported for transformers.js), so a test of a test model passes packages that resolve.
   loaded?: LoadedModelsRecord, // unchanged: absent gives a test a record of its own
 ): LocalAdapter;
 export function createWebllmAdapter(
