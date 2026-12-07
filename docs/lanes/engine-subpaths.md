@@ -57,8 +57,8 @@ Unit suite at base: `bun test tests/` 1765 pass, 0 fail, 89 files.
 | Design copied to `docs/ENGINES.md` | done | `23d97c8` |
 | T1 core catalog module | done. `bun run ci` exit 0, 1768 pass, 0 fail. `git diff --stat 06a384b..de92a7f -- tests/` shows one added file only | `8b1475e`, `f997091`, `de92a7f` |
 | T2 engine map reaches the gates | done. `bun run ci` exit 0, 1773 pass, 0 fail. `git diff --stat 06a384b..b1f0a6f -- tests/` shows two added files only | `49ec66d`, `d78866a`, `b1f0a6f` |
-| T3 engine entries, cache probe deleted | done. `bun run ci` exit 0, 1769 pass, 0 fail | see `git log` |
-| T4 `providers.local` takes engines | not started | |
+| T3 engine entries, cache probe deleted | done. `bun run ci` exit 0, 1769 pass, 0 fail | `36354cf`, `cdedaf2`, `72e8e18` |
+| T4 `providers.local` takes engines | done. `bun run ci` exit 0, 1792 pass, 0 fail (1769 old tests and 23 new ones); see T4 notes | `3a89682`, `62b4552`, and the commit of the new tests |
 | T5 oracle (b) | not started | |
 | T6 oracle (a) | not started | |
 | T7 oracle (c) | not started | |
@@ -67,7 +67,8 @@ Unit suite at base: `bun test tests/` 1765 pass, 0 fail, 89 files.
 ## T1 notes
 
 - A lint rule of the pre-commit hook (`anti-slop(no-runtime-typeof)`) refused a `typeof` test in `isLocalEngineId`. It takes a `string` now, and `Object.hasOwn` over the keys of `LOCAL_CATALOGS` decides. The keys are every `LocalEngineId`, because the type of `LOCAL_CATALOGS` is a `Record` of the union.
-- The lane's `git-guard` refuses `git commit -m`. Every commit message is a file.
+- The lane's `git-guard` refuses `git commit -m` and `git stash`. Every commit message is a file.
+- The pre-commit hook runs the drift test on the working tree, not on the index. A commit that leaves a tracked file deleted on disk, or a comment that names an untracked file, fails there. `git add -N <new files>` before such a commit makes the new files tracked without committing them.
 
 ## T2 notes
 
@@ -81,3 +82,38 @@ Unit suite at base: `bun test tests/` 1765 pass, 0 fail, 89 files.
 - `tests/cache-probe.test.ts` (4 tests) is deleted with `src/probes/cache.ts` (owner decision Q3). The suite went from 1773 to 1769 tests.
 - Outside the allowlist: `.drift-referents.json` gets one `allowedPaths` entry for `src/probes/cache.ts`. Two earlier lane reports (`docs/lanes/mutation-scope.md` and `docs/lanes/packaging.md`) name the file as it was then, and the drift test refuses a path that no tracked file resolves. The entry is narrower than a historical banner on those two reports, and it does not go stale while they name the file.
 - The reach check on the T3 `dist/` shows each engine entry reaching its own packages, and the core still reaching all four (the core imports the engines through `ADAPTERS` until T4). It also shows that the prototype walker reads comments: `./webllm (types)` lists the bare specifier `ai-router/webllm`, from the example line of a doc comment. T5 strips comments before it matches.
+
+## T4 notes
+
+- Deviation, written in `docs/ENGINES.md` first: the Playwright edits of T7 (`playwright/bundle-entry.ts`, `playwright.config.ts`, `playwright/tests/window.d.ts`, the six specs of list E, `scripts/lib/browser-reach.mjs`) land in T4. `bun run typecheck` reads `playwright/tests`, so CI is green only if they change with the switch. The smoke assertion of T7 (the page refuses `local: true` by name) is in T4 too. T7 runs the arms.
+- Deviation: five files outside the appendix lists change, because the switch reaches them. `docs/ENGINES.md` adds them as list F, with the reason of each: `tests/arbitraries.ts`, `tests/local-catalogs.test.ts`, `tests/local-engine-map.test.ts`, `tests/properties-streaming.test.ts`, `tests/streaming.test.ts`.
+- The codemod (a script in the session scratch directory, not committed) edited only the positions that the type check reported, plus the `local` of every `providers` object and every object form of `local` with engine keys. It ran on the tests that failed the type check. Two tests read `providers.local` from an untyped input (`tests/schemas.test.ts`, `tests/provider-order.test.ts`) and failed at run time. They were fixed by hand.
+- Two findings of the codemod. Removing `local: false` turned one test (`tests/interactions.test.ts`, "local: false is equivalent to omitting the field") into a comparison of a configuration with itself. It now compares `local: []` with an omitted key. The codemod also rewrote two text inputs of the scanner in `tests/examples-model-ids.test.ts`. They are strings, not configurations, and are restored to their base text.
+- Two biome warnings came from the T2 gates (`engine !== undefined && engine.x()`). Base has none. The gates now return `false` for an absent engine on a line of their own.
+- A red arm for the wiring check: with the `assertLocalWiring` call removed from `aiRouter()`, `tests/local-wiring.test.ts` gave 13 pass and 5 fail (the five throwing cases of the snapshot and of `localWorkers`). The call is restored.
+- `LocalEngine` is the type of the three engine constants in `src/engines/*`.
+
+### Test files changed in T4
+
+Mechanical: the shape of `local`, the engine argument of a gate, `local: ALL_ENGINES` in a `RouterDeps`, or the import of a singleton or of `ADAPTERS` from `tests/helpers/local-engines.ts`. No assertion changed:
+
+`tests/adapters-cloud.test.ts`, `tests/ai-sdk-runtime.test.ts`, `tests/availability.test.ts`, `tests/call-limits.test.ts`, `tests/control.test.ts`, `tests/examples-model-ids.test.ts` (import only), `tests/examples.test.ts`, `tests/helpers/limits-harness.ts`, `tests/index-options.test.ts`, `tests/index-wiring.test.ts`, `tests/index.test.ts`, `tests/integration.test.ts`, `tests/ladder.test.ts`, `tests/load-fallback.test.ts`, `tests/loaded-models-wiring.test.ts`, `tests/local-catalogs.test.ts`, `tests/local-engine-map.test.ts`, `tests/local-engine-packages.test.ts`, `tests/local-floor.test.ts`, `tests/local-refusal.test.ts`, `tests/memory-failover.test.ts`, `tests/memory-loaded-models.test.ts`, `tests/mixed-provider-failover.test.ts`, `tests/openrouter-failover.test.ts`, `tests/prep-targets.test.ts`, `tests/progressive.test.ts`, `tests/properties-routing.test.ts`, `tests/properties-streaming.test.ts`, `tests/quality-source.test.ts`, `tests/router.test.ts`, `tests/streaming.test.ts`, `tests/transformers-engine.test.ts`, `tests/webllm-gpu-limits.test.ts`, `tests/webllm-shader-f16.test.ts`.
+
+Mechanical with a test title renamed (the title named the old shape): `tests/local.test.ts` (two `describe` titles), `tests/browser-probe.test.ts` (one title, and the fakes become full engines: `{ ...real, isCached }` in place of the deleted `CacheProbedAdapter`; `probeBrowser(opts, { localAdapters })` becomes `probeBrowser({ ...opts, local })`).
+
+`internals.localBuilders` to `withBuilder(webllm, builder)`, with no assertion edit: `tests/index-limits.test.ts`, `tests/memory-prep-start.test.ts`.
+
+`tests/index-control.test.ts`: the mechanical edits, and in "a field changed inside a provider object afterwards is not read by a child" the later change is `local.pop()` on the passed list, in place of `local.webllm = false`. The assertion is unchanged.
+
+Assertions rewritten, because the thing they read is deleted or is now refused (owner decision Q1):
+
+- `tests/config.test.ts`: the five tests that read `resolved.providers.local` (the boolean record) read the keys of `resolved.localEngines`. Their titles name the list.
+- `tests/properties.test.ts`: the totality property checks that each key of `localEngines` is the id of its engine, in place of three `typeof … === 'boolean'` checks. The determinism property compares the keys of `localEngines`.
+- `tests/properties-config.test.ts`: the normalization property draws a list of engines (any subset, any order, with repeats) and checks the map: each passed engine once, under its id, in the fixed order. The "omitted equals `local: false`" test compares omitted with `local: []`. The `LOCAL_ADAPTER_TO_KEY` test is deleted with the constant.
+- `tests/arbitraries.ts`: `providers.local` is a subarray of the three engines.
+- `tests/schemas.test.ts`: "accepts local: true" becomes "accepts local: a list of engines", and a new test "rejects the old local: true".
+- `tests/interactions.test.ts`: "local: true and the object form are equivalent" becomes "the order of the engines in the list does not change the candidates". "local: {} is rejected" passes `local: []`. "local: false is equivalent to omitting" compares `local: []` with omitted.
+- `tests/provider-order.test.ts`: `local: true` becomes `local: ALL_LOCAL`, read through an untyped `resolveConfig`. Assertion unchanged.
+
+New: `tests/helpers/local-engines.ts`, `tests/local-wiring.test.ts` (18 cases of section 5 of the design), and a `describe` of `probedEngines` in `tests/browser-probe.test.ts` (each engine once, the empty list, transformers.js alone with the default detectors, the no-`navigator` return, and the refusal of `local: true`).
+

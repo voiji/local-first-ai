@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import type { LocalEngine } from '../src/adapters/types';
+import { InvalidProviderConfigError } from '../src/errors';
 import { allWebllmSuffixes, probeBrowser } from '../src/probes/browser';
 import { type ModelId, modelIdOrThrow } from '../src/types/branded';
 import { ALL_LOCAL, promptApiAdapter, transformersJsAdapter, webllmAdapter } from './helpers/local-engines';
@@ -197,5 +198,45 @@ describe('probeBrowser with its default detectors', () => {
     // An adapter that is not in the list cannot serve, so its engine reads as not supported.
     const none = await probeBrowser({ local: [] });
     expect([none.transformersJs, none.promptApi]).toEqual([false, false]);
+  });
+});
+
+describe('probeBrowser names the engines it asked (probedEngines)', () => {
+  const quiet = { detectPromptApi: () => false, detectTransformersJs: () => false };
+
+  it('names each engine of local once, and no other', async () => {
+    const av = await probeBrowser({ ...quiet, local: [webllmAdapter, promptApiAdapter, webllmAdapter] });
+    expect([...(av.probedEngines ?? [])].sort()).toEqual(['prompt-api', 'webllm']);
+  });
+
+  it('with transformers.js alone and the default detectors: transformers.js asked, no Prompt API', async () => {
+    const transformers: LocalEngine = { ...transformersJsAdapter, isSupported: () => true };
+    const av = await probeBrowser({ local: [transformers] });
+    expect(av.promptApi).toBe(false);
+    expect(av.transformersJs).toBe(true);
+    expect([...(av.probedEngines ?? [])]).toEqual(['transformers-js']);
+  });
+
+  it('names no engine for an empty list', async () => {
+    const av = await probeBrowser({ ...quiet, local: [] });
+    expect([...(av.probedEngines ?? ['not set'])]).toEqual([]);
+  });
+
+  it('names the engines also where there is no navigator', async () => {
+    const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+    Reflect.deleteProperty(globalThis, 'navigator');
+    try {
+      expect(typeof navigator).toBe('undefined');
+      const av = await probeBrowser({ ...quiet, local: [transformersJsAdapter] });
+      expect([...(av.probedEngines ?? [])]).toEqual(['transformers-js']);
+      expect(av.cachedModels.size).toBe(0);
+    } finally {
+      if (descriptor !== undefined) Object.defineProperty(globalThis, 'navigator', descriptor);
+    }
+  });
+
+  it('refuses a local that is not a list of engines', async () => {
+    const opts: unknown = { local: true };
+    await expect(probeBrowser(Object.assign({ local: [] }, opts))).rejects.toThrow(InvalidProviderConfigError);
   });
 });
