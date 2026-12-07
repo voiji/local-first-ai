@@ -383,10 +383,10 @@ export function pickCandidates(deps: RouterDeps, options: LanguageModelV4CallOpt
   const currentlyAvailable = ranked.filter((e) => healthyAndFits(e) && isAvailable(e, availability, deps.local));
   if (currentlyAvailable.length > 0) return currentlyAvailable;
   // Loadable fallback: nothing is immediately servable (no cached
-  // webllm, no transformers-js / prompt-api flags, no cloud match).
+  // webllm, no transformers-js / prompt-api engine, no cloud match).
   // Fall through to entries that CAN be loaded — MLC fetches + caches
   // on its first doGenerate, paying the download cost once. Without
-  // this fallback, a fresh-profile user with only `local: true`
+  // this fallback, a fresh-profile user with only `local: [webllm]`
   // configured sees RouterError no-eligible-candidates on their very
   // first call (control.current would have happily reported the
   // uncached webllm as "ready" via the canLoad fallback in
