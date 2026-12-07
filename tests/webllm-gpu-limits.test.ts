@@ -77,7 +77,7 @@ describe('probeDevice reads the limits that WebLLM needs', () => {
 
   it('a limit that is unknown does not hide one that is known', async () => {
     const result = await probeDevice({ gpu: adapterWith({ maxStorageBuffersPerShaderStage: 9 }) });
-    expect(result.webllmGpuBlocked?.limit).toBe('maxStorageBuffersPerShaderStage');
+    expect(result.webllmGpuBlocked).toMatchObject({ limit: 'maxStorageBuffersPerShaderStage' });
   });
 
   it('the limits getter throws: unknown, not blocked', async () => {
@@ -100,7 +100,7 @@ describe('probeDevice reads the limits that WebLLM needs', () => {
       maxComputeWorkgroupStorageSize: 100,
     };
     const result = await probeDevice({ gpu: { requestAdapter: () => Promise.resolve({ limits }) } });
-    expect(result.webllmGpuBlocked?.limit).toBe('maxComputeWorkgroupStorageSize');
+    expect(result.webllmGpuBlocked).toMatchObject({ limit: 'maxComputeWorkgroupStorageSize' });
   });
 
   it('names the requirements in one place', () => {

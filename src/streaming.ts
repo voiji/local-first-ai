@@ -25,6 +25,7 @@ import {
   LOCAL_SPEED_MIN_TOKENS,
   LOCAL_SPEED_WINDOW_MS,
   laterServes,
+  memoryRefusal,
   OPAQUE_QUEUE_STALL_LIMITS,
   pickCandidates,
   type RouterDeps,
@@ -69,7 +70,11 @@ export async function streamWithFailover(
   for (const [index, entry] of candidates.entries()) {
     deps.events?.emit('attempt-start', { id: entry.id });
     const canMoveOn = (after: 'slow' | 'stall'): boolean => laterServes(deps, candidates, index, after);
-    const outcome = await tryCandidate(deps, entry, options, { by: 'stream', canMoveOn });
+    const refused = memoryRefusal(deps, candidates, index, options);
+    const outcome: Outcome =
+      refused !== undefined
+        ? { kind: 'attempt', attempt: refused }
+        : await tryCandidate(deps, entry, options, { by: 'stream', canMoveOn });
     if (outcome.kind === 'committed') {
       deps.events?.emitAttempt({ id: entry.id, ok: true });
       return outcome.result;

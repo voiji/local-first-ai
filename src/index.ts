@@ -22,6 +22,7 @@ import {
   type UpgradeEvent,
 } from './events';
 import { createHealth, createSessionHealthStorage, createSlowMarks, type Health, type SlowMarks } from './health';
+import { fitsMemoryBudget, PAGE_LOADED_MODELS } from './memory-budget';
 import { NO_CAPS } from './pipeline/constants';
 import { filterEligible, isBelowLocalFloor, type ScoreFn } from './pipeline/policy';
 import { moveOf, rankByTier, slowLast } from './pipeline/ranking';
@@ -59,6 +60,7 @@ export {
   LocalEngineHeldError,
   LocalEnginePackageError,
   LocalEngineUnusableError,
+  LocalMemoryBudgetError,
   LocalWorkerHeldError,
   MissingPinnedModelError,
   NoProvidersError,
@@ -77,6 +79,7 @@ export type {
   PrepSlowEvent,
   UpgradeEvent,
 } from './events';
+export type { LoadedModel, LoadedModels } from './memory-budget';
 export type { RequiredCapabilities } from './pipeline/capability';
 export { DEFAULT_MIN_LOCAL_QUALITY } from './pipeline/constants';
 export type { DropReason } from './pipeline/policy';
@@ -89,7 +92,10 @@ export {
   probeDevice,
   WEBLLM_GPU_REQUIREMENTS,
   type WebllmGpuBlock,
+  type WebllmGpuFeature,
+  type WebllmGpuFeatureBlock,
   type WebllmGpuLimit,
+  type WebllmGpuLimitBlock,
 } from './probes/device';
 export type { QualityConfig, QualityFn, RankContext } from './quality';
 export type { QualitySource, RegistryEntry } from './registry';
@@ -214,7 +220,10 @@ export interface Control {
    *                     connection switched prep off at construction. That one
    *                     is delivered a microtask after `aiRouter()` returns:
    *                     subscribe in the same tick to receive it. Events are
-   *                     not replayed to a later subscriber.
+   *                     not replayed to a later subscriber. Fires with
+   *                     `reason: 'memory'` when a preparation was about to
+   *                     start and its target no longer fits the memory that
+   *                     the loaded models leave. Nothing is loaded then.
    *   `'prep-slow'`     fires once per preparation, when the load still runs
    *                     after `prep.budgetMs` (target + elapsed ms). The load
    *                     goes on. `'upgrade'` follows when it ends, at any time.
@@ -461,6 +470,8 @@ export function aiRouter(input: Config, opts: AiRouterOptions = {}): { model: La
     cachedModels: new Set(initial.cachedModels),
     ...(initial.promptApi !== undefined && { promptApi: initial.promptApi }),
     ...(initial.transformersJs !== undefined && { transformersJs: initial.transformersJs }),
+    // A live view: the adapters add a model when its load starts.
+    loadedModels: initial.loadedModels ?? PAGE_LOADED_MODELS.view,
   };
 
   const health = createHealth({ storage: createSessionHealthStorage(SESSION_HEALTH_KEY) });
@@ -496,7 +507,12 @@ export function aiRouter(input: Config, opts: AiRouterOptions = {}): { model: La
   }
   const prepare =
     prepMode !== 'off' && prepTarget !== undefined
-      ? buildPrepare(builders, resolved.registry.byId, opts, prepBuildCtx, prepCfg, events)
+      ? checkMemoryAtStart(
+          buildPrepare(builders, resolved.registry.byId, opts, prepBuildCtx, prepCfg, events),
+          resolved.registry.byId,
+          liveAvailability,
+          events,
+        )
       : undefined;
 
   if (prepare && respectsConnection && prepTarget !== undefined) {
@@ -541,7 +557,12 @@ export function aiRouter(input: Config, opts: AiRouterOptions = {}): { model: La
         for (const e of prepTargets) if (e.provider === engine) tried.add(e.id);
       }
       const now = clock.now();
-      const next = prepTargets.find((e) => !tried.has(e.id) && health.isHealthy(e.id, now));
+      // The next target must also fit the memory that the loaded models leave
+      // now, as the start checks (`checkMemoryAtStart`). So `final` is true when
+      // nothing that can start is left.
+      const next = prepTargets.find(
+        (e) => !tried.has(e.id) && health.isHealthy(e.id, now) && fitsMemoryBudget(e, liveAvailability),
+      );
       events.emitPrepError({ id: failedId, error: s.error, final: next === undefined });
       if (next !== undefined) {
         prepare.start(next.id);
@@ -616,6 +637,34 @@ function withOverrides(
   // `quality` record, say) is read now and never again.
   const raw = snapshotConfig(childConfig(parent, overrides));
   return buildModelAndControl(ctx, buildRouterConfig(resolveConfig(raw)), raw);
+}
+
+/**
+ * The preparation, with the memory gate asked again each time a preparation
+ * starts. The targets are chosen when the router is built. A call can load a
+ * model after that, and the model stays in the page. So a target that no longer
+ * fits the budget that the loaded models leave (`fitsMemoryBudget`, read from
+ * the live record) is not loaded: the start emits `'prep-deferred'` with
+ * `reason: 'memory'` and does nothing else. Every start passes here: the first
+ * call's trigger, `control.warm()` and the rotation after a failure.
+ */
+function checkMemoryAtStart(
+  prepare: Prepare,
+  byId: ReadonlyMap<ModelId, RegistryEntry>,
+  availability: AvailabilitySnapshot,
+  events: EventEmitter,
+): Prepare {
+  return {
+    ...prepare,
+    start: (target) => {
+      const entry = byId.get(target);
+      if (entry !== undefined && !fitsMemoryBudget(entry, availability)) {
+        events.emitPrepDeferred({ target, reason: 'memory' });
+        return;
+      }
+      prepare.start(target);
+    },
+  };
 }
 
 function buildPrepare(

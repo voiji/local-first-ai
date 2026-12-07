@@ -224,7 +224,7 @@ aiRouter({ providers, pin: 'anthropic/claude-sonnet-5-5' });
 | `candidates` | Signal. The models in order: `{ id, score, available }`. It answers the question "why this model?". |
 | `slow` | Signal. The local models that a call measured below the speed floor: `{ id, tokensPerSecond }`. It is empty until that happens. |
 | `with(overrides)` | A second router with other values of `config`. It shares the health records of the first. |
-| `warm()` | Starts the background download at once. With `prep: 'off'`, it does nothing. With no download target on the device, it does nothing too. |
+| `warm()` | Starts the background download at once. With `prep: 'off'`, it does nothing. With no download target on the device, it does nothing too. If the target no longer fits the memory that the loaded models leave, it loads nothing and `prep-deferred` fires with `reason: 'memory'`. |
 | `on(event, handler)` | Listens to an event. It returns a function that removes the listener. |
 
 A signal is a value that you can read and watch: `{ get(), subscribe(listener) }`. `subscribe` calls the listener on a change only, so read the first value with `get()`. It returns a function that removes the listener. In React, pass both to `useSyncExternalStore`. For Svelte, `ai-router/svelte` exports `svelteStore(signal)`.
@@ -260,10 +260,11 @@ A call fails with `RouterError` in two cases. Its `reason` says which.
 
 If a local engine is held after a stall, the message ends with the model whose call stalled. `stalled` then carries the `LocalCallStalledError`.
 
-Four errors of local engines show up as the cause of an attempt:
+Six errors of local engines show up as the cause of an attempt:
 
 - `LocalEngineUnusableError`: the engine is off until the page reloads.
 - `LocalWorkerHeldError`: the Worker of the engine already runs another model.
+- `LocalMemoryBudgetError`: an earlier candidate of the call loaded a model, and this model no longer fits the memory that the loaded models leave. It was not loaded. It carries `model` and `peakMemoryMB`.
 - `LocalCallStalledError`: the engine gave no sign of life for the stall limit, and the router moved on to another model. It carries `model`, `phase` and `silentMs`.
 - `LocalEngineHeldError`: the call arrived at an engine that a stalled call still holds, and another model took the call. It carries `stall`, the `LocalCallStalledError` of that call.
 - `LocalCallSlowError`: the model wrote fewer tokens per second than the speed floor, and another candidate took the call. It carries `model`, `tokensPerSecond` and `floor`.
@@ -356,14 +357,14 @@ A failed model goes into a cooldown and is skipped for a short time. An abort fr
 | `call-slow` | A local model wrote fewer tokens per second than the speed floor. It fires once for each call. | `{ id, tokensPerSecond }` |
 | `prep-slow` | A background download still runs after `prep.budgetMs` (60 seconds by default). It fires once for each download, and the download goes on. | `{ target, elapsedMs }` |
 | `prep-error` | A background download failed. | `{ id, error, final }` |
-| `prep-deferred` | A download waits for the first call, or a slow connection stopped it. | `{ target, reason }` |
+| `prep-deferred` | A download waits for the first call, a slow connection stopped it, or the target no longer fits the memory that the loaded models leave (`reason: 'memory'`). | `{ target, reason }` |
 | `capability-mismatch` | Just before a call fails because policy or the needs of the call dropped models. | `{ caps, droppedReasons }` |
 
 `droppedReasons` maps each dropped model to its reason: `privacy`, `frontier`, `tools`, `json`, `vision`, `longContext` or `localFloor`.
 
 ## Known limits
 
-- Firefox's WebGPU adapter can report limits below what WebLLM needs, such as 9 storage buffers for each shader stage where WebLLM needs 10. The router then does not offer WebLLM models, and the error of a failed call names the limit. A pinned WebLLM model is still tried, and the engine's own error reports the limit. Only the three numeric limits are read: an adapter without the `shader-f16` feature is still offered WebLLM models.
+- Firefox's WebGPU adapter can report limits below what WebLLM needs, such as 9 storage buffers for each shader stage where WebLLM needs 10. The router then does not offer WebLLM models, and the error of a failed call names the limit. A pinned WebLLM model is still tried, and the engine's own error reports the limit. An adapter that reports no `shader-f16` feature is not offered WebLLM models either, because every WebLLM row is a q4f16 build. If the browser does not state its features, nothing is blocked.
 - The transformers.js row `Qwen2.5-1.5B-Instruct` is slow on every browser that was measured, and it is a last resort. On an Apple M1 Pro it ran at 1.35 tokens per second on WebGPU in Chrome 158 and at 0.39 on WebAssembly. In Zen 1.25.1b (Gecko 161) it ran at 0.075 on WebGPU and at 0.25 on WebAssembly. The router reads the browser engine from the user agent. If the engine is Gecko, this row loads on WebAssembly. With the default memory budget a Gecko browser does not load this row at all, because Gecko reports no device memory. If the engine is unknown, it loads on WebGPU. With no Worker, WebAssembly blocks the page during generation. See `docs/lanes/tjs-firefox-device.md` for the measurements.
 - A device that reports 8 GB of memory, a browser that reports no memory, and Safari download no local model with the defaults. The cloud answers every call there. See [What happens today](#what-happens-today).
 - A browser bundle of your application fails to build if an engine package is absent, because the bundler cannot resolve the dynamic import. Install the package, or mark it as external in your bundler.

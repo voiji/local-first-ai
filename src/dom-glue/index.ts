@@ -15,6 +15,11 @@ const NonEmptyStringSchema = v.pipe(v.string(), v.minLength(1));
  * The adapter limits the router reads. `maxBufferSize` is always read. The
  * rest are optional: a browser that does not implement a getter leaves it
  * absent, and the probe reads an absent or throwing limit as unknown.
+ *
+ * `features` is the adapter's `GPUSupportedFeatures`, a set-like object. It is
+ * `unknown` here because the probe parses it: a browser that leaves it absent,
+ * gives something with no `has`, or throws on the read is unknown and blocks
+ * nothing.
  */
 interface MinimalGPUAdapter {
   limits: {
@@ -23,6 +28,7 @@ interface MinimalGPUAdapter {
     maxComputeWorkgroupStorageSize?: number;
     maxStorageBufferBindingSize?: number;
   };
+  readonly features?: unknown;
 }
 
 interface MinimalGPU {

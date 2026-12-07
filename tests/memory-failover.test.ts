@@ -1,0 +1,154 @@
+import { describe, expect, it } from 'bun:test';
+import type {
+  LanguageModelV4,
+  LanguageModelV4CallOptions,
+  LanguageModelV4GenerateResult,
+  LanguageModelV4StreamResult,
+} from '@ai-sdk/provider';
+import { webllmAdapter } from '../src/adapters';
+import type { LoadableModel } from '../src/adapters/serial-model';
+import { createWebllmAdapter } from '../src/adapters/webllm';
+import type { AvailabilitySnapshot } from '../src/availability';
+import { LocalMemoryBudgetError, RouterError } from '../src/errors';
+import { createHealth } from '../src/health';
+import { createLoadedModelsRecord } from '../src/memory-budget';
+import type { Registry, RegistryEntry } from '../src/registry';
+import { createRouter } from '../src/router';
+import type { ModelId } from '../src/types/branded';
+
+/**
+ * Review finding F1 (row ai-router-05f). `pickCandidates` gates every
+ * candidate of a call when the call begins, before any load. In an 8192 MB tab
+ * with nothing loaded, Qwen3.5-2B (4324 MB) and Qwen3.5-0.8B (4126 MB) both
+ * pass. 2B ranks first, loads, and then its generation fails. 2B stays in the
+ * page. Without a second check the call went on to load 0.8B beside it, and
+ * the page held 8450 MB. The router now asks the gate again before each
+ * candidate after the first, and refuses 0.8B as a refusal: no load, no health
+ * mark, and the refusal is in the attempts of the exhausted error.
+ */
+
+const Q08 = 'Qwen3.5-0.8B-q4f16_1-MLC';
+const Q2 = 'Qwen3.5-2B-q4f16_1-MLC';
+
+const webllmRow = (suffix: string): RegistryEntry => {
+  const row = webllmAdapter.catalog.find((e) => e.id === `webllm/${suffix}`);
+  if (row === undefined) throw new Error(`no webllm row ${suffix}`);
+  return row;
+};
+
+const MIB = 1024 * 1024;
+const call: LanguageModelV4CallOptions = { prompt: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }] };
+const okResult: LanguageModelV4GenerateResult = {
+  content: [{ type: 'text', text: 'ok' }],
+  finishReason: { unified: 'stop', raw: 'stop' },
+  usage: {
+    inputTokens: { total: 1, noCache: 1, cacheRead: undefined, cacheWrite: undefined },
+    outputTokens: { total: 1, text: 1, reasoning: undefined },
+  },
+  warnings: [],
+};
+
+/** A provider model whose load succeeds. Its generation fails when `generationFails`. */
+const fakeModel = (generationFails: boolean, loads: string[], suffix: string): LoadableModel => {
+  let loaded = false;
+  const fail = (): Promise<never> => Promise.reject(new Error(`the generation of ${suffix} failed`));
+  const model: LoadableModel = {
+    specificationVersion: 'v4',
+    provider: 'fake',
+    modelId: suffix,
+    supportedUrls: {},
+    availability: () => Promise.resolve(loaded ? 'available' : 'downloadable'),
+    async createSessionWithProgress() {
+      loads.push(suffix);
+      loaded = true;
+      return model;
+    },
+    doGenerate: () => (generationFails ? fail() : Promise.resolve(okResult)),
+    doStream: (): PromiseLike<LanguageModelV4StreamResult> =>
+      generationFails
+        ? fail()
+        : Promise.resolve({
+            stream: new ReadableStream({
+              start(controller) {
+                controller.enqueue({ type: 'text-start', id: '1' });
+                controller.enqueue({ type: 'text-delta', id: '1', delta: 'ok' });
+                controller.enqueue({ type: 'text-end', id: '1' });
+                controller.enqueue({ type: 'finish', finishReason: okResult.finishReason, usage: okResult.usage });
+                controller.close();
+              },
+            }),
+          }),
+  };
+  return model;
+};
+
+/** A router over 2B and 0.8B, both cached, with 2B's generation failing. */
+function setup(tabBudgetMB: number, pin?: ModelId) {
+  const loads: string[] = [];
+  const record = createLoadedModelsRecord();
+  const adapter = createWebllmAdapter((suffix) => fakeModel(suffix === Q2, loads, suffix), undefined, record);
+  const builder = adapter.createProvider();
+  const entries = [webllmRow(Q2), webllmRow(Q08)];
+  const registry: Registry = {
+    byId: new Map(entries.map((e) => [e.id, e])),
+    byProvider: new Map([['webllm', entries]]),
+  };
+  const availability: AvailabilitySnapshot = {
+    device: { hasGPU: true, gpuMaxBuffer: 64_000 * MIB, memoryGB: tabBudgetMB / 512, tabBudgetMB },
+    cachedModels: new Set<ModelId>(entries.map((e) => e.id)),
+    loadedModels: record.view,
+  };
+  const health = createHealth();
+  const router: LanguageModelV4 = createRouter({
+    registry,
+    health,
+    config: { privacy: 'any', costCeiling: 'standard', minLocalQuality: 0, ...(pin !== undefined && { pin }) },
+    availability,
+    resolveModel: (entry) => builder.languageModel(entry.id.slice('webllm/'.length), { hasGPU: true }),
+    now: () => 0,
+  });
+  return { router, loads, record, health };
+}
+
+async function routerErrorOf(run: () => PromiseLike<unknown>): Promise<RouterError> {
+  try {
+    await run();
+  } catch (err) {
+    if (err instanceof RouterError) return err;
+    throw err;
+  }
+  throw new Error('the call did not fail');
+}
+
+for (const path of ['doGenerate', 'doStream'] as const) {
+  describe(`${path}: failover asks the memory gate again before the next local candidate`, () => {
+    it('8192 MB: 2B loads and fails, and 0.8B is refused, not loaded and not marked', async () => {
+      const { router, loads, record, health } = setup(8192);
+      const err = await routerErrorOf(() => router[path](call));
+      expect(err.reason).toBe('all-exhausted');
+      expect(err.attempts.map((a) => a.candidate)).toEqual([webllmRow(Q2).id, webllmRow(Q08).id]);
+      expect(err.attempts[1]?.error).toBeInstanceOf(LocalMemoryBudgetError);
+      expect(err.detail).toContain(webllmRow(Q08).id);
+      expect(loads).toEqual([Q2]);
+      expect([...record.view.keys()]).toEqual([webllmRow(Q2).id]);
+      // A refusal marks no health; the generation failure of 2B does.
+      expect(health.isHealthy(webllmRow(Q08).id, 0)).toBe(true);
+      expect(health.isHealthy(webllmRow(Q2).id, 0)).toBe(false);
+    });
+
+    it('16384 MB: 0.8B fits beside 2B (8450 MB), so it loads and answers', async () => {
+      const { router, loads } = setup(16384);
+      await router[path](call);
+      expect(loads).toEqual([Q2, Q08]);
+    });
+  });
+}
+
+describe('the first candidate is not asked again', () => {
+  it('a pinned call has no gate: pinned 0.8B loads beside a loaded 2B at 8192 MB', async () => {
+    const { router, loads, record } = setup(8192, webllmRow(Q08).id);
+    record.started(webllmRow(Q2), false);
+    await router.doGenerate(call);
+    expect(loads).toEqual([Q08]);
+  });
+});

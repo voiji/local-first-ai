@@ -15,6 +15,7 @@ import {
   isFailedFinish,
   isLocalRefusal,
   LocalCallSlowError,
+  LocalMemoryBudgetError,
   RouterError,
 } from './errors';
 import type { EventEmitter } from './events';
@@ -165,6 +166,12 @@ async function runFailover(
   for (const [index, entry] of candidates.entries()) {
     const start = deps.now();
     deps.events?.emit('attempt-start', { id: entry.id });
+    const refused = memoryRefusal(deps, candidates, index, options);
+    if (refused !== undefined) {
+      attempts.push(refused);
+      deps.events?.emitAttempt({ id: entry.id, ok: false, error: refused.error });
+      continue;
+    }
     let onStream: Awaited<ReturnType<typeof generateOnStream>> | undefined;
     try {
       const model = deps.resolveModel(entry);
@@ -217,6 +224,33 @@ async function runFailover(
   }
 
   throw routerFailure(deps, options, attempts);
+}
+
+/**
+ * The memory gate, asked again before each candidate of a call after the
+ * first. `pickCandidates` gates every candidate when the call begins, before
+ * any load. A candidate can then load a model and fail, and the model stays in
+ * the page. So a later candidate that no longer fits the budget that the loaded
+ * models leave (`fitsMemoryBudgetAtCtx`, read from the live record) is refused
+ * with `LocalMemoryBudgetError`. It is not built or loaded, and the refusal is
+ * a failed attempt of the call that marks no health (`failedAttempt`). Returns
+ * that attempt, or `undefined` when the candidate may be tried.
+ *
+ * The first candidate is not asked again: the gate passed it a moment ago,
+ * and a pinned call (one candidate, no gate) stays ungated. `doGenerate` and
+ * `doStream` both call this.
+ */
+export function memoryRefusal(
+  deps: RouterDeps,
+  candidates: readonly RegistryEntry[],
+  index: number,
+  options: LanguageModelV4CallOptions,
+): AttemptRecord | undefined {
+  const entry = candidates[index];
+  if (index === 0 || entry === undefined) return undefined;
+  const availability = deps.availability ?? NO_AVAILABILITY;
+  if (fitsMemoryBudgetAtCtx(entry, availability, estimateRequestedTokens(options))) return undefined;
+  return failedAttempt(deps, entry, new LocalMemoryBudgetError(entry.id, entry.peakMemoryMB), deps.now());
 }
 
 /**
