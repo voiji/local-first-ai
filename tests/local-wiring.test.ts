@@ -50,6 +50,20 @@ describe('providers.local takes the engines, and nothing else', () => {
     });
   }
 
+  // The shape test reads the id and the catalog rows, not only the methods.
+  const NEAR_ENGINES: ReadonlyArray<readonly [string, unknown]> = [
+    ['an engine object with an id that is no local engine', { ...webllm, id: 'mlc' }],
+    ['an engine object whose catalog rows have no id', { ...webllm, catalog: [{}] }],
+  ];
+
+  for (const [name, engine] of NEAR_ENGINES) {
+    it(`refuses ${name} with InvalidProviderConfigError`, () => {
+      const err = thrown(() => resolveConfig({ providers: { local: [engine] } }));
+      expect(err).toBeInstanceOf(InvalidProviderConfigError);
+      expect(err instanceof Error ? err.message : '').toContain("import { webllm } from 'ai-router/webllm'");
+    });
+  }
+
   it('the refusal names the path and the subpath import', () => {
     const err = thrown(() => resolveConfig({ providers: { local: true } }));
     expect(err).toBeInstanceOf(InvalidProviderConfigError);
