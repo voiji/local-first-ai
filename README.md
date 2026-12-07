@@ -224,7 +224,7 @@ aiRouter({ providers, pin: 'anthropic/claude-sonnet-5-5' });
 | `candidates` | Signal. The models in order: `{ id, score, available }`. It answers the question "why this model?". |
 | `slow` | Signal. The local models that a call measured below the speed floor: `{ id, tokensPerSecond }`. It is empty until that happens. |
 | `with(overrides)` | A second router with other values of `config`. It shares the health records of the first. |
-| `warm()` | Starts the background download at once. With `prep: 'off'`, it does nothing. With no download target on the device, it does nothing too. |
+| `warm()` | Starts the background download at once. With `prep: 'off'`, it does nothing. With no download target on the device, it does nothing too. If the target no longer fits the memory that the loaded models leave, it loads nothing and `prep-deferred` fires with `reason: 'memory'`. |
 | `on(event, handler)` | Listens to an event. It returns a function that removes the listener. |
 
 A signal is a value that you can read and watch: `{ get(), subscribe(listener) }`. `subscribe` calls the listener on a change only, so read the first value with `get()`. It returns a function that removes the listener. In React, pass both to `useSyncExternalStore`. For Svelte, `ai-router/svelte` exports `svelteStore(signal)`.
@@ -260,10 +260,11 @@ A call fails with `RouterError` in two cases. Its `reason` says which.
 
 If a local engine is held after a stall, the message ends with the model whose call stalled. `stalled` then carries the `LocalCallStalledError`.
 
-Four errors of local engines show up as the cause of an attempt:
+Six errors of local engines show up as the cause of an attempt:
 
 - `LocalEngineUnusableError`: the engine is off until the page reloads.
 - `LocalWorkerHeldError`: the Worker of the engine already runs another model.
+- `LocalMemoryBudgetError`: an earlier candidate of the call loaded a model, and this model no longer fits the memory that the loaded models leave. It was not loaded. It carries `model` and `peakMemoryMB`.
 - `LocalCallStalledError`: the engine gave no sign of life for the stall limit, and the router moved on to another model. It carries `model`, `phase` and `silentMs`.
 - `LocalEngineHeldError`: the call arrived at an engine that a stalled call still holds, and another model took the call. It carries `stall`, the `LocalCallStalledError` of that call.
 - `LocalCallSlowError`: the model wrote fewer tokens per second than the speed floor, and another candidate took the call. It carries `model`, `tokensPerSecond` and `floor`.
