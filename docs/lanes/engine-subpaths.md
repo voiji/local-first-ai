@@ -14,7 +14,8 @@ The design was written at `a4c45a6`. Lane p2-gates landed after it. These are th
 6. `LocalEngineId` is needed by T1 (`LOCAL_CATALOGS`), and the design defined it in T2. T1 adds the alias.
 7. `tests/drift-referents.test.ts` checks every path in a tracked present-tense `.md`. `docs/ENGINES.md` is not under `docs/specs/`, so a path to a file that does not exist yet fails. Each such path in `docs/ENGINES.md` carries the word "planned", which the test treats as an absence marker. T8 removes the marks. The scratch paths of the prototype are not named.
 8. `src/probes/cache.ts` is not in the `mutate` scope of `stryker.config.json`, so its deletion needs no edit there. `src/adapters/prompt-api.ts` and `src/adapters/serial-model.ts` are in it.
-9. The memory-budget module comment says that `availability.ts` imports `ADAPTERS`. After T2 that is no longer true. The comment is fixed with T2.
+9. The memory-budget module comment says that `availability.ts` imports `ADAPTERS`. It stays true through T2, because the transitional default and the cloud test read it. T4 fixes the comment.
+10. Three test files read `resolveConfig(...).providers.local` as the boolean record: `tests/config.test.ts`, `tests/properties.test.ts` and `tests/properties-config.test.ts` (which also reads `LOCAL_ADAPTER_TO_KEY`). So T2 cannot turn `providers.local` into the map and stay behavior-preserving. T2 adds `ResolvedConfig.localEngines`, and T4 deletes `providers.local` from `ResolvedConfig`. `docs/ENGINES.md` says so in T2.
 
 ## Red arms at the base commit
 
@@ -53,8 +54,8 @@ Unit suite at base: `bun test tests/` 1765 pass, 0 fail, 89 files.
 
 | Task | State | Commits |
 |---|---|---|
-| Design copied to `docs/ENGINES.md` | done | (this commit) |
-| T1 core catalog module | not started | |
+| Design copied to `docs/ENGINES.md` | done | `23d97c8` |
+| T1 core catalog module | done. `bun run ci` exit 0, 1768 pass, 0 fail. `git diff --stat 06a384b..de92a7f -- tests/` shows one added file only | `8b1475e`, `f997091`, `de92a7f` |
 | T2 engine map reaches the gates | not started | |
 | T3 engine entries, cache probe deleted | not started | |
 | T4 `providers.local` takes engines | not started | |
@@ -62,3 +63,13 @@ Unit suite at base: `bun test tests/` 1765 pass, 0 fail, 89 files.
 | T6 oracle (a) | not started | |
 | T7 oracle (c) | not started | |
 | T8 documents | not started | |
+
+## T1 notes
+
+- A lint rule of the pre-commit hook (`anti-slop(no-runtime-typeof)`) refused a `typeof` test in `isLocalEngineId`. It takes a `string` now, and `Object.hasOwn` over the keys of `LOCAL_CATALOGS` decides. The keys are every `LocalEngineId`, because the type of `LOCAL_CATALOGS` is a `Record` of the union.
+- The lane's `git-guard` refuses `git commit -m`. Every commit message is a file.
+
+## T2 notes
+
+- The gates keep the old answer for an entry of an unknown provider (`false`). A first draft answered `true` for every entry with `local: false`. `ProviderName` is a closed union, so typed code cannot build such an entry, but a JavaScript registry can.
+- The transitional default is `ALL_LOCAL_ENGINES` in `src/adapters/index.ts`: the three singletons in the fixed order webllm, transformers.js, Prompt API. `resolveConfig` builds `localEngines` from it, so the registry order of the local engines is unchanged.
