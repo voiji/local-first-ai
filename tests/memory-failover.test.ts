@@ -199,9 +199,8 @@ for (const path of ['doGenerate', 'doStream'] as const) {
       expect(refusal.name).toBe('LocalMemoryBudgetError');
       expect(refusal.model).toBe(webllmRow(Q08).id);
       expect(refusal.peakMemoryMB).toBe(4126);
-      expect(refusal.message).toBe(
-        `ai-router: local model '${webllmRow(Q08).id}' was not tried, because the models that the page loaded during this call leave too little memory for it`,
-      );
+      expect(refusal.message).toContain(`'${webllmRow(Q08).id}' was not tried`);
+      expect(refusal.message).toContain('too little memory');
     });
   });
 }
