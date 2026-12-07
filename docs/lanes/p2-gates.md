@@ -113,8 +113,16 @@ Budgets are realistic: 8192 MB is the tab budget of a 16 GB Chrome.
 
 ## Left undone
 
-Candidate board rows, each with the condition `human`:
+Board writes happen on main only, so each item is listed under "Board changes owed".
 
-- The router chooses the preparation target as it is built. Nothing checks the target again at the start of the preparation. The first call can load a cached model (2B) after that choice. The target (4B) then loads beside it. This can happen at a budget from 9534 MB up to 13858 MB. Default on silence: the behavior stays. The cost of a wrong default is medium: the out-of-memory risk of ai-router-05f, on a narrower band of budgets. A fix checks the gate again at the start of each preparation. It then moves to the next target with no health mark. That needs a refusal that `isLocalRefusal` knows.
-- No device without `shader-f16` ran bo5. For the five rows whose prebuilt record lists no required feature, the failure without the feature is a shader compile error that nobody observed. Default on silence: every WebLLM row stays blocked on such an adapter. The cost of a wrong default is low: a device that can run a row goes to the cloud.
-- Two builds of one transformers.js row (WebGPU and WebAssembly) share one entry of the record. Default on silence: one peak counts for both. The cost of a wrong default is low: the case needs two routers with different devices in one page.
+- The router chooses the preparation target as it is built. Nothing checks the target again at the start of the preparation. The first call can load a cached model (2B) after that choice. The target (4B) then loads beside it. This can happen at a budget from 9534 MB up to 13858 MB. Default on silence: the behavior stays. The cost of a wrong default is medium: the out-of-memory risk of ai-router-05f, on a narrower band of budgets. A fix checks the gate again at the start of each preparation. It then moves to the next target with no health mark. That needs a refusal that `isLocalRefusal` knows. -> dismissed: owed under ## Board changes owed (docs/lanes/p2-gates.md)
+- No device without `shader-f16` ran bo5. For the five rows whose prebuilt record lists no required feature, the failure without the feature is a shader compile error that nobody observed. Default on silence: every WebLLM row stays blocked on such an adapter. The cost of a wrong default is low: a device that can run a row goes to the cloud. -> dismissed: owed under ## Board changes owed (docs/lanes/p2-gates.md)
+- Two builds of one transformers.js row (WebGPU and WebAssembly) share one entry of the record. Default on silence: one peak counts for both. The cost of a wrong default is low: the case needs two routers with different devices in one page. -> dismissed: one page probes one device, so its routers choose one build of a row. Only a hand-built snapshot with another `hasGPU` makes two builds
+
+## Board changes owed
+
+- Close ai-router-bo5. Reason: the probe reads `shader-f16`, and an adapter known to lack it offers no WebLLM model. Fixed in 0b1ed60, tests in 77ffe3c.
+- Close ai-router-05f. Reason: the memory gate subtracts the peak memory of the other models that the page holds. Fixed in dda2958, tests in 1507014.
+- New row: At the start of a preparation, nothing checks its target against the loaded models. Default: the behavior stays. Cost: medium, two models can load together at a budget from 9534 MB up to 13858 MB. Condition: human. Label: `needs-human`.
+- New row: No device without shader-f16 ran the shader-f16 block. Default: every WebLLM row stays blocked on such an adapter. Cost: low, a device that can run a row goes to the cloud. Condition: human.
+- Not a board row, for the merger: `README.md` line 366 is untrue after bo5 (see "Outside the allowlist").
