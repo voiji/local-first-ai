@@ -25,7 +25,7 @@ The owner approved the ladder and the default floor. Both were applied on 2026-1
 - `webllm/Qwen3.5-2B-q4f16_1-MLC` is the smallest local model at or above the floor. Its peak memory (4324 MB) is measured in Chrome 158 on one machine. It loads on a device that reports 16 GB or more. A device that reports 8 GB stays on the cloud (board row `ai-router-8gu`).
 - The Qwen3.5 builds think by default. The WebLLM adapter turns thinking off for them (`src/adapters/webllm-thinking.ts`).
 
-The catalogs of `github`, `hyperbolic` and `sambanova` are empty. `bun run verify-local-catalogs` exits with code 1 today: it flags `sizeMB` of the six WebLLM rows, which hold the real download size and not the size that the memory rule expects.
+The catalogs of `github`, `hyperbolic` and `sambanova` are empty. `bun run verify-local-catalogs` exits with code 1 today. `docs/LADDER.md` gives the reason.
 
 ## Catalog checks (when registry data ages)
 

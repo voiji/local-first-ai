@@ -71,7 +71,7 @@ const { model, control } = aiRouter(
 In a browser page with WebGPU, this then happens:
 
 1. The first call. No local model is in the cache, so the cloud model answers at once.
-2. The first answer ends. The router starts to download one local model in the background. It picks the best model that fits the device and that passes the floor. With a memory budget of 4096 MB and the floor at 0, that model is a Llama 3.2 model with 1 billion parameters today.
+2. The first answer ends. The router starts to download one local model in the background. It picks the best model that fits the device and that passes the floor.
 3. The download ends. The `upgrade` event fires. Later answers come from the device.
 4. The next visit. The model is in the cache, so the first answer comes from the device.
 
@@ -368,7 +368,7 @@ A failed model goes into a cooldown and is skipped for a short time. An abort fr
 - A device that reports 8 GB of memory, a browser that reports no memory, and Safari download no local model with the defaults. The cloud answers every call there. See [What happens today](#what-happens-today).
 - A browser bundle of your application fails to build if an engine package is absent, because the bundler cannot resolve the dynamic import. Install the package, or mark it as external in your bundler.
 - The cloud model ids in the catalogs are not checked against the providers with a key. `bun run verify-catalogs` does that check.
-- A background download has no time limit. If it still runs after `prep.budgetMs` (60 seconds by default), the `prep-slow` event fires once and the download goes on. A download that never ends leaves `control.status` at `'preparing'` for the life of the page, and the cloud keeps answering.
+- A background download has no time limit (see [See the local path now](#see-the-local-path-now)). A download that never ends leaves `control.status` at `'preparing'` for the life of the page, and the cloud keeps answering.
 - `prep: 'off'` turns off the background download only. If no model is ready at the start of a call, that call can still load a local model that is not in the cache.
 - The keys `github`, `hyperbolic` and `sambanova` add no model, because their catalogs are empty in this release.
 - `control.progress` only rises, and that hides the download of a transformers.js model. That engine counts a file from the moment the file starts. Its small files arrive first, so `control.progress` is near 1 after about a second and stays there until the model is ready. With WebLLM the fraction follows the download.
