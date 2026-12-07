@@ -60,7 +60,7 @@ Unit suite at base: `bun test tests/` 1765 pass, 0 fail, 89 files.
 | T3 engine entries, cache probe deleted | done. `bun run ci` exit 0, 1769 pass, 0 fail | `36354cf`, `cdedaf2`, `72e8e18` |
 | T4 `providers.local` takes engines | done. `bun run ci` exit 0, 1792 pass, 0 fail (1769 old tests and 23 new ones); see T4 notes | `3a89682`, `62b4552`, `0cce143` |
 | T5 oracle (b) | done. Red on the base package (exit 1), green on the T5 `dist/` (exit 0). `bun run build` runs it | `517ee38`, `aed790d`, `d723499` |
-| T6 oracle (a) | not started | |
+| T6 oracle (a) | done. Red on the base tarball (exit 1 at the bun build of `app.js`), green on HEAD (exit 0) | see T6 notes |
 | T7 oracle (c) | not started | |
 | T8 documents | not started | |
 
@@ -156,4 +156,39 @@ The core and the engine entries share one module instance. The WebLLM and transf
 - `bun run gates` with `E2E_FRESHNESS_BYPASS=1`, to see every row before the sweep: every row from `dedupe-check` to `temp-dirs` is ok or skip (skip: `red-arms`, `breakpoints`, `mirrors`, `test-clones`, each with nothing to hold). `mutation-score` fails, as expected in a lane: STALE, the files of the mutation scope changed since `4051821`. Without the bypass the run stops at `e2e-freshness`: no stamp for this worktree yet.
 - `stryker.config.json`: `src/adapters/local-catalogs.ts` enters the mutation scope. The Prompt API catalog row moved there from `src/adapters/prompt-api.ts` (T1), which is in the scope, so without the edit that code would leave it.
 - The two local-model specs pass one engine, as the design says for oracle (c): `local-instance.pwtest.ts` passes `[mod.transformersJs]`, and `local-shared.pwtest.ts` passes the engine of its arm (`mod.webllm` or `mod.transformersJs`). T4 had passed all three.
+
+## T6 notes
+
+`scripts/clean-install-test.sh` installs `esbuild@0.28.2`, fails if any engine package is in `node_modules`, bundles `app.js`, `app-registry.js` and `app-svelte.js` with `bun build --target=browser` and with `esbuild --bundle --platform=browser --format=esm`, and checks a negative arm: the bun build of an app that imports `ai-router/webllm` must fail with `Could not resolve: "@browser-ai/web-llm"`. Run step 4 imports `webllm` from `ai-router/webllm` and passes `local: [webllm]`. A new run step checks that `local: true` throws `InvalidProviderConfigError` with the subpath in its message.
+
+Green arm: `bash scripts/clean-install-test.sh` on the T6 tree, exit 0. The output, without the lines of the reach check:
+
+```
+[clean-install] bun build --target=browser app.js
+[clean-install] esbuild --bundle --platform=browser app.js
+[clean-install] bun build --target=browser app-registry.js
+[clean-install] esbuild --bundle --platform=browser app-registry.js
+[clean-install] bun build --target=browser app-svelte.js
+[clean-install] esbuild --bundle --platform=browser app-svelte.js
+[clean-install] bun build of ai-router/webllm must fail with no WebLLM package...
+[clean-install] the bundle of ai-router/webllm fails as it must: Could not resolve "@browser-ai/web-llm"
+[clean-install] type-checking smoke import...
+[clean-install] reading the published types for engine imports...
+[clean-install] 9 .d.ts files, no engine import
+[clean-install] running the import with no local engine package...
+[clean-install] named failure: ai-router: local engine 'webllm' cannot run, because the import of its package '@mlc-ai/web-llm' failed. Install '@mlc-ai/web-llm' to use this engine
+[clean-install] run OK
+[clean-install] OK
+```
+
+The named failure is an `instanceof lib.LocalEnginePackageError` of `ai-router`, thrown by the engine of `ai-router/webllm`: the two entries share one module instance in a real install.
+
+Red arm: the same script with its build and pack lines replaced by the tarball packed from `06a384b` (a scratch copy of the script, not committed), exit 1 at the first bundle:
+
+```
+[clean-install] bun build --target=browser app.js
+1278 | var importPackage = () => import('@browser-ai/core');
+error: Could not resolve: "@browser-ai/core". Maybe you need to "bun install"?
+(and the same error for @browser-ai/transformers-js, @browser-ai/web-llm and @mlc-ai/web-llm)
+```
 
