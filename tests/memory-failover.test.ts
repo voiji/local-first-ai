@@ -83,7 +83,7 @@ const fakeModel = (generationFails: boolean, loads: string[], suffix: string): L
 };
 
 /** A router over 2B and 0.8B, both cached, with 2B's generation failing. */
-function setup(tabBudgetMB: number) {
+function setup(tabBudgetMB: number, pin?: ModelId) {
   const loads: string[] = [];
   const record = createLoadedModelsRecord();
   const adapter = createWebllmAdapter((suffix) => fakeModel(suffix === Q2, loads, suffix), undefined, record);
@@ -102,7 +102,7 @@ function setup(tabBudgetMB: number) {
   const router: LanguageModelV4 = createRouter({
     registry,
     health,
-    config: { privacy: 'any', costCeiling: 'standard', minLocalQuality: 0 },
+    config: { privacy: 'any', costCeiling: 'standard', minLocalQuality: 0, ...(pin !== undefined && { pin }) },
     availability,
     resolveModel: (entry) => builder.languageModel(entry.id.slice('webllm/'.length), { hasGPU: true }),
     now: () => 0,
@@ -143,3 +143,12 @@ for (const path of ['doGenerate', 'doStream'] as const) {
     });
   });
 }
+
+describe('the first candidate is not asked again', () => {
+  it('a pinned call has no gate: pinned 0.8B loads beside a loaded 2B at 8192 MB', async () => {
+    const { router, loads, record } = setup(8192, webllmRow(Q08).id);
+    record.started(webllmRow(Q2), false);
+    await router.doGenerate(call);
+    expect(loads).toEqual([Q08]);
+  });
+});
