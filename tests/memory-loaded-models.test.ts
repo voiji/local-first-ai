@@ -12,7 +12,14 @@ import type { DeviceCapabilities } from '../src/probes/device';
 import type { Registry, RegistryEntry } from '../src/registry';
 import { pickCandidates, type RouterDeps } from '../src/router';
 import type { ModelId } from '../src/types/branded';
-import { ALL_ENGINES, transformersJsAdapter, webllm, webllmAdapter } from './helpers/local-engines';
+import {
+  ALL_ENGINES,
+  RESOLVED_TRANSFORMERS_PACKAGE,
+  RESOLVED_WEBLLM_PACKAGES,
+  transformersJsAdapter,
+  webllm,
+  webllmAdapter,
+} from './helpers/local-engines';
 
 /**
  * Seen in Chrome 158 with no Worker: a preparation loaded Qwen3.5-4B while
@@ -94,7 +101,7 @@ async function webllmLoad(
   opts: { readonly worker?: Worker; readonly loadFails?: boolean } = {},
 ): Promise<LoadedModels> {
   const record = createLoadedModelsRecord();
-  const adapter = createWebllmAdapter(() => fakeModel(opts), undefined, record);
+  const adapter = createWebllmAdapter(() => fakeModel(opts), RESOLVED_WEBLLM_PACKAGES, record);
   const builder = adapter.createProvider();
   for (const suffix of suffixes) {
     const model = builder.languageModel(suffix, {
@@ -154,7 +161,11 @@ describe('the adapters record a model when its load starts', () => {
     const suffix = row.id.slice('transformers-js/'.length);
     for (const loadFails of [false, true]) {
       const record = createLoadedModelsRecord();
-      const adapter = createTransformersJsAdapter(() => fakeModel({ loadFails }), undefined, record);
+      const adapter = createTransformersJsAdapter(
+        () => fakeModel({ loadFails }),
+        RESOLVED_TRANSFORMERS_PACKAGE,
+        record,
+      );
       const model = adapter.createProvider().languageModel(suffix, { hasGPU: true });
       await Promise.resolve(model.doGenerate(call)).catch(() => undefined);
       expect([...record.view.keys()]).toEqual(loadFails ? [] : [row.id]);
@@ -298,7 +309,7 @@ describe('the record is kept per load, not per catalog id', () => {
     const record = createLoadedModelsRecord();
     const adapter = createWebllmAdapter(
       (_suffix, ctx) => fakeModel({ loadFails: ctx.workers?.webllm !== undefined }),
-      undefined,
+      RESOLVED_WEBLLM_PACKAGES,
       record,
     );
     const builder = adapter.createProvider();

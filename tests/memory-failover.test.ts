@@ -15,7 +15,7 @@ import { createLoadedModelsRecord } from '../src/memory-budget';
 import type { Registry, RegistryEntry } from '../src/registry';
 import { createRouter } from '../src/router';
 import type { ModelId } from '../src/types/branded';
-import { ALL_ENGINES, webllmAdapter } from './helpers/local-engines';
+import { ALL_ENGINES, RESOLVED_WEBLLM_PACKAGES, webllmAdapter } from './helpers/local-engines';
 
 /**
  * Review finding F1 (row ai-router-05f). `pickCandidates` gates every
@@ -87,7 +87,11 @@ const fakeModel = (generationFails: boolean, loads: string[], suffix: string): L
 function setup(tabBudgetMB: number, pin?: ModelId) {
   const loads: string[] = [];
   const record = createLoadedModelsRecord();
-  const adapter = createWebllmAdapter((suffix) => fakeModel(suffix === Q2, loads, suffix), undefined, record);
+  const adapter = createWebllmAdapter(
+    (suffix) => fakeModel(suffix === Q2, loads, suffix),
+    RESOLVED_WEBLLM_PACKAGES,
+    record,
+  );
   const builder = adapter.createProvider();
   const entries = [webllmRow(Q2), webllmRow(Q08)];
   const registry: Registry = {
@@ -159,7 +163,11 @@ describe('the first candidate is not asked again', () => {
 function setupObserved() {
   const loads: string[] = [];
   const record = createLoadedModelsRecord();
-  const adapter = createWebllmAdapter((suffix) => fakeModel(suffix === Q2, loads, suffix), undefined, record);
+  const adapter = createWebllmAdapter(
+    (suffix) => fakeModel(suffix === Q2, loads, suffix),
+    RESOLVED_WEBLLM_PACKAGES,
+    record,
+  );
   const builder = adapter.createProvider();
   const entries = [webllmRow(Q2), webllmRow(Q08)];
   const events = createEvents();

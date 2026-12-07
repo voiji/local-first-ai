@@ -5,7 +5,7 @@ import type { LoadableModel } from '../src/adapters/serial-model';
 import { createWebllmAdapter } from '../src/adapters/webllm';
 import { createLoadedModelsRecord } from '../src/memory-budget';
 import { type ModelId, modelIdOrThrow } from '../src/types/branded';
-import { webllm, withBuilder } from './helpers/local-engines';
+import { RESOLVED_WEBLLM_PACKAGES, webllm, withBuilder } from './helpers/local-engines';
 
 /**
  * Review finding F2 (row ai-router-05f), the path of the Chrome 158
@@ -65,7 +65,7 @@ const fakeModel = (suffix: string, loads: string[]): LoadableModel => {
 async function firstCallThenPrep(tabBudgetMB: number) {
   const loads: string[] = [];
   const record = createLoadedModelsRecord();
-  const adapter = createWebllmAdapter((suffix) => fakeModel(suffix, loads), undefined, record);
+  const adapter = createWebllmAdapter((suffix) => fakeModel(suffix, loads), RESOLVED_WEBLLM_PACKAGES, record);
   const { model, control } = aiRouter(
     { providers: { local: [withBuilder(webllm, adapter.createProvider())] } },
     {
