@@ -1,5 +1,7 @@
 import { CLOUD_ADAPTERS } from '../../src/adapters';
+import type { TransformersJsPackage } from '../../src/adapters/transformers-js';
 import type { Adapter, LanguageModelBuilder, LocalEngine, LocalEngineId, LocalEngines } from '../../src/adapters/types';
+import type { WebllmPackages } from '../../src/adapters/webllm';
 import { promptApi } from '../../src/engines/prompt-api';
 import { transformersJs } from '../../src/engines/transformers-js';
 import { webllm } from '../../src/engines/webllm';
@@ -34,3 +36,35 @@ export function withBuilder(base: LocalEngine, builder: LanguageModelBuilder): L
  * the cloud adapters, then webllm, transformers.js and the Prompt API.
  */
 export const ADAPTERS: readonly Adapter[] = [...CLOUD_ADAPTERS, ...ALL_LOCAL];
+
+/**
+ * A provider package that a test model never needs: it throws when the adapter
+ * asks it for a provider model, because the adapter was given its own.
+ */
+const unused = (what: string): never => {
+  throw new Error(`test setup: the adapter asked the stub package for ${what}, and a test model was given`);
+};
+
+/**
+ * A transformers.js package that resolves, for an adapter built around a test
+ * model. An adapter built with no importer gets one that always fails, and
+ * `isSupported` reads the package. After that read, the first call is refused
+ * with `LocalEnginePackageError` before the test model is asked. A test of what
+ * the test model does passes this, so that a refusal can only come from the
+ * test model.
+ */
+export const RESOLVED_TRANSFORMERS_PACKAGE = (): Promise<TransformersJsPackage> =>
+  Promise.resolve({
+    createTransformersJS: () => unused('createTransformersJS'),
+    doesBrowserSupportTransformersJS: () => true,
+  });
+
+/**
+ * The two WebLLM packages, resolving, for an adapter built around a test model.
+ * The reason is that of `RESOLVED_TRANSFORMERS_PACKAGE`: `isCached` reads the
+ * MLC package. The stub has no model in its cache.
+ */
+export const RESOLVED_WEBLLM_PACKAGES: WebllmPackages = {
+  provider: () => Promise.resolve({ createWebLLM: () => unused('createWebLLM') }),
+  mlc: () => Promise.resolve({ prebuiltAppConfig: { model_list: [] }, hasModelInCache: () => Promise.resolve(false) }),
+};
