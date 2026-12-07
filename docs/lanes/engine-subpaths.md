@@ -59,7 +59,7 @@ Unit suite at base: `bun test tests/` 1765 pass, 0 fail, 89 files.
 | T2 engine map reaches the gates | done. `bun run ci` exit 0, 1773 pass, 0 fail. `git diff --stat 06a384b..b1f0a6f -- tests/` shows two added files only | `49ec66d`, `d78866a`, `b1f0a6f` |
 | T3 engine entries, cache probe deleted | done. `bun run ci` exit 0, 1769 pass, 0 fail | `36354cf`, `cdedaf2`, `72e8e18` |
 | T4 `providers.local` takes engines | done. `bun run ci` exit 0, 1792 pass, 0 fail (1769 old tests and 23 new ones); see T4 notes | `3a89682`, `62b4552`, and the commit of the new tests |
-| T5 oracle (b) | not started | |
+| T5 oracle (b) | done. Red on the base package (exit 1), green on the T5 `dist/` (exit 0). `bun run build` runs it | see T5 notes |
 | T6 oracle (a) | not started | |
 | T7 oracle (c) | not started | |
 | T8 documents | not started | |
@@ -116,4 +116,38 @@ Assertions rewritten, because the thing they read is deleted or is now refused (
 - `tests/provider-order.test.ts`: `local: true` becomes `local: ALL_LOCAL`, read through an untyped `resolveConfig`. Assertion unchanged.
 
 New: `tests/helpers/local-engines.ts`, `tests/local-wiring.test.ts` (18 cases of section 5 of the design), and a `describe` of `probedEngines` in `tests/browser-probe.test.ts` (each engine once, the empty list, transformers.js alone with the default detectors, the no-`navigator` return, and the refusal of `local: true`).
+
+## T5 notes
+
+`scripts/check-engine-reach.mjs` is the prototype of the design, with four changes: it removes comments from a .d.ts before the match, the positive control reads the JS entry only, it checks that each value that must be one per page is defined in exactly one JS file, and a missing walked file is a failure in the output, not a thrown error. `bun run build` is `tsup && node scripts/check-engine-reach.mjs`. `tests/check-engine-reach.test.ts` (8 cases) runs it on fixture packages in temp directories from `tests/helpers/temp-dir.ts`.
+
+Red arm: the package of `06a384b` (the tarball of the red arms above, unpacked), `node scripts/check-engine-reach.mjs <unpacked>/package`, exit 1:
+
+```
+.: 2 files; bare: @ai-sdk/anthropic, @ai-sdk/google, @ai-sdk/mistral, @ai-sdk/openai, @ai-sdk/openai-compatible, @ai-sdk/provider, @browser-ai/core, @browser-ai/transformers-js, @browser-ai/web-llm, @mlc-ai/web-llm, better-result, valibot
+./registry: 2 files; bare: (the same engine packages)
+one instance: PAGE_LOADED_MODELS in dist/chunk-7PZNDXIB.js (and each other value in the same file)
+FAIL . reaches @browser-ai/core in dist/chunk-7PZNDXIB.js
+FAIL . reaches @browser-ai/transformers-js in dist/chunk-7PZNDXIB.js
+FAIL . reaches @browser-ai/web-llm in dist/chunk-7PZNDXIB.js
+FAIL . reaches @mlc-ai/web-llm in dist/chunk-7PZNDXIB.js
+FAIL ./registry reaches the same four packages in dist/chunk-7PZNDXIB.js
+```
+
+Green arm: `bun run build` on the T5 tree, exit 0:
+
+```
+.: 5 files; bare: @ai-sdk/anthropic, @ai-sdk/google, @ai-sdk/mistral, @ai-sdk/openai, @ai-sdk/openai-compatible, @ai-sdk/provider, ai-router/webllm, better-result, valibot
+./registry: 3 files; bare: @ai-sdk/anthropic, @ai-sdk/google, @ai-sdk/mistral, @ai-sdk/openai, @ai-sdk/openai-compatible, better-result, valibot
+./svelte: 1 files; bare: (none)
+./webllm: 4 files; bare: @browser-ai/web-llm, @mlc-ai/web-llm, ai-router/webllm, better-result, valibot
+./transformers-js: 4 files; bare: @browser-ai/transformers-js, ai-router/webllm, better-result, valibot
+./prompt-api: 3 files; bare: @browser-ai/core, ai-router/webllm, better-result, valibot
+one instance: PAGE_LOADED_MODELS in dist/chunk-ZLP57CL3.js
+one instance: loadWatchers, engineQueues, opaqueRuns, callPhases, holdWaiters, engineCalls, LocalEnginePackageError in dist/chunk-R7IUACTN.js
+```
+
+The type entries reach `@ai-sdk/provider` and `better-result` only. `ai-router/webllm` in the JS is the text of the refusal message in a shared chunk, not an import.
+
+The core and the engine entries share one module instance. The WebLLM and transformers.js entries import `PAGE_LOADED_MODELS` from the chunk file that defines it, and the core entry imports the same chunk file. The check above fails if that ever stops being so.
 

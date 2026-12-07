@@ -89,7 +89,7 @@
     }
   },
   "scripts": {
-    "build": "tsup",
+    "build": "tsup && node scripts/check-engine-reach.mjs",
     "dev": "tsup --watch",
     "test": "bun test tests/",
     "test:browser": "playwright test",
