@@ -223,6 +223,14 @@ Files changed: `README.md`, `docs/DESIGN.md`, `docs/DEPLOYMENT.md`, `docs/ANTIPA
 - `docs/ENGINES.md`: the status line says that the lane implemented it, and the absence marks on the new paths are removed, because the paths exist now.
 - `CLAUDE.md` needed no edit: it names no `local: true`, no `createCacheProbe` and no `probeBrowser()` call. `git grep` over the tracked docs finds none of the three outside `CHANGELOG.md` (which names the removal) and `docs/ENGINES.md`.
 
+## Close-out
+
+At `3856b27` (the last code commit is `b2051df`, and every later commit changes only docs):
+
+- `bun run ci`: exit 0. `bun test` ran 1800 tests across 92 files: 1800 pass, 0 fail (1765 at the base). The build ran `scripts/check-engine-reach.mjs` after tsup, exit 0.
+- `bun run gates`: exit 1 at `mutation-score`, as the brief expects in a lane. Every row before it: 15 ok (`dedupe-check`, `biome-check`, `slop-check`, `no-cast`, `ci-skips`, `e2e-discovery`, `e2e-freshness`, `hook-receipts`, `board-sync`, `parked-items`, `review-undone`, `lane-pending`, `type-laundering`, `baseline-commits`, `temp-dirs`), 4 skip with nothing to hold (`red-arms`, `breakpoints`, `mirrors`, `test-clones`), 1 FAIL (`mutation-score`, STALE). The `test` row finished in the background with exit 0, and the gate script did not report it, because an earlier row failed. `type-check` and `build` were not reported for the same reason. `bun run ci` covers both.
+- `e2e-freshness` passed on the stamp of the sweep at `b2051df`, with no bypass.
+
 ## Deviations from the brief
 
 - `.drift-referents.json` changed in T3, and it is outside the allowlist. The deleted cache probe was a path the drift test held, and the test failed without the edit. It is committed, and named here.
@@ -234,7 +242,7 @@ Files changed: `README.md`, `docs/DESIGN.md`, `docs/DEPLOYMENT.md`, `docs/ANTIPA
 ## Left undone
 
 - esbuild cannot bundle an application that imports `ai-router/webllm`, because `@mlc-ai/web-llm` 0.2.83 imports `url` (surprise 7 of `docs/ENGINES.md`). It exists on main today, and the subpath only moves it to one place. Default on silence: esbuild users of WebLLM add `--external:url`, and whether the page then runs was not checked. The cost of a wrong default is low: Bun, and esbuild for the other two engines, bundle with no error. -> dismissed: owed under ## Board changes owed (docs/lanes/engine-subpaths.md)
-- The `mutation-score` gate fails as STALE: T2 and T4 changed files in the mutation scope (`src/index.ts`, `src/config.ts`, `src/schemas.ts`, `src/availability.ts`, `src/adapters/index.ts`), and `05e6d42` adds `src/adapters/local-catalogs.ts`. No mutation run measured this tree. -> dismissed: the `mutation-score` gate needs a mutation run on main after the merge, and the baseline is written there (`docs/MUTATION.md`)
+- The `mutation-score` gate fails as STALE: 11 files of the mutation scope changed since `4051821`. They are `src/adapters/index.ts`, `src/adapters/local-catalogs.ts`, `src/adapters/prompt-api.ts`, `src/availability.ts`, `src/config.ts`, `src/index.ts`, `src/memory-budget.ts`, `src/prep-targets.ts`, `src/router.ts`, `src/schemas.ts` and `stryker.config.json`. No mutation run measured this tree, so nothing says whether `assertLocalWiring` and `isLocalEngine` leave survivors. -> dismissed: the `mutation-score` gate needs a mutation run on main after the merge, and the baseline is written there (`docs/MUTATION.md`)
 - The published `LocalEngine` type shows the members of the internal `LocalAdapter`, so a TypeScript user can build an engine by hand and the structural test accepts it. -> dismissed: the owner decided that `LocalEngine` is a public alias with a doc comment that says the members are internal (`docs/ENGINES.md` section 12)
 
 ## Board changes owed
