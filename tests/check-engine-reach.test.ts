@@ -222,6 +222,10 @@ describe('check-engine-reach', () => {
     ['a minified import with no space', 'import"@mlc-ai/web-llm";\nexport const a = 1;\n'],
     ['a template literal in import()', 'export const a = () => import(`@mlc-ai/web-llm`);\n'],
     ['require()', "export const a = () => require('@mlc-ai/web-llm');\n"],
+    [
+      '__require(), the form esbuild writes for require() in ESM output',
+      'export const a = () => __require("@mlc-ai/web-llm");\n',
+    ],
     ['a minified export from', 'export*from"@mlc-ai/web-llm";\nexport const a = 1;\n'],
   ] as const) {
     it(
