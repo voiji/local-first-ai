@@ -1,4 +1,6 @@
-import { ADAPTERS } from './adapters';
+import { CLOUD_ADAPTERS } from './adapters';
+import { isLocalEngineId } from './adapters/local-catalogs';
+import type { LocalAdapter, LocalEngineId, LocalEngines } from './adapters/types';
 import { fitsMemoryBudget, fitsMemoryBudgetAtCtx, type LoadedModels } from './memory-budget';
 import { type DeviceCapabilities, NO_DEVICE } from './probes/device';
 import type { RegistryEntry } from './registry';
@@ -24,6 +26,13 @@ export interface AvailabilitySnapshot {
    * nothing is loaded.
    */
   readonly loadedModels?: LoadedModels;
+  /**
+   * The engines that `probeBrowser` asked. `probeBrowser` always sets it, and
+   * `aiRouter()` refuses a `providers.local` with an engine that is not here:
+   * the snapshot then says nothing true about that engine. A snapshot built by
+   * hand has none, and then `aiRouter()` checks nothing.
+   */
+  readonly probedEngines?: ReadonlySet<LocalEngineId>;
 }
 
 export const NO_AVAILABILITY: AvailabilitySnapshot = {
@@ -44,15 +53,16 @@ export const NO_AVAILABILITY: AvailabilitySnapshot = {
  * quality entry that *could* be loaded rather than silently picking
  * one that would OOM or fail VRAM.
  *
- * Dispatches via the adapter's own `canLoadEntry` method — each local
- * adapter owns its runtime/VRAM/memory gates. Cloud adapters are
- * unconditionally available (handled by the dispatch fallback).
+ * Dispatches via the engine's own `canLoadEntry` method — each local
+ * engine owns its runtime/VRAM/memory gates. A cloud entry is
+ * unconditionally available. A local entry whose engine is not in `local`
+ * cannot load, and nor can an entry of a provider this build does not know.
  */
-export function canLoad(entry: RegistryEntry, av: AvailabilitySnapshot): boolean {
-  const adapter = ADAPTERS.find((a) => a.id === entry.provider);
-  if (adapter === undefined) return false;
-  if (adapter.kind === 'cloud') return true;
-  return adapter.canLoadEntry(entry, av);
+export function canLoad(entry: RegistryEntry, av: AvailabilitySnapshot, local: LocalEngines): boolean {
+  const engine = engineOf(entry, local);
+  if (engine === 'cloud') return true;
+  if (engine === undefined) return false;
+  return engine.canLoadEntry(entry, av);
 }
 
 /**
@@ -63,10 +73,21 @@ export function canLoad(entry: RegistryEntry, av: AvailabilitySnapshot): boolean
  *
  * Distinct from eligibility (capability + privacy + costCeiling): this is
  * the "currently usable" gate that runs over already-eligible candidates.
+ * A local entry whose engine is not in `local` is not available.
  */
-export function isAvailable(entry: RegistryEntry, av: AvailabilitySnapshot): boolean {
-  const adapter = ADAPTERS.find((a) => a.id === entry.provider);
-  if (adapter === undefined) return false;
-  if (adapter.kind === 'cloud') return true;
-  return adapter.isEntryAvailable(entry, av);
+export function isAvailable(entry: RegistryEntry, av: AvailabilitySnapshot, local: LocalEngines): boolean {
+  const engine = engineOf(entry, local);
+  if (engine === 'cloud') return true;
+  if (engine === undefined) return false;
+  return engine.isEntryAvailable(entry, av);
+}
+
+/**
+ * What serves an entry: `'cloud'` for a cloud provider, the engine in `local`
+ * for a local engine, and `undefined` for an engine that is not in `local` or
+ * a provider that this build does not know.
+ */
+function engineOf(entry: RegistryEntry, local: LocalEngines): LocalAdapter | 'cloud' | undefined {
+  if (isLocalEngineId(entry.provider)) return local.get(entry.provider);
+  return CLOUD_ADAPTERS.some((a) => a.id === entry.provider) ? 'cloud' : undefined;
 }

@@ -8,18 +8,19 @@ import { mistralAdapter } from './mistral';
 import { nvidiaAdapter } from './nvidia';
 import { openaiAdapter } from './openai';
 import { openrouterAdapter } from './openrouter';
-import { promptApiAdapter } from './prompt-api';
 import { sambanovaAdapter } from './sambanova';
-import { transformersJsAdapter } from './transformers-js';
-import type { Adapter } from './types';
-import { webllmAdapter } from './webllm';
+import type { CloudAdapter } from './types';
 
 /**
- * The full list of adapters ai-router knows about. Adding a new
- * transport = add an adapter file under src/adapters/ and append it
- * here. Routing / ranking / eligibility logic doesn't change.
+ * The cloud adapters ai-router knows about. Adding a new cloud transport = add
+ * an adapter file under src/adapters/ and append it here. Routing / ranking /
+ * eligibility logic doesn't change.
+ *
+ * The local engines are not here. Each one is the export of its own entry
+ * (`src/engines/*`), and the application passes the engines it uses in
+ * `providers.local`. So the core reaches no engine package.
  */
-export const ADAPTERS: readonly Adapter[] = [
+export const CLOUD_ADAPTERS: readonly CloudAdapter[] = [
   anthropicAdapter,
   openaiAdapter,
   googleAdapter,
@@ -31,12 +32,17 @@ export const ADAPTERS: readonly Adapter[] = [
   sambanovaAdapter,
   hyperbolicAdapter,
   mistralAdapter,
-  webllmAdapter,
-  transformersJsAdapter,
-  promptApiAdapter,
 ];
 
-export type { Adapter, AdapterBase, CloudAdapter, LocalAdapter } from './types';
+export type {
+  Adapter,
+  AdapterBase,
+  CloudAdapter,
+  LocalAdapter,
+  LocalEngine,
+  LocalEngineId,
+  LocalEngines,
+} from './types';
 export {
   anthropicAdapter,
   cerebrasAdapter,
@@ -48,8 +54,5 @@ export {
   nvidiaAdapter,
   openaiAdapter,
   openrouterAdapter,
-  promptApiAdapter,
   sambanovaAdapter,
-  transformersJsAdapter,
-  webllmAdapter,
 };

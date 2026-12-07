@@ -1,13 +1,13 @@
 import { describe, expect, it } from 'bun:test';
 import type { LanguageModelV4, LanguageModelV4CallOptions, LanguageModelV4GenerateResult } from '@ai-sdk/provider';
 import { RouterError } from '../src';
-import { webllmAdapter } from '../src/adapters';
 import { type AvailabilitySnapshot, canLoad } from '../src/availability';
 import { createHealth } from '../src/health';
 import { pickPrepTargets } from '../src/prep-targets';
 import { type DeviceCapabilities, probeDevice, WEBLLM_GPU_REQUIREMENTS } from '../src/probes/device';
 import type { Registry, RegistryEntry } from '../src/registry';
 import { createRouter, pickCandidates, type RouterDeps } from '../src/router';
+import { ALL_ENGINES, webllmAdapter } from './helpers/local-engines';
 import { entry } from './helpers/registry-entry';
 
 /**
@@ -123,16 +123,16 @@ if (small === undefined) throw new Error('the webllm catalog is empty');
 describe('a blocked adapter offers no WebLLM model', () => {
   it('canLoad is false for every WebLLM row, and true on the same device when not blocked', () => {
     for (const row of webllmAdapter.catalog) {
-      expect(canLoad(row, snapshot(blocked))).toBe(false);
+      expect(canLoad(row, snapshot(blocked), ALL_ENGINES)).toBe(false);
     }
-    expect(webllmAdapter.catalog.some((row) => canLoad(row, snapshot(roomy)))).toBe(true);
+    expect(webllmAdapter.catalog.some((row) => canLoad(row, snapshot(roomy), ALL_ENGINES))).toBe(true);
   });
 
   it('background preparation picks no target', () => {
     const byId = new Map(webllmAdapter.catalog.map((e) => [e.id, e]));
     const policy = { privacy: 'any', costCeiling: 'standard', minLocalQuality: 0 } as const;
-    expect(pickPrepTargets(byId, snapshot(roomy), policy, (e) => e.quality).length).toBeGreaterThan(0);
-    expect(pickPrepTargets(byId, snapshot(blocked), policy, (e) => e.quality)).toEqual([]);
+    expect(pickPrepTargets(byId, snapshot(roomy), policy, (e) => e.quality, ALL_ENGINES).length).toBeGreaterThan(0);
+    expect(pickPrepTargets(byId, snapshot(blocked), policy, (e) => e.quality, ALL_ENGINES)).toEqual([]);
   });
 });
 
@@ -175,6 +175,7 @@ describe('the router with a blocked adapter', () => {
   const resolved: string[] = [];
   const deps = (entries: readonly RegistryEntry[], overrides: Partial<RouterDeps> = {}): RouterDeps => ({
     registry: buildRegistry(entries),
+    local: ALL_ENGINES,
     health: createHealth(),
     config: { privacy: 'any', costCeiling: 'standard', minLocalQuality: 0 },
     availability: snapshot(blocked),

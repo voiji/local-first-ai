@@ -11,13 +11,15 @@ import {
   RouterError,
   type UpgradeEvent,
 } from '../src';
-import { anthropicAdapter, webllmAdapter } from '../src/adapters';
+import { anthropicAdapter } from '../src/adapters';
+import type { LocalEngine } from '../src/adapters/types';
 import { type AvailabilitySnapshot, canLoad } from '../src/availability';
 import { DEFAULT_MIN_LOCAL_QUALITY } from '../src/pipeline/constants';
 import type { RegistryEntry } from '../src/registry';
 import type { ModelId } from '../src/types/branded';
 import { anthropicEndpoint } from './helpers/anthropic-endpoint';
 import { untilEvent, untilSignal } from './helpers/await-signal';
+import { ALL_ENGINES, webllm, webllmAdapter } from './helpers/local-engines';
 import { offlineAnthropic, offlineFetch } from './helpers/offline-provider';
 
 /**
@@ -50,8 +52,8 @@ const midDevice: AvailabilitySnapshot = {
 };
 
 const byQualityDesc = [...webllmAdapter.catalog].sort((a, b) => b.quality - a.quality);
-const fitting = byQualityDesc.filter((e) => canLoad(e, midDevice));
-const notFitting = byQualityDesc.filter((e) => !canLoad(e, midDevice));
+const fitting = byQualityDesc.filter((e) => canLoad(e, midDevice, ALL_ENGINES));
+const notFitting = byQualityDesc.filter((e) => !canLoad(e, midDevice, ALL_ENGINES));
 const bestFitting = fitting[0];
 const bestOverall = byQualityDesc[0];
 if (bestFitting === undefined || bestOverall === undefined || notFitting.length === 0) {
@@ -68,10 +70,7 @@ describe('a local-only router whose every download fails', () => {
 
   it('never announces an upgrade to a model the device cannot load, and current stays on one that can', async () => {
     const upgrades: UpgradeEvent[] = [];
-    const r = aiRouter(
-      { providers: { local: { webllm: true } } },
-      { availability: midDevice, loadEngine: failingLoader },
-    );
+    const r = aiRouter({ providers: { local: [webllm] } }, { availability: midDevice, loadEngine: failingLoader });
     const before = r.control.current.get();
     expect(before).toEqual({
       id: bestFitting.id,
@@ -91,10 +90,7 @@ describe('a local-only router whose every download fails', () => {
   });
 
   it('a child built after every download failed still names a model the device can load', async () => {
-    const r = aiRouter(
-      { providers: { local: { webllm: true } } },
-      { availability: midDevice, loadEngine: failingLoader },
-    );
+    const r = aiRouter({ providers: { local: [webllm] } }, { availability: midDevice, loadEngine: failingLoader });
     const exhausted = untilEvent(r.control, 'prep-error', (e) => e.final);
     r.control.warm();
     await exhausted;
@@ -117,9 +113,9 @@ describe('a local-only router whose every download fails', () => {
       device: { hasGPU: false, gpuMaxBuffer: 0, memoryGB: 16, tabBudgetMB: 5_000 },
       cachedModels: new Set<ModelId>(),
     };
-    for (const e of webllmAdapter.catalog) expect(canLoad(e, noGpu)).toBe(false);
+    for (const e of webllmAdapter.catalog) expect(canLoad(e, noGpu, ALL_ENGINES)).toBe(false);
     const upgrades: UpgradeEvent[] = [];
-    const r = aiRouter({ providers: { local: { webllm: true } } }, { availability: noGpu, loadEngine: failingLoader });
+    const r = aiRouter({ providers: { local: [webllm] } }, { availability: noGpu, loadEngine: failingLoader });
     r.control.on('upgrade', (e) => upgrades.push(e));
     r.control.warm();
     try {
@@ -320,7 +316,7 @@ describe('a pinned control and a preparation that finishes', () => {
     device: { hasGPU: true, gpuMaxBuffer: 64_000_000_000, memoryGB: 64, tabBudgetMB: 64_000 },
     cachedModels: new Set<ModelId>(),
   };
-  const providers = { anthropic: offlineAnthropic, local: { webllm: true } };
+  const providers = { anthropic: offlineAnthropic, local: [webllm] };
 
   /** A download that finishes when the test says so. */
   function heldDownload(): { readonly loadEngine: () => Promise<void>; readonly finish: () => void } {
@@ -392,7 +388,7 @@ describe('a router depends on its configuration as it was when aiRouter() was ca
   };
 
   it('a top-level field set on the input object afterwards reaches neither the router nor a child', () => {
-    const input: Config = { providers: { anthropic: offlineAnthropic, local: { webllm: true } } };
+    const input: Config = { providers: { anthropic: offlineAnthropic, local: [webllm] } };
     const r = aiRouter(input, { availability: dev });
     const before = r.control.current.get();
     expect(before.local).toBe(false);
@@ -420,7 +416,7 @@ describe('a router depends on its configuration as it was when aiRouter() was ca
 
   it('a field changed inside a provider object afterwards is not read by a child', () => {
     const anthropic = { apiKey: 'sk-test', fetch: offlineFetch };
-    const local = { webllm: true };
+    const local: LocalEngine[] = [webllm];
     const input: Config = { providers: { anthropic, local } };
     const r = aiRouter(input, { availability: dev });
     const before = r.control.current.get();
@@ -429,8 +425,8 @@ describe('a router depends on its configuration as it was when aiRouter() was ca
     anthropic.apiKey = '';
     expect(r.control.with({}).control.current.get()).toEqual(before);
 
-    // With webllm switched off, `privacy: 'local'` has no engine and is refused.
-    local.webllm = false;
+    // With webllm taken out of the list, `privacy: 'local'` has no engine and is refused.
+    local.pop();
     expect(r.control.with({ privacy: 'local' }).control.current.get()).toEqual({
       id: bestOverall.id,
       provider: 'webllm',
@@ -523,7 +519,7 @@ describe('current prefers a healthy model that needs a download over a better on
     // model is healthy, loadable and not yet cached.
     const loader = (target: ModelId): Promise<void> =>
       target === bestFitting.id ? Promise.reject(new Error('download failed')) : new Promise<void>(() => {});
-    const r = aiRouter({ providers: { local: { webllm: true } } }, { availability: midDevice, loadEngine: loader });
+    const r = aiRouter({ providers: { local: [webllm] } }, { availability: midDevice, loadEngine: loader });
     const failed = untilEvent(r.control, 'prep-error', (e) => e.id === bestFitting.id);
     r.control.warm();
     expect((await failed).final).toBe(false);

@@ -1,12 +1,13 @@
 import { type LanguageModelV4, LoadSettingError } from '@ai-sdk/provider';
-import { ADAPTERS } from './adapters';
+import { CLOUD_ADAPTERS } from './adapters';
 import { buildContextOf } from './adapters/build-context';
-import type { BuildContext, LanguageModelBuilder, LocalAdapterId } from './adapters/types';
+import { isLocalEngineId, takesWorker } from './adapters/local-catalogs';
+import type { BuildContext, LanguageModelBuilder, LocalAdapterId, LocalEngines } from './adapters/types';
 import { type AvailabilitySnapshot, canLoad, isAvailable, NO_AVAILABILITY } from './availability';
-import { LOCAL_ADAPTER_TO_KEY, parseConfig, type ResolvedConfig, resolveConfig } from './config';
+import { parseConfig, type ResolvedConfig, resolveConfig } from './config';
 import { type CrossTab, withCrossTab } from './cross-tab';
 import { addConnectionChangeListener, getNavigatorConnection } from './dom-glue';
-import { isLocalRefusal, LocalEngineUnusableError } from './errors';
+import { InvalidProviderConfigError, isLocalRefusal, LocalEngineUnusableError } from './errors';
 import {
   type AttemptAbortedEvent,
   type AttemptEvent,
@@ -36,6 +37,7 @@ import type { Config } from './schemas';
 import { createSignal, type Signal } from './signal';
 import { type ModelId, modelId } from './types/branded';
 
+export type { LocalEngine, LocalEngineId } from './adapters/types';
 export { type AvailabilitySnapshot, NO_AVAILABILITY } from './availability';
 export {
   type CrossTab,
@@ -84,7 +86,6 @@ export type { RequiredCapabilities } from './pipeline/capability';
 export { DEFAULT_MIN_LOCAL_QUALITY } from './pipeline/constants';
 export type { DropReason } from './pipeline/policy';
 export { allWebllmSuffixes, type ProbeBrowserOpts, probeBrowser } from './probes/browser';
-export { type CacheProbe, type CacheProbeOpts, createCacheProbe } from './probes/cache';
 export {
   type DeviceCapabilities,
   NO_DEVICE,
@@ -100,7 +101,7 @@ export {
 export type { QualityConfig, QualityFn, RankContext } from './quality';
 export type { QualitySource, RegistryEntry } from './registry';
 export { DEFAULT_LOCAL_STALL_MS, DEFAULT_MIN_LOCAL_TOKENS_PER_SECOND } from './router';
-export type { Config, LocalProviderConfig, ProviderApiConfig, ProviderErrorShape } from './schemas';
+export type { Config, ProviderApiConfig, ProviderErrorShape } from './schemas';
 export type { Signal } from './signal';
 export { type ModelId, modelId, modelIdOrThrow, type ProviderName } from './types/branded';
 
@@ -323,25 +324,26 @@ export interface AiRouterOptions {
    * Each adapter requires its own Worker constructed from its own
    * handler script (`TransformersJSWorkerHandler` /
    * `WebWorkerMLCEngineHandler`); they are NOT interchangeable.
-   * `'prompt-api'` has no worker — Chrome runs Gemini Nano in its
-   * own process; supplying one is a no-op.
+   * `'prompt-api'` takes no Worker: Chrome runs Gemini Nano in its own
+   * process. The type has no `'prompt-api'` key, and from JavaScript one
+   * throws `InvalidProviderConfigError` at construction.
    *
    * A Worker runs one model per page. Once a Worker of an engine holds
    * a model, every other model of that engine is refused with
    * `LocalWorkerHeldError` until the page reloads.
+   *
+   * A Worker for an engine that is not in `providers.local` throws
+   * `InvalidProviderConfigError` at construction.
    */
   readonly localWorkers?: Readonly<Partial<Record<LocalAdapterId, Worker>>>;
 
   /**
    * Test seam. Not part of the public surface, and it can change in any
-   * release. `localBuilders` replaces the provider of a local adapter by
-   * adapter id: the adapters' own providers need a browser. `clock` is the
-   * clock and the timer of the router and of a preparation, and the clock of
-   * `control`. Absent: the adapters' own providers, `Date.now` and the
+   * release. `clock` is the clock and the timer of the router and of a
+   * preparation, and the clock of `control`. Absent: `Date.now` and the
    * `setTimeout` of the page.
    */
   readonly internals?: {
-    readonly localBuilders?: Readonly<Partial<Record<string, LanguageModelBuilder>>>;
     readonly clock?: Pick<RouterDeps, 'now' | 'setTimer'>;
   };
 }
@@ -388,9 +390,9 @@ function childConfig(parent: Config, overrides: Partial<Config>): Config {
 /**
  * The caller's configuration as it is right now, in objects of our own.
  * The schema's parse builds a new object at every level (the configuration,
- * `providers`, a per-provider object and its `headers`, the object form of
- * `local`, the record form of `quality`) and keeps functions (`fetch`,
- * `quality`) by reference. A router and its `with()` children read this
+ * `providers`, a per-provider object and its `headers`, the list of `local`,
+ * the record form of `quality`) and keeps functions (`fetch`, `quality`) and
+ * the engines in `local` by reference. A router and its `with()` children read this
  * copy only, so a later change to the caller's object reaches neither.
  *
  * An input the schema rejects is returned as it is: `resolveConfig` then
@@ -457,9 +459,55 @@ function normalizePrep(input: AiRouterOptions['prep']): ResolvedPrep {
   };
 }
 
+/**
+ * Refuses a setup where the application stated a local intent that the
+ * engines it passed cannot meet. A throw at construction, and no event: it is
+ * a programming error, the same on every device, and the application holds no
+ * listener yet.
+ *
+ *   - The snapshot came from `probeBrowser` (it names `probedEngines`) and did
+ *     not ask an engine of `providers.local`. It then says nothing true about
+ *     that engine: not supported, nothing cached.
+ *   - `localWorkers` gives a Worker to an engine that is not in
+ *     `providers.local`, under a key that names no engine, or to an engine
+ *     that takes no Worker (`prompt-api`). Nothing would ever use it.
+ *
+ * A snapshot built by hand has no `probedEngines`, and is not checked.
+ */
+function assertLocalWiring(local: LocalEngines, opts: AiRouterOptions): void {
+  const probed = opts.availability?.probedEngines;
+  if (probed !== undefined) {
+    for (const id of local.keys()) {
+      if (!probed.has(id)) {
+        throw new InvalidProviderConfigError(
+          'local',
+          `the engine '${id}' is in providers.local, and the availability snapshot came from probeBrowser without it. Pass the same list to probeBrowser({ local }).`,
+        );
+      }
+    }
+  }
+  for (const [id, worker] of Object.entries(opts.localWorkers ?? {})) {
+    if (worker === undefined) continue;
+    // Before the check of providers.local: passing the engine would not make its Worker usable.
+    if (isLocalEngineId(id) && !takesWorker(id)) {
+      throw new InvalidProviderConfigError(
+        'localWorkers',
+        `a Worker is given for the engine '${id}', which takes no Worker. Drop the Worker.`,
+      );
+    }
+    if (!(isLocalEngineId(id) && local.has(id))) {
+      throw new InvalidProviderConfigError(
+        'localWorkers',
+        `a Worker is given for the engine '${id}', which is not in providers.local. Pass the engine in providers.local, or drop the Worker.`,
+      );
+    }
+  }
+}
+
 export function aiRouter(input: Config, opts: AiRouterOptions = {}): { model: LanguageModelV4; control: Control } {
   const written = snapshotConfig(input);
   const resolved = resolveConfig(written);
+  assertLocalWiring(resolved.localEngines, opts);
   const initial = opts.availability ?? NO_AVAILABILITY;
   // Live snapshot — cachedModels is mutated when prep completes so the
   // router's next call routes to the freshly-cached entry. Shared by
@@ -476,16 +524,20 @@ export function aiRouter(input: Config, opts: AiRouterOptions = {}): { model: La
 
   const health = createHealth({ storage: createSessionHealthStorage(SESSION_HEALTH_KEY) });
   const clock = opts.internals?.clock ?? { now: () => Date.now() };
-  const builders = createBuilders(resolved, opts.internals);
+  const builders = createBuilders(resolved);
   const events = createEvents();
   // The preparation targets follow the root configuration: its policy, its
   // floor, and its `quality` override resolved outside any one call.
   const rootConfig = buildRouterConfig(resolved);
   const rootScore: ScoreFn = (e) =>
     resolveScore(e, { required: NO_CAPS, availability: liveAvailability }, rootConfig.quality);
-  const prepTargets = pickPrepTargets(resolved.registry.byId, liveAvailability, rootConfig, rootScore).filter((e) =>
-    builders.has(e.provider),
-  );
+  const prepTargets = pickPrepTargets(
+    resolved.registry.byId,
+    liveAvailability,
+    rootConfig,
+    rootScore,
+    resolved.localEngines,
+  ).filter((e) => builders.has(e.provider));
   const prepTarget = prepTargets[0];
   const prepBuildCtx = buildContextOf(liveAvailability.device, opts.localWorkers);
   const prepCfg = normalizePrep(opts.prep);
@@ -599,6 +651,7 @@ function buildModelAndControl(
     health: ctx.health,
     slow: ctx.slow,
     availability: ctx.availability,
+    local: ctx.resolved.localEngines,
     events: ctx.events,
     config,
     resolveModel: (entry) => resolveModel(ctx.builders, entry, buildCtx),
@@ -750,21 +803,14 @@ function defaultEngineLoader(
  */
 type Builders = ReadonlyMap<string, LanguageModelBuilder>;
 
-function createBuilders(resolved: ResolvedConfig, internals?: AiRouterOptions['internals']): Builders {
+function createBuilders(resolved: ResolvedConfig): Builders {
   const out = new Map<string, LanguageModelBuilder>();
-  const local = resolved.providers.local;
-  for (const adapter of ADAPTERS) {
-    if (adapter.kind === 'cloud') {
-      const cfg = resolved.providers[adapter.id];
-      if (cfg !== undefined) {
-        out.set(adapter.id, adapter.createProvider(cfg));
-      }
-      continue;
-    }
-    const key = LOCAL_ADAPTER_TO_KEY[adapter.id];
-    if (key !== undefined && local[key]) {
-      out.set(adapter.id, internals?.localBuilders?.[adapter.id] ?? adapter.createProvider());
-    }
+  for (const adapter of CLOUD_ADAPTERS) {
+    const cfg = resolved.providers[adapter.id];
+    if (cfg !== undefined) out.set(adapter.id, adapter.createProvider(cfg));
+  }
+  for (const engine of resolved.localEngines.values()) {
+    out.set(engine.id, engine.createProvider());
   }
   return out;
 }
@@ -831,7 +877,7 @@ function buildControl(deps: BuildControlDeps): Control {
   // `candidates[].available`, for the first step of the pick in `recompute`,
   // and for `current.degraded`.
   const servesAt = (e: RegistryEntry, now: number): boolean =>
-    health.isHealthy(e.id, now) && isAvailable(e, availability);
+    health.isHealthy(e.id, now) && isAvailable(e, availability, resolved.localEngines);
 
   // The default view of the scores: the override resolved against NO_CAPS
   // (no specific call). `candidates[].score` and the `minLocalQuality` floor
@@ -891,8 +937,8 @@ function buildControl(deps: BuildControlDeps): Control {
     const available = ranked.find(servesNow);
     const loadable =
       available ??
-      ranked.find((e) => health.isHealthy(e.id, now) && canLoad(e, availability)) ??
-      ranked.find((e) => canLoad(e, availability));
+      ranked.find((e) => health.isHealthy(e.id, now) && canLoad(e, availability, resolved.localEngines)) ??
+      ranked.find((e) => canLoad(e, availability, resolved.localEngines));
     const choice = pinned ?? loadable ?? ranked[0];
     if (!choice) {
       throw new Error(

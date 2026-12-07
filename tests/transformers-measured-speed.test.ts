@@ -13,6 +13,7 @@ import type { AvailabilitySnapshot } from '../src/availability';
 import type { BrowserEngine } from '../src/probes/device';
 import type { RegistryEntry } from '../src/registry';
 import type { ModelId } from '../src/types/branded';
+import { RESOLVED_TRANSFORMERS_PACKAGE } from './helpers/local-engines';
 
 /**
  * A transformers.js row may state how fast it ran on each device in each browser
@@ -156,7 +157,7 @@ function adapterRecording() {
       doStream: () => Promise.reject(new Error('not called')),
     };
     return model;
-  });
+  }, RESOLVED_TRANSFORMERS_PACKAGE);
   return { adapter, seen };
 }
 

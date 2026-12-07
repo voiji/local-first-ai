@@ -4,6 +4,7 @@ import type { DeviceCapabilities } from '../src/probes/device';
 import type { QualitySource, RegistryEntry } from '../src/registry';
 import type { Config } from '../src/schemas';
 import { type ModelId, modelIdOrThrow, type ProviderName } from '../src/types/branded';
+import { ALL_LOCAL } from './helpers/local-engines';
 
 /**
  * fast-check arbitraries for ai-router's core shapes. Shared across the
@@ -161,20 +162,7 @@ export const arbitraryConfig = (): fc.Arbitrary<Config> =>
         {
           anthropic: fc.option(fc.constant('sk-test'), { nil: undefined }),
           openai: fc.option(fc.constant('sk-test'), { nil: undefined }),
-          local: fc.option(
-            fc.oneof(
-              fc.boolean(),
-              fc.record(
-                {
-                  webllm: fc.boolean(),
-                  transformersJs: fc.boolean(),
-                  promptApi: fc.boolean(),
-                },
-                { requiredKeys: [] },
-              ),
-            ),
-            { nil: undefined },
-          ),
+          local: fc.option(fc.subarray([...ALL_LOCAL]), { nil: undefined }),
         },
         { requiredKeys: [] },
       ),

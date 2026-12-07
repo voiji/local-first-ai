@@ -34,7 +34,7 @@ const { model } = aiRouter({
 const { model } = aiRouter({
   providers: {
     anthropic: { apiKey: sessionToken, baseURL: '/api/anthropic-proxy' },
-    local: true,
+    local: [webllm], // from 'ai-router/webllm'
   },
 });
 ```
@@ -53,14 +53,14 @@ candidate that was never going to work, and `candidates` shows a false-positive
 
 ```ts
 // ❌ "browser-direct" is not a key; anthropic joins the pool and 401s on use
-aiRouter({ providers: { anthropic: 'browser-direct', local: true } });
+aiRouter({ providers: { anthropic: 'browser-direct', local: [webllm] } });
 ```
 
 ```ts
 // ✅ only add a provider when you actually have its credential
 const key = localStorage.getItem('anthropic-api-key') ?? '';
-aiRouter(key ? { providers: { anthropic: key, local: true } }
-             : { providers: { local: true } });
+aiRouter(key ? { providers: { anthropic: key, local: [webllm] } }
+             : { providers: { local: [webllm] } });
 ```
 
 ### 3. Logging or serializing the config
@@ -82,7 +82,7 @@ catch (e) { logger.error('router build failed', { providers: Object.keys(config.
 
 ## Construction & lifecycle
 
-### 4. Calling `aiRouter()` for local engines without awaiting `probeBrowser()`
+### 4. Calling `aiRouter()` for local engines without awaiting `probeBrowser({ local })`
 
 `aiRouter()` is **synchronous**. With no `availability` option it defaults to
 `NO_AVAILABILITY` — no GPU, empty cache. Every local (webllm/transformers-js)
@@ -92,17 +92,19 @@ cloud-only and your "local-first" app never goes local. The probe is async and
 
 ```ts
 // ❌ local candidates are invisible — snapshot defaults to NO_AVAILABILITY
-const { model, control } = aiRouter({ providers: { local: true } });
+const local = [webllm, transformersJs, promptApi]; // from the ai-router/* engine subpaths
+const { model, control } = aiRouter({ providers: { local } });
 ```
 
 ```ts
-// ✅ probe first, hand the snapshot in
-const availability = await probeBrowser();
-const { model, control } = aiRouter({ providers: { local: true } }, { availability });
+// ✅ probe the same engines first, hand the snapshot in
+const availability = await probeBrowser({ local });
+const { model, control } = aiRouter({ providers: { local } }, { availability });
 ```
 
-`probeBrowser()` is server-safe (returns `NO_AVAILABILITY` off-browser), so you
-can call it unconditionally. See `examples/antipatterns/01-missing-probe.ts`.
+`probeBrowser({ local })` is server-safe (returns `NO_AVAILABILITY` off-browser), so you
+can call it unconditionally. A snapshot from `probeBrowser` that did not ask an
+engine of `providers.local` makes `aiRouter()` throw `InvalidProviderConfigError`. See `examples/antipatterns/01-missing-probe.ts`.
 
 ### 5. Treating construction as infallible / deferring error handling to first call
 
@@ -386,10 +388,11 @@ expecting the router to have routed away from that candidate.
 ### 19. Shipping (or expecting) local engines on the server / edge
 
 Local adapters are browser-only and loaded via dynamic `import()` so they don't
-crash SSR. On Node / Vercel Edge / Cloudflare Workers `probeBrowser()` correctly
+crash SSR. On Node / Vercel Edge / Cloudflare Workers `probeBrowser({ local })` correctly
 returns `NO_AVAILABILITY` and cloud routing works — but don't try to *force*
-local there, and don't fight your bundler pre-bundling the WASM into a server
-build. Mark them external instead.
+local there. A server bundle reaches an engine package only if it imports an
+engine subpath. If it does, don't fight your bundler pre-bundling the WASM into
+a server build. Mark them external instead.
 
 ```js
 // ✅ next.config.js — keep browser engines out of the server bundle

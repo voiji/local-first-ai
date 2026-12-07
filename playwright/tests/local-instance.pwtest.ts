@@ -98,7 +98,7 @@ async function runScenario(page: Page, scenario: Scenario): Promise<PageResult> 
       // An explicit snapshot, not probeBrowser(): the device must be wasm whatever
       // this Chromium says about WebGPU, or the files and their sizes change.
       const { model } = mod.aiRouter(
-        { providers: { local: true }, pin },
+        { providers: { local: [mod.transformersJs] }, pin },
         {
           availability: {
             device: { hasGPU: false, gpuMaxBuffer: 0, memoryGB: 32, tabBudgetMB: 16384 },

@@ -13,6 +13,7 @@ import {
   arbitraryEntry,
   arbitraryPrepInput,
 } from './arbitraries';
+import { ALL_ENGINES } from './helpers/local-engines';
 
 const NO_CAPS = { tools: false, json: false, vision: false, longContext: false };
 // The floor is off: these properties are about the filters that judge one
@@ -97,8 +98,8 @@ describe('properties: availability', () => {
   it('isAvailable(e, av) implies canLoad(e, av) — availability is a strictly-tighter gate', () => {
     fc.assert(
       fc.property(arbitraryEntry(), arbitraryAvailability(), (entry, av) => {
-        if (isAvailable(entry, av)) {
-          expect(canLoad(entry, av)).toBe(true);
+        if (isAvailable(entry, av, ALL_ENGINES)) {
+          expect(canLoad(entry, av, ALL_ENGINES)).toBe(true);
         }
       }),
       { numRuns: 200 },
@@ -111,8 +112,8 @@ describe('properties: availability', () => {
         arbitraryEntry().filter((e) => !e.local),
         arbitraryAvailability(),
         (entry, av) => {
-          expect(isAvailable(entry, av)).toBe(true);
-          expect(canLoad(entry, av)).toBe(true);
+          expect(isAvailable(entry, av, ALL_ENGINES)).toBe(true);
+          expect(canLoad(entry, av, ALL_ENGINES)).toBe(true);
         },
       ),
       { numRuns: 100 },
@@ -126,7 +127,7 @@ describe('properties: availability', () => {
         arbitraryAvailability(),
         (entry, av) => {
           if (!av.cachedModels.has(entry.id)) {
-            expect(isAvailable(entry, av)).toBe(false);
+            expect(isAvailable(entry, av, ALL_ENGINES)).toBe(false);
           }
         },
       ),
@@ -202,9 +203,7 @@ describe('properties: resolveConfig totality', () => {
           // Normalized output invariants.
           expect(['any', 'local']).toContain(r.privacy);
           expect(['standard', 'high']).toContain(r.costCeiling);
-          expect(typeof r.providers.local.webllm).toBe('boolean');
-          expect(typeof r.providers.local.transformersJs).toBe('boolean');
-          expect(typeof r.providers.local.promptApi).toBe('boolean');
+          for (const [id, engine] of r.localEngines) expect(engine.id).toBe(id);
         } catch (err) {
           // Acceptable failure modes only. Anything else means the
           // arbitrary produced an input the schema didn't anticipate.
@@ -233,7 +232,7 @@ describe('properties: resolveConfig totality', () => {
           return; // either both throw or neither — symmetric construction
         }
         if (r1 === undefined || r2 === undefined) return;
-        expect(r1.providers.local).toEqual(r2.providers.local);
+        expect([...r1.localEngines.keys()]).toEqual([...r2.localEngines.keys()]);
         expect(r1.privacy).toBe(r2.privacy);
         expect(r1.costCeiling).toBe(r2.costCeiling);
       }),
@@ -330,7 +329,7 @@ describe('properties: cached-tier integration', () => {
             // means the gate passes. The arbitrary only sets sizeMB/vramMB,
             // not peakMemoryMB, so this branch always passes.
             if (av.cachedModels.has(e.id)) {
-              expect(isAvailable(e, av)).toBe(true);
+              expect(isAvailable(e, av, ALL_ENGINES)).toBe(true);
             }
           }
         },

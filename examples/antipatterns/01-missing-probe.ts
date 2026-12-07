@@ -12,11 +12,16 @@
  * unconditionally.
  */
 import { aiRouter, probeBrowser } from 'ai-router';
+import { promptApi } from 'ai-router/prompt-api';
+import { transformersJs } from 'ai-router/transformers-js';
+import { webllm } from 'ai-router/webllm';
+
+const local = [webllm, transformersJs, promptApi];
 
 // ❌ BAD — no snapshot. Local candidates are invisible; this is cloud-only
 // behaviour wearing a local-first config.
 function bad() {
-  const { model, control } = aiRouter({ providers: { local: true } });
+  const { model, control } = aiRouter({ providers: { local } });
   // control.candidates.get() shows every local entry as available:false,
   // regardless of the actual device.
   return { model, control };
@@ -24,8 +29,8 @@ function bad() {
 
 // ✅ GOOD — probe first, hand the snapshot in.
 async function good() {
-  const availability = await probeBrowser();
-  const { model, control } = aiRouter({ providers: { local: true } }, { availability });
+  const availability = await probeBrowser({ local });
+  const { model, control } = aiRouter({ providers: { local } }, { availability });
   return { model, control };
 }
 

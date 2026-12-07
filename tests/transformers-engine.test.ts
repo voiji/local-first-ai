@@ -21,16 +21,17 @@ import {
   buildTransformersSettings,
   createTransformersJsAdapter,
   type LoadableModel,
-  transformersJsAdapter,
 } from '../src/adapters/transformers-js';
 import transformersJsCatalogJson from '../src/adapters/transformers-js-catalog.json';
 import type { AvailabilitySnapshot } from '../src/availability';
-import { LocalEngineUnusableError, LocalWorkerHeldError } from '../src/errors';
+import { transformersJs as transformersJsAdapter } from '../src/engines/transformers-js';
+import { LocalEnginePackageError, LocalEngineUnusableError, LocalWorkerHeldError } from '../src/errors';
 import { type AttemptEvent, createEvents } from '../src/events';
 import { createHealth } from '../src/health';
 import type { Registry, RegistryEntry } from '../src/registry';
 import { createRouter } from '../src/router';
 import type { ModelId } from '../src/types/branded';
+import { ALL_ENGINES, RESOLVED_TRANSFORMERS_PACKAGE } from './helpers/local-engines';
 import { entry as cloudEntry } from './helpers/registry-entry';
 
 const okResult = (text: string): LanguageModelV4GenerateResult => ({
@@ -119,7 +120,7 @@ function adapterWith(fakes: Readonly<Record<string, ReturnType<typeof fakeProvid
     const fake = fakes[suffix];
     if (fake === undefined) throw new Error(`no fake for ${suffix}`);
     return fake.model;
-  });
+  }, RESOLVED_TRANSFORMERS_PACKAGE);
   const builder = adapter.createProvider();
   return {
     adapter,
@@ -745,14 +746,20 @@ describe('transformers-js: an unusable engine reads as not available', () => {
   };
 
   it('isSupported, canLoadEntry and isEntryAvailable all turn false, for every entry', async () => {
-    const a = fakeProviderModel('org/a', { load: () => Promise.reject(sessionFailure()) });
+    const failure = sessionFailure();
+    const a = fakeProviderModel('org/a', { load: () => Promise.reject(failure) });
     const { adapter, model } = adapterWith({ 'org/a': a });
 
     expect(await asBrowser(() => Promise.resolve(adapter.isSupported()))).toBe(true);
     expect(adapter.catalog.map((e) => adapter.canLoadEntry(e, usable))).toEqual(adapter.catalog.map(() => true));
     expect(adapter.catalog.map((e) => adapter.isEntryAvailable(e, usable))).toEqual(adapter.catalog.map(() => true));
 
-    await outcome(model('org/a').doGenerate(callOptions()));
+    // The session failure of the test model is what marks the engine: the load
+    // ran once, and the call got that failure, not a refused package.
+    const call = await outcome(model('org/a').doGenerate(callOptions()));
+    expect(a.counts.loads).toBe(1);
+    expect(call.ok ? null : call.reason).toBe(failure);
+    expect(call.ok ? null : call.reason).not.toBeInstanceOf(LocalEnginePackageError);
 
     expect(await asBrowser(() => Promise.resolve(adapter.isSupported()))).toBe(false);
     expect(adapter.catalog.map((e) => adapter.canLoadEntry(e, usable))).toEqual(adapter.catalog.map(() => false));
@@ -794,6 +801,7 @@ describe('transformers-js: the router moves on from an unusable engine', () => {
     const attempts: AttemptEvent[] = [];
     events.on('attempt', (e) => attempts.push(e));
     const router = createRouter({
+      local: ALL_ENGINES,
       registry,
       health: createHealth(),
       // Both local models are cached and the device has a GPU, so they rank before

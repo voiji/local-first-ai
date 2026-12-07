@@ -2,7 +2,8 @@
 # Clean-install smoke. Packs a tarball and installs it in a clean temp
 # project with `ai` and NOTHING else: no cloud provider package and no
 # local engine package is named. It type-checks an import of the public
-# surface, and then it RUNS the three entry points with node.
+# surface, it BUNDLES the three core entry points for the browser with bun
+# and with esbuild, and then it RUNS them with node.
 #
 # Catches these classes of regression:
 #   - dist/ files missing from `package.json#files`
@@ -11,6 +12,9 @@
 #     does not install (a type-check cannot see this: only a run can)
 #   - a local engine whose absent package is not reported by name
 #   - published types that import a type of an optional engine package
+#   - a core entry whose closure imports an engine package: a bundler
+#     resolves every import it reaches, a dynamic `import()` included, so
+#     the browser build of an application without the engines fails
 #
 # Run via: bun run scripts/clean-install-test.sh
 # Designed to fail loudly. No silent catches.
@@ -46,16 +50,68 @@ EOF
 # provider packages come with ai-router as its own dependencies. The local
 # engine packages are optional peers, and this install has none of them.
 echo "[clean-install] installing ai-router + ai..."
+# esbuild is pinned, so that a new esbuild does not change the oracle.
 npm install --silent "file:$REPO_ROOT/$TARBALL" \
   ai@^7 \
-  typescript@^5
+  typescript@^5 \
+  esbuild@0.28.2
+
+# The bundles below prove something only if no engine package is installed.
+# An installer can add an optional peer, so this is checked, not assumed.
+ENGINE_PACKAGES=(@browser-ai/core @browser-ai/transformers-js @browser-ai/web-llm @huggingface/transformers @mlc-ai/web-llm)
+for name in "${ENGINE_PACKAGES[@]}"; do
+  if [ -e "node_modules/$name" ]; then
+    echo "[clean-install] FAILED: $name is installed, so a bundle proves nothing about its absence" >&2
+    exit 1
+  fi
+done
+
+# The browser bundles. An application imports a core entry and passes no
+# engine, so each core entry must bundle with no engine package installed.
+cat > app.js <<'EOF'
+import { aiRouter } from 'ai-router';
+const { model } = aiRouter({ providers: { anthropic: 'sk-test' } });
+console.log(model.specificationVersion);
+EOF
+cat > app-registry.js <<'EOF'
+import { buildRegistry } from 'ai-router/registry';
+console.log(buildRegistry(['anthropic']).byId.size);
+EOF
+cat > app-svelte.js <<'EOF'
+import { svelteStore } from 'ai-router/svelte';
+console.log(typeof svelteStore);
+EOF
+for app in app.js app-registry.js app-svelte.js; do
+  echo "[clean-install] bun build --target=browser $app"
+  bun build "$app" --target=browser --outdir="out-bun-${app%.js}" >/dev/null
+  echo "[clean-install] esbuild --bundle --platform=browser $app"
+  npx --no-install esbuild "$app" --bundle --platform=browser --format=esm --log-level=warning --outdir="out-esbuild-${app%.js}"
+done
+
+# The negative arm: the same bundler fails on an engine entry whose package
+# is absent. Without it, a bundler that stopped resolving imports would pass
+# the three builds above with nothing checked.
+cat > app-webllm.js <<'EOF'
+import { webllm } from 'ai-router/webllm';
+console.log(webllm.id);
+EOF
+echo "[clean-install] bun build of ai-router/webllm must fail with no WebLLM package..."
+if NEGATIVE="$(bun build app-webllm.js --target=browser --outdir=out-bun-app-webllm 2>&1)"; then
+  echo "[clean-install] FAILED: ai-router/webllm bundled with no WebLLM package installed" >&2
+  exit 1
+fi
+if ! grep -q 'Could not resolve: "@browser-ai/web-llm"' <<<"$NEGATIVE"; then
+  echo "[clean-install] FAILED: the bundle of ai-router/webllm failed for another reason:" >&2
+  echo "$NEGATIVE" >&2
+  exit 1
+fi
+echo '[clean-install] the bundle of ai-router/webllm fails as it must: Could not resolve "@browser-ai/web-llm"'
 
 # Smoke import — exercises every public export the README + examples use.
 cat > smoke.ts <<'EOF'
 import {
   type AvailabilitySnapshot,
   createBrowserCrossTab,
-  createCacheProbe,
   type Control,
   type ControlCandidate,
   type ControlCurrent,
@@ -68,6 +124,9 @@ import {
   aiRouter,
   type UpgradeEvent,
 } from 'ai-router';
+import { webllm } from 'ai-router/webllm';
+import { transformersJs } from 'ai-router/transformers-js';
+import { promptApi } from 'ai-router/prompt-api';
 
 void NO_DEVICE;
 void NO_AVAILABILITY;
@@ -92,7 +151,9 @@ void _id;
 void _upgrade;
 void _control;
 void probeDevice;
-void createCacheProbe;
+void webllm;
+void transformersJs;
+void promptApi;
 EOF
 
 cat > tsconfig.json <<'EOF'
@@ -166,8 +227,11 @@ assert.equal(cloud.control.current.get().provider, 'anthropic');
 assert.ok(cloud.control.candidates.get().length > 0, 'no candidate for the cloud provider');
 
 // 4. A local engine that is needed says by name which package it lacks.
-//    The router has the local engines only, and the snapshot says the
-//    device can run WebLLM. Nothing here reaches a network.
+//    The router has the WebLLM engine only, and the snapshot says the
+//    device can run WebLLM. Nothing here reaches a network. The error class
+//    comes from `ai-router` and the throw from `ai-router/webllm`, so the
+//    `instanceof` below also says the two entries share one module instance.
+const { webllm } = await import('ai-router/webllm');
 const availability = {
   device: { ...lib.NO_DEVICE, hasGPU: true, gpuMaxBuffer: 2 ** 40, memoryGB: 64 },
   cachedModels: new Set(lib.allWebllmSuffixes().map((suffix) => lib.modelIdOrThrow(`webllm/${suffix}`))),
@@ -175,7 +239,7 @@ const availability = {
   transformersJs: false,
 };
 const local = lib.aiRouter(
-  { providers: { local: { webllm: true } }, minLocalQuality: 0 },
+  { providers: { local: [webllm] }, minLocalQuality: 0 },
   { availability, prep: 'off' },
 );
 const call = { prompt: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }] };
@@ -206,7 +270,13 @@ assert.ok(again instanceof lib.RouterError, `expected RouterError on the second 
 const namedAgain = again.attempts.filter((a) => a.error instanceof lib.LocalEnginePackageError);
 assert.equal(namedAgain.length, 0, 'WebLLM was tried again after its package failed to import');
 
-// 6. An unhandled rejection ends node with a non-zero code, so reaching
+// 6. The old shape of `local` is refused by name at construction.
+assert.throws(
+  () => lib.aiRouter({ providers: { anthropic: 'sk-test', local: true } }),
+  (err) => err instanceof lib.InvalidProviderConfigError && err.message.includes("from 'ai-router/webllm'"),
+);
+
+// 7. An unhandled rejection ends node with a non-zero code, so reaching
 //    this line after a turn of the event loop says there was none.
 await new Promise((resolve) => setTimeout(resolve, 50));
 console.log('[clean-install] run OK');

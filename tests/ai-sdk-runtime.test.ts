@@ -16,6 +16,7 @@ import { createHealth } from '../src/health';
 import type { Registry, RegistryEntry } from '../src/registry';
 import { createRouter } from '../src/router';
 import type { ModelId } from '../src/types/branded';
+import { ALL_ENGINES } from './helpers/local-engines';
 import { entry } from './helpers/registry-entry';
 
 const usage: LanguageModelV4Usage = {
@@ -81,6 +82,7 @@ const failingModel = (): LanguageModelV4 => ({
 const routerOver = (models: ReadonlyArray<readonly [RegistryEntry, LanguageModelV4]>): LanguageModelV4 => {
   const byId = new Map<ModelId, LanguageModelV4>(models.map(([e, m]) => [e.id, m]));
   return createRouter({
+    local: ALL_ENGINES,
     registry: buildRegistry(models.map(([e]) => e)),
     health: createHealth(),
     config: { privacy: 'any', costCeiling: 'high' },

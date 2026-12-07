@@ -6,6 +6,7 @@ import { aiRouter } from '../src/index';
 import { rankByTier } from '../src/pipeline/ranking';
 import { buildRegistry } from '../src/registry';
 import type { Config } from '../src/schemas';
+import { ALL_LOCAL } from './helpers/local-engines';
 import { entryWithQuality as entry } from './helpers/registry-entry';
 
 /**
@@ -82,8 +83,8 @@ describe('resolveConfig keeps the order of the providers as the caller wrote the
   });
 
   it('the local engines come after the cloud providers, wherever the caller wrote `local`', () => {
-    const first = resolveConfig({ providers: { local: true, openai: 'sk-test', anthropic: 'sk-ant-test' } });
-    const last = resolveConfig({ providers: { openai: 'sk-test', anthropic: 'sk-ant-test', local: true } });
+    const first = resolveConfig({ providers: { local: ALL_LOCAL, openai: 'sk-test', anthropic: 'sk-ant-test' } });
+    const last = resolveConfig({ providers: { openai: 'sk-test', anthropic: 'sk-ant-test', local: ALL_LOCAL } });
     const expected: readonly string[] = ['openai', 'anthropic', 'webllm', 'transformers-js', 'prompt-api'];
     expect([...first.registry.byProvider.keys()].map(String)).toEqual([...expected]);
     expect([...last.registry.byProvider.keys()].map(String)).toEqual([...expected]);

@@ -58,6 +58,10 @@ export const WATCHED = [
   ],
   ['playwright/tests/', 'the specs (testDir in playwright.config.ts).'],
   [
+    'playwright/bundle-entry.ts',
+    'the entry of the page bundle (webServer.command in playwright.config.ts): it decides which engines the page can pass.',
+  ],
+  [
     'package.json',
     'the dependency set (what the browser executes) and the scripts around the run. A dependency bump with no source change still changes the page.',
   ],

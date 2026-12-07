@@ -22,11 +22,13 @@ import type {
   LanguageModelV4StreamPart,
 } from '@ai-sdk/provider';
 import { type LoadableModel, serialModel } from '../src/adapters/serial-model';
-import { clearedAfterInterrupt, createWebllmAdapter, webllmAdapter } from '../src/adapters/webllm';
+import { clearedAfterInterrupt, createWebllmAdapter } from '../src/adapters/webllm';
 import type { AvailabilitySnapshot } from '../src/availability';
+import { webllm as webllmAdapter } from '../src/engines/webllm';
 import { FailedFinishError, LocalWorkerHeldError } from '../src/errors';
 import type { RegistryEntry } from '../src/registry';
 import type { ModelId } from '../src/types/branded';
+import { RESOLVED_WEBLLM_PACKAGES } from './helpers/local-engines';
 
 /** One turn of the event loop: every promise reaction queued so far has run. */
 const turn = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
@@ -524,7 +526,7 @@ describe('webllm: a Worker from the caller runs one model', () => {
       const fake = fakes[suffix];
       if (fake === undefined) throw new Error(`no fake for ${suffix}`);
       return fake.model;
-    });
+    }, RESOLVED_WEBLLM_PACKAGES);
     const builder = adapter.createProvider();
     return {
       adapter,
@@ -862,7 +864,7 @@ describe('webllm: a Worker from the caller runs one model', () => {
         if (suffix !== SMALL) return unloaded().model;
         builds += 1;
         return builds === 1 ? first.model : again.model;
-      });
+      }, RESOLVED_WEBLLM_PACKAGES);
       const builder = adapter.createProvider();
       const on = (suffix: string, worker: Worker): LanguageModelV4 =>
         builder.languageModel(suffix, { hasGPU: true, workers: { webllm: worker } });

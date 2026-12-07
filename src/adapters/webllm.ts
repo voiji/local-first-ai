@@ -1,20 +1,13 @@
 import type { LanguageModelV4, LanguageModelV4CallOptions } from '@ai-sdk/provider';
 import type { WebLLMProvider, WebLLMSettings } from '@browser-ai/web-llm';
 import type { AppConfig } from '@mlc-ai/web-llm';
-import * as v from 'valibot';
 import type { AvailabilitySnapshot } from '../availability';
 import { getGPU } from '../dom-glue';
 import { failedFinishError } from '../errors';
-import {
-  createLoadedModelsRecord,
-  fitsMemoryBudget,
-  type LoadedModelsRecord,
-  type LoadHandle,
-  PAGE_LOADED_MODELS,
-} from '../memory-budget';
+import { createLoadedModelsRecord, fitsMemoryBudget, type LoadedModelsRecord, type LoadHandle } from '../memory-budget';
 import type { RegistryEntry } from '../registry';
 import type { ModelId } from '../types/branded';
-import { CatalogJsonSchema, toRegistryEntry } from './catalog';
+import { LOCAL_CATALOGS, WEBLLM_CATALOG_JSON } from './local-catalogs';
 import {
   createCallQueue,
   createEnginePackage,
@@ -27,7 +20,6 @@ import {
   withCalls,
 } from './serial-model';
 import type { BuildContext, LanguageModelBuilder, LocalAdapter } from './types';
-import catalogJson from './webllm-catalog.json';
 import { thinksByDefault, withoutThinking } from './webllm-thinking';
 
 /**
@@ -83,15 +75,8 @@ function buildAppConfigWithContextOverride(prebuilt: AppConfig, mlcId: string, c
   return { ...prebuilt, model_list };
 }
 
-/**
- * The catalog is kept by hand: a person edits `webllm-catalog.json`.
- * Every id is a record of MLC's `prebuiltAppConfig`, and each row
- * states where its quality number comes from (`qualitySource`).
- *
- * Check: `bun run scripts/verify-local-catalogs.ts`
- */
-const parsedCatalog = v.parse(CatalogJsonSchema, catalogJson);
-const catalog: readonly RegistryEntry[] = parsedCatalog.map((e) => toRegistryEntry(e, 'webllm'));
+/** The WebLLM rows. They live in the core catalog module (`LOCAL_CATALOGS`). */
+const catalog: readonly RegistryEntry[] = LOCAL_CATALOGS.webllm;
 
 /** Catalog id → catalog row, for the record of loaded models. */
 const ROW_BY_ID: ReadonlyMap<string, RegistryEntry> = new Map(catalog.map((e) => [e.id, e]));
@@ -102,7 +87,7 @@ const ROW_BY_ID: ReadonlyMap<string, RegistryEntry> = new Map(catalog.map((e) =>
  * load time. Built once at module load.
  */
 const CTX_BY_MLC_ID: ReadonlyMap<string, number> = new Map(
-  parsedCatalog.map((e): [string, number] => [e.id.slice('webllm/'.length), e.contextWindow]),
+  WEBLLM_CATALOG_JSON.map((e): [string, number] => [e.id.slice('webllm/'.length), e.contextWindow]),
 );
 
 /**
@@ -272,25 +257,33 @@ export type MlcPackage = Pick<typeof import('@mlc-ai/web-llm'), 'prebuiltAppConf
 
 /**
  * How the adapter gets its two packages. Both are optional peers of this
- * library. The default is the real `import()` of each. A test passes its own,
- * for a package that is absent.
+ * library. The engine entry `src/engines/webllm.ts` passes the real `import()`
+ * of each: this file names neither package, so the core reaches no engine. A
+ * test passes its own, for a package that is absent.
  */
 export interface WebllmPackages {
   readonly provider: () => Promise<WebllmProviderPackage>;
   readonly mlc: () => Promise<MlcPackage>;
 }
 
-const IMPORT_PACKAGES: WebllmPackages = {
-  provider: () => import('@browser-ai/web-llm'),
-  mlc: () => import('@mlc-ai/web-llm'),
+/**
+ * The packages of an adapter that was given a test model and no packages. The
+ * test model does not need them, but `isCached` reads the MLC package. That
+ * read gets a failed import, and from then on a call is refused with
+ * `LocalEnginePackageError` before the test model is asked. A test of what the
+ * test model does passes packages that resolve.
+ */
+const NO_PACKAGES: WebllmPackages = {
+  provider: () => Promise.reject(new Error('ai-router: this WebLLM adapter was built with no package importer')),
+  mlc: () => Promise.reject(new Error('ai-router: this WebLLM adapter was built with no package importer')),
 };
 
 /**
  * The WebLLM adapter, with its own page state: the model instances, the call
- * queue and the Worker holds. The library uses ONE, `webllmAdapter`. A test
- * passes `createModel` to get a fresh adapter around a fake provider model, or
- * `packages` to get one whose packages are absent. Those are the only reasons
- * to call this more than once.
+ * queue and the Worker holds. The library uses ONE, `webllm` of the engine entry
+ * `src/engines/webllm.ts`. A test passes `createModel` to get a fresh adapter
+ * around a fake provider model, or `packages` to get one whose packages are
+ * absent. Those are the only reasons to call this more than once.
  *
  * ## The packages load when the engine is first needed
  *
@@ -300,7 +293,8 @@ const IMPORT_PACKAGES: WebllmPackages = {
  * import fails, that call rejects with `LocalEnginePackageError`, every later
  * call rejects with it at once, and from that call on no entry of this engine
  * reads as available (see `createEnginePackage`). A test that passes
- * `createModel` never reaches the packages.
+ * `createModel` builds no model from the packages. Its probes still read the
+ * MLC package (`isCached`), so it passes packages too.
  *
  * ## The load step
  *
@@ -327,12 +321,22 @@ const IMPORT_PACKAGES: WebllmPackages = {
  * nothing unloads it, so it stays in the page beside the next one. The memory
  * gate subtracts it from the budget of a model that is not loaded
  * (`fitsMemoryBudget`).
- * `webllmAdapter` writes the page's record (`PAGE_LOADED_MODELS`). An adapter
+ * The engine entry passes the page's record (`PAGE_LOADED_MODELS`). An adapter
  * made here for a test gets a record of its own unless it passes one.
  */
 export function createWebllmAdapter(
+  createModel: (suffix: string, ctx: BuildContext) => LoadableModel,
+  packages?: WebllmPackages,
+  loaded?: LoadedModelsRecord,
+): LocalAdapter;
+export function createWebllmAdapter(
+  createModel: undefined,
+  packages: WebllmPackages,
+  loaded?: LoadedModelsRecord,
+): LocalAdapter;
+export function createWebllmAdapter(
   createModel?: (suffix: string, ctx: BuildContext) => LoadableModel,
-  packages: WebllmPackages = IMPORT_PACKAGES,
+  packages: WebllmPackages = NO_PACKAGES,
   loaded: LoadedModelsRecord = createLoadedModelsRecord(),
 ): LocalAdapter {
   const providerPackage = createEnginePackage(ENGINE, '@browser-ai/web-llm', packages.provider);
@@ -493,5 +497,3 @@ export function createWebllmAdapter(
     },
   };
 }
-
-export const webllmAdapter: LocalAdapter = createWebllmAdapter(undefined, IMPORT_PACKAGES, PAGE_LOADED_MODELS);

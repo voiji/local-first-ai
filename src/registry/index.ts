@@ -1,4 +1,5 @@
-import { ADAPTERS } from '../adapters';
+import { CLOUD_ADAPTERS } from '../adapters';
+import { isLocalEngineId, LOCAL_CATALOGS } from '../adapters/local-catalogs';
 import type { ModelId, ProviderName } from '../types/branded';
 
 /**
@@ -118,12 +119,23 @@ export interface Registry {
 }
 
 /**
+ * The rows of one provider: a local engine's rows from the core catalog
+ * module, a cloud provider's from its adapter. `undefined` for a name that is
+ * neither.
+ */
+function catalogOf(name: string): readonly RegistryEntry[] | undefined {
+  if (isLocalEngineId(name)) return LOCAL_CATALOGS[name];
+  const adapter = CLOUD_ADAPTERS.find((a) => a.id === name);
+  return adapter?.catalog;
+}
+
+/**
  * The registry of the named providers, in the order they are named. That
  * order is the caller's: `resolveConfig` passes the cloud providers as the
  * configuration wrote them. Ranking is a stable sort, so when two providers
  * hold entries of equal rank the provider named first comes first.
  *
- * A name that is no adapter is skipped. A name given twice counts once, at
+ * A name that is no provider is skipped. A name given twice counts once, at
  * its first place.
  */
 export function buildRegistry(enabledProviders: readonly string[]): Registry {
@@ -131,9 +143,9 @@ export function buildRegistry(enabledProviders: readonly string[]): Registry {
   const byProvider = new Map<ProviderName, RegistryEntry[]>();
 
   for (const name of new Set(enabledProviders)) {
-    const adapter = ADAPTERS.find((a) => a.id === name);
-    if (adapter === undefined) continue;
-    for (const entry of adapter.catalog) {
+    const rows = catalogOf(name);
+    if (rows === undefined) continue;
+    for (const entry of rows) {
       byId.set(entry.id, entry);
       const existing = byProvider.get(entry.provider) ?? [];
       existing.push(entry);

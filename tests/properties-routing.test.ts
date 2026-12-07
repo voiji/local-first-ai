@@ -24,6 +24,7 @@ import type { Registry, RegistryEntry } from '../src/registry';
 import { createRouter, pickCandidates, type RouterConfig, type RouterDeps } from '../src/router';
 import { createSignal } from '../src/signal';
 import { type ModelId, modelIdOrThrow } from '../src/types/branded';
+import { ALL_ENGINES } from './helpers/local-engines';
 import { entry } from './helpers/registry-entry';
 
 /**
@@ -92,6 +93,7 @@ interface DepsInput {
 }
 
 const mkDeps = (input: DepsInput): RouterDeps => ({
+  local: ALL_ENGINES,
   registry: buildRegistry(input.entries),
   health: input.health ?? createHealth(),
   config: input.config ?? { privacy: 'any', costCeiling: 'high' },
@@ -185,6 +187,7 @@ describe('pickPrepTargets', () => {
       availability,
       { privacy: 'any', costCeiling: 'standard', minLocalQuality: 0 },
       (e) => e.quality,
+      ALL_ENGINES,
     );
 
   it('a device without a GPU yields no targets, however good the entries are', () => {

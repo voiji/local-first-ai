@@ -113,7 +113,7 @@ test('BroadcastChannel publish reaches subscribers in another page (not sender i
   expect(received).toContainEqual({ hello: 'from-a' });
 });
 
-test('aiRouter() constructs in browser with local: true', async ({ page }) => {
+test('aiRouter() constructs in browser with every local engine passed', async ({ page }) => {
   // Force a synthetic device with hasGPU: true so the test doesn't depend
   // on headless WebGPU availability — we're validating the construction
   // path, not the probe.
@@ -121,10 +121,31 @@ test('aiRouter() constructs in browser with local: true', async ({ page }) => {
     const mod = window.aiRouter;
     if (!mod) throw new Error('ai-router bundle is not loaded');
     const r = mod.aiRouter(
-      { providers: { local: true } },
+      { providers: { local: [mod.webllm, mod.transformersJs, mod.promptApi] } },
       { availability: { device: { hasGPU: true, gpuMaxBuffer: 8_000_000_000 }, cachedModels: new Set() } },
     );
     return r.control.current.get();
   });
   expect(result).toMatchObject({ provider: 'webllm', local: true });
+});
+
+test('aiRouter() in the browser refuses the old local: true by name', async ({ page }) => {
+  const refused = await page.evaluate(() => {
+    const mod = window.aiRouter;
+    if (!mod) throw new Error('ai-router bundle is not loaded');
+    try {
+      // The old shape of `local`, from JavaScript, where the type check does not reach.
+      mod.aiRouter(JSON.parse('{ "providers": { "local": true } }'));
+      return { threw: false, invalidConfig: false, message: '' };
+    } catch (err) {
+      return {
+        threw: true,
+        invalidConfig: err instanceof mod.InvalidProviderConfigError,
+        message: err instanceof Error ? err.message : String(err),
+      };
+    }
+  });
+  expect(refused.threw).toBe(true);
+  expect(refused.invalidConfig).toBe(true);
+  expect(refused.message).toContain('ai-router/webllm');
 });

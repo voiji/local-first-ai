@@ -33,6 +33,9 @@ export type CloudProviderName =
  */
 export type LocalAdapterId = 'transformers-js' | 'webllm';
 
+/** The ids of the local engines. Each is the `provider` of its catalog rows. */
+export type LocalEngineId = 'webllm' | 'transformers-js' | 'prompt-api';
+
 /**
  * Each engine ai-router routes to ships as a single Adapter file. The
  * adapter owns its catalog, knows how to construct the AI-SDK V4
@@ -104,6 +107,8 @@ export interface CloudAdapter extends AdapterBase {
 
 export interface LocalAdapter extends AdapterBase {
   readonly kind: 'local';
+  /** The engine id. Matches the `provider` field of its catalog rows. */
+  readonly id: LocalEngineId;
   /**
    * `true` for browser-shipped engines (Chrome's Built-in AI / Gemini Nano).
    * Drives tier 0 in rankByTier — these win over cached webllm because the
@@ -153,3 +158,20 @@ export interface LocalAdapter extends AdapterBase {
 }
 
 export type Adapter = CloudAdapter | LocalAdapter;
+
+/**
+ * One local engine of this page. Get it from its subpath:
+ *   import { webllm } from 'ai-router/webllm';
+ *   import { transformersJs } from 'ai-router/transformers-js';
+ *   import { promptApi } from 'ai-router/prompt-api';
+ * Each subpath exports ONE instance for the page. Pass it in
+ * `providers.local` and in `probeBrowser({ local })`. The members of this type
+ * are internal and can change in a minor release.
+ */
+export type LocalEngine = LocalAdapter;
+
+/**
+ * The local engines of one router, by id: the engines the application passed.
+ * A local entry whose engine is not here cannot load and is not available.
+ */
+export type LocalEngines = ReadonlyMap<LocalEngineId, LocalAdapter>;

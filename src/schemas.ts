@@ -1,4 +1,6 @@
 import * as v from 'valibot';
+import { isLocalEngineId } from './adapters/local-catalogs';
+import type { LocalEngine, LocalEngineId } from './adapters/types';
 import type { QualityConfig, QualityFn } from './quality';
 
 /**
@@ -67,35 +69,48 @@ const _checkProviderApiConfig: IsEqual<v.InferOutput<typeof ProviderApiConfigSch
 const CloudProviderSchema = v.union([v.pipe(v.string(), v.minLength(1)), ProviderApiConfigSchema]);
 
 /**
- * Per-engine opt-in for local providers. Boolean form (`local: true`)
- * enables every local engine; object form selects a subset. Omitted keys
- * in the object form mean disabled.
- *
- *   local: true                                  // all three
- *   local: { webllm: true }                      // webllm only
- *   local: { webllm: true, transformersJs: true } // two of three
- *
- * Keys are camelCase TS-idiomatic; they map to dashed adapter ids
- * (`webllm`, `transformers-js`, `prompt-api`) at resolve time.
+ * What `providers.local` takes, said in the error when it gets something else.
+ * Before 1.0 it took `true` or an object of booleans, and those are refused
+ * with this message, not ignored.
  */
-export interface LocalProviderConfig {
-  webllm?: boolean;
-  transformersJs?: boolean;
-  promptApi?: boolean;
+const LOCAL_ENGINE_MESSAGE =
+  "local takes the engines from the subpaths, for example: import { webllm } from 'ai-router/webllm'; then providers: { local: [webllm] }. The engines are webllm (ai-router/webllm), transformersJs (ai-router/transformers-js) and promptApi (ai-router/prompt-api).";
+
+/**
+ * The shape of a local engine, as far as a test can see it: the methods the
+ * router calls, a known id and the catalog. A function is checked as a
+ * function, not by what it does.
+ */
+const LocalEngineShape = v.looseObject({
+  kind: v.literal('local'),
+  id: v.custom<LocalEngineId>((input) => v.is(v.string(), input) && isLocalEngineId(input)),
+  builtIn: v.boolean(),
+  catalog: v.array(v.looseObject({ id: v.string() })),
+  isSupported: v.function(),
+  isCached: v.function(),
+  canLoadEntry: v.function(),
+  isEntryAvailable: v.function(),
+  baseModelIdFor: v.function(),
+  createProvider: v.function(),
+});
+
+/**
+ * Whether `input` is a local engine: an object with `kind: 'local'`, a known
+ * engine id, and the methods of `LocalEngine`. A structural test: the engines
+ * of `ai-router/webllm`, `ai-router/transformers-js` and `ai-router/prompt-api`
+ * pass it, and so does an object built by hand with the same members.
+ */
+export function isLocalEngine(input: unknown): input is LocalEngine {
+  return v.is(LocalEngineShape, input);
 }
 
-const LocalProviderConfigSchemaImpl = v.object({
-  webllm: v.exactOptional(v.boolean()),
-  transformersJs: v.exactOptional(v.boolean()),
-  promptApi: v.exactOptional(v.boolean()),
-});
-export const LocalProviderConfigSchema: v.GenericSchema<LocalProviderConfig> = LocalProviderConfigSchemaImpl;
-const _checkLocalProviderConfig: IsEqual<
-  v.InferOutput<typeof LocalProviderConfigSchemaImpl>,
-  LocalProviderConfig
-> = true;
+const LocalEngineSchema = v.custom<LocalEngine>(isLocalEngine, LOCAL_ENGINE_MESSAGE);
 
-const LocalSchema = v.union([v.boolean(), LocalProviderConfigSchema]);
+/**
+ * `providers.local`: a list of engines. `true`, `false`, an object, strings
+ * and a list with an `undefined` entry (a misspelled import) fail the parse.
+ */
+export const LocalEnginesSchema = v.pipe(v.array(LocalEngineSchema, LOCAL_ENGINE_MESSAGE), v.readonly());
 
 /**
  * One `quality` score: a number from 0 to 1, both included. `NaN` and the
@@ -139,7 +154,12 @@ export interface Config {
     sambanova?: string | ProviderApiConfig;
     hyperbolic?: string | ProviderApiConfig;
     mistral?: string | ProviderApiConfig;
-    local?: boolean | LocalProviderConfig;
+    /**
+     * The local engines the router can use, from the subpaths
+     * (`import { webllm } from 'ai-router/webllm'`). Absent or empty: no local
+     * model. An engine given twice counts once.
+     */
+    local?: readonly LocalEngine[];
   };
   privacy?: 'local' | 'any';
   costCeiling?: 'standard' | 'high';
@@ -250,7 +270,7 @@ const ConfigSchemaImpl = v.object({
     sambanova: v.exactOptional(CloudProviderSchema),
     hyperbolic: v.exactOptional(CloudProviderSchema),
     mistral: v.exactOptional(CloudProviderSchema),
-    local: v.exactOptional(LocalSchema),
+    local: v.exactOptional(LocalEnginesSchema),
   }),
   privacy: v.exactOptional(v.picklist(['local', 'any'])),
   costCeiling: v.exactOptional(v.picklist(['standard', 'high'])),

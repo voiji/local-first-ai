@@ -13,6 +13,7 @@ import type { Registry, RegistryEntry } from '../src/registry';
 import type { RouterDeps } from '../src/router';
 import { isCommitPart, streamWithFailover } from '../src/streaming';
 import type { ModelId } from '../src/types/branded';
+import { ALL_ENGINES } from './helpers/local-engines';
 import { entry } from './helpers/registry-entry';
 
 const buildRegistry = (entries: readonly RegistryEntry[]): Registry => {
@@ -66,6 +67,7 @@ const depsFor = (
   overrides: Partial<RouterDeps> = {},
 ): RouterDeps => ({
   registry: buildRegistry(entries),
+  local: ALL_ENGINES,
   health: createHealth(),
   config: { privacy: 'any', costCeiling: 'high' },
   now: () => 0,

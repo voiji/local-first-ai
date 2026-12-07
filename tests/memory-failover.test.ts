@@ -5,7 +5,6 @@ import type {
   LanguageModelV4GenerateResult,
   LanguageModelV4StreamResult,
 } from '@ai-sdk/provider';
-import { webllmAdapter } from '../src/adapters';
 import type { LoadableModel } from '../src/adapters/serial-model';
 import { createWebllmAdapter } from '../src/adapters/webllm';
 import type { AvailabilitySnapshot } from '../src/availability';
@@ -16,6 +15,7 @@ import { createLoadedModelsRecord } from '../src/memory-budget';
 import type { Registry, RegistryEntry } from '../src/registry';
 import { createRouter } from '../src/router';
 import type { ModelId } from '../src/types/branded';
+import { ALL_ENGINES, RESOLVED_WEBLLM_PACKAGES, webllmAdapter } from './helpers/local-engines';
 
 /**
  * Review finding F1 (row ai-router-05f). `pickCandidates` gates every
@@ -87,7 +87,11 @@ const fakeModel = (generationFails: boolean, loads: string[], suffix: string): L
 function setup(tabBudgetMB: number, pin?: ModelId) {
   const loads: string[] = [];
   const record = createLoadedModelsRecord();
-  const adapter = createWebllmAdapter((suffix) => fakeModel(suffix === Q2, loads, suffix), undefined, record);
+  const adapter = createWebllmAdapter(
+    (suffix) => fakeModel(suffix === Q2, loads, suffix),
+    RESOLVED_WEBLLM_PACKAGES,
+    record,
+  );
   const builder = adapter.createProvider();
   const entries = [webllmRow(Q2), webllmRow(Q08)];
   const registry: Registry = {
@@ -101,6 +105,7 @@ function setup(tabBudgetMB: number, pin?: ModelId) {
   };
   const health = createHealth();
   const router: LanguageModelV4 = createRouter({
+    local: ALL_ENGINES,
     registry,
     health,
     config: { privacy: 'any', costCeiling: 'standard', minLocalQuality: 0, ...(pin !== undefined && { pin }) },
@@ -158,13 +163,18 @@ describe('the first candidate is not asked again', () => {
 function setupObserved() {
   const loads: string[] = [];
   const record = createLoadedModelsRecord();
-  const adapter = createWebllmAdapter((suffix) => fakeModel(suffix === Q2, loads, suffix), undefined, record);
+  const adapter = createWebllmAdapter(
+    (suffix) => fakeModel(suffix === Q2, loads, suffix),
+    RESOLVED_WEBLLM_PACKAGES,
+    record,
+  );
   const builder = adapter.createProvider();
   const entries = [webllmRow(Q2), webllmRow(Q08)];
   const events = createEvents();
   const attempts: AttemptEvent[] = [];
   events.on('attempt', (e) => attempts.push(e));
   const router: LanguageModelV4 = createRouter({
+    local: ALL_ENGINES,
     registry: { byId: new Map(entries.map((e) => [e.id, e])), byProvider: new Map([['webllm', entries]]) },
     health: createHealth(),
     config: { privacy: 'any', costCeiling: 'standard', minLocalQuality: 0 },

@@ -24,6 +24,8 @@ npm install @browser-ai/transformers-js @huggingface/transformers  # transformer
 npm install @browser-ai/core                                       # the Chrome Prompt API
 ```
 
+Each engine is an import from its own subpath: `ai-router/webllm`, `ai-router/transformers-js` and `ai-router/prompt-api`. You pass the engines that you import in `providers.local`. The core of `ai-router` imports no engine, so an application that imports no engine subpath builds with no engine package installed.
+
 The router imports an engine package at the first moment that it needs the engine. If the package is absent, the first call on that engine fails with `LocalEnginePackageError`, which names the package. The router then tries the next candidate, and the engine stays off until the page reloads.
 
 Make the router, call `streamText`, and print the stream:
@@ -31,10 +33,14 @@ Make the router, call `streamText`, and print the stream:
 ```ts
 import { streamText } from 'ai';
 import { aiRouter, probeBrowser } from 'ai-router';
+import { promptApi } from 'ai-router/prompt-api';
+import { transformersJs } from 'ai-router/transformers-js';
+import { webllm } from 'ai-router/webllm';
 
+const local = [webllm, transformersJs, promptApi];
 const { model, control } = aiRouter(
-  { providers: { anthropic: key, local: true } },
-  { availability: await probeBrowser() },
+  { providers: { anthropic: key, local } },
+  { availability: await probeBrowser({ local }) },
 );
 const result = streamText({ model, prompt: 'Explain in two sentences what a router does.' });
 for await (const chunk of result.textStream) write(chunk);
@@ -42,7 +48,7 @@ for await (const chunk of result.textStream) write(chunk);
 
 `write` is your own function. It prints the text, or it appends the text to the page.
 
-`probeBrowser()` reads the device: WebGPU, memory, and the models in the browser cache. Without `availability`, the router uses no local model.
+`probeBrowser({ local })` reads the device: WebGPU, memory, and the models in the browser cache. It asks each engine in `local` which of its models are in the cache, so pass it the same list as the router. Without `availability`, the router uses no local model. A cloud-only application imports no subpath and writes no `local`.
 
 ### What happens today
 
@@ -61,8 +67,8 @@ To see the local path today, lower the floor:
 
 ```ts
 const { model, control } = aiRouter(
-  { providers: { anthropic: key, local: true }, minLocalQuality: 0 },
-  { availability: await probeBrowser() },
+  { providers: { anthropic: key, local }, minLocalQuality: 0 },
+  { availability: await probeBrowser({ local }) },
 );
 ```
 
@@ -186,13 +192,13 @@ const { model, control } = aiRouter(config, options);
 
 `providers` also accepts the key `cerebras`, and the Cerebras catalog holds no model today. So that key adds no candidate. A configuration with `cerebras` alone throws `EmptyCandidatePoolError`.
 
-`providers.local` turns on the local engines. `true` turns on all three. An object selects some: `{ webllm?, transformersJs?, promptApi? }`.
+`providers.local` is the list of the local engines to use: `webllm` from `ai-router/webllm`, `transformersJs` from `ai-router/transformers-js` and `promptApi` from `ai-router/prompt-api`. The router uses only the engines in the list. Any other value, `true` or an object of flags included, throws `InvalidProviderConfigError`, and the message names the subpath import.
 
 A model id has the form `provider/model`, for example `'anthropic/claude-sonnet-5-5'`.
 
 ```ts
 // Local models only. No prompt leaves the browser.
-aiRouter({ providers: { local: true }, privacy: 'local' }, { availability });
+aiRouter({ providers: { local: [webllm] }, privacy: 'local' }, { availability });
 
 // Your own quality numbers, as a map. Other models keep the catalog number.
 aiRouter({ providers, quality: { 'anthropic/claude-sonnet-5-5': 0.97, 'openai/gpt-6.2-sol': 0.65 } });
@@ -208,9 +214,9 @@ aiRouter({ providers, pin: 'anthropic/claude-sonnet-5-5' });
 
 | Field | What it does |
 |---|---|
-| `availability` | The device snapshot from `probeBrowser()`. Without it, the router uses no local model. |
+| `availability` | The device snapshot from `probeBrowser({ local })`. Without it, the router uses no local model. |
 | `prep` | When the background download runs: `'sequential'` (default) or `'concurrent'`. `'off'` turns the background download off. The object form `{ mode, budgetMs, respectsConnection }` also sets the time after which a download that still runs fires `prep-slow`. |
-| `localWorkers` | A Web Worker for WebLLM, for transformers.js, or for both, so that a model runs off the main thread. |
+| `localWorkers` | A Web Worker for WebLLM, for transformers.js, or for both, so that a model runs off the main thread. The engine must be in `providers.local`. |
 | `crossTab` | `createBrowserCrossTab()` lets one tab download a model while the other tabs wait for it. |
 | `loadEngine` | Your own function to download and load a model, for example to report download progress. |
 
@@ -240,7 +246,11 @@ The `examples/` directory has one file for each pattern.
 `aiRouter()` throws at once on a wrong configuration:
 
 - `NoProvidersError`: no provider is configured.
-- `InvalidProviderConfigError`: a value has the wrong shape, a key is empty, or a key is a placeholder.
+- `InvalidProviderConfigError`: a value has the wrong shape, a key is empty, or a key is a placeholder. Three cases are about the local engines:
+  - `providers.local` is not a list of engines, for example `true`, an object of flags, or an `undefined` entry from a misspelled import. The message names the subpath import.
+  - The snapshot came from `probeBrowser` and did not ask an engine of `providers.local`. The message names the engine. Pass the same list to `probeBrowser({ local })`.
+  - `localWorkers` gives a Worker to an engine that is not in `providers.local`. The message names the engine.
+  - `localWorkers` gives a Worker to `prompt-api`, which takes no Worker. The message names the engine.
 - `MissingPinnedModelError`: no configured provider serves the pinned id.
 - `EmptyCandidatePoolError`: two cases. The first is `privacy: 'local'` with no local engine turned on. The second is a configuration whose providers have no model in the catalogs. Today that is `cerebras` alone.
 
@@ -367,7 +377,8 @@ A failed model goes into a cooldown and is skipped for a short time. An abort fr
 - Firefox's WebGPU adapter can report limits below what WebLLM needs, such as 9 storage buffers for each shader stage where WebLLM needs 10. The router then does not offer WebLLM models, and the error of a failed call names the limit. A pinned WebLLM model is still tried, and the engine's own error reports the limit. An adapter that reports no `shader-f16` feature is not offered WebLLM models either, because every WebLLM row is a q4f16 build. If the browser does not state its features, nothing is blocked.
 - The transformers.js row `Qwen2.5-1.5B-Instruct` is slow on every browser that was measured, and it is a last resort. On an Apple M1 Pro it ran at 1.35 tokens per second on WebGPU in Chrome 158 and at 0.39 on WebAssembly. In Zen 1.25.1b (Gecko 161) it ran at 0.075 on WebGPU and at 0.25 on WebAssembly. The router reads the browser engine from the user agent. If the engine is Gecko, this row loads on WebAssembly. With the default memory budget a Gecko browser does not load this row at all, because Gecko reports no device memory. If the engine is unknown, it loads on WebGPU. With no Worker, WebAssembly blocks the page during generation. See `docs/lanes/tjs-firefox-device.md` for the measurements.
 - A device that reports 8 GB of memory, a browser that reports no memory, and Safari download no local model with the defaults. The cloud answers every call there. See [What happens today](#what-happens-today).
-- A browser bundle of your application fails to build if an engine package is absent, because the bundler cannot resolve the dynamic import. Install the package, or mark it as external in your bundler.
+- A browser bundle of your application fails to build if it imports an engine subpath and the packages of that engine are absent, because the bundler cannot resolve the dynamic import. Install the packages, or do not import the subpath. The core entries (`ai-router`, `ai-router/registry`, `ai-router/svelte`) import no engine package.
+- An engine package stays out of the first download of the page only if your bundler splits code. Without code splitting, `bun build` puts the dynamic import of an engine package into the entry file (6.68 MB for WebLLM in one measurement).
 - The cloud model ids in the catalogs are not checked against the providers with a key. `bun run verify-catalogs` does that check.
 - A background download has no time limit (see [See the local path now](#see-the-local-path-now)). A download that never ends leaves `control.status` at `'preparing'` for the life of the page, and the cloud keeps answering.
 - `prep: 'off'` turns off the background download only. If no model is ready at the start of a call, that call can still load a local model that is not in the cache.

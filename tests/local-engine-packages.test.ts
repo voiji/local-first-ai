@@ -19,12 +19,15 @@ import type { LanguageModelV4, LanguageModelV4CallOptions, LanguageModelV4Genera
 import { createBrowserAI } from '@browser-ai/core';
 import { createTransformersJS } from '@browser-ai/transformers-js';
 import { createWebLLM } from '@browser-ai/web-llm';
-import { createPromptApiAdapter, promptApiAdapter } from '../src/adapters/prompt-api';
+import { createPromptApiAdapter } from '../src/adapters/prompt-api';
 import { createEnginePackage, type LoadableModel, lazyModel } from '../src/adapters/serial-model';
-import { createTransformersJsAdapter, transformersJsAdapter } from '../src/adapters/transformers-js';
+import { createTransformersJsAdapter } from '../src/adapters/transformers-js';
 import type { LocalAdapter } from '../src/adapters/types';
-import { createWebllmAdapter, webllmAdapter } from '../src/adapters/webllm';
+import { createWebllmAdapter } from '../src/adapters/webllm';
 import type { AvailabilitySnapshot } from '../src/availability';
+import { promptApi as promptApiAdapter } from '../src/engines/prompt-api';
+import { transformersJs as transformersJsAdapter } from '../src/engines/transformers-js';
+import { webllm as webllmAdapter } from '../src/engines/webllm';
 import { isLocalRefusal, LocalEnginePackageError, LocalEngineUnusableError } from '../src/errors';
 import { type AttemptEvent, createEvents } from '../src/events';
 import { createHealth, type SerializedHealth } from '../src/health';
@@ -32,6 +35,7 @@ import { probeBrowser } from '../src/probes/browser';
 import type { Registry, RegistryEntry } from '../src/registry';
 import { createRouter } from '../src/router';
 import { settle } from './helpers/fake-clock';
+import { ALL_ENGINES } from './helpers/local-engines';
 import { entry as cloudEntry } from './helpers/registry-entry';
 
 const call = (): LanguageModelV4CallOptions => ({
@@ -447,9 +451,9 @@ describe('a probe of an engine whose package is absent', () => {
 });
 
 /**
- * The whole path, for each engine: `probeBrowser()` with its default
- * detectors, over adapters whose packages are absent, then a router with the
- * snapshot that the probe gave.
+ * The whole path, for each engine: `probeBrowser({ local: [engine] })` with
+ * its default detectors, over an engine whose package is absent, then a
+ * router with the snapshot that the probe gave.
  *
  * bun has no WebGPU, so the device of the snapshot is replaced for WebLLM.
  * Everything else in the snapshot is what the probe answered.
@@ -479,7 +483,7 @@ describe('with the default probe, an absent package reaches the caller as a name
       const local = adapter.catalog[0];
       if (local === undefined) throw new Error('the catalog is empty');
 
-      const probed = await withPromptApiGlobal(() => probeBrowser({}, { localAdapters: [adapter] }));
+      const probed = await withPromptApiGlobal(() => probeBrowser({ local: [adapter] }));
       const availability: AvailabilitySnapshot = { ...probed, device: capable.device };
 
       // The probe did not take the engine out: it is still a candidate.
@@ -504,6 +508,7 @@ describe('with the default probe, an absent package reaches the caller as a name
       events.on('attempt', (e) => attempts.push(e));
       const suffix = local.id.slice(adapter.id.length + 1);
       const router = createRouter({
+        local: ALL_ENGINES,
         registry,
         health,
         events,

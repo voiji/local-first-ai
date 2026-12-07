@@ -6,6 +6,7 @@ import {
   MissingPinnedModelError,
   NoProvidersError,
 } from '../src/errors';
+import { ALL_LOCAL, transformersJs, webllm } from './helpers/local-engines';
 
 describe('resolveConfig', () => {
   it('throws NoProvidersError when providers is empty', () => {
@@ -47,59 +48,59 @@ describe('resolveConfig', () => {
     expect(() => resolveConfig({ providers: { anthropic: 'placeholder' } })).toThrow(InvalidProviderConfigError);
   });
 
-  it('resolves successfully with local: true alone (webllm + prompt-api + transformers-js)', () => {
-    const r = resolveConfig({ providers: { local: true } });
-    expect(r.providers.local).toEqual({ webllm: true, transformersJs: true, promptApi: true });
+  it('resolves successfully with every engine alone (webllm + prompt-api + transformers-js)', () => {
+    const r = resolveConfig({ providers: { local: ALL_LOCAL } });
+    expect([...r.localEngines.keys()]).toEqual(['webllm', 'transformers-js', 'prompt-api']);
     expect(r.registry.byId.size).toBeGreaterThan(0);
     for (const e of r.registry.byId.values()) {
       expect(['webllm', 'prompt-api', 'transformers-js']).toContain(e.provider);
     }
   });
 
-  it('resolves local object form to a normalized per-engine record', () => {
-    const r = resolveConfig({ providers: { local: { webllm: true } } });
-    expect(r.providers.local).toEqual({ webllm: true, transformersJs: false, promptApi: false });
+  it('resolves one engine to a map of that engine alone', () => {
+    const r = resolveConfig({ providers: { local: [webllm] } });
+    expect([...r.localEngines.keys()]).toEqual(['webllm']);
     for (const e of r.registry.byId.values()) {
       expect(e.provider).toBe('webllm');
     }
   });
 
-  it('local object with omitted keys disables those engines (opt-in)', () => {
-    const r = resolveConfig({ providers: { local: { webllm: true, transformersJs: true } } });
-    expect(r.providers.local).toEqual({ webllm: true, transformersJs: true, promptApi: false });
+  it('an engine that is not passed is not in the map (opt-in)', () => {
+    const r = resolveConfig({ providers: { local: [webllm, transformersJs] } });
+    expect([...r.localEngines.keys()]).toEqual(['webllm', 'transformers-js']);
     const providers = new Set([...r.registry.byId.values()].map((e) => e.provider));
     expect(providers.has('webllm')).toBe(true);
     expect(providers.has('transformers-js')).toBe(true);
     expect(providers.has('prompt-api')).toBe(false);
   });
 
-  it('local: false (or omitted) yields all-false normalized', () => {
-    const r = resolveConfig({ providers: { anthropic: 'sk-test', local: false } });
-    expect(r.providers.local).toEqual({ webllm: false, transformersJs: false, promptApi: false });
+  it('local omitted yields an empty engine map', () => {
+    const r = resolveConfig({ providers: { anthropic: 'sk-test' } });
+    expect([...r.localEngines.keys()]).toEqual([]);
   });
 
-  it('local: empty object disables every local engine — same as false', () => {
-    expect(() => resolveConfig({ providers: { local: {} } })).toThrow(NoProvidersError);
+  it('local: an empty list disables every local engine — same as omitted', () => {
+    expect(() => resolveConfig({ providers: { local: [] } })).toThrow(NoProvidersError);
   });
 
-  it("privacy: 'local' accepts the object form when any engine is enabled", () => {
-    const r = resolveConfig({ providers: { local: { transformersJs: true } }, privacy: 'local' });
-    expect(r.providers.local.transformersJs).toBe(true);
+  it("privacy: 'local' accepts a list with any engine", () => {
+    const r = resolveConfig({ providers: { local: [transformersJs] }, privacy: 'local' });
+    expect(r.localEngines.has('transformers-js')).toBe(true);
   });
 
-  it("privacy: 'local' rejects an empty/all-false local config", () => {
+  it("privacy: 'local' rejects a config with no engine", () => {
     expect(() => resolveConfig({ providers: { anthropic: 'sk-test' }, privacy: 'local' })).toThrow(
       EmptyCandidatePoolError,
     );
   });
 
   it("localPreference defaults to 'latency'", () => {
-    const r = resolveConfig({ providers: { local: true } });
+    const r = resolveConfig({ providers: { local: ALL_LOCAL } });
     expect(r.localPreference).toBe('latency');
   });
 
   it("localPreference accepts 'quality'", () => {
-    const r = resolveConfig({ providers: { local: true }, localPreference: 'quality' });
+    const r = resolveConfig({ providers: { local: ALL_LOCAL }, localPreference: 'quality' });
     expect(r.localPreference).toBe('quality');
   });
 

@@ -35,6 +35,7 @@ import {
   StopPressed,
   stateOf,
 } from './helpers/limits-harness';
+import { ALL_ENGINES, RESOLVED_TRANSFORMERS_PACKAGE, RESOLVED_WEBLLM_PACKAGES } from './helpers/local-engines';
 import { entry } from './helpers/registry-entry';
 
 describe('step A: an attempt is visible when it starts, and an abort always wins', () => {
@@ -397,6 +398,7 @@ describe('step B: the stall limit', () => {
       doStream: () => new Promise(() => undefined),
     };
     const router = createRouter({
+      local: ALL_ENGINES,
       registry: registryOf([CLOUD]),
       health: createHealth(),
       config: { privacy: 'any', costCeiling: 'high' },
@@ -417,7 +419,7 @@ describe('step B: the engine of an abandoned call', () => {
   /** The WebLLM adapter around a fake provider model, with its own queue and state. */
   const adapted = (loaded = true) => {
     const fake = createFakeEngine({ loaded, generateOn: 'provider' });
-    const adapter = createWebllmAdapter(() => fake.inner);
+    const adapter = createWebllmAdapter(() => fake.inner, RESOLVED_WEBLLM_PACKAGES);
     const model = adapter.createProvider().languageModel('local-a', GPU_CTX);
     const h = harness({ engine: fake, localModel: model });
     return { fake, adapter, model, h };
@@ -629,7 +631,7 @@ describe('step B: the engine of an abandoned call', () => {
     });
     const av: AvailabilitySnapshot = { ...AVAILABILITY, cachedModels: new Set([TJS.id]), transformersJs: true };
     const fake = createFakeEngine();
-    const adapter = createTransformersJsAdapter(() => fake.inner);
+    const adapter = createTransformersJsAdapter(() => fake.inner, RESOLVED_TRANSFORMERS_PACKAGE);
     const model = adapter.createProvider().languageModel('local-t', GPU_CTX);
     const h = harness({ engine: fake, local: TJS, localModel: model, availability: av });
     expect(adapter.canLoadEntry(TJS, av)).toBe(true);
@@ -1366,7 +1368,7 @@ describe('review round three', () => {
 
     it('the WebLLM adapter: doGenerate gives the usage, the raw finish reason and the empty text part of the provider', async () => {
       const fake = opaque();
-      const adapter = createWebllmAdapter(() => fake.inner);
+      const adapter = createWebllmAdapter(() => fake.inner, RESOLVED_WEBLLM_PACKAGES);
       const model = adapter.createProvider().languageModel('local-a', { hasGPU: true });
       const h = harness({ engine: fake, localModel: model });
       const pending = h.router.doGenerate(call());
@@ -1385,7 +1387,7 @@ describe('review round three', () => {
 
     it('the transformers.js adapter keeps doGenerate on the stream of the engine', async () => {
       const fake = createFakeEngine();
-      const adapter = createTransformersJsAdapter(() => fake.inner);
+      const adapter = createTransformersJsAdapter(() => fake.inner, RESOLVED_TRANSFORMERS_PACKAGE);
       const local = entry('transformers-js/local-t', {
         provider: 'transformers-js',
         local: true,
@@ -1493,7 +1495,7 @@ describe('review round three', () => {
       const fake = fakes.get(suffix);
       if (fake === undefined) throw new Error(`test setup: no fake for ${suffix}`);
       return fake.inner;
-    });
+    }, RESOLVED_TRANSFORMERS_PACKAGE);
     const worker = { postMessage: () => {}, terminate: () => {} } as unknown as Worker;
     const ctx = { hasGPU: true, workers: { 'transformers-js': worker } };
     const A = entry('transformers-js/a', { provider: 'transformers-js', local: true, quality: 0.6, costTier: 'free' });

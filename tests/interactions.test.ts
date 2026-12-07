@@ -3,6 +3,7 @@ import { aiRouter } from '../src';
 import type { AvailabilitySnapshot } from '../src/availability';
 import { EmptyCandidatePoolError, MissingPinnedModelError } from '../src/errors';
 import { type ModelId, modelIdOrThrow } from '../src/types/branded';
+import { ALL_LOCAL, promptApi, transformersJs, webllm } from './helpers/local-engines';
 
 /**
  * Cross-axis interaction tests. These cover the combinations of
@@ -53,7 +54,7 @@ describe('pin precedence', () => {
   it('pin wins over localPreference', () => {
     const r = aiRouter(
       {
-        providers: { anthropic: 'sk-ant-test', local: true },
+        providers: { anthropic: 'sk-ant-test', local: ALL_LOCAL },
         pin: 'anthropic/claude-sonnet-5-5',
         localPreference: 'quality',
       },
@@ -77,7 +78,7 @@ describe('pin precedence', () => {
     // matching a cloud id.
     expect(() =>
       aiRouter({
-        providers: { local: true },
+        providers: { local: ALL_LOCAL },
         privacy: 'local',
         pin: 'anthropic/claude-sonnet-5-5',
       }),
@@ -101,7 +102,7 @@ describe('localPreference interactions', () => {
   it("explicit 'quality' + costCeiling='standard' — cached webllm wins; frontier still excluded", () => {
     const r = aiRouter(
       {
-        providers: { anthropic: 'sk-ant-test', local: true },
+        providers: { anthropic: 'sk-ant-test', local: ALL_LOCAL },
         localPreference: 'quality',
         costCeiling: 'standard',
         // The floor is off so that the built-in model stays in the ranking.
@@ -121,7 +122,7 @@ describe('localPreference interactions', () => {
     // promptApi unset, no built-in entry reachable → auto picks latency
     // (no point collapsing tier-0 when there's nothing in it).
     const r = aiRouter(
-      { providers: { anthropic: 'sk-ant-test', local: true } },
+      { providers: { anthropic: 'sk-ant-test', local: ALL_LOCAL } },
       { availability: cached('webllm/Phi-4-mini-instruct-q4f16_1-MLC') }, // promptApi=true set
     );
     // Whatever's picked must be a legitimate ranking outcome.
@@ -132,7 +133,7 @@ describe('localPreference interactions', () => {
     // minLocalQuality: 0 because this test is about localPreference. The default
     // floor keeps the built-in model out while a cloud model is eligible.
     const r = aiRouter(
-      { providers: { anthropic: 'sk-ant-test', local: true }, minLocalQuality: 0 },
+      { providers: { anthropic: 'sk-ant-test', local: ALL_LOCAL }, minLocalQuality: 0 },
       {
         availability: { ...GPU_NO_CACHE, promptApi: true }, // built-in available, nothing cached
       },
@@ -149,7 +150,7 @@ describe('localPreference interactions', () => {
 describe('privacy × costCeiling', () => {
   it("privacy: 'local' + costCeiling: 'high' — costCeiling has no effect on local (no frontier locals)", () => {
     const r = aiRouter(
-      { providers: { local: true }, privacy: 'local', costCeiling: 'high' },
+      { providers: { local: ALL_LOCAL }, privacy: 'local', costCeiling: 'high' },
       { availability: { ...GPU_NO_CACHE, promptApi: true, transformersJs: true } },
     );
     // costCeiling 'high' wouldn't reject any local; privacy 'local' rejects every cloud.
@@ -185,8 +186,8 @@ describe('privacy × costCeiling', () => {
 // ---------------------------------------------------------------------------
 describe('prep polymorphic forms', () => {
   it("prep: 'off' (string) and prep: { mode: 'off' } (object) construct identically", () => {
-    const a = aiRouter({ providers: { anthropic: 'sk-ant-test', local: true } }, { prep: 'off' });
-    const b = aiRouter({ providers: { anthropic: 'sk-ant-test', local: true } }, { prep: { mode: 'off' } });
+    const a = aiRouter({ providers: { anthropic: 'sk-ant-test', local: ALL_LOCAL } }, { prep: 'off' });
+    const b = aiRouter({ providers: { anthropic: 'sk-ant-test', local: ALL_LOCAL } }, { prep: { mode: 'off' } });
     // Both forms construct + neither starts prep. Indirect check:
     // control.warm() must be a no-op in both cases (no prep target wired).
     a.control.warm();
@@ -196,9 +197,9 @@ describe('prep polymorphic forms', () => {
   });
 
   it("prep: 'sequential' (default) and explicit object form construct identically", () => {
-    const a = aiRouter({ providers: { anthropic: 'sk-ant-test', local: true } });
+    const a = aiRouter({ providers: { anthropic: 'sk-ant-test', local: ALL_LOCAL } });
     const b = aiRouter(
-      { providers: { anthropic: 'sk-ant-test', local: true } },
+      { providers: { anthropic: 'sk-ant-test', local: ALL_LOCAL } },
       { prep: { mode: 'sequential', respectsConnection: true } },
     );
     expect(a.control.current.get()).toBeDefined();
@@ -215,7 +216,7 @@ describe('prep polymorphic forms', () => {
       subscribe: () => () => {},
       publish: () => {},
     };
-    const r = aiRouter({ providers: { anthropic: 'sk-ant-test', local: true } }, { prep: 'off', crossTab });
+    const r = aiRouter({ providers: { anthropic: 'sk-ant-test', local: ALL_LOCAL } }, { prep: 'off', crossTab });
     r.control.warm();
     expect(lockAcquired).toBe(false);
   });
@@ -228,7 +229,7 @@ describe('quality fn × ctx', () => {
   it('function reading ctx.availability — demotes prompt-api when cached webllm exists', () => {
     const r = aiRouter(
       {
-        providers: { local: true, anthropic: 'sk-ant-test' },
+        providers: { local: ALL_LOCAL, anthropic: 'sk-ant-test' },
         // Userland equivalent of "treat cached webllm as preferred over Nano".
         quality: (entry, ctx) => {
           if (entry.builtIn) {
@@ -309,23 +310,20 @@ describe('with() derivations', () => {
 });
 
 // ---------------------------------------------------------------------------
-// LocalProviderConfig forms
+// The list of engines in providers.local
 // ---------------------------------------------------------------------------
-describe('local provider polymorphic forms', () => {
-  it('local: true and local: { webllm: true, transformersJs: true, promptApi: true } are equivalent', () => {
-    const a = aiRouter({ providers: { local: true } }, { availability: GPU_NO_CACHE });
-    const b = aiRouter(
-      { providers: { local: { webllm: true, transformersJs: true, promptApi: true } } },
-      { availability: GPU_NO_CACHE },
-    );
+describe('providers.local: the list of engines', () => {
+  it('the order of the engines in the list does not change the candidates', () => {
+    const a = aiRouter({ providers: { local: ALL_LOCAL } }, { availability: GPU_NO_CACHE });
+    const b = aiRouter({ providers: { local: [promptApi, transformersJs, webllm] } }, { availability: GPU_NO_CACHE });
     const idsA = new Set(a.control.candidates.get().map((c) => c.id));
     const idsB = new Set(b.control.candidates.get().map((c) => c.id));
     expect(idsA).toEqual(idsB);
   });
 
-  it('local: { webllm: true } enables only webllm — no transformers-js, no prompt-api', () => {
+  it('local: [webllm] enables only webllm — no transformers-js, no prompt-api', () => {
     const r = aiRouter(
-      { providers: { local: { webllm: true } } },
+      { providers: { local: [webllm] } },
       { availability: { ...GPU_NO_CACHE, promptApi: true, transformersJs: true } },
     );
     for (const c of r.control.candidates.get()) {
@@ -334,12 +332,12 @@ describe('local provider polymorphic forms', () => {
     }
   });
 
-  it('local: {} is rejected — no provider configured', () => {
-    expect(() => aiRouter({ providers: { local: {} } })).toThrow();
+  it('local: [] is rejected — no provider configured', () => {
+    expect(() => aiRouter({ providers: { local: [] } })).toThrow();
   });
 
-  it('local: false is equivalent to omitting the field', () => {
-    const a = aiRouter({ providers: { anthropic: 'sk-ant-test', local: false } });
+  it('local: [] is equivalent to omitting the field', () => {
+    const a = aiRouter({ providers: { anthropic: 'sk-ant-test', local: [] } });
     const b = aiRouter({ providers: { anthropic: 'sk-ant-test' } });
     const idsA = new Set(a.control.candidates.get().map((c) => c.id));
     const idsB = new Set(b.control.candidates.get().map((c) => c.id));
@@ -364,7 +362,7 @@ describe('candidates signal × policy', () => {
   });
 
   it('candidates carry an available flag distinct from rank position', () => {
-    const r = aiRouter({ providers: { anthropic: 'sk-ant-test', local: true } }, { availability: NO_DEVICE });
+    const r = aiRouter({ providers: { anthropic: 'sk-ant-test', local: ALL_LOCAL } }, { availability: NO_DEVICE });
     const cs = r.control.candidates.get();
     // Cloud entries are available; local entries (no GPU, no cache) aren't.
     const cloudAvail = cs.find((c) => c.id.startsWith('anthropic/'))?.available;

@@ -1,12 +1,13 @@
 import { describe, expect, it } from 'bun:test';
 import { prebuiltAppConfig } from '@mlc-ai/web-llm';
 import * as fc from 'fast-check';
-import { promptApiAdapter } from '../src/adapters/prompt-api';
-import { transformersJsAdapter } from '../src/adapters/transformers-js';
 import transformersJsCatalogJson from '../src/adapters/transformers-js-catalog.json';
-import { buildWebllmSettings, webllmAdapter } from '../src/adapters/webllm';
+import { buildWebllmSettings } from '../src/adapters/webllm';
 import webllmCatalogJson from '../src/adapters/webllm-catalog.json';
 import type { AvailabilitySnapshot } from '../src/availability';
+import { promptApi as promptApiAdapter } from '../src/engines/prompt-api';
+import { transformersJs as transformersJsAdapter } from '../src/engines/transformers-js';
+import { webllm as webllmAdapter } from '../src/engines/webllm';
 import type { RegistryEntry } from '../src/registry';
 import { modelIdOrThrow } from '../src/types/branded';
 

@@ -30,8 +30,11 @@ import {
   serialModel,
   watchLoadProgress,
 } from '../src/adapters/serial-model';
-import { createTransformersJsAdapter, transformersJsAdapter } from '../src/adapters/transformers-js';
-import { createWebllmAdapter, webllmAdapter } from '../src/adapters/webllm';
+import { createTransformersJsAdapter } from '../src/adapters/transformers-js';
+import { createWebllmAdapter } from '../src/adapters/webllm';
+import { transformersJs as transformersJsAdapter } from '../src/engines/transformers-js';
+import { webllm as webllmAdapter } from '../src/engines/webllm';
+import { RESOLVED_TRANSFORMERS_PACKAGE, RESOLVED_WEBLLM_PACKAGES } from './helpers/local-engines';
 
 interface Deferred<T> {
   readonly promise: Promise<T>;
@@ -945,11 +948,11 @@ describe('watchLoadProgress', () => {
   // load step must arrive, for both engines.
   const adapters = {
     webllm: (inner: LoadableModel) =>
-      createWebllmAdapter(() => inner)
+      createWebllmAdapter(() => inner, RESOLVED_WEBLLM_PACKAGES)
         .createProvider()
         .languageModel('SmolLM2-360M-Instruct-q4f16_1-MLC', { hasGPU: true }),
     'transformers-js': (inner: LoadableModel) =>
-      createTransformersJsAdapter(() => inner)
+      createTransformersJsAdapter(() => inner, RESOLVED_TRANSFORMERS_PACKAGE)
         .createProvider()
         .languageModel('org/progress-model', { hasGPU: false }),
   };

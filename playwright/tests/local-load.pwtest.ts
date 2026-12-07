@@ -275,7 +275,7 @@ function runDtype(page: Page, pin: string, deviceKind: DeviceKind) {
           ? { hasGPU: probed.hasGPU, gpuMaxBuffer: probed.gpuMaxBuffer, memoryGB: 32, tabBudgetMB: 16384 }
           : { hasGPU: false, gpuMaxBuffer: 0, memoryGB: 32, tabBudgetMB: 16384 };
       const { model } = mod.aiRouter(
-        { providers: { local: { transformersJs: true } }, pin },
+        { providers: { local: [mod.transformersJs] }, pin },
         { prep: 'off', availability: { device, cachedModels: new Set(), promptApi: false, transformersJs: true } },
       );
       const describe = (e: unknown): string => {
@@ -352,7 +352,7 @@ function runAbortLoad(page: Page, pin: string, deviceKind: DeviceKind) {
           ? { hasGPU: probed.hasGPU, gpuMaxBuffer: probed.gpuMaxBuffer, memoryGB: 32, tabBudgetMB: 16384 }
           : { hasGPU: false, gpuMaxBuffer: 0, memoryGB: 32, tabBudgetMB: 16384 };
       const { model } = mod.aiRouter(
-        { providers: { local: { transformersJs: true } }, pin },
+        { providers: { local: [mod.transformersJs] }, pin },
         { prep: 'off', availability: { device, cachedModels: new Set(), promptApi: false, transformersJs: true } },
       );
       const call = async (label: string, signal: AbortSignal | undefined) => {
@@ -433,7 +433,7 @@ function runEngineOff(page: Page, which: OffPage, repos: readonly string[], webl
       const attempts: Attempt[] = [];
       const make = (name: string, pin: string | undefined, webllmCached = true) => {
         const made = mod.aiRouter(
-          { providers: { local: { webllm: true, transformersJs: true } }, ...(pin !== undefined && { pin }) },
+          { providers: { local: [mod.webllm, mod.transformersJs] }, ...(pin !== undefined && { pin }) },
           {
             prep: 'off',
             availability: {

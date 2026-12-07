@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import * as v from 'valibot';
 import { type Config, ConfigSchema, ProviderApiConfigSchema, ProviderErrorShapeSchema } from '../src/schemas';
+import { webllm } from './helpers/local-engines';
 
 describe('ProviderApiConfigSchema', () => {
   it('accepts { apiKey } and { apiKey, baseURL }', () => {
@@ -76,9 +77,14 @@ describe('ConfigSchema', () => {
     expect(r.success).toBe(false);
   });
 
-  it('accepts local: true', () => {
-    const r = v.safeParse(ConfigSchema, { providers: { local: true } });
+  it('accepts local: a list of engines', () => {
+    const r = v.safeParse(ConfigSchema, { providers: { local: [webllm] } });
     expect(r.success).toBe(true);
+  });
+
+  it('rejects the old local: true', () => {
+    const r = v.safeParse(ConfigSchema, { providers: { local: true } });
+    expect(r.success).toBe(false);
   });
 
   it('rejects local as a string', () => {

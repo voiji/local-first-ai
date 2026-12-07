@@ -14,17 +14,18 @@
 
 import { describe, expect, it } from 'bun:test';
 import type { LanguageModelV4 } from '@ai-sdk/provider';
-import { transformersJsAdapter } from '../src/adapters/transformers-js';
 import transformersJsCatalogJson from '../src/adapters/transformers-js-catalog.json';
-import { webllmAdapter } from '../src/adapters/webllm';
 import webllmCatalogJson from '../src/adapters/webllm-catalog.json';
 import type { AvailabilitySnapshot } from '../src/availability';
 import { resolveConfig } from '../src/config';
+import { transformersJs as transformersJsAdapter } from '../src/engines/transformers-js';
+import { webllm as webllmAdapter } from '../src/engines/webllm';
 import { classifyError, RouterError } from '../src/errors';
 import { type AttemptEvent, createEvents, type EventEmitter } from '../src/events';
 import { createHealth } from '../src/health';
 import { createRouter } from '../src/router';
 import type { ModelId } from '../src/types/branded';
+import { ALL_ENGINES, ALL_LOCAL } from './helpers/local-engines';
 
 /** domain-checker's setup: local providers only, no GPU, a large memory budget. */
 const noGpuBigMemory: AvailabilitySnapshot = {
@@ -84,7 +85,7 @@ describe('a local model that fails to load', () => {
   // The registry, the ranking and the gates are the real ones for domain-checker's
   // config. Only the engine is replaced, through the router's own `resolveModel`
   // seam, by one that fails the way a load failure does.
-  const resolved = resolveConfig({ providers: { local: true } });
+  const resolved = resolveConfig({ providers: { local: ALL_LOCAL } });
   const loadFailure = (id: string) => new Error(`Failed to initialize TransformersJS model: ${id}`);
   const failingEngine = (id: string): LanguageModelV4 => ({
     specificationVersion: 'v4',
@@ -96,6 +97,7 @@ describe('a local model that fails to load', () => {
   });
   const router = (events: EventEmitter) =>
     createRouter({
+      local: ALL_ENGINES,
       registry: resolved.registry,
       health: createHealth(),
       availability: noGpuBigMemory,

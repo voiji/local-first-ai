@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import type { LanguageModelV4CallOptions } from '@ai-sdk/provider';
 import { aiRouter } from '../src';
+import { ALL_LOCAL } from './helpers/local-engines';
 import { offlineAnthropic, offlineFetch } from './helpers/offline-provider';
 
 const callOptions = (): LanguageModelV4CallOptions => ({
@@ -74,7 +75,7 @@ describe('aiRouter()', () => {
 
   it('forwards availability.promptApi flag to the live snapshot (Slice 6.4 regression)', () => {
     const r = aiRouter(
-      { providers: { local: true } },
+      { providers: { local: ALL_LOCAL } },
       {
         availability: {
           device: { hasGPU: true, gpuMaxBuffer: 4_000_000_000 },

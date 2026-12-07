@@ -1,20 +1,14 @@
 import type { LanguageModelV4 } from '@ai-sdk/provider';
 import type { TransformersJSProvider } from '@browser-ai/transformers-js';
-import * as v from 'valibot';
 import type { AvailabilitySnapshot } from '../availability';
 import { getGPU } from '../dom-glue';
 import { isAbort, LocalEngineUnusableError } from '../errors';
-import {
-  createLoadedModelsRecord,
-  fitsMemoryBudget,
-  type LoadedModelsRecord,
-  type LoadHandle,
-  PAGE_LOADED_MODELS,
-} from '../memory-budget';
+import { createLoadedModelsRecord, fitsMemoryBudget, type LoadedModelsRecord, type LoadHandle } from '../memory-budget';
 import type { BrowserEngine } from '../probes/device';
 import type { RegistryEntry } from '../registry';
 import type { ModelId } from '../types/branded';
-import { type CatalogJsonEntry, CatalogJsonSchema, type MeasuredTokensPerSecond, toRegistryEntry } from './catalog';
+import type { CatalogJsonEntry, MeasuredTokensPerSecond } from './catalog';
+import { LOCAL_CATALOGS, TRANSFORMERS_JS_CATALOG_JSON } from './local-catalogs';
 import {
   createCallQueue,
   createEnginePackage,
@@ -26,25 +20,10 @@ import {
   reportLoadProgress,
   type WorkerTenant,
 } from './serial-model';
-import catalogJson from './transformers-js-catalog.json';
 import type { BuildContext, LanguageModelBuilder, LocalAdapter } from './types';
 
-/**
- * The catalog is kept by hand: a person edits
- * `transformers-js-catalog.json`. Each row names its ONNX build per
- * device kind (`dtype`), and its memory fields describe the larger of
- * those builds. The rule behind the memory fields is
- * `scripts/local-memory-rule.ts`. Each row states where its quality
- * number comes from (`qualitySource`).
- *
- * Catalog ids ARE the canonical ONNX repo paths transformers.js loads
- * — keeps the cache probe deterministic without a separate map.
- *
- * Check when HF mirrors rename or a row changes:
- *   bun run scripts/verify-local-catalogs.ts
- */
-const parsedCatalog = v.parse(CatalogJsonSchema, catalogJson);
-const catalog: readonly RegistryEntry[] = parsedCatalog.map((e) => toRegistryEntry(e, 'transformers-js'));
+/** The transformers.js rows. They live in the core catalog module (`LOCAL_CATALOGS`). */
+const catalog: readonly RegistryEntry[] = LOCAL_CATALOGS['transformers-js'];
 
 /** Catalog id → catalog row, for the record of loaded models. */
 const ROW_BY_ID: ReadonlyMap<string, RegistryEntry> = new Map(catalog.map((e) => [e.id, e]));
@@ -54,30 +33,24 @@ const ROW_BY_ID: ReadonlyMap<string, RegistryEntry> = new Map(catalog.map((e) =>
  * JSON's `baseModelId` field, so there is no second map to keep.
  */
 const BASE_MODEL_BY_CATALOG_ID: ReadonlyMap<string, string> = new Map(
-  parsedCatalog
-    .map((e): [string, string] | null => (e.baseModelId !== undefined ? [e.id, e.baseModelId] : null))
-    .filter((p): p is [string, string] => p !== null),
+  TRANSFORMERS_JS_CATALOG_JSON.map((e): [string, string] | null =>
+    e.baseModelId !== undefined ? [e.id, e.baseModelId] : null,
+  ).filter((p): p is [string, string] => p !== null),
 );
 
 /** The build each catalog model loads, per device kind, by model suffix. */
 type DtypePair = NonNullable<CatalogJsonEntry['dtype']>;
 const DTYPE_BY_SUFFIX: ReadonlyMap<string, DtypePair> = new Map(
-  parsedCatalog
-    .map((e): [string, DtypePair] | null =>
-      e.dtype !== undefined ? [e.id.slice('transformers-js/'.length), e.dtype] : null,
-    )
-    .filter((p): p is [string, DtypePair] => p !== null),
+  TRANSFORMERS_JS_CATALOG_JSON.map((e): [string, DtypePair] | null =>
+    e.dtype !== undefined ? [e.id.slice('transformers-js/'.length), e.dtype] : null,
+  ).filter((p): p is [string, DtypePair] => p !== null),
 );
 
 /** The measured speeds of each catalog model, by model suffix. Only rows that state them are here. */
 const MEASURED_BY_SUFFIX: ReadonlyMap<string, MeasuredTokensPerSecond> = new Map(
-  parsedCatalog
-    .map((e): [string, MeasuredTokensPerSecond] | null =>
-      e.measuredTokensPerSecond !== undefined
-        ? [e.id.slice('transformers-js/'.length), e.measuredTokensPerSecond]
-        : null,
-    )
-    .filter((p): p is [string, MeasuredTokensPerSecond] => p !== null),
+  TRANSFORMERS_JS_CATALOG_JSON.map((e): [string, MeasuredTokensPerSecond] | null =>
+    e.measuredTokensPerSecond !== undefined ? [e.id.slice('transformers-js/'.length), e.measuredTokensPerSecond] : null,
+  ).filter((p): p is [string, MeasuredTokensPerSecond] => p !== null),
 );
 
 /**
@@ -153,12 +126,15 @@ export type TransformersJsPackage = Pick<
 >;
 
 /**
- * The real import of the provider package, which is an optional peer of this
- * library. The provider package imports `@huggingface/transformers` itself, so
- * this import also fails when that one is absent, and the `cause` of the
- * error names the package that was not found.
+ * The importer of an adapter that was given a test model and no importer. The
+ * test model does not need the package, but `isSupported` reads it. That read
+ * gets a failed import, and from then on a call is refused with
+ * `LocalEnginePackageError` before the test model is asked. A test of what the
+ * test model does passes an importer that resolves. The real import is in the
+ * engine entry `src/engines/transformers-js.ts`, so the core reaches no engine.
  */
-const importPackage = (): Promise<TransformersJsPackage> => import('@browser-ai/transformers-js');
+const NO_PACKAGE = (): Promise<TransformersJsPackage> =>
+  Promise.reject(new Error('ai-router: this transformers.js adapter was built with no package importer'));
 
 /**
  * A model as a tenant of the Worker, from its catalog id and the device it loads
@@ -171,7 +147,8 @@ function tenantOf(id: string, device: TransformersSettings['device']): WorkerTen
 
 /**
  * The transformers.js adapter, with its own page state: the model instances and
- * the "engine is unusable" mark. The library uses ONE, `transformersJsAdapter`.
+ * the "engine is unusable" mark. The library uses ONE, `transformersJs` of the
+ * engine entry `src/engines/transformers-js.ts`.
  * A test passes `createModel` to get a fresh adapter around a fake provider
  * model, or `importer` to get one whose package is absent. Those are the only
  * reasons to call this more than once.
@@ -184,7 +161,8 @@ function tenantOf(id: string, device: TransformersSettings['device']): WorkerTen
  * fails, that call rejects with `LocalEnginePackageError`, every later call
  * rejects with it at once, and from that call on no entry of this engine
  * reads as available (see `createEnginePackage`). A test that passes
- * `createModel` never reaches the package.
+ * `createModel` builds no model from the package. Its probes still read the
+ * package (`isSupported`), so it passes an importer too.
  *
  * ## The engine goes unusable after a failed load
  *
@@ -219,8 +197,18 @@ function tenantOf(id: string, device: TransformersSettings['device']): WorkerTen
  * Worker and an attempt must agree with it.
  */
 export function createTransformersJsAdapter(
+  createModel: (suffix: string, settings: TransformersSettings) => LoadableModel,
+  importer?: () => Promise<TransformersJsPackage>,
+  loaded?: LoadedModelsRecord,
+): LocalAdapter;
+export function createTransformersJsAdapter(
+  createModel: undefined,
+  importer: () => Promise<TransformersJsPackage>,
+  loaded?: LoadedModelsRecord,
+): LocalAdapter;
+export function createTransformersJsAdapter(
   createModel?: (suffix: string, settings: TransformersSettings) => LoadableModel,
-  importer: () => Promise<TransformersJsPackage> = importPackage,
+  importer: () => Promise<TransformersJsPackage> = NO_PACKAGE,
   loaded: LoadedModelsRecord = createLoadedModelsRecord(),
 ): LocalAdapter {
   const enginePackage = createEnginePackage(ENGINE, '@browser-ai/transformers-js', importer);
@@ -417,9 +405,3 @@ export function createTransformersJsAdapter(
     },
   };
 }
-
-export const transformersJsAdapter: LocalAdapter = createTransformersJsAdapter(
-  undefined,
-  importPackage,
-  PAGE_LOADED_MODELS,
-);

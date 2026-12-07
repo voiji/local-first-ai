@@ -16,8 +16,12 @@
  */
 import { generateText } from 'ai';
 import { aiRouter, probeBrowser } from 'ai-router';
+import { promptApi } from 'ai-router/prompt-api';
+import { transformersJs } from 'ai-router/transformers-js';
+import { webllm } from 'ai-router/webllm';
 
-const { model, control } = aiRouter({ providers: { local: true }, privacy: 'local' }, { availability: await probeBrowser() });
+const local = [webllm, transformersJs, promptApi];
+const { model, control } = aiRouter({ providers: { local }, privacy: 'local' }, { availability: await probeBrowser({ local }) });
 
 const current = control.current.get();
 if (current.belowFloor) console.warn(`${current.id} is a small model. Its answers can be poor.`);
