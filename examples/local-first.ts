@@ -1,49 +1,25 @@
 /**
- * The availability snapshot, built by hand.
+ * A shorter list of models to look for in the cache.
  *
- * `probeBrowser()` builds this snapshot in one call, and
- * examples/quickstart.ts uses it. If you need control of one part, build
- * the snapshot by hand. One example is a shorter list of models to look
- * for in the cache.
+ * `probeBrowser()` asks the WebLLM engine about every model of its catalog,
+ * and examples/quickstart.ts uses it that way. `webllmCandidates` narrows that
+ * question to the models you name. A model that is not named reads as not in
+ * the cache, so the router does not offer it without a download.
  *
- * Browser only: `probeDevice` reads `navigator.gpu`, and the cache probe
- * reads the storage of the browser.
+ * Browser only: `probeBrowser` reads `navigator.gpu` and the storage of the
+ * browser.
  */
-import { doesBrowserSupportBrowserAI } from '@browser-ai/core';
-import { doesBrowserSupportTransformersJS } from '@browser-ai/transformers-js';
 import { generateText } from 'ai';
-import {
-  type AvailabilitySnapshot,
-  aiRouter,
-  allWebllmSuffixes,
-  createCacheProbe,
-  type ModelId,
-  modelIdOrThrow,
-  probeDevice,
-} from 'ai-router';
+import { aiRouter, allWebllmSuffixes, probeBrowser } from 'ai-router';
 import { env } from './env';
 
-const device = await probeDevice();
-const cache = createCacheProbe();
-
 // `allWebllmSuffixes()` lists every WebLLM model of the bundled catalog,
-// without the `webllm/` prefix. `cachedModels` holds the ids that are in
-// the cache now. The router can use those models without a download.
-const cachedModels = new Set<ModelId>();
-for (const suffix of allWebllmSuffixes()) {
-  if (await cache.isCached(suffix)) cachedModels.add(modelIdOrThrow(`webllm/${suffix}`));
-}
-
-const availability: AvailabilitySnapshot = {
-  device,
-  cachedModels,
-  promptApi: doesBrowserSupportBrowserAI(),
-  transformersJs: doesBrowserSupportTransformersJS(),
-};
+// without the `webllm/` prefix. This example asks about the Qwen3.5 models only.
+const webllmCandidates = allWebllmSuffixes().filter((suffix) => suffix.startsWith('Qwen3.5-'));
 
 const { model, control } = aiRouter(
   { providers: { anthropic: env.ANTHROPIC_API_KEY, local: true } },
-  { availability },
+  { availability: await probeBrowser({ webllmCandidates }) },
 );
 
 // The local model is ready, and later calls run on the device.

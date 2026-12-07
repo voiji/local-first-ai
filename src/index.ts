@@ -84,7 +84,6 @@ export type { RequiredCapabilities } from './pipeline/capability';
 export { DEFAULT_MIN_LOCAL_QUALITY } from './pipeline/constants';
 export type { DropReason } from './pipeline/policy';
 export { allWebllmSuffixes, type ProbeBrowserOpts, probeBrowser } from './probes/browser';
-export { type CacheProbe, type CacheProbeOpts, createCacheProbe } from './probes/cache';
 export {
   type DeviceCapabilities,
   NO_DEVICE,
