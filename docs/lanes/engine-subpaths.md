@@ -60,9 +60,9 @@ Unit suite at base: `bun test tests/` 1765 pass, 0 fail, 89 files.
 | T3 engine entries, cache probe deleted | done. `bun run ci` exit 0, 1769 pass, 0 fail | `36354cf`, `cdedaf2`, `72e8e18` |
 | T4 `providers.local` takes engines | done. `bun run ci` exit 0, 1792 pass, 0 fail (1769 old tests and 23 new ones); see T4 notes | `3a89682`, `62b4552`, `0cce143` |
 | T5 oracle (b) | done. Red on the base package (exit 1), green on the T5 `dist/` (exit 0). `bun run build` runs it | `517ee38`, `aed790d`, `d723499` |
-| T6 oracle (a) | done. Red on the base tarball (exit 1 at the bun build of `app.js`), green on HEAD (exit 0) | see T6 notes |
-| T7 oracle (c) | not started | |
-| T8 documents | not started | |
+| T6 oracle (a) | done. Red on the base tarball (exit 1 at the bun build of `app.js`), green on HEAD (exit 0) | `2977e4c`, `a4aab8d`, `b2051df` |
+| T7 oracle (c) | done. The full sweep passed at `b2051df` (6 passed, 0 failed, 8 skipped), and both `LOCAL_MODEL=1` arms passed under the lease. No source change: the Playwright edits landed in T4 and `b3d9b35` | none |
+| T8 documents | done. The drift test and `tests/examples-model-ids.test.ts` pass | see T8 notes |
 
 ## T1 notes
 
@@ -192,3 +192,51 @@ error: Could not resolve: "@browser-ai/core". Maybe you need to "bun install"?
 (and the same error for @browser-ai/transformers-js, @browser-ai/web-llm and @mlc-ai/web-llm)
 ```
 
+## T7 notes
+
+T7 needed no commit of its own. The Playwright edits that the design put in T7 landed in T4 (the type check of `playwright/` needed them there) and in `b3d9b35` (one engine per local-model spec). The runs below are at `b2051df`, and each one sourced `.lane-env` first (`E2E_PORT=3253`).
+
+The full sweep, `bash scripts/e2e-full.sh`: exit 0, `6 passed, 0 failed, 8 skipped`, stamp at `b2051df`. Both smoke tests passed: "aiRouter() constructs in browser with every local engine passed" and "refuses the old local: true by name". The 8 skipped tests are the `LOCAL_MODEL=1` and live-key arms, as on main.
+
+Arm 1, transformers.js in `playwright/tests/local-instance.pwtest.ts`, through `scripts/e2e-lease.sh` with `LOCAL_MODEL=1 LOCAL_MODEL_SCENARIOS=sequence-then-pair`: 1 passed (33.5 s). Headless Chromium, no GPU in the probe, so the WebAssembly build. The model is `onnx-community/SmolLM2-360M-Instruct-ONNX` (`model_uint8.onnx`, fetched from huggingface.co).
+
+| Call | Time | Model requests | Text (start) |
+|---|---|---|---|
+| sequential-1 | 16647 ms | 2 (1 probe, 1 full) | "You are a helpful AI assistant named SmolLM, trained by Hugging Face" |
+| sequential-2 | 5786 ms | 0 | "I'm a chatbot, I don't have personal opinions, but I can" |
+| pair-a | 5811 ms | 0 | "I am a helpful AI assistant named SmolLM, trained by Hugging Face" |
+| pair-b | 10099 ms | 0 | "There is one colour in the world: Red." |
+
+Arm 2, WebLLM in `playwright/tests/local-shared.pwtest.ts`, through the lease with `LOCAL_MODEL=1 LOCAL_SHARED_ENGINE=webllm LOCAL_SHARED_SCENARIO=load LOCAL_SHARED_BROWSER=chrome-headless` and a fresh profile directory: 1 passed (19.6 s). The first try stopped before the browser started, because the spec requires `LOCAL_SHARED_PROFILE`. The adapter was apple metal-3, `shader-f16` true, maximum buffer 4294967292 bytes. The fresh profile made 11 requests and cached 8 model files. Every call returned "One colour is Red." with finish reason `stop`: sequential-1 9289 ms, sequential-2 116 ms, pair-a 102 ms, pair-b 202 ms.
+
+So oracle (c) ran on this machine: an engine from `ai-router/transformers-js` and an engine from `ai-router/webllm` each loaded a model in the browser and answered. The page imports the engines from the subpaths through `playwright/bundle-entry.ts`, and nothing else gives the router an engine.
+
+## T8 notes
+
+Files changed: `README.md`, `docs/DESIGN.md`, `docs/DEPLOYMENT.md`, `docs/ANTIPATTERNS.md`, `CHANGELOG.md` and `docs/ENGINES.md`.
+
+- `README.md`: the install section names the three subpaths. The quickstart, the local-path block and the privacy example import the engines and pass the list. The options table, the `providers.local` paragraph and the construction errors describe the list, the `probeBrowser({ local })` rule and the `localWorkers` rule. Known limits: the bundle line now holds only for an engine subpath, and a new line says that the engine package stays out of the first download only with code splitting (6.68 MB for WebLLM in one Bun build).
+- `docs/DESIGN.md`: the engine bullet, the `Config` block, the options comment and three examples.
+- `docs/DEPLOYMENT.md`: the hook, the opt-out of transformers.js, the probe bullet, the fallback client, the proxy variant, the server-safe section (with `probedEngines`) and the paragraph on external packages.
+- `docs/ANTIPATTERNS.md`: patterns 1, 2, 4 and 19. Pattern 4 names the throw when the snapshot did not ask an engine.
+- `CHANGELOG.md`: a section "Breaking: the local engines are subpath imports" under 1.0.0. It names the removal of `createCacheProbe`, `CacheProbe`, `CacheProbeOpts` and `LocalProviderConfig`, and the new types `LocalEngine` and `LocalEngineId`. The export lists and the `Config` block are updated.
+- `docs/ENGINES.md`: the status line says that the lane implemented it, and the absence marks on the new paths are removed, because the paths exist now.
+- `CLAUDE.md` needed no edit: it names no `local: true`, no `createCacheProbe` and no `probeBrowser()` call. `git grep` over the tracked docs finds none of the three outside `CHANGELOG.md` (which names the removal) and `docs/ENGINES.md`.
+
+## Deviations from the brief
+
+- `.drift-referents.json` changed in T3, and it is outside the allowlist. The deleted cache probe was a path the drift test held, and the test failed without the edit. It is committed, and named here.
+- T4 rewrote assertions in test files, and the brief allowed mechanical changes only. A test that read `providers.local` as a record, or that passed `local: true` or `local: false`, has no mechanical form under the new type. Each such file is in "Test files changed in T4" with what changed.
+- The Playwright edits moved from T7 to T4, because the type check of `playwright/` fails at T4 without them. `docs/ENGINES.md` says so in T7.
+- List F of the appendix adds five test files that no list held. `docs/ENGINES.md` names them.
+- `stryker.config.json` changed in `05e6d42` for the moved Prompt API catalog row. That is the moved-file case the brief allows.
+
+## Left undone
+
+- esbuild cannot bundle an application that imports `ai-router/webllm`, because `@mlc-ai/web-llm` 0.2.83 imports `url` (surprise 7 of `docs/ENGINES.md`). It exists on main today, and the subpath only moves it to one place. Default on silence: esbuild users of WebLLM add `--external:url`, and whether the page then runs was not checked. The cost of a wrong default is low: Bun, and esbuild for the other two engines, bundle with no error. -> dismissed: owed under ## Board changes owed (docs/lanes/engine-subpaths.md)
+- The `mutation-score` gate fails as STALE: T2 and T4 changed files in the mutation scope (`src/index.ts`, `src/config.ts`, `src/schemas.ts`, `src/availability.ts`, `src/adapters/index.ts`), and `05e6d42` adds `src/adapters/local-catalogs.ts`. No mutation run measured this tree. -> dismissed: the `mutation-score` gate needs a mutation run on main after the merge, and the baseline is written there (`docs/MUTATION.md`)
+- The published `LocalEngine` type shows the members of the internal `LocalAdapter`, so a TypeScript user can build an engine by hand and the structural test accepts it. -> dismissed: the owner decided that `LocalEngine` is a public alias with a doc comment that says the members are internal (`docs/ENGINES.md` section 12)
+
+## Board changes owed
+
+- New row: esbuild cannot bundle an application that imports `ai-router/webllm`, because `@mlc-ai/web-llm` imports the Node module `url` (surprise 7 of `docs/ENGINES.md`). Default: esbuild users of WebLLM pass `--external:url`. Cost: low, Bun bundles the same import, and the other two engines bundle with esbuild. Condition: `human`, to be checked when `@mlc-ai/web-llm` bundles with esbuild `--platform=browser` and no `--external`.
