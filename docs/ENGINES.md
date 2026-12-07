@@ -390,6 +390,8 @@ Files:
 - `tests/local-wiring.test.ts` (new, planned)
 - the test files that write `local:` (list A), call a gate (list B) or use a singleton (list C)
 - the examples that write `local` or call `probeBrowser()` (list D)
+- `scripts/verify-catalogs.ts` and `tests/arbitraries.ts`: the first reads `CLOUD_ADAPTERS`, the second makes lists of engines
+- the Playwright files of T7 (`playwright/bundle-entry.ts`, `playwright.config.ts`, `playwright/tests/window.d.ts`, list E, and `scripts/lib/browser-reach.mjs`). `bun run typecheck` reads `playwright/tests`, so CI stays green only if they change with the switch. T7 then runs the sweeps and adds nothing to these files.
 
 ```ts
 // src/schemas.ts
@@ -416,6 +418,9 @@ export function probeBrowser(opts: ProbeBrowserOpts): Promise<AvailabilitySnapsh
 export const ALL_LOCAL: readonly LocalEngine[]; // [webllm, transformersJs, promptApi] from src/engines
 /** `base` with its builder replaced: what internals.localBuilders did, said as an engine. */
 export function withBuilder(base: LocalEngine, builder: LanguageModelBuilder): LocalEngine;
+export const ALL_ENGINES: LocalEngines; // the map of ALL_LOCAL, for the gates and RouterDeps
+export const ADAPTERS: readonly Adapter[]; // CLOUD_ADAPTERS then ALL_LOCAL: the old order, for the catalog tests
+// It also exports the three engines under their old names (webllmAdapter, …), so test bodies stay as they were.
 ```
 
 The rewrite of the tests is a codemod script in the lane's scratch directory, and it is not committed. It makes three rewrites:
@@ -423,6 +428,8 @@ The rewrite of the tests is a codemod script in the lane's scratch directory, an
 - `local: true` becomes `local: ALL_LOCAL`.
 - `local: { webllm: true, ... }` becomes `local: [webllm, ...]`, and a key with `false` is dropped.
 - `local: false` is removed.
+
+Two findings from the run. The object form names engine keys only, so the script rewrites it wherever it is, also outside a `providers` object (for example in a `const` with `as const`). And removing `local: false` makes a test that compared `local: false` with an omitted key compare a configuration with itself. Such a test is rewritten by hand to compare `local: []` with an omitted key. The text inputs of the scanner in `tests/examples-model-ids.test.ts` stay as they were: they are strings, not configurations.
 
 The implementer reads every hunk that the script did not match exactly. Warning: `local` is also a field of `RegistryEntry` (`local: true` on a local catalog row), for example in `tests/helpers/registry-entry.ts`. The codemod rewrites `local` only inside a `providers` object.
 A test that used `internals.localBuilders` keeps the real engine's gates through `withBuilder(webllm, builder)`. It does not pass the test adapter as the engine, because that changes the gates under test.
@@ -484,6 +491,8 @@ Files:
 - `playwright/tests/window.d.ts`
 - the specs that write `local` or call `probeBrowser()`: list E of the appendix
 - `scripts/lib/browser-reach.mjs` (add the planned `playwright/bundle-entry.ts` to `WATCHED`, with its reason)
+
+T4 makes these edits, the smoke assertion included, because the type check reads `playwright/tests` (see T4). T7 runs the two arms.
 
 ```ts
 // playwright/bundle-entry.ts (planned in T7): ONE build graph for the page, so the core and the engines
@@ -677,3 +686,17 @@ playwright/tests/local-shared.pwtest.ts
 playwright/tests/prep-slow.pwtest.ts
 playwright/tests/smoke.pwtest.ts
 ```
+
+F. Files found during the T4 run. No grep of the design reached them:
+
+```
+tests/arbitraries.ts
+tests/local-catalogs.test.ts
+tests/local-engine-map.test.ts
+tests/properties-streaming.test.ts
+tests/streaming.test.ts
+```
+
+- `tests/streaming.test.ts` and `tests/properties-streaming.test.ts` build a `RouterDeps` by hand, and `RouterDeps.local` is required after T4.
+- `tests/arbitraries.ts` makes the `providers.local` of the configuration property tests.
+- `tests/local-catalogs.test.ts` (T1) and `tests/local-engine-map.test.ts` (T2) are new files of this lane. They imported the singletons from `src/adapters`, which no longer exports them after T4.
