@@ -89,7 +89,10 @@ export {
   probeDevice,
   WEBLLM_GPU_REQUIREMENTS,
   type WebllmGpuBlock,
+  type WebllmGpuFeature,
+  type WebllmGpuFeatureBlock,
   type WebllmGpuLimit,
+  type WebllmGpuLimitBlock,
 } from './probes/device';
 export type { QualityConfig, QualityFn, RankContext } from './quality';
 export type { QualitySource, RegistryEntry } from './registry';

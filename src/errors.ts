@@ -66,9 +66,10 @@ export class RouterError extends Error {
     public reason: 'all-exhausted' | 'no-eligible-candidates',
     public readonly heldBack?: FloorHold,
     /**
-     * Set when the GPU adapter is below a limit that WebLLM needs and the
-     * router holds WebLLM models. The message then ends with the limit, the
-     * value that WebLLM needs and the value of the adapter.
+     * Set when the GPU adapter is below a limit that WebLLM needs, or lacks a
+     * feature that it needs, and the router holds WebLLM models. The message
+     * then ends with the limit, the value that WebLLM needs and the value of
+     * the adapter, or with the feature that the adapter lacks.
      */
     public readonly gpuBlock?: WebllmGpuBlock,
     /**
@@ -87,7 +88,9 @@ export class RouterError extends Error {
     const gpuNote =
       gpuBlock === undefined
         ? ''
-        : `; WebLLM models not offered because the GPU adapter reports ${gpuBlock.limit} ${gpuBlock.actual}, below the ${gpuBlock.required} that WebLLM needs`;
+        : 'feature' in gpuBlock
+          ? `; WebLLM models not offered because the GPU adapter lacks the ${gpuBlock.feature} feature that WebLLM needs`
+          : `; WebLLM models not offered because the GPU adapter reports ${gpuBlock.limit} ${gpuBlock.actual}, below the ${gpuBlock.required} that WebLLM needs`;
     const stallNote =
       stalled === undefined
         ? ''

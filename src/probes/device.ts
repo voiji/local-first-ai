@@ -34,12 +34,37 @@ const WEBLLM_GPU_LIMITS: readonly WebllmGpuLimit[] = [
   'maxStorageBufferBindingSize',
 ];
 
+/**
+ * The adapter features that WebLLM needs. Every row of `webllm-catalog.json` is
+ * a `q4f16` build, whose shaders compute in 16-bit floats, and WebGPU runs such
+ * a shader only on a device made with `shader-f16`. `@mlc-ai/web-llm` 0.2.83
+ * asks for that feature only when the adapter has it, and refuses to start a
+ * model record that lists it as required, with an error of its own that names
+ * the feature. So a device whose adapter lacks it runs no row of the catalog.
+ * `tests/webllm-gpu-limits.test.ts` fails when a row that is not an f16 build
+ * appears: the rule must then become a rule per row.
+ */
+export type WebllmGpuFeature = 'shader-f16';
+
+const WEBLLM_GPU_FEATURES: readonly WebllmGpuFeature[] = ['shader-f16'];
+
 /** An adapter limit that is known to be below what WebLLM needs. */
-export interface WebllmGpuBlock {
+export interface WebllmGpuLimitBlock {
   readonly limit: WebllmGpuLimit;
   readonly required: number;
   readonly actual: number;
 }
+
+/** An adapter feature that WebLLM needs and that the adapter is known to lack. */
+export interface WebllmGpuFeatureBlock {
+  readonly feature: WebllmGpuFeature;
+}
+
+/**
+ * Why WebLLM cannot start on the adapter: a limit below what it needs, or a
+ * feature it needs that the adapter lacks. `'feature' in block` tells them apart.
+ */
+export type WebllmGpuBlock = WebllmGpuLimitBlock | WebllmGpuFeatureBlock;
 
 /**
  * The engine that runs the page, read from the user agent. Zen and other
@@ -66,9 +91,10 @@ export interface DeviceCapabilities {
    */
   readonly tabBudgetMB?: number;
   /**
-   * Set when the adapter is known to be below a limit that WebLLM needs.
-   * Every WebLLM model is then ineligible. Absent means not blocked or
-   * unknown: a limit that the browser does not state never blocks.
+   * Set when the adapter is known to be below a limit that WebLLM needs, or
+   * known to lack a feature that it needs. Every WebLLM model is then
+   * ineligible. Absent means not blocked or unknown: a limit or a feature that
+   * the browser does not state never blocks.
    */
   readonly webllmGpuBlocked?: WebllmGpuBlock;
   /**
@@ -120,9 +146,10 @@ export async function probeDevice(opts: ProbeOpts = {}): Promise<DeviceCapabilit
 }
 
 /**
- * The first limit of the adapter that is below what WebLLM needs, or
- * undefined. A limit that is absent, not a number, or throws on read is
- * unknown and blocks nothing.
+ * The first limit of the adapter that is below what WebLLM needs, else the
+ * first feature that WebLLM needs and the adapter lacks, else undefined. A
+ * limit that is absent, not a number, or throws on read is unknown and blocks
+ * nothing. So is a feature, when `features` is absent, has no `has`, or throws.
  */
 function findWebllmGpuBlock(adapter: MinimalGPUAdapter): WebllmGpuBlock | undefined {
   for (const limit of WEBLLM_GPU_LIMITS) {
@@ -135,7 +162,34 @@ function findWebllmGpuBlock(adapter: MinimalGPUAdapter): WebllmGpuBlock | undefi
     }
     if (v.is(AnyNumberSchema, actual) && actual < required) return { limit, required, actual };
   }
+  for (const feature of WEBLLM_GPU_FEATURES) {
+    if (knownToLack(adapter, feature)) return { feature };
+  }
   return undefined;
+}
+
+/** The shape of `GPUSupportedFeatures` that the probe reads: a `has` method. */
+const SetLikeSchema = v.looseObject({ has: v.function() });
+
+/**
+ * True only when the adapter answers `false` for `feature`. Every other answer
+ * is unknown: `features` absent, without `has`, or throwing on the read or on
+ * the call, and a `has` that returns something other than a boolean.
+ */
+function knownToLack(adapter: MinimalGPUAdapter, feature: WebllmGpuFeature): boolean {
+  let features: unknown;
+  try {
+    features = adapter.features;
+  } catch {
+    return false;
+  }
+  if (!v.is(SetLikeSchema, features)) return false;
+  try {
+    // Called on `features`: a host object throws when `has` runs with no receiver.
+    return features.has(feature) === false;
+  } catch {
+    return false;
+  }
 }
 
 function makeCapabilities(parts: {
