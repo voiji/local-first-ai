@@ -99,8 +99,9 @@ interface MemoryAvailability {
  * The peak memory, in MB, of the models that stay in the page while `entry`
  * loads.
  *
- * - A model never counts against itself: a loaded model keeps passing its own
- *   gate and keeps serving.
+ * - A model that is in the record itself is held already: refusing it frees no
+ *   memory. So nothing is subtracted for it, and it keeps passing its own gate
+ *   and keeps serving. Two loaded models never shut each other out.
  * - Every engine counts against every other. The budget is one number for the
  *   tab (`tabBudgetMB`, else half of the system memory), and the weights of
  *   both engines take memory of the same device: on a machine with unified
@@ -109,9 +110,9 @@ interface MemoryAvailability {
  *   engine (see `LoadedModel.onWorker`).
  */
 function heldByOthersMB(entry: RegistryEntry, av: MemoryAvailability): number {
+  if (av.loadedModels?.has(entry.id) === true) return 0;
   let held = 0;
-  for (const [id, model] of av.loadedModels ?? []) {
-    if (id === entry.id) continue;
+  for (const [, model] of av.loadedModels ?? []) {
     if (model.onWorker && model.engine === entry.provider) continue;
     held += model.peakMemoryMB;
   }
