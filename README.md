@@ -356,7 +356,7 @@ A failed model goes into a cooldown and is skipped for a short time. An abort fr
 | `call-slow` | A local model wrote fewer tokens per second than the speed floor. It fires once for each call. | `{ id, tokensPerSecond }` |
 | `prep-slow` | A background download still runs after `prep.budgetMs` (60 seconds by default). It fires once for each download, and the download goes on. | `{ target, elapsedMs }` |
 | `prep-error` | A background download failed. | `{ id, error, final }` |
-| `prep-deferred` | A download waits for the first call, or a slow connection stopped it. | `{ target, reason }` |
+| `prep-deferred` | A download waits for the first call, a slow connection stopped it, or the target no longer fits the memory that the loaded models leave (`reason: 'memory'`). | `{ target, reason }` |
 | `capability-mismatch` | Just before a call fails because policy or the needs of the call dropped models. | `{ caps, droppedReasons }` |
 
 `droppedReasons` maps each dropped model to its reason: `privacy`, `frontier`, `tools`, `json`, `vision`, `longContext` or `localFloor`.

@@ -111,7 +111,7 @@ interface Control {
   on(event: 'call-slow',           handler: (e: { id: string; tokensPerSecond: number }) => void): () => void;
   on(event: 'prep-slow',           handler: (e: { target: string; elapsedMs: number }) => void): () => void;
   on(event: 'prep-error',          handler: (e: { id: string; error: ClassifiedError; final: boolean }) => void): () => void;
-  on(event: 'prep-deferred',       handler: (e: { target: string; reason: 'sequential' | 'network' | 'off' }) => void): () => void;
+  on(event: 'prep-deferred',       handler: (e: { target: string; reason: 'sequential' | 'network' | 'off' | 'memory' }) => void): () => void;
   on(event: 'capability-mismatch', handler: (e: { caps: RequiredCapabilities; droppedReasons: ReadonlyMap<string, DropReason> }) => void): () => void;
 }
 
@@ -254,7 +254,9 @@ If a higher-quality local candidate exists but isn't yet downloaded, the router 
 
 With a cloud provider configured and the default floor, only some devices have a download target, and on the others the cloud serves every call. "What happens today" in `README.md` names them. With no cloud provider, the floor drops nothing, and the device has a target. `docs/LADDER.md` lists the local rows that pass the floor of 0.5 and the memory that each needs. `classifyTabBudgetMB` in `src/probes/device.ts` gives a page half of the reported device memory, and Safari on a Mac gets 1500 MB at most.
 
-That budget is for every local model in the page. A model whose load started and did not fail stays in the page, because nothing unloads it. The memory gate (`fitsMemoryBudgetAtCtx` in `src/memory-budget.ts`) subtracts its peak memory from the budget of every other model, of either engine. A model never counts against itself. A model on a Worker of the caller does not count against a model of its own engine, because that Worker runs one model. Selection, `control` and the choice of preparation targets all read the gate. The preparation target is chosen when the router is built, so a model that a call loads after that is not subtracted when the preparation starts.
+That budget is for every local model in the page. A model whose load started and did not fail stays in the page, because nothing unloads it. The memory gate (`fitsMemoryBudgetAtCtx` in `src/memory-budget.ts`) subtracts its peak memory from the budget of a model that is not loaded, of either engine. Nothing is subtracted for a model that is already loaded, because refusing it frees no memory. A model on a Worker of the caller does not count against a model of its own engine, because that Worker runs one model. Selection, `control` and the choice of preparation targets all read the gate. The record is kept per load, so a failed load removes only its own load, and a model counts once.
+
+The gate is asked again when the set of loaded models can have changed. A call asks it again before each candidate after the first (`memoryRefusal` in `src/router.ts`), because an earlier candidate can load a model and fail. A candidate that no longer fits is refused with `LocalMemoryBudgetError`, with no load and no health mark. A preparation asks it again when it starts (`checkMemoryAtStart` in `src/index.ts`), because the target was chosen when the router was built. A target that no longer fits is not loaded, and `'prep-deferred'` fires with `reason: 'memory'`. With `prep: 'concurrent'` the preparation starts before the first call loads its model, so neither check sees the other load, and the two can load together.
 
 The download target is the best local model that passes three tests. It is not in the cache. The device can load it. The policy of the root config keeps it. So a model below the `minLocalQuality` floor is not downloaded while a cloud candidate is eligible. A device with no GPU downloads nothing in the background.
 
