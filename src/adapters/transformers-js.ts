@@ -275,7 +275,8 @@ export function createTransformersJsAdapter(
    *
    * A load that starts is written to the record of loaded models, and a load
    * that fails leaves it, as for WebLLM (see `createWebllmAdapter`). The memory
-   * gate subtracts a model in the record from the budget of every other model.
+   * gate subtracts a model in the record from the budget of a model that is not
+   * loaded.
    */
   const rulesFor = (worker: Worker | undefined, tenant: WorkerTenant): LoadRules => {
     const row = ROW_BY_ID.get(tenant.id);

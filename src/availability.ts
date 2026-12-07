@@ -15,8 +15,10 @@ export interface AvailabilitySnapshot {
   /** Browser supports transformers.js (WebGPU OR WASM). Default false. */
   readonly transformersJs?: boolean;
   /**
-   * The local models that the page holds. The memory gate subtracts the peak
-   * memory of every other one from the budget of a model (`fitsMemoryBudget`).
+   * The local models that the page holds. The memory gate subtracts their peak
+   * memory from the budget of a model that is not loaded (`fitsMemoryBudget`).
+   * Nothing is subtracted for a model that is already loaded, because refusing
+   * it frees no memory.
    * Leave it out: `aiRouter` then reads the page's own record, which the local
    * adapters keep as their loads start and fail. Absent elsewhere means
    * nothing is loaded.

@@ -322,10 +322,11 @@ const IMPORT_PACKAGES: WebllmPackages = {
  *
  * ## The record of loaded models
  *
- * A model is written to `loaded` when its load step starts, and removed when
+ * A load is written to `loaded` when its load step starts, and removed when
  * that load fails. With no Worker each model has an engine of its own, and
  * nothing unloads it, so it stays in the page beside the next one. The memory
- * gate subtracts it from the budget of every other model (`fitsMemoryBudget`).
+ * gate subtracts it from the budget of a model that is not loaded
+ * (`fitsMemoryBudget`).
  * `webllmAdapter` writes the page's record (`PAGE_LOADED_MODELS`). An adapter
  * made here for a test gets a record of its own unless it passes one.
  */

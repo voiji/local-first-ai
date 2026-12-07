@@ -30,8 +30,10 @@ export const BASELINE_CTX_TOKENS = 4096;
 
 /**
  * A local model whose load has started and has not failed. The gate subtracts
- * its peak memory from the budget of every OTHER model, because it stays in
- * the page while the other model loads.
+ * its peak memory from the budget of a model that is not loaded, because it
+ * stays in the page while that model loads. Nothing is subtracted for a model
+ * that is already loaded, from this one or from any other loaded model:
+ * refusing a loaded model frees no memory.
  */
 export interface LoadedModel {
   /** The local engine that holds it (`RegistryEntry.provider`). */
