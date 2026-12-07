@@ -207,6 +207,7 @@ The router tells the application in one way only: `aiRouter()` throws `InvalidPr
 | `providers.local` is not a list of engines: `true`, `false`, an object, strings, or an `undefined` entry (a misspelled import) | the schema, in `resolveConfig` | `providers.local` | that `local` takes the engines from the subpaths, with the `import { webllm } from 'ai-router/webllm'` line |
 | The snapshot came from `probeBrowser` and did not probe an engine that `providers.local` names | `aiRouter()` | `local` | the engine id, and "pass the same list to `probeBrowser({ local })`" |
 | `localWorkers` names an engine that `providers.local` does not hold | `aiRouter()` | `localWorkers` | the engine id |
+| `localWorkers` names an engine that takes no Worker (`prompt-api`: Chrome runs Gemini Nano in its own process) | `aiRouter()` | `localWorkers` | the engine id, and that the engine takes no Worker |
 
 Two cases already throw and keep their errors and messages:
 
@@ -542,7 +543,7 @@ Test intent: `bun test tests/examples-model-ids.test.ts` passes. No document cla
 ## 10. Owner decisions (2026-12-07)
 
 - Where the engine list lives: in `providers.local: readonly LocalEngine[]` (section 4.1). Rejected: an `engines` option beside a deleted `local`, because the schema must still refuse every value of `local` and `resolveConfig` needs a second parameter. Also rejected: a boolean `local` beside an `engines` option, which gives two facts that can disagree.
-- `localWorkers` for an engine that is not passed throws `InvalidProviderConfigError` in `assertLocalWiring`. It is the same fact (which engines exist) checked in the same place.
+- `localWorkers` for an engine that is not passed throws `InvalidProviderConfigError` in `assertLocalWiring`. It is the same fact (which engines exist) checked in the same place. A Worker for `prompt-api` throws there too (fix round after the review): the type `LocalAdapterId` already left it out, and from JavaScript it was accepted and never used. The guard `takesWorker` reads a record keyed by `LocalAdapterId`, so the type and the check cannot disagree.
 - `createCacheProbe`, `CacheProbe` and `CacheProbeOpts` are deleted before 1.0, not moved. `probeBrowser({ local, webllmCandidates })` covers their use, and the public surface gets smaller. The CHANGELOG names the removal.
 - `LocalEngine` is a public alias of `LocalAdapter`, with the "members are internal" comment and a structural test. Rejected: a branded type with a `WeakSet` of minted engines, which adds one more module-level state that depends on one module instance.
 - The router signals a wrong engine setup only with a throw at construction (section 5). It emits no event.
