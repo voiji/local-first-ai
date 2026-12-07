@@ -1,3 +1,4 @@
+import type { LocalEngines } from './adapters/types';
 import { type AvailabilitySnapshot, canLoad } from './availability';
 import { NO_CAPS } from './pipeline/constants';
 import { filterEligible, type PolicyConfig, type ScoreFn } from './pipeline/policy';
@@ -42,6 +43,8 @@ import type { ModelId } from './types/branded';
  * `transformersJsAdapter.canLoadEntry` rejects an entry whose `vramMB`
  * exceeds `gpuMaxBuffer`.
  *
+ * `local` is the router's engines. Absent: every local engine of the page.
+ *
  * Exported as a standalone module so tests can derive fixtures from
  * the same selection rule production uses. Not part of the public
  * package API — src/index.ts imports without re-exporting.
@@ -51,6 +54,7 @@ export function pickPrepTargets(
   availability: AvailabilitySnapshot,
   config: PolicyConfig,
   score: ScoreFn,
+  local?: LocalEngines,
 ): readonly RegistryEntry[] {
   if (!availability.device.hasGPU) return [];
   const all = [...byId.values()];
@@ -60,7 +64,7 @@ export function pickPrepTargets(
     .filter((e) => eligible.has(e))
     .filter((e) => !availability.cachedModels.has(e.id))
     .filter((e) => e.vramMB === null || availability.device.gpuMaxBuffer >= e.vramMB * 1024 * 1024)
-    .filter((e) => canLoad(e, availability));
+    .filter((e) => canLoad(e, availability, local));
   candidates.sort((a, b) => b.quality - a.quality);
   return candidates;
 }

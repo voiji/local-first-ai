@@ -3,7 +3,7 @@ import { ADAPTERS } from './adapters';
 import { buildContextOf } from './adapters/build-context';
 import type { BuildContext, LanguageModelBuilder, LocalAdapterId } from './adapters/types';
 import { type AvailabilitySnapshot, canLoad, isAvailable, NO_AVAILABILITY } from './availability';
-import { LOCAL_ADAPTER_TO_KEY, parseConfig, type ResolvedConfig, resolveConfig } from './config';
+import { parseConfig, type ResolvedConfig, resolveConfig } from './config';
 import { type CrossTab, withCrossTab } from './cross-tab';
 import { addConnectionChangeListener, getNavigatorConnection } from './dom-glue';
 import { isLocalRefusal, LocalEngineUnusableError } from './errors';
@@ -483,9 +483,13 @@ export function aiRouter(input: Config, opts: AiRouterOptions = {}): { model: La
   const rootConfig = buildRouterConfig(resolved);
   const rootScore: ScoreFn = (e) =>
     resolveScore(e, { required: NO_CAPS, availability: liveAvailability }, rootConfig.quality);
-  const prepTargets = pickPrepTargets(resolved.registry.byId, liveAvailability, rootConfig, rootScore).filter((e) =>
-    builders.has(e.provider),
-  );
+  const prepTargets = pickPrepTargets(
+    resolved.registry.byId,
+    liveAvailability,
+    rootConfig,
+    rootScore,
+    resolved.localEngines,
+  ).filter((e) => builders.has(e.provider));
   const prepTarget = prepTargets[0];
   const prepBuildCtx = buildContextOf(liveAvailability.device, opts.localWorkers);
   const prepCfg = normalizePrep(opts.prep);
@@ -599,6 +603,7 @@ function buildModelAndControl(
     health: ctx.health,
     slow: ctx.slow,
     availability: ctx.availability,
+    local: ctx.resolved.localEngines,
     events: ctx.events,
     config,
     resolveModel: (entry) => resolveModel(ctx.builders, entry, buildCtx),
@@ -752,19 +757,13 @@ type Builders = ReadonlyMap<string, LanguageModelBuilder>;
 
 function createBuilders(resolved: ResolvedConfig, internals?: AiRouterOptions['internals']): Builders {
   const out = new Map<string, LanguageModelBuilder>();
-  const local = resolved.providers.local;
   for (const adapter of ADAPTERS) {
-    if (adapter.kind === 'cloud') {
-      const cfg = resolved.providers[adapter.id];
-      if (cfg !== undefined) {
-        out.set(adapter.id, adapter.createProvider(cfg));
-      }
-      continue;
-    }
-    const key = LOCAL_ADAPTER_TO_KEY[adapter.id];
-    if (key !== undefined && local[key]) {
-      out.set(adapter.id, internals?.localBuilders?.[adapter.id] ?? adapter.createProvider());
-    }
+    if (adapter.kind !== 'cloud') continue;
+    const cfg = resolved.providers[adapter.id];
+    if (cfg !== undefined) out.set(adapter.id, adapter.createProvider(cfg));
+  }
+  for (const engine of resolved.localEngines.values()) {
+    out.set(engine.id, internals?.localBuilders?.[engine.id] ?? engine.createProvider());
   }
   return out;
 }
@@ -831,7 +830,7 @@ function buildControl(deps: BuildControlDeps): Control {
   // `candidates[].available`, for the first step of the pick in `recompute`,
   // and for `current.degraded`.
   const servesAt = (e: RegistryEntry, now: number): boolean =>
-    health.isHealthy(e.id, now) && isAvailable(e, availability);
+    health.isHealthy(e.id, now) && isAvailable(e, availability, resolved.localEngines);
 
   // The default view of the scores: the override resolved against NO_CAPS
   // (no specific call). `candidates[].score` and the `minLocalQuality` floor
@@ -891,8 +890,8 @@ function buildControl(deps: BuildControlDeps): Control {
     const available = ranked.find(servesNow);
     const loadable =
       available ??
-      ranked.find((e) => health.isHealthy(e.id, now) && canLoad(e, availability)) ??
-      ranked.find((e) => canLoad(e, availability));
+      ranked.find((e) => health.isHealthy(e.id, now) && canLoad(e, availability, resolved.localEngines)) ??
+      ranked.find((e) => canLoad(e, availability, resolved.localEngines));
     const choice = pinned ?? loadable ?? ranked[0];
     if (!choice) {
       throw new Error(

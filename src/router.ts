@@ -1,5 +1,6 @@
 import type { LanguageModelV4, LanguageModelV4CallOptions, LanguageModelV4GenerateResult } from '@ai-sdk/provider';
 import { engineCallsOf } from './adapters/serial-model';
+import type { LocalEngines } from './adapters/types';
 import {
   type AvailabilitySnapshot,
   canLoad,
@@ -128,6 +129,11 @@ export interface RouterDeps {
   readonly config: RouterConfig;
   /** Local-engine availability snapshot. Defaults to NO_AVAILABILITY (no GPU, no cache). */
   readonly availability?: AvailabilitySnapshot;
+  /**
+   * The local engines of this router: the gates ask them about their entries.
+   * Absent: every local engine of the page (a transitional default).
+   */
+  readonly local?: LocalEngines;
   /** Event emitter for `'attempt'` events. Optional; tests omit. */
   readonly events?: EventEmitter;
   resolveModel(entry: RegistryEntry): LanguageModelV4;
@@ -274,7 +280,9 @@ export function laterServes(
 ): boolean {
   const now = deps.now();
   const availability = deps.availability ?? NO_AVAILABILITY;
-  const canServe = deps.canServe ?? ((e: RegistryEntry) => isAvailable(e, availability) || canLoad(e, availability));
+  const canServe =
+    deps.canServe ??
+    ((e: RegistryEntry) => isAvailable(e, availability, deps.local) || canLoad(e, availability, deps.local));
   const provider = candidates[index]?.provider;
   return candidates
     .slice(index + 1)
@@ -375,7 +383,7 @@ export function pickCandidates(deps: RouterDeps, options: LanguageModelV4CallOpt
   const ctxTokens = estimateRequestedTokens(options);
   const healthyAndFits = (e: RegistryEntry): boolean =>
     health.isHealthy(e.id, t) && fitsMemoryBudgetAtCtx(e, availability, ctxTokens);
-  const currentlyAvailable = ranked.filter((e) => healthyAndFits(e) && isAvailable(e, availability));
+  const currentlyAvailable = ranked.filter((e) => healthyAndFits(e) && isAvailable(e, availability, deps.local));
   if (currentlyAvailable.length > 0) return currentlyAvailable;
   // Loadable fallback: nothing is immediately servable (no cached
   // webllm, no transformers-js / prompt-api flags, no cloud match).
@@ -386,7 +394,7 @@ export function pickCandidates(deps: RouterDeps, options: LanguageModelV4CallOpt
   // first call (control.current would have happily reported the
   // uncached webllm as "ready" via the canLoad fallback in
   // buildControl — chicken-and-egg).
-  return ranked.filter((e) => healthyAndFits(e) && canLoad(e, availability));
+  return ranked.filter((e) => healthyAndFits(e) && canLoad(e, availability, deps.local));
 }
 
 /**

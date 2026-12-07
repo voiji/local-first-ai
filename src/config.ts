@@ -1,6 +1,6 @@
 import * as v from 'valibot';
-import { ADAPTERS } from './adapters';
-import type { CloudProviderName } from './adapters/types';
+import { ADAPTERS, ALL_LOCAL_ENGINES } from './adapters';
+import type { CloudProviderName, LocalAdapter, LocalEngineId, LocalEngines } from './adapters/types';
 import {
   EmptyCandidatePoolError,
   InvalidProviderConfigError,
@@ -23,6 +23,21 @@ function normalizeLocal(input: boolean | LocalProviderConfig | undefined): Resol
     transformersJs: input.transformersJs ?? false,
     promptApi: input.promptApi ?? false,
   };
+}
+
+/**
+ * The local engines that `local` enables, in a fixed order: webllm,
+ * transformers.js, Prompt API. The registry puts their rows after the cloud
+ * providers in this order. For now the engines are the singletons in
+ * `ALL_LOCAL_ENGINES`.
+ */
+function enginesOf(local: ResolvedLocalConfig): LocalEngines {
+  const out = new Map<LocalEngineId, LocalAdapter>();
+  for (const engine of ALL_LOCAL_ENGINES.values()) {
+    const key = LOCAL_ADAPTER_TO_KEY[engine.id];
+    if (key !== undefined && local[key]) out.set(engine.id, engine);
+  }
+  return out;
 }
 
 function anyLocalEnabled(local: ResolvedLocalConfig): boolean {
@@ -56,6 +71,12 @@ export const LOCAL_ADAPTER_TO_KEY: Readonly<Record<string, keyof ResolvedLocalCo
 
 export interface ResolvedConfig {
   registry: Registry;
+  /**
+   * The local engines of this router, by id, in the fixed order webllm,
+   * transformers.js, Prompt API. The gates (`canLoad`, `isAvailable`) and
+   * the builders read them here.
+   */
+  localEngines: LocalEngines;
   providers: {
     anthropic?: ProviderApiConfig;
     openai?: ProviderApiConfig;
@@ -207,9 +228,8 @@ export function resolveConfig(input: unknown): ResolvedConfig {
     enabled.push(name);
   }
 
-  if (local.webllm) enabled.push('webllm');
-  if (local.transformersJs) enabled.push('transformers-js');
-  if (local.promptApi) enabled.push('prompt-api');
+  const localEngines = enginesOf(local);
+  enabled.push(...localEngines.keys());
 
   if (enabled.length === 0) {
     throw new NoProvidersError();
@@ -240,7 +260,7 @@ export function resolveConfig(input: unknown): ResolvedConfig {
   }
 
   const quality = normalizeQuality(cfg.quality);
-  const base = { registry, providers, privacy, costCeiling, localPreference, costPreference };
+  const base = { registry, localEngines, providers, privacy, costCeiling, localPreference, costPreference };
   return {
     ...base,
     ...(cfg.pin !== undefined && { pin: cfg.pin }),
