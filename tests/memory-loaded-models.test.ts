@@ -267,6 +267,49 @@ describe('what stays loaded and counts', () => {
   });
 });
 
+describe('the record is kept per load, not per catalog id', () => {
+  it('two loads of one model: a failed load removes its own load only, and the model counts once', () => {
+    const record = createLoadedModelsRecord();
+    record.started(webllmRow(Q2), false);
+    const second = record.started(webllmRow(Q2), false);
+    // Counted once: 8192 - 4324 = 3868 leaves room for SmolLM2 (1256), not for 0.8B (4126).
+    const av = snapshot(8192, record.view);
+    expect(canLoad(webllmRow(SMOL), av)).toBe(true);
+    expect(canLoad(webllmRow(Q08), av)).toBe(false);
+    second?.failed();
+    expect([...record.view.keys()]).toEqual([webllmRow(Q2).id]);
+    expect(canLoad(webllmRow(Q08), snapshot(8192, record.view))).toBe(false);
+  });
+
+  it('a model with a load off a Worker is not on a Worker, whatever its other loads are', () => {
+    const record = createLoadedModelsRecord();
+    const onWorker = record.started(webllmRow(Q2), true);
+    record.started(webllmRow(Q2), false);
+    expect(record.view.get(webllmRow(Q2).id)?.onWorker).toBe(false);
+    onWorker?.failed();
+    expect(record.view.get(webllmRow(Q2).id)?.onWorker).toBe(false);
+  });
+
+  it('WebLLM: a failed load of a build for a Worker leaves the loaded build with no Worker in the record', async () => {
+    // Router A (no Worker) loads 2B. Router B gives a Worker: `modelFor` makes a
+    // new build of 2B, and the engine of the first build stays in the page. The
+    // load of the second build fails.
+    const record = createLoadedModelsRecord();
+    const adapter = createWebllmAdapter(
+      (_suffix, ctx) => fakeModel({ loadFails: ctx.workers?.webllm !== undefined }),
+      undefined,
+      record,
+    );
+    const builder = adapter.createProvider();
+    await builder.languageModel(Q2, { hasGPU: true }).doGenerate(call);
+    const onWorker = builder.languageModel(Q2, { hasGPU: true, workers: { webllm: fakeWorker() } });
+    await expect(Promise.resolve(onWorker.doGenerate(call))).rejects.toThrow(Error);
+    expect([...record.view.entries()]).toEqual([
+      [webllmRow(Q2).id, { engine: 'webllm', peakMemoryMB: 4324, onWorker: false }],
+    ]);
+  });
+});
+
 describe('aiRouter hands the page record to the gate', () => {
   const config = { providers: { local: { webllm: true } } } as const;
   const availableIds = (r: ReturnType<typeof aiRouter>): string[] =>
@@ -278,13 +321,13 @@ describe('aiRouter hands the page record to the gate', () => {
   it('a model that the page loaded counts against the next router', () => {
     const av = snapshot(8192);
     expect(availableIds(aiRouter(config, { availability: av, prep: 'off' }))).toContain(webllmRow(Q08).id);
-    PAGE_LOADED_MODELS.started(webllmRow(Q2), false);
+    const load = PAGE_LOADED_MODELS.started(webllmRow(Q2), false);
     try {
       const ids = availableIds(aiRouter(config, { availability: av, prep: 'off' }));
       expect(ids).toContain(webllmRow(Q2).id);
       expect(ids).not.toContain(webllmRow(Q08).id);
     } finally {
-      PAGE_LOADED_MODELS.failed(webllmRow(Q2).id);
+      load?.failed();
     }
   });
 
