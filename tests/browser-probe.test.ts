@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import type { LocalEngine } from '../src/adapters/types';
 import { InvalidProviderConfigError } from '../src/errors';
+import { aiRouter } from '../src/index';
 import { allWebllmSuffixes, probeBrowser } from '../src/probes/browser';
 import { type ModelId, modelIdOrThrow } from '../src/types/branded';
 import { ALL_LOCAL, promptApiAdapter, transformersJsAdapter, webllmAdapter } from './helpers/local-engines';
@@ -198,6 +199,37 @@ describe('probeBrowser with its default detectors', () => {
     // An adapter that is not in the list cannot serve, so its engine reads as not supported.
     const none = await probeBrowser({ local: [] });
     expect([none.transformersJs, none.promptApi]).toEqual([false, false]);
+  });
+});
+
+describe('probeBrowser and the router on two different objects with one id', () => {
+  it('the probe asks each about its own catalog and the first about support; the router refuses the list', async () => {
+    const [firstRow, secondRow] = transformersJsAdapter.catalog;
+    if (firstRow === undefined || secondRow === undefined) throw new Error('test setup: two transformers.js rows');
+    const cacheAsked: string[] = [];
+    const supportAsked: string[] = [];
+    const copy = (name: string, row: typeof firstRow, supported: boolean): LocalEngine => ({
+      ...transformersJsAdapter,
+      catalog: [row],
+      isCached: (id) => {
+        cacheAsked.push(`${name}:${id}`);
+        return Promise.resolve(name === 'second');
+      },
+      isSupported: () => {
+        supportAsked.push(name);
+        return supported;
+      },
+    });
+    const first = copy('first', firstRow, false);
+    const second = copy('second', secondRow, true);
+
+    const av = await probeBrowser({ local: [first, second] });
+    expect(cacheAsked.sort()).toEqual([`first:${firstRow.id}`, `second:${secondRow.id}`].sort());
+    expect([...av.cachedModels]).toEqual([secondRow.id]);
+    expect(supportAsked).toEqual(['first']);
+    expect(av.transformersJs).toBe(false);
+
+    expect(() => aiRouter({ providers: { local: [first, second] } })).toThrow(InvalidProviderConfigError);
   });
 });
 

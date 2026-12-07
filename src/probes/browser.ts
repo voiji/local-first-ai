@@ -110,9 +110,14 @@ async function isCachedBy(engine: LocalEngine, id: ModelId): Promise<boolean> {
 }
 
 /**
- * The engines of `opts.local`, each once. A value that is not a list of
- * engines is refused with the error and the message of the configuration's
- * `providers.local`, so a probe and a router refuse the same values.
+ * The engines of `opts.local`, each object once. A value that is not a list
+ * of engines is refused with the error and the message of the configuration's
+ * `providers.local`. A probe and a router differ on one list: two different
+ * objects with one id. The probe keeps both and asks each about the cache of
+ * its catalog. For transformers.js and the Prompt API it asks the first whether
+ * the browser supports it. The router
+ * refuses that list at construction (`enginesOf` in src/config.ts), so the
+ * application hears of it there.
  */
 function enginesToProbe(opts: ProbeBrowserOpts): readonly LocalEngine[] {
   const parsed = v.safeParse(v.object({ local: LocalEnginesSchema }), opts);
