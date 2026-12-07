@@ -127,8 +127,10 @@ export type TransformersJsPackage = Pick<
 
 /**
  * The importer of an adapter that was given a test model and no importer. The
- * test model never reaches it. Anything that does gets a failed import, and the
- * engine says so by name (`LocalEnginePackageError`). The real import is in the
+ * test model does not need the package, but `isSupported` reads it. That read
+ * gets a failed import, and from then on a call is refused with
+ * `LocalEnginePackageError` before the test model is asked. A test of what the
+ * test model does passes an importer that resolves. The real import is in the
  * engine entry `src/engines/transformers-js.ts`, so the core reaches no engine.
  */
 const NO_PACKAGE = (): Promise<TransformersJsPackage> =>
@@ -159,7 +161,8 @@ function tenantOf(id: string, device: TransformersSettings['device']): WorkerTen
  * fails, that call rejects with `LocalEnginePackageError`, every later call
  * rejects with it at once, and from that call on no entry of this engine
  * reads as available (see `createEnginePackage`). A test that passes
- * `createModel` never reaches the package.
+ * `createModel` builds no model from the package. Its probes still read the
+ * package (`isSupported`), so it passes an importer too.
  *
  * ## The engine goes unusable after a failed load
  *

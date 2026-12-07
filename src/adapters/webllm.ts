@@ -268,8 +268,10 @@ export interface WebllmPackages {
 
 /**
  * The packages of an adapter that was given a test model and no packages. The
- * test model never reaches them. Anything that does gets a failed import, and
- * the engine says so by name (`LocalEnginePackageError`).
+ * test model does not need them, but `isCached` reads the MLC package. That
+ * read gets a failed import, and from then on a call is refused with
+ * `LocalEnginePackageError` before the test model is asked. A test of what the
+ * test model does passes packages that resolve.
  */
 const NO_PACKAGES: WebllmPackages = {
   provider: () => Promise.reject(new Error('ai-router: this WebLLM adapter was built with no package importer')),
@@ -291,7 +293,8 @@ const NO_PACKAGES: WebllmPackages = {
  * import fails, that call rejects with `LocalEnginePackageError`, every later
  * call rejects with it at once, and from that call on no entry of this engine
  * reads as available (see `createEnginePackage`). A test that passes
- * `createModel` never reaches the packages.
+ * `createModel` builds no model from the packages. Its probes still read the
+ * MLC package (`isCached`), so it passes packages too.
  *
  * ## The load step
  *
