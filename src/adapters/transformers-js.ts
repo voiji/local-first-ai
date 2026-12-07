@@ -8,6 +8,7 @@ import {
   createLoadedModelsRecord,
   fitsMemoryBudget,
   type LoadedModelsRecord,
+  type LoadHandle,
   PAGE_LOADED_MODELS,
 } from '../memory-budget';
 import type { BrowserEngine } from '../probes/device';
@@ -278,6 +279,9 @@ export function createTransformersJsAdapter(
    */
   const rulesFor = (worker: Worker | undefined, tenant: WorkerTenant): LoadRules => {
     const row = ROW_BY_ID.get(tenant.id);
+    // The load of this model instance in the record of loaded models. A failed
+    // load removes this load only (see `createLoadedModelsRecord`).
+    let load: LoadHandle | undefined;
     return {
       refuse: () => {
         enginePackage.assertImported();
@@ -286,10 +290,11 @@ export function createTransformersJsAdapter(
       },
       claim: () => {
         owners.claim(worker, tenant);
-        if (row !== undefined) loaded.started(row, worker !== undefined);
+        if (row !== undefined && load === undefined) load = loaded.started(row, worker !== undefined);
       },
       loadFailed: (reason) => {
-        if (row !== undefined) loaded.failed(row.id);
+        load?.failed();
+        load = undefined;
         if (!isAbort(reason) && broken === null) broken = { cause: reason };
       },
     };

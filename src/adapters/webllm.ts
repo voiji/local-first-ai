@@ -9,6 +9,7 @@ import {
   createLoadedModelsRecord,
   fitsMemoryBudget,
   type LoadedModelsRecord,
+  type LoadHandle,
   PAGE_LOADED_MODELS,
 } from '../memory-budget';
 import type { RegistryEntry } from '../registry';
@@ -403,6 +404,10 @@ export function createWebllmAdapter(
     // One build per model, so the catalog id is the key. `canLoad` reads the same key.
     const tenant: WorkerTenant = { key: id, id };
     const row = ROW_BY_ID.get(id);
+    // The load of THIS build in the record of loaded models. A failed load
+    // removes this load only: another build of the same id, for another Worker,
+    // can still hold its engine in the page.
+    let load: LoadHandle | undefined;
     // What this engine adds to the load step: a call is refused when a package
     // of the engine failed its import or while the Worker is held by another
     // model, and a failed load gives the Worker back. A load that starts is
@@ -420,11 +425,12 @@ export function createWebllmAdapter(
         },
         claim: () => {
           owners.claim(worker, tenant);
-          if (row !== undefined) loaded.started(row, worker !== undefined);
+          if (row !== undefined && load === undefined) load = loaded.started(row, worker !== undefined);
         },
         loadFailed: () => {
           owners.release(worker, tenant);
-          if (row !== undefined) loaded.failed(row.id);
+          load?.failed();
+          load = undefined;
         },
       },
       (fraction) => reportLoadProgress(model, fraction),

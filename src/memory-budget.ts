@@ -48,8 +48,16 @@ export interface LoadedModel {
   readonly onWorker: boolean;
 }
 
-/** The models that the page holds, by catalog id. */
+/**
+ * The models that the page holds, by catalog id. One entry per model, however
+ * many loads hold it: the gate counts a model once against the others.
+ */
 export type LoadedModels = ReadonlyMap<ModelId, LoadedModel>;
+
+/** One load in the record of loaded models. `failed` removes this load and no other. */
+export interface LoadHandle {
+  failed(): void;
+}
 
 /**
  * The record of loaded models that one local adapter writes and the memory
@@ -58,25 +66,55 @@ export type LoadedModels = ReadonlyMap<ModelId, LoadedModel>;
 export interface LoadedModelsRecord {
   readonly view: LoadedModels;
   /**
-   * `entry` starts to load. Call it when the load step starts, not when it
-   * ends: a load in progress takes its memory too. An entry with no
-   * `peakMemoryMB` is not recorded, because nothing known can be subtracted.
+   * A load of `entry` starts. Call it when the load step starts, not when it
+   * ends: a load in progress takes its memory too. Call `failed` on the handle
+   * when that load fails. An entry with no `peakMemoryMB` is not recorded,
+   * because nothing known can be subtracted, and gets no handle.
    */
-  started(entry: RegistryEntry, onWorker: boolean): void;
-  /** The load of `id` failed: the model is not in the page. */
-  failed(id: ModelId): void;
+  started(entry: RegistryEntry, onWorker: boolean): LoadHandle | undefined;
 }
 
+/**
+ * The record is kept per LOAD, not per catalog id, because one catalog id can
+ * have two live loads. A WebLLM model built for one Worker is replaced by a
+ * build for another Worker (`modelFor` in `webllm.ts`), and the engine of the
+ * first build stays in memory. If the second load fails, only that load leaves
+ * the record: the first model is still in the page and still counts.
+ *
+ * `view` has one entry per catalog id while any load of it lives. It is on a
+ * Worker only when every live load of it is: a load with no Worker stays in the
+ * page whatever a Worker does.
+ */
 export function createLoadedModelsRecord(): LoadedModelsRecord {
-  const loaded = new Map<ModelId, LoadedModel>();
+  const view = new Map<ModelId, LoadedModel>();
+  const loads = new Map<ModelId, Set<LoadedModel>>();
+  const update = (id: ModelId): void => {
+    const live = loads.get(id);
+    if (live === undefined || live.size === 0) {
+      loads.delete(id);
+      view.delete(id);
+      return;
+    }
+    const [first] = live;
+    if (first === undefined) return;
+    view.set(id, { ...first, onWorker: [...live].every((load) => load.onWorker) });
+  };
   return {
-    view: loaded,
+    view,
     started(entry, onWorker) {
-      if (entry.peakMemoryMB === undefined) return;
-      loaded.set(entry.id, { engine: entry.provider, peakMemoryMB: entry.peakMemoryMB, onWorker });
-    },
-    failed(id) {
-      loaded.delete(id);
+      if (entry.peakMemoryMB === undefined) return undefined;
+      // A fresh object per load: its identity is the key of this load.
+      const load: LoadedModel = { engine: entry.provider, peakMemoryMB: entry.peakMemoryMB, onWorker };
+      const live = loads.get(entry.id) ?? new Set<LoadedModel>();
+      live.add(load);
+      loads.set(entry.id, live);
+      update(entry.id);
+      return {
+        failed() {
+          loads.get(entry.id)?.delete(load);
+          update(entry.id);
+        },
+      };
     },
   };
 }
