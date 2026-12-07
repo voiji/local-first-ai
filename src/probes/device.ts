@@ -181,7 +181,7 @@ function knownToLack(adapter: MinimalGPUAdapter, feature: WebllmGpuFeature): boo
   try {
     features = adapter.features;
   } catch {
-    return false;
+    // A read that throws leaves `features` undefined, and the next line answers `false`.
   }
   if (!v.is(SetLikeSchema, features)) return false;
   try {

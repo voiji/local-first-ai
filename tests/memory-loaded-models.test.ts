@@ -338,3 +338,39 @@ describe('aiRouter hands the page record to the gate', () => {
     expect(ids).not.toContain(webllmRow(Q08).id);
   });
 });
+
+describe('the gate subtracts loaded models from the budget of a device with no tab budget', () => {
+  it('half of the system memory, less the loaded models, is the budget', () => {
+    // A snapshot made by hand with no `tabBudgetMB`: the budget is half of
+    // 16 GB, 8192 MB. With 2B loaded, 8192 - 4324 = 3868 MB is left.
+    const record = createLoadedModelsRecord();
+    record.started(webllmRow(Q2), false);
+    const av: AvailabilitySnapshot = {
+      device: { hasGPU: true, gpuMaxBuffer: 64_000 * MIB, memoryGB: 16 },
+      cachedModels: new Set<ModelId>(webllmAdapter.catalog.map((e) => e.id)),
+      loadedModels: record.view,
+    };
+    expect(canLoad(webllmRow(SMOL), av)).toBe(true);
+    expect(canLoad(webllmRow(Q08), av)).toBe(false);
+  });
+});
+
+describe('a handle whose load already failed', () => {
+  it('a second failed() throws nothing and leaves the record empty', () => {
+    const record = createLoadedModelsRecord();
+    const load = record.started(webllmRow(Q2), false);
+    load?.failed();
+    expect(() => load?.failed()).not.toThrow();
+    expect(record.view.size).toBe(0);
+  });
+
+  it('a second failed() removes no later load of the same model', () => {
+    const record = createLoadedModelsRecord();
+    const first = record.started(webllmRow(Q2), false);
+    first?.failed();
+    record.started(webllmRow(Q2), false);
+    first?.failed();
+    expect([...record.view.keys()]).toEqual([webllmRow(Q2).id]);
+    expect(canLoad(webllmRow(Q08), snapshot(8192, record.view))).toBe(false);
+  });
+});

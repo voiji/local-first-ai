@@ -514,3 +514,26 @@ describe('control.with() refuses a configuration that aiRouter() refuses', () =>
     expect(r.control.candidates.get()).toEqual(aiRouter(cloudOnly).control.candidates.get());
   });
 });
+
+describe('current prefers a healthy model that needs a download over a better one in a cooldown', () => {
+  it('the best fitting model fails its download, and a child names the next model, which still loads', async () => {
+    const second = fitting[1];
+    if (second === undefined) throw new Error('midDevice fits only one webllm model: adjust the fixture');
+    // The best fitting model fails. Every other load never ends, so the next
+    // model is healthy, loadable and not yet cached.
+    const loader = (target: ModelId): Promise<void> =>
+      target === bestFitting.id ? Promise.reject(new Error('download failed')) : new Promise<void>(() => {});
+    const r = aiRouter({ providers: { local: { webllm: true } } }, { availability: midDevice, loadEngine: loader });
+    const failed = untilEvent(r.control, 'prep-error', (e) => e.id === bestFitting.id);
+    r.control.warm();
+    expect((await failed).final).toBe(false);
+
+    // `current` of this router keeps its model, because the next one is no
+    // improvement. A child picks afresh, from the same health records.
+    const current = r.control.with({}).control.current.get();
+    expect(current.id).not.toBe(bestFitting.id);
+    expect(fitting.map((e): string => e.id)).toContain(current.id);
+    // Not cached yet, so it does not serve now.
+    expect(current.degraded).toBe(true);
+  });
+});
