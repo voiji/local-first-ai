@@ -10,6 +10,7 @@ import type { LoadableModel } from '../src/adapters/serial-model';
 import { createWebllmAdapter } from '../src/adapters/webllm';
 import type { AvailabilitySnapshot } from '../src/availability';
 import { LocalMemoryBudgetError, RouterError } from '../src/errors';
+import { type AttemptEvent, createEvents } from '../src/events';
 import { createHealth } from '../src/health';
 import { createLoadedModelsRecord } from '../src/memory-budget';
 import type { Registry, RegistryEntry } from '../src/registry';
@@ -152,3 +153,55 @@ describe('the first candidate is not asked again', () => {
     expect(loads).toEqual([Q08]);
   });
 });
+
+/** `setup(8192)` with an event emitter on the router: the attempt events it emits. */
+function setupObserved() {
+  const loads: string[] = [];
+  const record = createLoadedModelsRecord();
+  const adapter = createWebllmAdapter((suffix) => fakeModel(suffix === Q2, loads, suffix), undefined, record);
+  const builder = adapter.createProvider();
+  const entries = [webllmRow(Q2), webllmRow(Q08)];
+  const events = createEvents();
+  const attempts: AttemptEvent[] = [];
+  events.on('attempt', (e) => attempts.push(e));
+  const router: LanguageModelV4 = createRouter({
+    registry: { byId: new Map(entries.map((e) => [e.id, e])), byProvider: new Map([['webllm', entries]]) },
+    health: createHealth(),
+    config: { privacy: 'any', costCeiling: 'standard', minLocalQuality: 0 },
+    availability: {
+      device: { hasGPU: true, gpuMaxBuffer: 64_000 * MIB, memoryGB: 16, tabBudgetMB: 8192 },
+      cachedModels: new Set<ModelId>(entries.map((e) => e.id)),
+      loadedModels: record.view,
+    },
+    resolveModel: (entry) => builder.languageModel(entry.id.slice('webllm/'.length), { hasGPU: true }),
+    now: () => 0,
+    events,
+  });
+  return { router, attempts };
+}
+
+for (const path of ['doGenerate', 'doStream'] as const) {
+  describe(`${path}: what the refusal tells the caller`, () => {
+    it('the refused candidate closes with a failed attempt event that carries the refusal', async () => {
+      const { router, attempts } = setupObserved();
+      await routerErrorOf(() => router[path](call));
+      expect(attempts.map((a) => [a.id, a.ok])).toEqual([
+        [webllmRow(Q2).id, false],
+        [webllmRow(Q08).id, false],
+      ]);
+      expect(attempts[1]?.error).toBeInstanceOf(LocalMemoryBudgetError);
+    });
+
+    it('the refusal names the model and says why it was not tried', async () => {
+      const { router } = setupObserved();
+      const refusal = (await routerErrorOf(() => router[path](call))).attempts[1]?.error;
+      if (!(refusal instanceof LocalMemoryBudgetError)) throw new Error('the second attempt is not the refusal');
+      expect(refusal.name).toBe('LocalMemoryBudgetError');
+      expect(refusal.model).toBe(webllmRow(Q08).id);
+      expect(refusal.peakMemoryMB).toBe(4126);
+      expect(refusal.message).toBe(
+        `ai-router: local model '${webllmRow(Q08).id}' was not tried, because the models that the page loaded during this call leave too little memory for it`,
+      );
+    });
+  });
+}
