@@ -147,10 +147,13 @@ describe('aiRouter refuses a Worker for an engine it was not given', () => {
     expect(message).toContain("'prompt-api'");
     expect(message).toContain('takes no Worker');
 
-    // The engine is not passed: the refusal of an engine that is not in providers.local comes first.
+    // The engine is not passed: the refusal still says that it takes no Worker, because
+    // "pass the engine in providers.local" would only lead to the throw above.
     const absent = thrown(() => aiRouter({ providers: { local: [webllm] } }, Object.assign({}, opts)));
     expect(absent).toBeInstanceOf(InvalidProviderConfigError);
-    expect(absent instanceof Error ? absent.message : '').toContain('not in providers.local');
+    const absentMessage = absent instanceof Error ? absent.message : '';
+    expect(absentMessage).toContain('takes no Worker');
+    expect(absentMessage).not.toContain('not in providers.local');
   });
 
   it('accepts a Worker for an engine it holds, and a key whose value is undefined', () => {
