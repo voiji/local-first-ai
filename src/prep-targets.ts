@@ -39,8 +39,9 @@ import type { ModelId } from './types/branded';
  * GPU-buffer gate stays for every entry that declares `vramMB`. For
  * webllm it repeats what `canLoad` already decided. For transformers-js
  * it is the only such check, because that adapter's `canLoadEntry`
- * does not read `vramMB`. The line is redundant once
- * `transformersJsAdapter.canLoadEntry` rejects an entry whose `vramMB`
+ * does not read `vramMB`. The line is redundant once the
+ * `canLoadEntry` of the transformers.js engine (`createTransformersJsAdapter`
+ * in src/adapters/transformers-js.ts) rejects an entry whose `vramMB`
  * exceeds `gpuMaxBuffer`.
  *
  * `local` is the router's engines.

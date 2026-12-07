@@ -390,9 +390,9 @@ function childConfig(parent: Config, overrides: Partial<Config>): Config {
 /**
  * The caller's configuration as it is right now, in objects of our own.
  * The schema's parse builds a new object at every level (the configuration,
- * `providers`, a per-provider object and its `headers`, the object form of
- * `local`, the record form of `quality`) and keeps functions (`fetch`,
- * `quality`) by reference. A router and its `with()` children read this
+ * `providers`, a per-provider object and its `headers`, the list of `local`,
+ * the record form of `quality`) and keeps functions (`fetch`, `quality`) and
+ * the engines in `local` by reference. A router and its `with()` children read this
  * copy only, so a later change to the caller's object reaches neither.
  *
  * An input the schema rejects is returned as it is: `resolveConfig` then

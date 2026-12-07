@@ -451,9 +451,9 @@ describe('a probe of an engine whose package is absent', () => {
 });
 
 /**
- * The whole path, for each engine: `probeBrowser()` with its default
- * detectors, over adapters whose packages are absent, then a router with the
- * snapshot that the probe gave.
+ * The whole path, for each engine: `probeBrowser({ local: [engine] })` with
+ * its default detectors, over an engine whose package is absent, then a
+ * router with the snapshot that the probe gave.
  *
  * bun has no WebGPU, so the device of the snapshot is replaced for WebLLM.
  * Everything else in the snapshot is what the probe answered.
