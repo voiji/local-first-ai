@@ -482,6 +482,8 @@ Files: `scripts/clean-install-test.sh`.
 - Add a run step: `lib.aiRouter({ providers: { anthropic: 'sk-test', local: true } })` throws `lib.InvalidProviderConfigError`.
 - The type smoke drops `createCacheProbe` from the `ai-router` import and adds `import { webllm } from 'ai-router/webllm'`.
 
+The run of T6 adds two checks. Before the builds, the script fails if any of the five engine packages is in `node_modules`, because an installer can add an optional peer and then a green build proves nothing. And a negative arm: `bun build` of an app that imports `ai-router/webllm` must fail with `Could not resolve: "@browser-ai/web-llm"`, so a bundler that stopped resolving imports cannot pass the three builds with nothing checked.
+
 Test intent: the red arm. The script, run against the base commit, fails at the bun build of `app.js` with `Could not resolve: "@browser-ai/core"`. It passes after T4.
 
 ### T7. Oracle (c): the browser sweep with engines passed
