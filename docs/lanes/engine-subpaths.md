@@ -316,3 +316,7 @@ At `ed5de77` (`82f3f5b` is the last commit of the fix round that changes a path 
 - None for `control.with({ providers })`: the open row `ai-router-any` already covers it (fix round, R5).
 
 - New row: esbuild cannot bundle an application that imports `ai-router/webllm`, because `@mlc-ai/web-llm` imports the Node module `url` (surprise 7 of `docs/ENGINES.md`). Default: esbuild users of WebLLM pass `--external:url`. Cost: low, Bun bundles the same import, and the other two engines bundle with esbuild. Condition: `human`, to be checked when `@mlc-ai/web-llm` bundles with esbuild `--platform=browser` and no `--external`.
+
+## Second review, and the merger's fix
+
+A second independent review read the fix round (`b63cc2a..a757fd7`) and found the branch fit to merge. R1 to R4 are fixed, and it ran the inversions again in a throwaway copy. It found one gap: the reach check read `require()` and not `__require()`, which is the name esbuild gives `require` in ESM output. The merger added a fixture test, saw it fail on the old script (21 pass, 1 fail), and then taught the check the second name (22 pass, 0 fail). `bun run build` runs the check and passes. The review also noted that the check needs no `types` target for a key. That gap is left as it is, because tsup writes a `types` target for every entry.

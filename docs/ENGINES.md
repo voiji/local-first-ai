@@ -460,7 +460,7 @@ node scripts/check-engine-reach.mjs [packageRoot]   (T5)
   For each key of package.json `exports` (the object form and the short string form), walks
   the JS closure (from `import`, or the string) and the .d.ts closure (from `types`). It parses
   each file with the TypeScript compiler API and reads every import, export-from, `import()`,
-  `require()`, `import x = require()` and import type, with a string or a template with no
+  `require()` (also as `__require()`, as esbuild writes it), `import x = require()` and import type, with a string or a template with no
   substitution. It follows relative specifiers, and a self-reference (`ai-router/*`) through
   the exports. Exit 1 when an entry of `.`, `./registry` or `./svelte` reaches a bare specifier matching
   ^(@browser-ai/(core|transformers-js|web-llm)|@huggingface/transformers|@mlc-ai/web-llm)(/|$).
