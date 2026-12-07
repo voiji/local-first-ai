@@ -455,12 +455,16 @@ Files:
 
 ```
 node scripts/check-engine-reach.mjs [packageRoot]   (T5)
-  For each key of package.json `exports`, walks the JS closure (from `import`) and the
-  .d.ts closure (from `types`) over relative specifiers: static `from`, bare `import '…'`,
-  `export … from`, and dynamic `import('…')`. Exit 1 when an entry of `.`, `./registry`
-  or `./svelte` reaches a bare specifier matching
+  For each key of package.json `exports` (the object form and the short string form), walks
+  the JS closure (from `import`, or the string) and the .d.ts closure (from `types`). It parses
+  each file with the TypeScript compiler API and reads every import, export-from, `import()`,
+  `require()`, `import x = require()` and import type, with a string or a template with no
+  substitution. It follows relative specifiers, and a self-reference (`ai-router/*`) through
+  the exports. Exit 1 when an entry of `.`, `./registry` or `./svelte` reaches a bare specifier matching
   ^(@browser-ai/(core|transformers-js|web-llm)|@huggingface/transformers|@mlc-ai/web-llm)(/|$).
-  Exit 1 when no export was read or a walked file is missing. Prints every entry and what it reaches.
+  Exit 1 when one of the six keys is absent or has no JS target, when no export was read, when a
+  walked file is missing or does not parse, when an import has a specifier that is not a literal,
+  and when a self-reference names a subpath the exports do not name. Prints every entry and what it reaches.
   Positive control: exit 1 when the JS of an engine entry does not reach its own packages
   (./webllm: @browser-ai/web-llm and @mlc-ai/web-llm, ./transformers-js: @browser-ai/transformers-js,
   ./prompt-api: @browser-ai/core). Without it, a change in how the build writes an import passes with nothing matched.
@@ -468,7 +472,7 @@ node scripts/check-engine-reach.mjs [packageRoot]   (T5)
   serial-model.ts is defined in more than one JS file of dist/.
 ```
 
-The run of T5 adds three things. The positive control reads the JS entry only: the types of an engine entry name no engine package, and that is right. The one-instance list also holds `LocalEnginePackageError`, because an application tests a load error with `instanceof`. Comments are removed from a .d.ts before the match (a doc comment shows an import line), and not from a JS file, where a removal that misread a regular expression literal could hide an import. The JS of `.` lists the bare specifier `ai-router/webllm`: it is the text of the refusal message, not an import, and it is not an engine package.
+The run of T5 adds three things. The positive control reads the JS entry only: the types of an engine entry name no engine package, and that is right. The one-instance list also holds `LocalEnginePackageError`, because an application tests a load error with `instanceof`. The fix round after the review replaced the pattern match with a parse. A pattern could not tell an import from a string: the refusal message of `providers.local` holds the text `from 'ai-router/webllm'`, so a pattern that followed self-references failed the real build, and the pattern missed `import"x"`, a template literal and `require()`. The parse reads no comment and no string. Two rules keep it from passing what the pattern failed. The verdict "a core entry reaches an engine" is the parse result together with the old pattern over the raw text, so a string that names an engine package in a core file still fails. The positive control and the edges the walk follows come from the parse only, so a message that names a package cannot stand in for an import of it.
 
 Test intent: the red arm is recorded. The script exits 1 on the `dist/` of the base commit, with four engines for `.` and four for `./registry`. It exits 0 on the T4 `dist/`. The unit test feeds a two-file fixture where `index.js` imports a chunk file, which holds `import('@mlc-ai/web-llm')`, and expects exit 1. Then it moves the import into an engine entry and expects exit 0.
 
