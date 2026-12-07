@@ -287,7 +287,7 @@ async function runPage(page: Page): Promise<PageReport> {
       worker?.addEventListener('error', (e) => workerErrors.push(String(e.message)));
       const routerFor = (pinned: string) =>
         mod.aiRouter(
-          { providers: { local: [mod.webllm, mod.transformersJs, mod.promptApi] }, pin: pinned },
+          { providers: { local: [engine === 'webllm' ? mod.webllm : mod.transformersJs] }, pin: pinned },
           // prep off: with a GPU the prep loader would fetch its own target, a different and larger model.
           {
             prep: 'off',

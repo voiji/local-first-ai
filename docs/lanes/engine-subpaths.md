@@ -58,8 +58,8 @@ Unit suite at base: `bun test tests/` 1765 pass, 0 fail, 89 files.
 | T1 core catalog module | done. `bun run ci` exit 0, 1768 pass, 0 fail. `git diff --stat 06a384b..de92a7f -- tests/` shows one added file only | `8b1475e`, `f997091`, `de92a7f` |
 | T2 engine map reaches the gates | done. `bun run ci` exit 0, 1773 pass, 0 fail. `git diff --stat 06a384b..b1f0a6f -- tests/` shows two added files only | `49ec66d`, `d78866a`, `b1f0a6f` |
 | T3 engine entries, cache probe deleted | done. `bun run ci` exit 0, 1769 pass, 0 fail | `36354cf`, `cdedaf2`, `72e8e18` |
-| T4 `providers.local` takes engines | done. `bun run ci` exit 0, 1792 pass, 0 fail (1769 old tests and 23 new ones); see T4 notes | `3a89682`, `62b4552`, and the commit of the new tests |
-| T5 oracle (b) | done. Red on the base package (exit 1), green on the T5 `dist/` (exit 0). `bun run build` runs it | see T5 notes |
+| T4 `providers.local` takes engines | done. `bun run ci` exit 0, 1792 pass, 0 fail (1769 old tests and 23 new ones); see T4 notes | `3a89682`, `62b4552`, `0cce143` |
+| T5 oracle (b) | done. Red on the base package (exit 1), green on the T5 `dist/` (exit 0). `bun run build` runs it | `517ee38`, `aed790d`, `d723499` |
 | T6 oracle (a) | not started | |
 | T7 oracle (c) | not started | |
 | T8 documents | not started | |
@@ -150,4 +150,10 @@ one instance: loadWatchers, engineQueues, opaqueRuns, callPhases, holdWaiters, e
 The type entries reach `@ai-sdk/provider` and `better-result` only. `ai-router/webllm` in the JS is the text of the refusal message in a shared chunk, not an import.
 
 The core and the engine entries share one module instance. The WebLLM and transformers.js entries import `PAGE_LOADED_MODELS` from the chunk file that defines it, and the core entry imports the same chunk file. The check above fails if that ever stops being so.
+
+## Between T5 and T6
+
+- `bun run gates` with `E2E_FRESHNESS_BYPASS=1`, to see every row before the sweep: every row from `dedupe-check` to `temp-dirs` is ok or skip (skip: `red-arms`, `breakpoints`, `mirrors`, `test-clones`, each with nothing to hold). `mutation-score` fails, as expected in a lane: STALE, the files of the mutation scope changed since `4051821`. Without the bypass the run stops at `e2e-freshness`: no stamp for this worktree yet.
+- `stryker.config.json`: `src/adapters/local-catalogs.ts` enters the mutation scope. The Prompt API catalog row moved there from `src/adapters/prompt-api.ts` (T1), which is in the scope, so without the edit that code would leave it.
+- The two local-model specs pass one engine, as the design says for oracle (c): `local-instance.pwtest.ts` passes `[mod.transformersJs]`, and `local-shared.pwtest.ts` passes the engine of its arm (`mod.webllm` or `mod.transformersJs`). T4 had passed all three.
 
