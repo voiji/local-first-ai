@@ -33,6 +33,9 @@ export type CloudProviderName =
  */
 export type LocalAdapterId = 'transformers-js' | 'webllm';
 
+/** The ids of the local engines. Each is the `provider` of its catalog rows. */
+export type LocalEngineId = 'webllm' | 'transformers-js' | 'prompt-api';
+
 /**
  * Each engine ai-router routes to ships as a single Adapter file. The
  * adapter owns its catalog, knows how to construct the AI-SDK V4
