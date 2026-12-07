@@ -29,7 +29,7 @@ What the library deliberately doesn't do: predict quality from prompt content (u
 
 - Built on Vercel AI SDK 7 with the `LanguageModelV4` model spec; `peerDependencies: { "ai": "^7.0.0" }`. The `@ai-sdk/*@^4` cloud packages are dependencies. The `@browser-ai/*@^3` local-engine adapters (the first that support SDK 7) are optional peers, and the router imports each at the first use of its engine. SDK 7 requires Node 22 or later. The router accepts and emits V4 only; it has no V3 compatibility layer.
 - Cloud providers are first-party AI SDK adapters (`@ai-sdk/anthropic`, `@ai-sdk/openai`, etc.). The library does not bundle them.
-- Local inference covers three engines: WebLLM (`@browser-ai/web-llm`), Chrome Built-in Prompt API (`@browser-ai/core` → Gemini Nano / Phi Silica), and transformers.js (`@browser-ai/transformers-js`). From the consumer's API, `local: true` enables all three; `local: { webllm, transformersJs, promptApi }` selects a subset.
+- Local inference covers three engines: WebLLM (`@browser-ai/web-llm`), Chrome Built-in Prompt API (`@browser-ai/core` → Gemini Nano / Phi Silica), and transformers.js (`@browser-ai/transformers-js`). Each engine is an import from its own subpath (`ai-router/webllm`, `ai-router/transformers-js`, `ai-router/prompt-api`), and the consumer passes the engines it imports: `local: [webllm, transformersJs, promptApi]`, or any subset. The core imports no engine package, so a bundle holds only the engines it imports (docs/ENGINES.md).
 - A small curated registry (bundled, ~20-30KB gzipped per typical config) records per-model capability bits, size, pricing tier, and quality score.
 
 The library's contribution is the routing decision and the progressive-enhancement state machine. Engine adapters and provider integrations are existing community work that already does its job.
@@ -49,7 +49,7 @@ interface Config {
     // Its catalog is empty today, so it adds no candidate.
     anthropic?:  string | ProviderApiConfig;
     openai?:     string | ProviderApiConfig;
-    local?:      boolean | { webllm?: boolean; transformersJs?: boolean; promptApi?: boolean };
+    local?:      readonly LocalEngine[];        // the engines from the subpaths; any other value throws
   };
 
   // Optional
@@ -74,7 +74,7 @@ interface ProviderApiConfig {
 }
 
 interface AiRouterOptions {
-  availability?: AvailabilitySnapshot;          // from probeBrowser(); without it no local model is used
+  availability?: AvailabilitySnapshot;          // from probeBrowser({ local }); without it no local model is used
   prep?:         'sequential' | 'concurrent' | 'off' | PrepConfig;
   localWorkers?: Partial<Record<LocalAdapterId, Worker>>;
   crossTab?:     CrossTab;
@@ -476,9 +476,10 @@ const { text } = await generateText({ model, prompt: 'Hello' });
 ### Local-first with cloud fallback
 
 ```ts
+const local = [webllm, transformersJs, promptApi];  // from ai-router/webllm, ai-router/transformers-js, ai-router/prompt-api
 const { model, control } = aiRouter(
-  { providers: { anthropic: env.ANTHROPIC_KEY, local: true } },
-  { availability: await probeBrowser() },   // without it no local model is used
+  { providers: { anthropic: env.ANTHROPIC_KEY, local } },
+  { availability: await probeBrowser({ local }) },   // without it no local model is used
 );
 
 control.progress.subscribe((p) => {
@@ -494,7 +495,7 @@ const { text } = await generateText({ model, prompt: 'Hello' });
 const { model } = aiRouter({
   providers: {
     anthropic: env.ANTHROPIC_KEY,  // available but won't be used
-    local:     true,
+    local:     [webllm],
   },
   privacy: 'local',
 });
@@ -522,7 +523,7 @@ const { model } = aiRouter({
 
 ```ts
 const root = aiRouter({
-  providers: { anthropic: env.ANTHROPIC_KEY, local: true },
+  providers: { anthropic: env.ANTHROPIC_KEY, local: [webllm] },
 });
 
 const chat = root.control.with({ costCeiling: 'standard' });

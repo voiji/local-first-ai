@@ -6,6 +6,15 @@ A structural routing layer for LLM calls. Reads each call's shape and picks a ca
 
 Text generation is the focus of this release. The design is this: the cloud answers the first call, a local model downloads in the background, and later answers come from the device. With a cloud provider configured, the default floor and the catalogs of today, a typical browser does not get there. No local model that passes the floor of 0.5 fits the memory budget of a page. So nothing is downloaded, and the cloud answers every call. `minLocalQuality: 0` shows the local path, and a small model then answers. The README says what happens today, under "What happens today". `examples/quickstart.ts` sets `minLocalQuality: 0` and shows the path. Vision and tool-calling routing exist, but they are not the focus.
 
+### Breaking: the local engines are subpath imports
+
+This change came before the release. It breaks code written against the earlier builds of 1.0.0.
+
+- `providers.local` takes the engines, not flags: `local: [webllm, transformersJs, promptApi]`, with `webllm` from `ai-router/webllm`, `transformersJs` from `ai-router/transformers-js` and `promptApi` from `ai-router/prompt-api`. `local: true`, an object of flags, and any other value throw `InvalidProviderConfigError`, and the message names the subpath import. The type `LocalProviderConfig` is removed. The new public types are `LocalEngine` (its members are internal) and `LocalEngineId`.
+- The core entries (`ai-router`, `ai-router/registry`, `ai-router/svelte`) import no engine package. Before, a browser bundle of an application with no engine package failed to build, with `Could not resolve` for each of the four engine packages. Now a bundle holds only the engines it imports.
+- `probeBrowser({ local })` takes the same list of engines and asks only those. The snapshot names them in `probedEngines`. `aiRouter()` throws `InvalidProviderConfigError` when that snapshot did not ask an engine of `providers.local`, and when `localWorkers` gives a Worker to an engine that is not in `providers.local`.
+- `createCacheProbe`, `CacheProbe` and `CacheProbeOpts` are removed. `probeBrowser({ local, webllmCandidates })` asks about a shorter list of WebLLM models.
+
 ### What's in 1.0.0
 
 **Cloud providers** (11 keys, 10 with models). First-party AI SDK adapters; the library does not bundle them. The Cerebras catalog is empty in this release. The key `cerebras` is accepted and adds no model. With `cerebras` as the only provider, `aiRouter()` throws `EmptyCandidatePoolError`.
@@ -15,7 +24,7 @@ anthropic · openai · google · openrouter · groq · cerebras ·
 github · nvidia · sambanova · hyperbolic · mistral
 ```
 
-**Local engines** (3). `local: true` enables all three; `local: { webllm, transformersJs, promptApi }` selects a subset.
+**Local engines** (3). Each is an import from its own subpath, and `providers.local` lists the engines to use: `local: [webllm, transformersJs, promptApi]`, or any subset.
 
 - WebLLM via `@browser-ai/web-llm` — WebGPU, cached models from IndexedDB.
 - Chrome Built-in Prompt API via `@browser-ai/core` — Gemini Nano (Chrome) / Phi Silica (Edge).
@@ -83,7 +92,7 @@ interface Config {
     anthropic?:  string | ProviderApiConfig;
     openai?:     string | ProviderApiConfig;
     // ...one key for each of the 11 cloud providers. `cerebras` has no model today.
-    local?:      boolean | { webllm?: boolean; transformersJs?: boolean; promptApi?: boolean };
+    local?:      readonly LocalEngine[];        // from ai-router/webllm, ai-router/transformers-js, ai-router/prompt-api
   };
   privacy?:         'local' | 'any';            // default: 'any'
   costCeiling?:     'standard' | 'high';        // default: 'standard'
@@ -134,7 +143,7 @@ The package `ai-router` exports these names, and no others.
 Values:
 
 - The entry: `aiRouter`.
-- Probes: `probeBrowser`, `probeDevice`, `createCacheProbe`, `allWebllmSuffixes`, `NO_AVAILABILITY`, `NO_DEVICE`.
+- Probes: `probeBrowser`, `probeDevice`, `allWebllmSuffixes`, `NO_AVAILABILITY`, `NO_DEVICE`.
 - Errors: `RouterError`, `NoProvidersError`, `InvalidProviderConfigError`, `MissingPinnedModelError`, `EmptyCandidatePoolError`, `LocalEngineUnusableError`, `LocalWorkerHeldError`, `LocalMemoryBudgetError`, `LocalCallStalledError`, `LocalEngineHeldError`, `LocalCallSlowError`, `FailedFinishError`, and the function `classifyError`.
 - Defaults: `DEFAULT_MIN_LOCAL_QUALITY`, `DEFAULT_LOCAL_STALL_MS`, `DEFAULT_MIN_LOCAL_TOKENS_PER_SECOND`.
 - Coordination between tabs: `createBrowserCrossTab`, `createMemoryCrossTabHub`, `withCrossTab`, `NO_CROSS_TAB`.
@@ -143,15 +152,15 @@ Values:
 
 Types:
 
-- The config: `Config`, `ProviderApiConfig`, `LocalProviderConfig`, `ProviderErrorShape`, `QualityConfig`, `QualityFn`.
+- The config: `Config`, `ProviderApiConfig`, `LocalEngine`, `LocalEngineId`, `ProviderErrorShape`, `QualityConfig`, `QualityFn`.
 - The input of a `quality` function: `RegistryEntry`, `QualitySource`, `RankContext`, `RequiredCapabilities`.
 - `control` and the options: `Control`, `ControlCurrent`, `ControlCandidate`, `ControlEventMap`, `AiRouterOptions`, `PrepConfig`, `Signal`.
-- The device snapshot and the probes: `AvailabilitySnapshot`, `DeviceCapabilities`, `ProbeOpts`, `ProbeBrowserOpts`, `CacheProbe`, `CacheProbeOpts`.
+- The device snapshot and the probes: `AvailabilitySnapshot`, `DeviceCapabilities`, `ProbeOpts`, `ProbeBrowserOpts`.
 - Coordination between tabs: `CrossTab`, `MemoryCrossTabHub`.
 - Errors and events: `AttemptRecord`, `ClassifiedError`, `ErrorClass`, `FloorHold`, `DropReason`, `EventEmitter`, `UpgradeEvent`, `AttemptEvent`, `PrepErrorEvent`, `PrepDeferredEvent`, `CapabilityMismatchEvent`.
 - Model ids: `ModelId`, `ProviderName`.
 
-`ai-router/registry` exports the registry types and `buildRegistry`. `ai-router/svelte` exports `svelteStore`.
+`ai-router/registry` exports the registry types and `buildRegistry`. `ai-router/svelte` exports `svelteStore`. `ai-router/webllm`, `ai-router/transformers-js` and `ai-router/prompt-api` each export one engine: `webllm`, `transformersJs` and `promptApi`.
 
 **Quality data**
 
