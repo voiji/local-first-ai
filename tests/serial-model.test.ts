@@ -30,8 +30,10 @@ import {
   serialModel,
   watchLoadProgress,
 } from '../src/adapters/serial-model';
-import { createTransformersJsAdapter, transformersJsAdapter } from '../src/adapters/transformers-js';
-import { createWebllmAdapter, webllmAdapter } from '../src/adapters/webllm';
+import { createTransformersJsAdapter } from '../src/adapters/transformers-js';
+import { createWebllmAdapter } from '../src/adapters/webllm';
+import { transformersJs as transformersJsAdapter } from '../src/engines/transformers-js';
+import { webllm as webllmAdapter } from '../src/engines/webllm';
 
 interface Deferred<T> {
   readonly promise: Promise<T>;

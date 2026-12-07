@@ -21,10 +21,10 @@ import {
   buildTransformersSettings,
   createTransformersJsAdapter,
   type LoadableModel,
-  transformersJsAdapter,
 } from '../src/adapters/transformers-js';
 import transformersJsCatalogJson from '../src/adapters/transformers-js-catalog.json';
 import type { AvailabilitySnapshot } from '../src/availability';
+import { transformersJs as transformersJsAdapter } from '../src/engines/transformers-js';
 import { LocalEngineUnusableError, LocalWorkerHeldError } from '../src/errors';
 import { type AttemptEvent, createEvents } from '../src/events';
 import { createHealth } from '../src/health';

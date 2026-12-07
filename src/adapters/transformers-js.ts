@@ -3,13 +3,7 @@ import type { TransformersJSProvider } from '@browser-ai/transformers-js';
 import type { AvailabilitySnapshot } from '../availability';
 import { getGPU } from '../dom-glue';
 import { isAbort, LocalEngineUnusableError } from '../errors';
-import {
-  createLoadedModelsRecord,
-  fitsMemoryBudget,
-  type LoadedModelsRecord,
-  type LoadHandle,
-  PAGE_LOADED_MODELS,
-} from '../memory-budget';
+import { createLoadedModelsRecord, fitsMemoryBudget, type LoadedModelsRecord, type LoadHandle } from '../memory-budget';
 import type { BrowserEngine } from '../probes/device';
 import type { RegistryEntry } from '../registry';
 import type { ModelId } from '../types/branded';
@@ -132,12 +126,13 @@ export type TransformersJsPackage = Pick<
 >;
 
 /**
- * The real import of the provider package, which is an optional peer of this
- * library. The provider package imports `@huggingface/transformers` itself, so
- * this import also fails when that one is absent, and the `cause` of the
- * error names the package that was not found.
+ * The importer of an adapter that was given a test model and no importer. The
+ * test model never reaches it. Anything that does gets a failed import, and the
+ * engine says so by name (`LocalEnginePackageError`). The real import is in the
+ * engine entry `src/engines/transformers-js.ts`, so the core reaches no engine.
  */
-const importPackage = (): Promise<TransformersJsPackage> => import('@browser-ai/transformers-js');
+const NO_PACKAGE = (): Promise<TransformersJsPackage> =>
+  Promise.reject(new Error('ai-router: this transformers.js adapter was built with no package importer'));
 
 /**
  * A model as a tenant of the Worker, from its catalog id and the device it loads
@@ -150,7 +145,8 @@ function tenantOf(id: string, device: TransformersSettings['device']): WorkerTen
 
 /**
  * The transformers.js adapter, with its own page state: the model instances and
- * the "engine is unusable" mark. The library uses ONE, `transformersJsAdapter`.
+ * the "engine is unusable" mark. The library uses ONE, `transformersJs` of the
+ * engine entry `src/engines/transformers-js.ts`.
  * A test passes `createModel` to get a fresh adapter around a fake provider
  * model, or `importer` to get one whose package is absent. Those are the only
  * reasons to call this more than once.
@@ -198,8 +194,18 @@ function tenantOf(id: string, device: TransformersSettings['device']): WorkerTen
  * Worker and an attempt must agree with it.
  */
 export function createTransformersJsAdapter(
+  createModel: (suffix: string, settings: TransformersSettings) => LoadableModel,
+  importer?: () => Promise<TransformersJsPackage>,
+  loaded?: LoadedModelsRecord,
+): LocalAdapter;
+export function createTransformersJsAdapter(
+  createModel: undefined,
+  importer: () => Promise<TransformersJsPackage>,
+  loaded?: LoadedModelsRecord,
+): LocalAdapter;
+export function createTransformersJsAdapter(
   createModel?: (suffix: string, settings: TransformersSettings) => LoadableModel,
-  importer: () => Promise<TransformersJsPackage> = importPackage,
+  importer: () => Promise<TransformersJsPackage> = NO_PACKAGE,
   loaded: LoadedModelsRecord = createLoadedModelsRecord(),
 ): LocalAdapter {
   const enginePackage = createEnginePackage(ENGINE, '@browser-ai/transformers-js', importer);
@@ -396,9 +402,3 @@ export function createTransformersJsAdapter(
     },
   };
 }
-
-export const transformersJsAdapter: LocalAdapter = createTransformersJsAdapter(
-  undefined,
-  importPackage,
-  PAGE_LOADED_MODELS,
-);

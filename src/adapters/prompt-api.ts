@@ -14,14 +14,6 @@ const ENGINE = 'prompt-api';
 export type PromptApiPackage = Pick<typeof import('@browser-ai/core'), 'createBrowserAI'>;
 
 /**
- * The real import of the provider package. The model itself ships with the
- * browser, but the package that speaks to it is an optional peer of this
- * library, like the packages of the other local engines: it brings
- * `@mediapipe/tasks-text` with it, and a server never needs it.
- */
-const importPackage = (): Promise<PromptApiPackage> => import('@browser-ai/core');
-
-/**
  * What the provider's model class says about the URLs it reads, copied here
  * because the lazy model must answer before the package has loaded.
  * `tests/local-engine-packages.test.ts` holds it equal to the package.
@@ -32,8 +24,12 @@ const SUPPORTED_URLS: LanguageModelV4['supportedUrls'] = {
 };
 
 /**
- * The Prompt API adapter. The library uses ONE, `promptApiAdapter`. A test
- * passes `importer` to get one whose package is absent.
+ * The Prompt API adapter. The library uses ONE, `promptApi` of the engine entry
+ * `src/engines/prompt-api.ts`, which passes the real import of the provider
+ * package. The model itself ships with the browser, but the package that speaks
+ * to it is an optional peer of this library, like the packages of the other
+ * local engines: it brings `@mediapipe/tasks-text` with it, and a server never
+ * needs it. A test passes an `importer` whose package is absent.
  *
  * ## The package loads when the engine is first needed
  *
@@ -42,7 +38,7 @@ const SUPPORTED_URLS: LanguageModelV4['supportedUrls'] = {
  * that call rejects with `LocalEnginePackageError`, and from that call on the
  * entry reads as not available (see `createEnginePackage`).
  */
-export function createPromptApiAdapter(importer: () => Promise<PromptApiPackage> = importPackage): LocalAdapter {
+export function createPromptApiAdapter(importer: () => Promise<PromptApiPackage>): LocalAdapter {
   const enginePackage = createEnginePackage(ENGINE, '@browser-ai/core', importer);
 
   /** One provider for the adapter, made when the first model is built. */
@@ -136,5 +132,3 @@ export function createPromptApiAdapter(importer: () => Promise<PromptApiPackage>
     },
   };
 }
-
-export const promptApiAdapter: LocalAdapter = createPromptApiAdapter();

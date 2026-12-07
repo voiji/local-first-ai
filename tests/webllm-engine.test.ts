@@ -22,8 +22,9 @@ import type {
   LanguageModelV4StreamPart,
 } from '@ai-sdk/provider';
 import { type LoadableModel, serialModel } from '../src/adapters/serial-model';
-import { clearedAfterInterrupt, createWebllmAdapter, webllmAdapter } from '../src/adapters/webllm';
+import { clearedAfterInterrupt, createWebllmAdapter } from '../src/adapters/webllm';
 import type { AvailabilitySnapshot } from '../src/availability';
+import { webllm as webllmAdapter } from '../src/engines/webllm';
 import { FailedFinishError, LocalWorkerHeldError } from '../src/errors';
 import type { RegistryEntry } from '../src/registry';
 import type { ModelId } from '../src/types/branded';

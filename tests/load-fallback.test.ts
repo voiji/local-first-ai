@@ -14,12 +14,12 @@
 
 import { describe, expect, it } from 'bun:test';
 import type { LanguageModelV4 } from '@ai-sdk/provider';
-import { transformersJsAdapter } from '../src/adapters/transformers-js';
 import transformersJsCatalogJson from '../src/adapters/transformers-js-catalog.json';
-import { webllmAdapter } from '../src/adapters/webllm';
 import webllmCatalogJson from '../src/adapters/webllm-catalog.json';
 import type { AvailabilitySnapshot } from '../src/availability';
 import { resolveConfig } from '../src/config';
+import { transformersJs as transformersJsAdapter } from '../src/engines/transformers-js';
+import { webllm as webllmAdapter } from '../src/engines/webllm';
 import { classifyError, RouterError } from '../src/errors';
 import { type AttemptEvent, createEvents, type EventEmitter } from '../src/events';
 import { createHealth } from '../src/health';

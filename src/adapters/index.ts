@@ -1,3 +1,8 @@
+// For now (design T3) the list keeps the local engines, so the core still
+// reaches the engine entries. T4 drops them from this file.
+import { promptApi as promptApiAdapter } from '../engines/prompt-api';
+import { transformersJs as transformersJsAdapter } from '../engines/transformers-js';
+import { webllm as webllmAdapter } from '../engines/webllm';
 import { anthropicAdapter } from './anthropic';
 import { cerebrasAdapter } from './cerebras';
 import { githubAdapter } from './github';
@@ -8,11 +13,8 @@ import { mistralAdapter } from './mistral';
 import { nvidiaAdapter } from './nvidia';
 import { openaiAdapter } from './openai';
 import { openrouterAdapter } from './openrouter';
-import { promptApiAdapter } from './prompt-api';
 import { sambanovaAdapter } from './sambanova';
-import { transformersJsAdapter } from './transformers-js';
 import type { Adapter, LocalEngines } from './types';
-import { webllmAdapter } from './webllm';
 
 /**
  * The full list of adapters ai-router knows about. Adding a new

@@ -19,12 +19,15 @@ import type { LanguageModelV4, LanguageModelV4CallOptions, LanguageModelV4Genera
 import { createBrowserAI } from '@browser-ai/core';
 import { createTransformersJS } from '@browser-ai/transformers-js';
 import { createWebLLM } from '@browser-ai/web-llm';
-import { createPromptApiAdapter, promptApiAdapter } from '../src/adapters/prompt-api';
+import { createPromptApiAdapter } from '../src/adapters/prompt-api';
 import { createEnginePackage, type LoadableModel, lazyModel } from '../src/adapters/serial-model';
-import { createTransformersJsAdapter, transformersJsAdapter } from '../src/adapters/transformers-js';
+import { createTransformersJsAdapter } from '../src/adapters/transformers-js';
 import type { LocalAdapter } from '../src/adapters/types';
-import { createWebllmAdapter, webllmAdapter } from '../src/adapters/webllm';
+import { createWebllmAdapter } from '../src/adapters/webllm';
 import type { AvailabilitySnapshot } from '../src/availability';
+import { promptApi as promptApiAdapter } from '../src/engines/prompt-api';
+import { transformersJs as transformersJsAdapter } from '../src/engines/transformers-js';
+import { webllm as webllmAdapter } from '../src/engines/webllm';
 import { isLocalRefusal, LocalEnginePackageError, LocalEngineUnusableError } from '../src/errors';
 import { type AttemptEvent, createEvents } from '../src/events';
 import { createHealth, type SerializedHealth } from '../src/health';
