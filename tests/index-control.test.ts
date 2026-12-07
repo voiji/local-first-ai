@@ -532,7 +532,7 @@ describe('current prefers a healthy model that needs a download over a better on
     // improvement. A child picks afresh, from the same health records.
     const current = r.control.with({}).control.current.get();
     expect(current.id).not.toBe(bestFitting.id);
-    expect(fitting.map((e) => e.id)).toContain(current.id);
+    expect(fitting.map((e): string => e.id)).toContain(current.id);
     // Not cached yet, so it does not serve now.
     expect(current.degraded).toBe(true);
   });
