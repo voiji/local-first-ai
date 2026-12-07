@@ -14,7 +14,7 @@
  * string form, the script walks the JS closure (from `import`, or the string)
  * and the .d.ts closure (from `types`). It parses each file with the TypeScript
  * compiler API and reads every import and export-from declaration, `import()`,
- * `require()`, `import x = require()` and import type, with a string literal or
+ * `require()` (also as `__require()`, as esbuild writes it), `import x = require()` and import type, with a string literal or
  * a template with no substitution. A parse reads no comment and no string, so a
  * message that holds the text of an import is not an import. The walk follows a
  * relative specifier, and a self-reference (`ai-router`, `ai-router/*`, from
@@ -143,6 +143,9 @@ function specifiersOf(file, text) {
     if (spec !== null) specs.push(spec);
     else opaque.push(source.getLineAndCharacterOfPosition(at.getStart(source)).line + 1);
   };
+  // `__require` is the name esbuild gives `require` in ESM output, so a chunk
+  // that tsup writes names a package through it.
+  const REQUIRE_NAMES = new Set(['require', '__require']);
   const visit = (node) => {
     if ((ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) && node.moduleSpecifier !== undefined) {
       take(node.moduleSpecifier, node);
@@ -151,7 +154,7 @@ function specifiersOf(file, text) {
     } else if (
       ts.isCallExpression(node) &&
       (node.expression.kind === ts.SyntaxKind.ImportKeyword ||
-        (ts.isIdentifier(node.expression) && node.expression.text === 'require'))
+        (ts.isIdentifier(node.expression) && REQUIRE_NAMES.has(node.expression.text)))
     ) {
       take(node.arguments[0], node);
     } else if (ts.isImportTypeNode(node)) {
