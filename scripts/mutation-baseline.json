@@ -1,8 +1,8 @@
 {
   "_": "Per-file RATCHET on SURVIVING MUTANTS (a mutant is one small deliberate bug that Stryker writes into a source file; it survives when no test fails). The count per file may FALL and may not RISE, and a file not named here fails. See scripts/check-mutation.mjs and docs/MUTATION.md. The numbers come from a full `bun run mutation` on a clean tree, never from a hand edit: commit first, run `bun run mutation`, then `node scripts/check-mutation.mjs --write` (the first seed needs `--write --raise-baseline`, because against an empty file every count reads as an ADD).",
-  "baselineTotal": 215,
-  "mutants": 3550,
-  "baselineCommit": "3b5e39b",
+  "baselineTotal": 218,
+  "mutants": 3657,
+  "baselineCommit": "4051821",
   "perFile": {
     "src/adapters/anthropic.ts": 3,
     "src/adapters/catalog.ts": 0,
@@ -26,8 +26,8 @@
     "src/errors.ts": 7,
     "src/events.ts": 0,
     "src/health.ts": 3,
-    "src/index.ts": 54,
-    "src/memory-budget.ts": 1,
+    "src/index.ts": 52,
+    "src/memory-budget.ts": 2,
     "src/pipeline/capability.ts": 2,
     "src/pipeline/constants.ts": 0,
     "src/pipeline/policy.ts": 0,
@@ -35,13 +35,13 @@
     "src/prep-targets.ts": 2,
     "src/prep-trigger.ts": 2,
     "src/prepare.ts": 1,
-    "src/probes/device.ts": 6,
+    "src/probes/device.ts": 9,
     "src/quality.ts": 0,
     "src/router.ts": 3,
     "src/schemas.ts": 6,
     "src/signal.ts": 0,
-    "src/streaming.ts": 49,
+    "src/streaming.ts": 50,
     "src/types/branded.ts": 1
   },
-  "why": "seed at 6412332 (52 of 748) was the first full run on a clean tree. --raise-baseline at 36abd2f: five files joined the scope (src/router.ts, src/events.ts, src/prep-trigger.ts, src/prep-targets.ts, src/signal.ts), which adds 224 mutants and 5 survivors. Those five files had 41 survivors before their tests landed. No file that was already in the scope rose. --raise-baseline at 61fdc52: three files joined the scope (src/prepare.ts, src/cross-tab.ts, src/streaming.ts), which adds 10 survivors. Those three had 99 survivors before their tests landed. No file that was already in the scope rose. Three mutants in src/streaming.ts end as Timeout: each one makes the read loop hang, so the timeout does not depend on machine load. --raise-baseline at c303a6a: 17 files joined the scope (src/index.ts, the 14 cloud and shared adapter files, src/adapters/prompt-api.ts, src/probes/device.ts), which adds 858 mutants and 120 survivors. Those files had 291 survivors before their tests landed. The accepted survivors are listed by kind in docs/lanes/mutation-scope.md. One file already in the scope rose: src/pipeline/capability.ts, 0 to 2. Both mutants sit on the system-message guard of the vision loop, which the type checker needs and which changes nothing at run time, because a system message has a string for content and no file part. The run used timeoutMS 30000 on a quiet machine and ended with 4 timeouts. --raise-baseline at 4f1ac0f: src/adapters/serial-model.ts joined the scope with 22 survivors, most of them in the cleanup of abort listeners and in guards against a second release, where the mutant leaves a listener or repeats a no-op. src/prep-targets.ts rose 1 to 2: the new survivor replaces 'e.vramMB === null ||' with false, which is equivalent, because null times a number is 0 and the comparison then passes. The check exists for the type checker. src/index.ts fell 90 to 83. No other file rose. --raise-baseline at bb2261b: src/config.ts rose 17 to 24 with the provider-order code. The seven new survivors are equivalent: three are checks for an undefined provider value that the schema rejects before that code runs (they exist for the type checker), three skip an unknown key that a later line skips anyway, and one loosens a shape parse that runs only after the full schema already accepted the input. src/registry/quality.ts left the scope with the benchmark pipeline. --raise-baseline at 5c65d36, after the ladder and packaging merges: src/adapters/github.ts, hyperbolic.ts and sambanova.ts 0 -> 2 each (their catalogs are empty now, so the two mutants of the `.map` over the rows are equivalent until a row returns); src/adapters/anthropic.ts 1 -> 3, google.ts 2 -> 3, mistral.ts 2 -> 3 (`x !== undefined && { x }` to `true` spreads a key with the value undefined, which the provider reads as absent; applied by hand at c736bc7, each of the three anthropic mutants also passes the whole unit suite there, so the lower count of the old baseline did not come from an assertion, and the cause of the old kills was not found); src/adapters/prompt-api.ts 8 -> 10 (the lazy import of @browser-ai/core: bun has no LanguageModel global, so the refusal path of this engine has no unit test that tells the mutants apart; the named failure was seen for WebLLM in Chrome 158); src/index.ts 73 -> 74 (optional chaining on a lookup of the failed target, which is always a target: equivalent). --raise-baseline at 090eb1b, after the GPU limits merge: src/probes/device.ts 5 -> 6. The new survivor empties the catch block in findWebllmGpuBlock, which removes its `continue`. That is equivalent: `actual` stays undefined, the number check is false, and the loop goes to the next limit as before. src/errors.ts, src/index.ts and src/router.ts did not rise. --raise-baseline at 3b5e39b, after the call limits (stall limit, speed floor), the device choice of transformers.js and four test lanes: 215 surviving of 3550 mutants. This is the first baseline from a run that does not depend on machine load: until 2bda420 several unit tests waited on real time, failed at random under load, and each such failure counted as a kill, so the older counts of some files were too low (a run under load showed 9 survivors in src/index.ts, the honest count at the same code was 86). src/streaming.ts 5 -> 49: the watch of a local call is new code. Every one of the 49 is classified in docs/lanes/limits-mutants.md: 25 are equivalent, each with its proof, and 24 are guards against a timer that fires twice, a second release, or a cancel after the router left the call, which no test reaches and which are kept on purpose. src/router.ts 2 -> 3 and src/pipeline/ranking.ts 4 -> 5: the new survivors are equivalent, with proofs in docs/lanes/limits-mutants.md and docs/lanes/router-wiring-tests.md. src/index.ts fell 74 -> 54 and src/adapters/serial-model.ts fell 22 -> 16 with the new tests. Six survivors on the new lines of src/index.ts are equivalent (docs/lanes/router-wiring-tests.md)."
+  "why": "2026-12-07, at 4051821: three files rise after lane p2-gates (shader-f16 probe, memory gate with loaded models). src/memory-budget.ts 1 -> 2: 97:7 is equivalent. src/probes/device.ts 6 -> 9: 172:37 and 190:11 are equivalent, and 186:7 differs only when GPUAdapter.features is a function, which no browser gives. src/streaming.ts 49 -> 50: 76:19 is equivalent. docs/lanes/p2-mutants.md gives the reasoning for each one. src/index.ts falls 54 -> 52."
 }
