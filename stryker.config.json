@@ -39,6 +39,7 @@
     "src/adapters/sambanova.ts",
     "src/adapters/hyperbolic.ts",
     "src/adapters/prompt-api.ts",
+    "src/adapters/local-catalogs.ts",
     "src/adapters/serial-model.ts",
     "src/probes/device.ts"
   ],
