@@ -246,7 +246,7 @@ Commits: `e2b1e04`, `d698995`, `883cc0a`.
 - How many tests reach that importer: an instrumented run (a `console.error` in both no-package importers, reverted after) of the whole suite at `b63cc2a` hit it once, in `tests/transformers-engine.test.ts`. No WebLLM test and no Prompt API test reached it. The Prompt API adapter has no test-model form: a test always passes its importer.
 - `tests/helpers/local-engines.ts` holds `RESOLVED_TRANSFORMERS_PACKAGE` and `RESOLVED_WEBLLM_PACKAGES`: packages that resolve, with no cast. Their provider factories throw, because a test model never needs them.
 - `adapterWith` in `tests/transformers-engine.test.ts` passes the stub. The test asserts `a.counts.loads === 1`, that the reason of the call is the session failure object itself, and that it is not a `LocalEnginePackageError`. The last assertion is needed because `LocalEnginePackageError` extends `LocalEngineUnusableError`.
-- Every other call site that builds an adapter around a test model (16 sites in 8 files) passes a stub too, so a later probe call cannot turn a test into a package refusal.
+- Every other call site that builds an adapter around a test model (16 sites in 7 files) passes a stub too, so a later probe call cannot turn a test into a package refusal. Each edit adds the stub as an argument and an import line. Four of the files are in the lists of the spec (`tests/call-limits.test.ts`, `tests/serial-model.test.ts`, `tests/transformers-measured-speed.test.ts`, `tests/webllm-engine.test.ts`). The other three are among the files that List F added, which `docs/ENGINES.md` names (`tests/memory-failover.test.ts`, `tests/memory-loaded-models.test.ts`, `tests/memory-prep-start.test.ts`).
 - Inversion: with the stub removed from `adapterWith` only, the test fails (`Expected: 1, Received: 0` for the loads). With the stub, it passes.
 
 ### R2: the engine-reach check could pass when it should fail
@@ -264,21 +264,22 @@ Commits: `59b81d1` (`docs/ENGINES.md` first), `6fc0301` (the script), `f6f2dee` 
 
 ### R3: a Worker for the Prompt API was accepted and never used
 
-Commits: `9567c43` (`docs/ENGINES.md` first), `46f88cd`, `aed7cf6`, `50e55f6` (CHANGELOG and README).
+Commits: `9567c43` (`docs/ENGINES.md` first), `46f88cd`, `aed7cf6`, `50e55f6` (CHANGELOG and README), then `82f3f5b` and `0b96ab5` (the order of the checks, after a last review of the fix round).
 
 - `takesWorker` in `src/adapters/local-catalogs.ts` reads a record typed `Record<LocalAdapterId, true>`. `LocalAdapterId` is the key type of `localWorkers`, so the type and the check cannot disagree. `assertLocalWiring` throws `InvalidProviderConfigError` (path `localWorkers`) with "a Worker is given for the engine 'prompt-api', which takes no Worker. Drop the Worker." The doc comment of `localWorkers` said a Prompt API Worker was a no-op, and now says that it throws.
-- The test in `tests/local-wiring.test.ts` covers both orders: the Prompt API passed (the new message) and not passed (the existing "not in providers.local" message comes first).
-- Inversion: with the `src/index.ts` change stashed, the test fails (`the call did not throw`).
+- The check of an engine that takes no Worker runs before the check of `providers.local`. The first version (`46f88cd`) ran it after, so with the Prompt API not in `providers.local` the message said to pass the engine, and that step only led to the second throw.
+- The test in `tests/local-wiring.test.ts` covers both cases: the Prompt API passed, and not passed. Both get the "takes no Worker" message.
+- Inversion: with the change of `46f88cd` stashed, the test fails (`the call did not throw`). With the order of `46f88cd` (the change of `82f3f5b` stashed), it fails too (`expect(received).toContain(expected)`, the message names `providers.local`).
 
 ### R4: untrue comments
 
-Commits: `c547281`, `930ebe0`, `a3ba7d0`.
+Commits: `c547281`, `930ebe0`, `a3ba7d0`, `ed5de77`.
 
 - `src/prep-targets.ts` named `transformersJsAdapter.canLoadEntry`. It now names the `canLoadEntry` of the transformers.js engine (`createTransformersJsAdapter`).
 - `src/index.ts` (`snapshotConfig`) named "the object form of `local`". It now names the list of `local`, with the engines kept by reference.
 - `src/probes/browser.ts` (`enginesToProbe`) said that a probe and a router refuse the same values. They differ on two different objects with one id: the probe keeps both, asks each about the cache of its catalog, and asks the first about support. The router refuses that list at construction. The comment now says so, and the code is unchanged, because the application hears of the list from the router and nothing is lost in silence. A new test in `tests/browser-probe.test.ts` pins this behavior. Inversion: with `find` changed to `findLast` in `supportedBy`, the test fails.
 - `tests/local-engine-packages.test.ts` said "`probeBrowser()` with its default detectors". It now says `probeBrowser({ local: [engine] })`.
-- Found while fixing R1: `src/adapters/transformers-js.ts` and `src/adapters/webllm.ts` said a test model never reaches the package. The probes read it, so both comments now say that.
+- Found while fixing R1: `src/adapters/transformers-js.ts`, `src/adapters/webllm.ts` and the T3 block of `docs/ENGINES.md` said a test model never reaches the package. The probes read it, so all three now say that.
 - A comment has no test that fails when it is reverted. The probe test above is the one claim that a test can hold.
 
 ### R5 and close-out of the fix round
@@ -288,11 +289,11 @@ Commits: `c547281`, `930ebe0`, `a3ba7d0`.
 
 ### Close-out of the fix round
 
-At `a3ba7d0`, the last commit of the fix round that changes a path the browser can reach (every later commit changes only this report):
+At `ed5de77` (`82f3f5b` is the last commit of the fix round that changes a path the browser can reach and every later commit changes a test, `docs/ENGINES.md` or this report):
 
 - `bun run ci`: exit 0. `bun test` ran 1815 tests across 92 files: 1815 pass, 0 fail (1800 at `b63cc2a`). The build ran the new `scripts/check-engine-reach.mjs` after tsup, exit 0, with the output described in R2.
-- `bash scripts/e2e-full.sh`: exit 0, `6 passed, 0 failed, 8 skipped`, stamp at `a3ba7d0`. The comment edits of R4 and the refusal of R3 change `src/`, so the stamp of `ff6e61f` was void.
-- `bun run gates`, with this report as the only change after `a3ba7d0`: exit 1 at `mutation-score`, as the brief expects in a lane. Every row before it: 15 ok (`dedupe-check`, `biome-check`, `slop-check`, `no-cast`, `ci-skips`, `e2e-discovery`, `e2e-freshness`, `hook-receipts`, `board-sync`, `parked-items`, `review-undone`, `lane-pending`, `type-laundering`, `baseline-commits`, `temp-dirs`), 4 skip with nothing to hold (`red-arms`, `breakpoints`, `mirrors`, `test-clones`), 1 FAIL (`mutation-score`). The gate printed "no report to compare", because the stamp file `reports/mutation/stamp.json` does not exist in this worktree (`reports/` is ignored by git). The gate script did not report `type-check`, `test` and `build`, because an earlier row failed. `bun run ci` covers all three.
+- `bash scripts/e2e-full.sh`: exit 0, `6 passed, 0 failed, 8 skipped`, stamp at `ed5de77`. A run with this report edited and not committed wrote no stamp (the tree was dirty), and the run on the clean tree wrote it. A first sweep at `a3ba7d0` gave exit 0, `6 passed, 0 failed, 8 skipped`. The comment edits of R4 and the refusal of R3 change `src/`, so the stamp of `ff6e61f` was void, and `82f3f5b` voided the stamp of `a3ba7d0`.
+- `bun run gates` at the head of the lane: exit 1 at `mutation-score`, as the brief expects in a lane. Every row before it: 15 ok (`dedupe-check`, `biome-check`, `slop-check`, `no-cast`, `ci-skips`, `e2e-discovery`, `e2e-freshness`, `hook-receipts`, `board-sync`, `parked-items`, `review-undone`, `lane-pending`, `type-laundering`, `baseline-commits`, `temp-dirs`), 4 skip with nothing to hold (`red-arms`, `breakpoints`, `mirrors`, `test-clones`), 1 FAIL (`mutation-score`). The gate printed "no report to compare", because the stamp file `reports/mutation/stamp.json` does not exist in this worktree (`reports/` is ignored by git). The gate script did not report `type-check`, `test` and `build`, because an earlier row failed. `bun run ci` covers all three.
 - `lane-pending` refused a placeholder word in a first draft of this section. The word is gone, and the row is ok.
 
 ## Deviations from the brief
@@ -302,7 +303,6 @@ At `a3ba7d0`, the last commit of the fix round that changes a path the browser c
 - The Playwright edits moved from T7 to T4, because the type check of `playwright/` fails at T4 without them. `docs/ENGINES.md` says so in T7.
 - List F of the appendix adds five test files that no list held. `docs/ENGINES.md` names them.
 - `tests/check-engine-reach.test.ts` is a new file that no list of the spec names. It tests the T5 check script on fixture packages (8 cases at T5, 21 after the fix round), and the brief allows a new check script, so it is committed and named here.
-- The fix round changed seven test files that no list of the spec names: `tests/call-limits.test.ts`, `tests/memory-failover.test.ts`, `tests/memory-loaded-models.test.ts`, `tests/memory-prep-start.test.ts`, `tests/transformers-measured-speed.test.ts`, `tests/webllm-engine.test.ts` and `tests/serial-model.test.ts`. The fix brief (R1) asks for every call site that builds an adapter around a test model. Each edit adds the stub package as an argument and an import line.
 - `stryker.config.json` changed in `05e6d42` for the moved Prompt API catalog row. That is the moved-file case the brief allows.
 
 ## Left undone
