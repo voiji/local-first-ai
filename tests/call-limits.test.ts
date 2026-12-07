@@ -35,6 +35,7 @@ import {
   StopPressed,
   stateOf,
 } from './helpers/limits-harness';
+import { ALL_ENGINES } from './helpers/local-engines';
 import { entry } from './helpers/registry-entry';
 
 describe('step A: an attempt is visible when it starts, and an abort always wins', () => {
@@ -397,6 +398,7 @@ describe('step B: the stall limit', () => {
       doStream: () => new Promise(() => undefined),
     };
     const router = createRouter({
+      local: ALL_ENGINES,
       registry: registryOf([CLOUD]),
       health: createHealth(),
       config: { privacy: 'any', costCeiling: 'high' },

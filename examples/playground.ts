@@ -9,16 +9,17 @@
 import { generateText } from 'ai';
 import {
   createBrowserCrossTab,
-  type LocalProviderConfig,
   probeBrowser,
   type ProviderApiConfig,
   aiRouter,
 } from 'ai-router';
+import { promptApi } from 'ai-router/prompt-api';
+import { transformersJs } from 'ai-router/transformers-js';
+import { webllm } from 'ai-router/webllm';
 import { env } from './env';
 
-const availability = await probeBrowser();
-
-const local: LocalProviderConfig = { webllm: true, transformersJs: true, promptApi: true };
+const local = [webllm, transformersJs, promptApi];
+const availability = await probeBrowser({ local });
 const anthropic: ProviderApiConfig = { apiKey: env.ANTHROPIC_API_KEY };
 
 const { model, control } = aiRouter(

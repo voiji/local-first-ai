@@ -1,13 +1,13 @@
 import { describe, expect, it } from 'bun:test';
 import type { LanguageModelV4CallOptions } from '@ai-sdk/provider';
 import { RouterError } from '../src';
-import { webllmAdapter } from '../src/adapters';
 import { type AvailabilitySnapshot, canLoad } from '../src/availability';
 import { createHealth } from '../src/health';
 import { pickPrepTargets } from '../src/prep-targets';
 import { type DeviceCapabilities, probeDevice } from '../src/probes/device';
 import type { RegistryEntry } from '../src/registry';
 import { createRouter } from '../src/router';
+import { ALL_ENGINES, webllmAdapter } from './helpers/local-engines';
 
 /**
  * Every WebLLM row is a q4f16 build, and its shaders need the `shader-f16`
@@ -144,16 +144,16 @@ const callOptions = (): LanguageModelV4CallOptions => ({
 describe('an adapter without shader-f16 offers no WebLLM model', () => {
   it('canLoad is false for every WebLLM row, and true on the same device with the feature', () => {
     for (const row of webllmAdapter.catalog) {
-      expect(canLoad(row, snapshot(noF16))).toBe(false);
+      expect(canLoad(row, snapshot(noF16), ALL_ENGINES)).toBe(false);
     }
-    expect(webllmAdapter.catalog.some((row) => canLoad(row, snapshot(roomy)))).toBe(true);
+    expect(webllmAdapter.catalog.some((row) => canLoad(row, snapshot(roomy), ALL_ENGINES))).toBe(true);
   });
 
   it('background preparation picks no target', () => {
     const byId = new Map(webllmAdapter.catalog.map((e) => [e.id, e]));
     const policy = { privacy: 'any', costCeiling: 'standard', minLocalQuality: 0 } as const;
-    expect(pickPrepTargets(byId, snapshot(roomy), policy, (e) => e.quality).length).toBeGreaterThan(0);
-    expect(pickPrepTargets(byId, snapshot(noF16), policy, (e) => e.quality)).toEqual([]);
+    expect(pickPrepTargets(byId, snapshot(roomy), policy, (e) => e.quality, ALL_ENGINES).length).toBeGreaterThan(0);
+    expect(pickPrepTargets(byId, snapshot(noF16), policy, (e) => e.quality, ALL_ENGINES)).toEqual([]);
   });
 
   it('a call with WebLLM only fails with an error that names the feature', async () => {
@@ -161,6 +161,7 @@ describe('an adapter without shader-f16 offers no WebLLM model', () => {
     if (small === undefined) throw new Error('the webllm catalog is empty');
     const resolved: string[] = [];
     const router = createRouter({
+      local: ALL_ENGINES,
       registry: { byId: new Map([[small.id, small]]), byProvider: new Map([[small.provider, [small]]]) },
       health: createHealth(),
       config: { privacy: 'any', costCeiling: 'standard', minLocalQuality: 0 },

@@ -35,6 +35,7 @@ import { probeBrowser } from '../src/probes/browser';
 import type { Registry, RegistryEntry } from '../src/registry';
 import { createRouter } from '../src/router';
 import { settle } from './helpers/fake-clock';
+import { ALL_ENGINES } from './helpers/local-engines';
 import { entry as cloudEntry } from './helpers/registry-entry';
 
 const call = (): LanguageModelV4CallOptions => ({
@@ -482,7 +483,7 @@ describe('with the default probe, an absent package reaches the caller as a name
       const local = adapter.catalog[0];
       if (local === undefined) throw new Error('the catalog is empty');
 
-      const probed = await withPromptApiGlobal(() => probeBrowser({}, { localAdapters: [adapter] }));
+      const probed = await withPromptApiGlobal(() => probeBrowser({ local: [adapter] }));
       const availability: AvailabilitySnapshot = { ...probed, device: capable.device };
 
       // The probe did not take the engine out: it is still a candidate.
@@ -507,6 +508,7 @@ describe('with the default probe, an absent package reaches the caller as a name
       events.on('attempt', (e) => attempts.push(e));
       const suffix = local.id.slice(adapter.id.length + 1);
       const router = createRouter({
+        local: ALL_ENGINES,
         registry,
         health,
         events,

@@ -9,6 +9,7 @@ import { createHealth } from '../src/health';
 import type { Registry, RegistryEntry } from '../src/registry';
 import { createRouter, type RouterDeps } from '../src/router';
 import { type ModelId, modelIdOrThrow } from '../src/types/branded';
+import { ALL_ENGINES } from './helpers/local-engines';
 
 /**
  * Mixed-provider cascade failover — the scenario the multi-adapter
@@ -67,6 +68,7 @@ function makeDeps(entries: readonly RegistryEntry[], models: Map<ModelId, Langua
   const registry: Registry = { byId: new Map(entries.map((e) => [e.id, e])), byProvider };
   return {
     registry,
+    local: ALL_ENGINES,
     health: createHealth(),
     config: { privacy: 'any', costCeiling: 'high' },
     now: () => 0,

@@ -4,6 +4,7 @@ import transformersJsCatalogJson from '../src/adapters/transformers-js-catalog.j
 import webllmCatalogJson from '../src/adapters/webllm-catalog.json';
 import { MissingPinnedModelError } from '../src/errors';
 import { settle } from './helpers/fake-clock';
+import { ALL_LOCAL } from './helpers/local-engines';
 import { offlineAnthropic } from './helpers/offline-provider';
 
 describe('control.with(overrides)', () => {
@@ -60,7 +61,7 @@ describe('control.current.degraded surfaces fallback selection', () => {
 
   it('degraded=true when current was picked via canLoad fallback (needs download)', () => {
     const r = aiRouter(
-      { providers: { local: true } },
+      { providers: { local: ALL_LOCAL } },
       {
         availability: {
           device: { hasGPU: true, gpuMaxBuffer: 2_000_000_000 },
@@ -75,7 +76,7 @@ describe('control.current.degraded surfaces fallback selection', () => {
 
   it('degraded=true when current was picked via last-resort ranked[0]', () => {
     const r = aiRouter(
-      { providers: { local: true } },
+      { providers: { local: ALL_LOCAL } },
       {
         availability: {
           device: { hasGPU: false, gpuMaxBuffer: 0 },
@@ -92,7 +93,7 @@ describe('control.current.degraded surfaces fallback selection', () => {
 describe('control.current fallback prefers loadable over ranked[0]', () => {
   it('Safari-like: no cache + no built-in + small GPU → picks highest-q webllm that fits VRAM + memory', () => {
     const r = aiRouter(
-      { providers: { local: true } },
+      { providers: { local: ALL_LOCAL } },
       {
         availability: {
           // 2GB GPU buffer + 16GB system RAM (8GB budget after headroom).
@@ -121,7 +122,7 @@ describe('control.current fallback prefers loadable over ranked[0]', () => {
     // No GPU, no transformers-js, no prompt-api, no cloud configured. Every local
     // entry fails canLoad. Last-resort fallback hits ranked[0].
     const r = aiRouter(
-      { providers: { local: true } },
+      { providers: { local: ALL_LOCAL } },
       {
         availability: {
           device: { hasGPU: false, gpuMaxBuffer: 0 },

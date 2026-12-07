@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'bun:test';
 import type { LanguageModelV4CallOptions } from '@ai-sdk/provider';
 import { aiRouter, type UpgradeEvent } from '../src';
-import { anthropicAdapter, transformersJsAdapter, webllmAdapter } from '../src/adapters';
+import { anthropicAdapter } from '../src/adapters';
 import { type AvailabilitySnapshot, canLoad, fitsMemoryBudgetAtCtx } from '../src/availability';
 import { pickPrepTargets } from '../src/prep-targets';
 import { type ModelId, modelIdOrThrow } from '../src/types/branded';
+import { ALL_ENGINES, transformersJs, transformersJsAdapter, webllmAdapter } from './helpers/local-engines';
 import { offlineAnthropic } from './helpers/offline-provider';
 
 /**
@@ -31,7 +32,9 @@ if (transformersIds.length === 0 || webllmIds.length === 0) throw new Error('a l
 
 const idsOf = (availability: AvailabilitySnapshot): readonly ModelId[] =>
   // `byId` holds local entries only, so the policy argument drops nothing.
-  pickPrepTargets(byId, availability, { privacy: 'any', costCeiling: 'standard' }, (e) => e.quality).map((e) => e.id);
+  pickPrepTargets(byId, availability, { privacy: 'any', costCeiling: 'standard' }, (e) => e.quality, ALL_ENGINES).map(
+    (e) => e.id,
+  );
 const byQualityDesc = (ids: readonly ModelId[]): readonly ModelId[] =>
   [...ids].sort((a, b) => (byId.get(b)?.quality ?? 0) - (byId.get(a)?.quality ?? 0));
 
@@ -52,6 +55,7 @@ describe('which device gets a local model above the default floor', () => {
       { device: device(tabBudgetMB), cachedModels: new Set(), transformersJs: true },
       { privacy: 'any', costCeiling: 'standard' },
       (e) => e.quality,
+      ALL_ENGINES,
     ).map((e) => e.id);
 
   it('a device that reports 16 GB (a budget of 8192 MB) is offered Qwen3.5-2B, and nothing else', () => {
@@ -94,7 +98,7 @@ describe('pickPrepTargets', () => {
       cachedModels: new Set(),
       transformersJs: true,
     };
-    const loadable = localEntries.filter((e) => canLoad(e, tight)).map((e) => e.id);
+    const loadable = localEntries.filter((e) => canLoad(e, tight, ALL_ENGINES)).map((e) => e.id);
     if (loadable.length === 0 || loadable.length === localEntries.length) {
       throw new Error('the tight device no longer splits the local catalogs: adjust the fixture');
     }
@@ -116,7 +120,7 @@ describe('pickPrepTargets', () => {
     if (tooBigForBuffer.length === 0)
       throw new Error('no transformers.js entry exceeds the buffer: adjust the fixture');
     const expected = localEntries
-      .filter((e) => canLoad(e, smallBuffer) && (e.vramMB === null || e.vramMB <= bufferMB))
+      .filter((e) => canLoad(e, smallBuffer, ALL_ENGINES) && (e.vramMB === null || e.vramMB <= bufferMB))
       .map((e) => e.id);
 
     expect(idsOf(smallBuffer)).toEqual(byQualityDesc(expected));
@@ -128,7 +132,7 @@ describe('aiRouter() on a device whose snapshot does not say transformers.js is 
     const downloaded: ModelId[] = [];
     const upgrades: UpgradeEvent[] = [];
     const r = aiRouter(
-      { providers: { anthropic: offlineAnthropic, local: { transformersJs: true } } },
+      { providers: { anthropic: offlineAnthropic, local: [transformersJs] } },
       {
         availability: { device: roomyDevice, cachedModels: new Set() },
         loadEngine: async (id) => {

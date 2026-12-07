@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { ADAPTERS } from '../src/adapters';
+import { ADAPTERS } from './helpers/local-engines';
 
 /**
  * Every model id that an example or a document names must be in a catalog.

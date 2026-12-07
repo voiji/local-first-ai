@@ -12,6 +12,7 @@ import { createHealth } from '../src/health';
 import type { Registry, RegistryEntry } from '../src/registry';
 import { createRouter } from '../src/router';
 import { type ModelId, modelIdOrThrow } from '../src/types/branded';
+import { ALL_ENGINES } from './helpers/local-engines';
 
 const status503 = (): Response => new Response('', { status: 503, statusText: 'Service Unavailable' });
 
@@ -135,6 +136,7 @@ describe('end-to-end router failover with a real anthropic provider', () => {
     ]);
     const health = createHealth();
     const router = createRouter({
+      local: ALL_ENGINES,
       registry: buildRegistry([realAnthropicEntry, fakeFallbackEntry]),
       health,
       config: { privacy: 'any', costCeiling: 'high' },
@@ -160,6 +162,7 @@ describe('end-to-end router failover with a real anthropic provider', () => {
     });
     const models = new Map<ModelId, LanguageModelV4>([[realAnthropicEntry.id, realAnthropic('claude-sonnet-5-5')]]);
     const router = createRouter({
+      local: ALL_ENGINES,
       registry: buildRegistry([realAnthropicEntry]),
       health: createHealth(),
       config: { privacy: 'any', costCeiling: 'high' },

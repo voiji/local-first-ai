@@ -3,10 +3,10 @@ import { readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import * as v from 'valibot';
 import { aiRouter } from '../src';
-import { ADAPTERS } from '../src/adapters';
 import { type CatalogJsonEntry, CatalogJsonSchema, type CatalogStep } from '../src/adapters/catalog';
 import { EmptyCandidatePoolError } from '../src/errors';
 import { DEFAULT_MIN_LOCAL_QUALITY } from '../src/pipeline/constants';
+import { ADAPTERS } from './helpers/local-engines';
 import { offlineAnthropic, offlineFetch } from './helpers/offline-provider';
 
 /**

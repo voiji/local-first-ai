@@ -31,6 +31,7 @@ import { createHealth } from '../src/health';
 import type { Registry, RegistryEntry } from '../src/registry';
 import { createRouter } from '../src/router';
 import type { ModelId } from '../src/types/branded';
+import { ALL_ENGINES } from './helpers/local-engines';
 import { entry as cloudEntry } from './helpers/registry-entry';
 
 const okResult = (text: string): LanguageModelV4GenerateResult => ({
@@ -794,6 +795,7 @@ describe('transformers-js: the router moves on from an unusable engine', () => {
     const attempts: AttemptEvent[] = [];
     events.on('attempt', (e) => attempts.push(e));
     const router = createRouter({
+      local: ALL_ENGINES,
       registry,
       health: createHealth(),
       // Both local models are cached and the device has a GPU, so they rank before

@@ -13,12 +13,17 @@
  * subscription time comes from get(). Seed from get(), update from subscribe().
  */
 import { aiRouter, probeBrowser } from 'ai-router';
+import { promptApi } from 'ai-router/prompt-api';
+import { transformersJs } from 'ai-router/transformers-js';
+import { webllm } from 'ai-router/webllm';
 import { env } from '../env';
+
+const local = [webllm, transformersJs, promptApi];
 
 // ❌ BAD — leak (return value discarded) AND stale (current read once).
 function bad() {
   const { control } = aiRouter(
-    { providers: { anthropic: env.ANTHROPIC_API_KEY, local: true } },
+    { providers: { anthropic: env.ANTHROPIC_API_KEY, local } },
   );
 
   // Leak: this listener is never removed.
@@ -33,9 +38,9 @@ function bad() {
 // ✅ GOOD — seed from get(), subscribe for changes, keep every unsubscribe,
 // tear them all down on teardown.
 async function good(onTeardown: (fn: () => void) => void) {
-  const availability = await probeBrowser();
+  const availability = await probeBrowser({ local });
   const { control } = aiRouter(
-    { providers: { anthropic: env.ANTHROPIC_API_KEY, local: true } },
+    { providers: { anthropic: env.ANTHROPIC_API_KEY, local } },
     { availability },
   );
 

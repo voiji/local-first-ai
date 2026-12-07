@@ -11,10 +11,14 @@
  */
 import { generateText } from 'ai';
 import { aiRouter, probeBrowser } from 'ai-router';
+import { promptApi } from 'ai-router/prompt-api';
+import { transformersJs } from 'ai-router/transformers-js';
+import { webllm } from 'ai-router/webllm';
 import { env } from './env';
 
+const local = [webllm, transformersJs, promptApi];
 const config = {
-  providers: { anthropic: env.ANTHROPIC_API_KEY, local: true },
+  providers: { anthropic: env.ANTHROPIC_API_KEY, local },
 };
 // Without this snapshot the router uses no local model, and no download
 // starts in any mode.
@@ -24,7 +28,7 @@ const config = {
 // and the default floor, a typical browser has no target today, and no
 // download starts.
 // See "What happens today" in README.md.
-const availability = await probeBrowser();
+const availability = await probeBrowser({ local });
 
 // Default (sequential) — prep starts AFTER the first generation settles.
 // Most consumers want this; the active call gets the full pipe.

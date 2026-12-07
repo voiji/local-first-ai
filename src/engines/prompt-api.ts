@@ -6,10 +6,10 @@
  * to it. The core entries do not reach it.
  */
 import { createPromptApiAdapter } from '../adapters/prompt-api';
-import type { LocalAdapter } from '../adapters/types';
+import type { LocalEngine } from '../adapters/types';
 
 /**
  * The one Prompt API engine of the page: one import of the package. Pass it in
  * `providers.local`. Two routers of one page share it.
  */
-export const promptApi: LocalAdapter = createPromptApiAdapter(() => import('@browser-ai/core'));
+export const promptApi: LocalEngine = createPromptApiAdapter(() => import('@browser-ai/core'));

@@ -11,7 +11,7 @@ import {
   RouterError,
   type UpgradeEvent,
 } from '../src';
-import { anthropicAdapter, promptApiAdapter, webllmAdapter } from '../src/adapters';
+import { anthropicAdapter } from '../src/adapters';
 import { type AvailabilitySnapshot, canLoad } from '../src/availability';
 import { resolveConfig } from '../src/config';
 import { createEvents } from '../src/events';
@@ -24,6 +24,7 @@ import { createRouter, pickCandidates, type RouterDeps } from '../src/router';
 import type { ModelId } from '../src/types/branded';
 import { arbitraryAvailabilityWithCache, arbitraryEntry } from './arbitraries';
 import { untilEvent, untilSignal } from './helpers/await-signal';
+import { ALL_ENGINES, promptApi, promptApiAdapter, webllm, webllmAdapter } from './helpers/local-engines';
 import { offlineAnthropic } from './helpers/offline-provider';
 import { entry } from './helpers/registry-entry';
 
@@ -270,6 +271,7 @@ describe('the floor in the router', () => {
   });
   const deps = (overrides: Partial<RouterDeps>): RouterDeps => ({
     registry: buildRegistry([weak, strong, c]),
+    local: ALL_ENGINES,
     health: createHealth(),
     config: { privacy: 'any', costCeiling: 'standard', minLocalQuality: 0.5 },
     availability: cached(weak, strong),
@@ -734,7 +736,7 @@ describe('the floor in the router', () => {
 const midDevice = { hasGPU: true, gpuMaxBuffer: 2_000 * MIB, memoryGB: 16, tabBudgetMB: 5_000 };
 const midSnapshot: AvailabilitySnapshot = { device: midDevice, cachedModels: new Set<ModelId>() };
 const webllmByQuality = [...webllmAdapter.catalog].sort((a, b) => b.quality - a.quality);
-const bestFitting = webllmByQuality.find((e) => canLoad(e, midSnapshot));
+const bestFitting = webllmByQuality.find((e) => canLoad(e, midSnapshot, ALL_ENGINES));
 const cloudBest = [...anthropicAdapter.catalog].filter((e) => !e.frontier).sort((a, b) => b.quality - a.quality)[0];
 const nano = promptApiAdapter.catalog[0];
 if (bestFitting === undefined || cloudBest === undefined || nano === undefined) {
@@ -752,7 +754,7 @@ const cachedOnMid = (...ids: readonly ModelId[]): AvailabilitySnapshot => ({
   cachedModels: new Set(ids),
 });
 
-const withCloudAndWebllm = { anthropic: offlineAnthropic, local: { webllm: true } } as const;
+const withCloudAndWebllm = { anthropic: offlineAnthropic, local: [webllm] } as const;
 
 describe('the floor through aiRouter()', () => {
   it('a cached local model below the floor is not current and not a candidate, the cloud is', () => {
@@ -794,10 +796,7 @@ describe('the floor through aiRouter()', () => {
     const availability = cachedOnMid(weakest.id);
 
     const withCloud = aiRouter({ providers: withCloudAndWebllm, quality: notANumber }, { availability, prep: 'off' });
-    const localOnly = aiRouter(
-      { providers: { local: { webllm: true } }, quality: notANumber },
-      { availability, prep: 'off' },
-    );
+    const localOnly = aiRouter({ providers: { local: [webllm] }, quality: notANumber }, { availability, prep: 'off' });
 
     expect(withCloud.control.current.get()).toEqual({
       id: cloudBest.id,
@@ -828,7 +827,7 @@ describe('the floor through aiRouter()', () => {
   });
 
   it('the built-in Prompt API model follows the same rule', () => {
-    const withNano = { anthropic: offlineAnthropic, local: { promptApi: true } } as const;
+    const withNano = { anthropic: offlineAnthropic, local: [promptApi] } as const;
     const availability: AvailabilitySnapshot = { device: midDevice, cachedModels: new Set(), promptApi: true };
     if (nano.quality <= 0.01) throw new Error('the Prompt API quality leaves no room below it: adjust the fixture');
 
@@ -947,7 +946,7 @@ describe('preparation targets and the floor', () => {
     entries: readonly RegistryEntry[],
     config: PolicyConfig,
     score: (e: RegistryEntry) => number = catalogScore,
-  ): readonly string[] => idsOf(pickPrepTargets(byIdOf(...entries), snapshot, config, score));
+  ): readonly string[] => idsOf(pickPrepTargets(byIdOf(...entries), snapshot, config, score, ALL_ENGINES));
 
   it('offers no entry below the floor while a cloud entry is eligible', () => {
     expect(targets([weak, strong, c], policy({ minLocalQuality: 0.5 }))).toEqual([strong.id]);
@@ -1029,7 +1028,7 @@ describe('preparation through aiRouter() and the floor', () => {
   });
 
   it('a local-only router downloads the best model that fits, below the floor or not', async () => {
-    const localOnly = { local: { webllm: true } } as const;
+    const localOnly = { local: [webllm] } as const;
 
     expect(await prepared({ providers: localOnly, minLocalQuality: floorAbove })).toEqual([bestFitting.id]);
     expect(await prepared({ providers: withCloudAndWebllm, privacy: 'local', minLocalQuality: floorAbove })).toEqual([
@@ -1039,7 +1038,7 @@ describe('preparation through aiRouter() and the floor', () => {
 });
 
 describe('control.current.belowFloor', () => {
-  const localOnly = { local: { webllm: true } } as const;
+  const localOnly = { local: [webllm] } as const;
   const off = { availability: midSnapshot, prep: 'off' } as const;
   const bestLocal = { id: bestFitting.id, provider: 'webllm', local: true } as const;
 
@@ -1110,10 +1109,7 @@ describe('control.current.belowFloor', () => {
 
   it('is true for the built-in model on a local-only router with a floor above it', () => {
     const availability: AvailabilitySnapshot = { device: midDevice, cachedModels: new Set(), promptApi: true };
-    const r = aiRouter(
-      { providers: { local: { promptApi: true } }, minLocalQuality: nano.quality + 0.01 },
-      { availability },
-    );
+    const r = aiRouter({ providers: { local: [promptApi] }, minLocalQuality: nano.quality + 0.01 }, { availability });
 
     expect(r.control.current.get()).toEqual({
       id: nano.id,

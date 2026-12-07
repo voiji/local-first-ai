@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
-import { ADAPTERS } from '../src/adapters';
 import type { CloudAdapter, CloudProviderName } from '../src/adapters/types';
+import { ADAPTERS } from './helpers/local-engines';
 
 /**
  * What a consumer relies on from a cloud adapter: the request goes to the

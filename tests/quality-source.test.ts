@@ -2,9 +2,9 @@ import { describe, expect, it } from 'bun:test';
 import { readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import * as v from 'valibot';
-import { ADAPTERS } from '../src/adapters';
 import { type CatalogJsonEntry, CatalogJsonSchema } from '../src/adapters/catalog';
 import type { QualitySource } from '../src/registry';
+import { ADAPTERS } from './helpers/local-engines';
 
 const VALID_SOURCES: ReadonlyArray<QualitySource> = ['published', 'estimated', 'tier'];
 /** The values of the old benchmark-fed catalogs. The catalog schema refuses them now. */

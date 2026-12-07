@@ -1,6 +1,6 @@
-import { ADAPTERS, ALL_LOCAL_ENGINES } from './adapters';
+import { CLOUD_ADAPTERS } from './adapters';
 import { isLocalEngineId } from './adapters/local-catalogs';
-import type { LocalAdapter, LocalEngines } from './adapters/types';
+import type { LocalAdapter, LocalEngineId, LocalEngines } from './adapters/types';
 import { fitsMemoryBudget, fitsMemoryBudgetAtCtx, type LoadedModels } from './memory-budget';
 import { type DeviceCapabilities, NO_DEVICE } from './probes/device';
 import type { RegistryEntry } from './registry';
@@ -26,6 +26,13 @@ export interface AvailabilitySnapshot {
    * nothing is loaded.
    */
   readonly loadedModels?: LoadedModels;
+  /**
+   * The engines that `probeBrowser` asked. `probeBrowser` always sets it, and
+   * `aiRouter()` refuses a `providers.local` with an engine that is not here:
+   * the snapshot then says nothing true about that engine. A snapshot built by
+   * hand has none, and then `aiRouter()` checks nothing.
+   */
+  readonly probedEngines?: ReadonlySet<LocalEngineId>;
 }
 
 export const NO_AVAILABILITY: AvailabilitySnapshot = {
@@ -51,14 +58,11 @@ export const NO_AVAILABILITY: AvailabilitySnapshot = {
  * unconditionally available. A local entry whose engine is not in `local`
  * cannot load, and nor can an entry of a provider this build does not know.
  */
-export function canLoad(
-  entry: RegistryEntry,
-  av: AvailabilitySnapshot,
-  local: LocalEngines = ALL_LOCAL_ENGINES,
-): boolean {
+export function canLoad(entry: RegistryEntry, av: AvailabilitySnapshot, local: LocalEngines): boolean {
   const engine = engineOf(entry, local);
   if (engine === 'cloud') return true;
-  return engine !== undefined && engine.canLoadEntry(entry, av);
+  if (engine === undefined) return false;
+  return engine.canLoadEntry(entry, av);
 }
 
 /**
@@ -71,14 +75,11 @@ export function canLoad(
  * the "currently usable" gate that runs over already-eligible candidates.
  * A local entry whose engine is not in `local` is not available.
  */
-export function isAvailable(
-  entry: RegistryEntry,
-  av: AvailabilitySnapshot,
-  local: LocalEngines = ALL_LOCAL_ENGINES,
-): boolean {
+export function isAvailable(entry: RegistryEntry, av: AvailabilitySnapshot, local: LocalEngines): boolean {
   const engine = engineOf(entry, local);
   if (engine === 'cloud') return true;
-  return engine !== undefined && engine.isEntryAvailable(entry, av);
+  if (engine === undefined) return false;
+  return engine.isEntryAvailable(entry, av);
 }
 
 /**
@@ -88,5 +89,5 @@ export function isAvailable(
  */
 function engineOf(entry: RegistryEntry, local: LocalEngines): LocalAdapter | 'cloud' | undefined {
   if (isLocalEngineId(entry.provider)) return local.get(entry.provider);
-  return ADAPTERS.some((a) => a.kind === 'cloud' && a.id === entry.provider) ? 'cloud' : undefined;
+  return CLOUD_ADAPTERS.some((a) => a.id === entry.provider) ? 'cloud' : undefined;
 }

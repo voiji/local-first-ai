@@ -11,7 +11,7 @@
  * application with code splitting downloads it only then.
  */
 import { createTransformersJsAdapter } from '../adapters/transformers-js';
-import type { LocalAdapter } from '../adapters/types';
+import type { LocalEngine } from '../adapters/types';
 import { PAGE_LOADED_MODELS } from '../memory-budget';
 
 /**
@@ -20,7 +20,7 @@ import { PAGE_LOADED_MODELS } from '../memory-budget';
  * record of loaded models. Pass it in `providers.local`. Two routers of one page
  * share it.
  */
-export const transformersJs: LocalAdapter = createTransformersJsAdapter(
+export const transformersJs: LocalEngine = createTransformersJsAdapter(
   undefined,
   () => import('@browser-ai/transformers-js'),
   PAGE_LOADED_MODELS,

@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'bun:test';
-import { promptApiAdapter, transformersJsAdapter, webllmAdapter } from '../src/adapters';
 import { LOCAL_CATALOGS } from '../src/adapters/local-catalogs';
 import type { LocalEngines } from '../src/adapters/types';
 import { type AvailabilitySnapshot, canLoad, isAvailable, NO_AVAILABILITY } from '../src/availability';
 import { resolveConfig } from '../src/config';
 import type { RegistryEntry } from '../src/registry';
+import { promptApi, promptApiAdapter, transformersJsAdapter, webllm, webllmAdapter } from './helpers/local-engines';
 import { entry } from './helpers/registry-entry';
 
 /**
@@ -47,7 +47,7 @@ describe('the gates read the map of engines', () => {
 
 describe('resolveConfig builds the map of engines', () => {
   it('holds the enabled engines in the fixed order', () => {
-    const resolved = resolveConfig({ providers: { local: { promptApi: true, webllm: true } } });
+    const resolved = resolveConfig({ providers: { local: [promptApi, webllm] } });
     expect([...resolved.localEngines.keys()]).toEqual(['webllm', 'prompt-api']);
     expect(resolved.localEngines.get('webllm')).toBe(webllmAdapter);
   });

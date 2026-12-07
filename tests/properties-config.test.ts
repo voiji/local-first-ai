@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'bun:test';
 import * as fc from 'fast-check';
 import * as v from 'valibot';
-import { LOCAL_ADAPTER_TO_KEY, resolveConfig } from '../src/config';
+import type { LocalEngine, LocalEngineId } from '../src/adapters/types';
+import { resolveConfig } from '../src/config';
 import { InvalidProviderConfigError } from '../src/errors';
-import { type Config, ConfigSchema, type LocalProviderConfig } from '../src/schemas';
+import { type Config, ConfigSchema } from '../src/schemas';
+import { ALL_LOCAL } from './helpers/local-engines';
 
 /**
  * Mutation-killing properties for src/config.ts and src/schemas.ts. Each
@@ -13,50 +15,36 @@ import { type Config, ConfigSchema, type LocalProviderConfig } from '../src/sche
 
 const CLOUD = ['anthropic', 'openai'] as const;
 
-const arbitraryLocalInput = (): fc.Arbitrary<boolean | LocalProviderConfig | undefined> =>
-  fc.oneof(
-    fc.constant(undefined),
-    fc.boolean(),
-    fc.record({ webllm: fc.boolean(), transformersJs: fc.boolean(), promptApi: fc.boolean() }, { requiredKeys: [] }),
-  );
+/** A list of engines as an application can pass it: any subset, in any order, with repeats. */
+const arbitraryLocalInput = (): fc.Arbitrary<readonly LocalEngine[] | undefined> =>
+  fc.option(fc.array(fc.constantFrom(...ALL_LOCAL), { maxLength: 5 }), { nil: undefined });
 
-function configWithLocal(local: boolean | LocalProviderConfig | undefined): Config {
+function configWithLocal(local: readonly LocalEngine[] | undefined): Config {
   return local === undefined ? { providers: { anthropic: 'sk-test' } } : { providers: { anthropic: 'sk-test', local } };
 }
 
+const FIXED_ORDER: readonly LocalEngineId[] = ['webllm', 'transformers-js', 'prompt-api'];
+
 describe('properties: resolveConfig local normalization', () => {
-  it('resolved local flags equal the model: undefined/false -> all off, true -> all on, object -> key ?? false', () => {
+  it('the resolved engine map holds each passed engine once, under its id, in the fixed order', () => {
     fc.assert(
       fc.property(arbitraryLocalInput(), (local) => {
-        const resolved = resolveConfig(configWithLocal(local)).providers.local;
-        if (local === undefined || local === false) {
-          expect(resolved).toEqual({ webllm: false, transformersJs: false, promptApi: false });
-        } else if (local === true) {
-          expect(resolved).toEqual({ webllm: true, transformersJs: true, promptApi: true });
-        } else {
-          expect(resolved).toEqual({
-            webllm: local.webllm ?? false,
-            transformersJs: local.transformersJs ?? false,
-            promptApi: local.promptApi ?? false,
-          });
+        const resolved = resolveConfig(configWithLocal(local)).localEngines;
+        const passed = new Set(local ?? []);
+        expect([...resolved.keys()]).toEqual(FIXED_ORDER.filter((id) => [...passed].some((e) => e.id === id)));
+        for (const [id, engine] of resolved) {
+          expect(engine.id).toBe(id);
+          expect(passed.has(engine)).toBe(true);
         }
       }),
       { numRuns: 100 },
     );
   });
 
-  it('an omitted local key resolves the same as local: false', () => {
-    expect(resolveConfig({ providers: { anthropic: 'sk-test' } }).providers.local).toEqual(
-      resolveConfig({ providers: { anthropic: 'sk-test', local: false } }).providers.local,
-    );
-  });
-
-  it('LOCAL_ADAPTER_TO_KEY maps every dashed adapter id to its camelCase key', () => {
-    expect(LOCAL_ADAPTER_TO_KEY).toEqual({
-      webllm: 'webllm',
-      'transformers-js': 'transformersJs',
-      'prompt-api': 'promptApi',
-    });
+  it('an omitted local key resolves the same as an empty list', () => {
+    expect([...resolveConfig({ providers: { anthropic: 'sk-test' } }).localEngines]).toEqual([
+      ...resolveConfig({ providers: { anthropic: 'sk-test', local: [] } }).localEngines,
+    ]);
   });
 });
 

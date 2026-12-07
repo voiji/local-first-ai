@@ -18,7 +18,7 @@
  *   1  one or more mismatches found
  *   2  network or schema error
  */
-import { ADAPTERS } from '../src/adapters';
+import { CLOUD_ADAPTERS } from '../src/adapters';
 import type { RegistryEntry } from '../src/registry';
 import { fetchProbeFacts, PROVIDER_PROBES, type ProviderProbe, type RemoteFacts } from './provider-probes';
 
@@ -99,7 +99,7 @@ async function main(): Promise<void> {
   let total = 0;
   for (const probe of PROVIDER_PROBES) {
     if (filterArg !== null && filterArg !== probe.id) continue;
-    const adapter = ADAPTERS.find((a) => a.id === probe.id);
+    const adapter = CLOUD_ADAPTERS.find((a) => a.id === probe.id);
     if (adapter === undefined || adapter.kind !== 'cloud') {
       console.log(`SKIP  ${probe.id}: adapter not registered or not a cloud adapter`);
       continue;

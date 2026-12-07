@@ -1,6 +1,6 @@
 import * as v from 'valibot';
-import { ADAPTERS, ALL_LOCAL_ENGINES } from './adapters';
-import type { CloudProviderName, LocalAdapter, LocalEngineId, LocalEngines } from './adapters/types';
+import { CLOUD_ADAPTERS } from './adapters';
+import type { CloudProviderName, LocalEngine, LocalEngineId, LocalEngines } from './adapters/types';
 import {
   EmptyCandidatePoolError,
   InvalidProviderConfigError,
@@ -9,72 +9,45 @@ import {
 } from './errors';
 import { normalizeQuality, type QualityFn } from './quality';
 import { buildRegistry, type Registry } from './registry';
-import { type Config, ConfigSchema, type LocalProviderConfig, type ProviderApiConfig } from './schemas';
+import { type Config, ConfigSchema, type ProviderApiConfig } from './schemas';
+import { modelId } from './types/branded';
 
-function normalizeLocal(input: boolean | LocalProviderConfig | undefined): ResolvedLocalConfig {
-  if (input === undefined || input === false) {
-    return { webllm: false, transformersJs: false, promptApi: false };
-  }
-  if (input === true) {
-    return { webllm: true, transformersJs: true, promptApi: true };
-  }
-  return {
-    webllm: input.webllm ?? false,
-    transformersJs: input.transformersJs ?? false,
-    promptApi: input.promptApi ?? false,
-  };
-}
+/** The order of the local engines in the registry, after the cloud providers. */
+const LOCAL_ENGINE_ORDER: readonly LocalEngineId[] = ['webllm', 'transformers-js', 'prompt-api'];
 
 /**
- * The local engines that `local` enables, in a fixed order: webllm,
+ * The engines of `providers.local`, by id, in the fixed order webllm,
  * transformers.js, Prompt API. The registry puts their rows after the cloud
- * providers in this order. For now the engines are the singletons in
- * `ALL_LOCAL_ENGINES`.
+ * providers in this order. An engine given twice counts once. Two different
+ * objects with one id are refused: the router could keep only one, and which
+ * one is no choice to make in silence.
  */
-function enginesOf(local: ResolvedLocalConfig): LocalEngines {
-  const out = new Map<LocalEngineId, LocalAdapter>();
-  for (const engine of ALL_LOCAL_ENGINES.values()) {
-    const key = LOCAL_ADAPTER_TO_KEY[engine.id];
-    if (key !== undefined && local[key]) out.set(engine.id, engine);
+function enginesOf(local: readonly LocalEngine[]): LocalEngines {
+  const byId = new Map<LocalEngineId, LocalEngine>();
+  for (const engine of local) {
+    const held = byId.get(engine.id);
+    if (held !== undefined && held !== engine) {
+      throw new InvalidProviderConfigError(
+        'providers.local',
+        `two different engines have the id '${engine.id}'. Pass the one engine of its subpath, once.`,
+      );
+    }
+    byId.set(engine.id, engine);
+  }
+  const out = new Map<LocalEngineId, LocalEngine>();
+  for (const id of LOCAL_ENGINE_ORDER) {
+    const engine = byId.get(id);
+    if (engine !== undefined) out.set(id, engine);
   }
   return out;
 }
 
-function anyLocalEnabled(local: ResolvedLocalConfig): boolean {
-  return local.webllm || local.transformersJs || local.promptApi;
-}
-
-import { modelId } from './types/branded';
-
-/**
- * Normalized per-adapter local opt-in. All three keys are always
- * present (true | false). Resolved from the polymorphic Config.local
- * input (undefined → all false; true → all true; object → keyed).
- */
-export interface ResolvedLocalConfig {
-  webllm: boolean;
-  transformersJs: boolean;
-  promptApi: boolean;
-}
-
-/**
- * Map dashed adapter ids (the runtime/registry form) to the camelCase
- * keys consumers pass on `Config.providers.local`. Used by createBuilders
- * to look up whether a given local adapter is opted in. Centralizes the
- * dashed↔camelCase mapping so future local adapters add one entry here.
- */
-export const LOCAL_ADAPTER_TO_KEY: Readonly<Record<string, keyof ResolvedLocalConfig | undefined>> = {
-  webllm: 'webllm',
-  'transformers-js': 'transformersJs',
-  'prompt-api': 'promptApi',
-};
-
 export interface ResolvedConfig {
   registry: Registry;
   /**
-   * The local engines of this router, by id, in the fixed order webllm,
-   * transformers.js, Prompt API. The gates (`canLoad`, `isAvailable`) and
-   * the builders read them here.
+   * The local engines of this router (`providers.local`), by id, in the fixed
+   * order webllm, transformers.js, Prompt API. The gates (`canLoad`,
+   * `isAvailable`) and the builders read them here.
    */
   localEngines: LocalEngines;
   providers: {
@@ -89,7 +62,6 @@ export interface ResolvedConfig {
     sambanova?: ProviderApiConfig;
     hyperbolic?: ProviderApiConfig;
     mistral?: ProviderApiConfig;
-    local: ResolvedLocalConfig;
   };
   privacy: 'local' | 'any';
   costCeiling: 'standard' | 'high';
@@ -114,11 +86,10 @@ export interface ResolvedConfig {
 }
 
 /**
- * Cloud-provider ids known to this build. Derived from `ADAPTERS`
- * filtered by `kind === 'cloud'` so a new cloud adapter automatically
- * becomes resolvable without touching this file.
+ * Cloud-provider ids known to this build. Derived from `CLOUD_ADAPTERS` so a
+ * new cloud adapter automatically becomes resolvable without touching this file.
  */
-const CLOUD_PROVIDERS: readonly CloudProviderName[] = ADAPTERS.filter((a) => a.kind === 'cloud').map((a) => a.id);
+const CLOUD_PROVIDERS: readonly CloudProviderName[] = CLOUD_ADAPTERS.map((a) => a.id);
 
 /**
  * Strings that look like API keys but aren't. The router would happily
@@ -208,9 +179,8 @@ export function resolveConfig(input: unknown): ResolvedConfig {
   }
 
   const cfg = parsed.output;
-  const local = normalizeLocal(cfg.providers.local);
   const enabled: string[] = [];
-  const providers: ResolvedConfig['providers'] = { local };
+  const providers: ResolvedConfig['providers'] = {};
 
   for (const key of Object.keys(cfg.providers)) {
     const name = CLOUD_PROVIDERS.find((n) => n === key);
@@ -228,7 +198,7 @@ export function resolveConfig(input: unknown): ResolvedConfig {
     enabled.push(name);
   }
 
-  const localEngines = enginesOf(local);
+  const localEngines = enginesOf(cfg.providers.local ?? []);
   enabled.push(...localEngines.keys());
 
   if (enabled.length === 0) {
@@ -246,9 +216,9 @@ export function resolveConfig(input: unknown): ResolvedConfig {
   const localPreference = cfg.localPreference ?? 'latency';
   const costPreference = cfg.costPreference ?? 'quality';
 
-  if (privacy === 'local' && !anyLocalEnabled(local)) {
+  if (privacy === 'local' && localEngines.size === 0) {
     throw new EmptyCandidatePoolError(
-      "privacy: 'local' requires at least one local engine enabled (set providers.local: true, or e.g. { webllm: true })",
+      "privacy: 'local' requires at least one local engine (import { webllm } from 'ai-router/webllm', then providers: { local: [webllm] })",
     );
   }
 

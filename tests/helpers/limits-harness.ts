@@ -12,6 +12,7 @@ import { createRouter, type RouterConfig, type RouterDeps } from '../../src/rout
 import type { ModelId } from '../../src/types/branded';
 import { createFakeClock, type FakeClock, settle } from './fake-clock';
 import { createFakeEngine, type FakeEngine } from './fake-engine';
+import { ALL_ENGINES } from './local-engines';
 import { entry } from './registry-entry';
 
 /**
@@ -150,6 +151,7 @@ export const harness = (
   const slow = opts.slow ?? createSlowMarks();
   const deps: RouterDeps = {
     registry: registryOf(entries),
+    local: ALL_ENGINES,
     health,
     ...(opts.listeners !== false && { slow, events }),
     config: { privacy: 'any', costCeiling: 'high', minLocalQuality: 0, ...opts.config },

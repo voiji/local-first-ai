@@ -7,6 +7,7 @@ import { createHealth } from '../src/health';
 import type { Registry, RegistryEntry } from '../src/registry';
 import { createRouter, type RouterDeps } from '../src/router';
 import { type ModelId, modelIdOrThrow } from '../src/types/branded';
+import { ALL_ENGINES } from './helpers/local-engines';
 
 /**
  * Failover scenarios the OpenRouter adapter unlocks:
@@ -73,6 +74,7 @@ function makeDeps(entries: readonly RegistryEntry[], models: Map<ModelId, Langua
   };
   return {
     registry,
+    local: ALL_ENGINES,
     health: createHealth(),
     config: { privacy: 'any', costCeiling: 'high' },
     now: () => 0,

@@ -10,6 +10,7 @@ import { BASELINE_CTX_TOKENS } from '../src/memory-budget';
 import { NO_DEVICE } from '../src/probes/device';
 import type { RegistryEntry } from '../src/registry';
 import { modelIdOrThrow } from '../src/types/branded';
+import { ALL_ENGINES } from './helpers/local-engines';
 
 const cloudEntry: RegistryEntry = {
   id: modelIdOrThrow('anthropic/claude-sonnet-5-5'),
@@ -51,18 +52,18 @@ const snapshot = (over: Partial<AvailabilitySnapshot> = {}): AvailabilitySnapsho
 
 describe('isAvailable', () => {
   it('cloud entries are always available regardless of probe state', () => {
-    expect(isAvailable(cloudEntry, NO_AVAILABILITY)).toBe(true);
-    expect(isAvailable(cloudEntry, snapshot({ device: { hasGPU: true, gpuMaxBuffer: 0 } }))).toBe(true);
+    expect(isAvailable(cloudEntry, NO_AVAILABILITY, ALL_ENGINES)).toBe(true);
+    expect(isAvailable(cloudEntry, snapshot({ device: { hasGPU: true, gpuMaxBuffer: 0 } }), ALL_ENGINES)).toBe(true);
   });
 
   it('webllm unavailable when device lacks GPU', () => {
     const av = snapshot({ cachedModels: new Set([webllmEntry.id]) });
-    expect(isAvailable(webllmEntry, av)).toBe(false);
+    expect(isAvailable(webllmEntry, av, ALL_ENGINES)).toBe(false);
   });
 
   it('webllm unavailable when not cached', () => {
     const av = snapshot({ device: { hasGPU: true, gpuMaxBuffer: 4_000_000_000 } });
-    expect(isAvailable(webllmEntry, av)).toBe(false);
+    expect(isAvailable(webllmEntry, av, ALL_ENGINES)).toBe(false);
   });
 
   it('webllm unavailable when vramMB exceeds gpuMaxBuffer', () => {
@@ -70,7 +71,7 @@ describe('isAvailable', () => {
       device: { hasGPU: true, gpuMaxBuffer: 100_000_000 }, // 100 MB — too small for 879 MB model
       cachedModels: new Set([webllmEntry.id]),
     });
-    expect(isAvailable(webllmEntry, av)).toBe(false);
+    expect(isAvailable(webllmEntry, av, ALL_ENGINES)).toBe(false);
   });
 
   it('webllm available when GPU+vram suffices and model is cached', () => {
@@ -78,7 +79,7 @@ describe('isAvailable', () => {
       device: { hasGPU: true, gpuMaxBuffer: 4_000_000_000 },
       cachedModels: new Set([webllmEntry.id]),
     });
-    expect(isAvailable(webllmEntry, av)).toBe(true);
+    expect(isAvailable(webllmEntry, av, ALL_ENGINES)).toBe(true);
   });
 
   it('webllm available with vramMB null treated as unrestricted', () => {
@@ -87,7 +88,7 @@ describe('isAvailable', () => {
       device: { hasGPU: true, gpuMaxBuffer: 1 }, // tiny buffer, but no constraint
       cachedModels: new Set([noVram.id]),
     });
-    expect(isAvailable(noVram, av)).toBe(true);
+    expect(isAvailable(noVram, av, ALL_ENGINES)).toBe(true);
   });
 
   describe('transformers-js memory gate', () => {
@@ -113,7 +114,7 @@ describe('isAvailable', () => {
         transformersJs: true,
         device: { hasGPU: false, gpuMaxBuffer: 0, memoryGB: 1 },
       });
-      expect(isAvailable(tjsEntry(undefined), av)).toBe(true);
+      expect(isAvailable(tjsEntry(undefined), av, ALL_ENGINES)).toBe(true);
     });
 
     it('unavailable when peakMemoryMB exceeds 50% of memoryGB', () => {
@@ -121,7 +122,7 @@ describe('isAvailable', () => {
         transformersJs: true,
         device: { hasGPU: false, gpuMaxBuffer: 0, memoryGB: 4 }, // budget = 2048 MB
       });
-      expect(isAvailable(tjsEntry(3000), av)).toBe(false);
+      expect(isAvailable(tjsEntry(3000), av, ALL_ENGINES)).toBe(false);
     });
 
     it('available when peakMemoryMB fits 50% of memoryGB', () => {
@@ -129,7 +130,7 @@ describe('isAvailable', () => {
         transformersJs: true,
         device: { hasGPU: false, gpuMaxBuffer: 0, memoryGB: 8 }, // budget = 4096 MB
       });
-      expect(isAvailable(tjsEntry(3000), av)).toBe(true);
+      expect(isAvailable(tjsEntry(3000), av, ALL_ENGINES)).toBe(true);
     });
 
     it('falls back to 4GB conservative default when memoryGB undefined (Safari)', () => {
@@ -138,8 +139,8 @@ describe('isAvailable', () => {
         device: { hasGPU: false, gpuMaxBuffer: 0 }, // no memoryGB — Safari/Firefox shape
       });
       // 4GB fallback × 0.5 headroom = 2048 MB budget
-      expect(isAvailable(tjsEntry(3000), av)).toBe(false);
-      expect(isAvailable(tjsEntry(1500), av)).toBe(true);
+      expect(isAvailable(tjsEntry(3000), av, ALL_ENGINES)).toBe(false);
+      expect(isAvailable(tjsEntry(1500), av, ALL_ENGINES)).toBe(true);
     });
 
     it('still unavailable when transformersJs flag is false even if memory fits', () => {
@@ -147,7 +148,7 @@ describe('isAvailable', () => {
         transformersJs: false,
         device: { hasGPU: false, gpuMaxBuffer: 0, memoryGB: 16 },
       });
-      expect(isAvailable(tjsEntry(1000), av)).toBe(false);
+      expect(isAvailable(tjsEntry(1000), av, ALL_ENGINES)).toBe(false);
     });
 
     it('honors tabBudgetMB over the memoryGB heuristic when set (Safari cap)', () => {
@@ -158,8 +159,8 @@ describe('isAvailable', () => {
       });
       // memoryGB×0.5 would say 8192MB budget → 3000MB peak fits.
       // tabBudgetMB=1500 says no.
-      expect(isAvailable(tjsEntry(3000), av)).toBe(false);
-      expect(isAvailable(tjsEntry(1200), av)).toBe(true);
+      expect(isAvailable(tjsEntry(3000), av, ALL_ENGINES)).toBe(false);
+      expect(isAvailable(tjsEntry(1200), av, ALL_ENGINES)).toBe(true);
     });
   });
 
@@ -232,8 +233,8 @@ describe('canLoad', () => {
       device: { hasGPU: true, gpuMaxBuffer: 4_000_000_000 },
       cachedModels: new Set(),
     });
-    expect(canLoad(webllmEntry, av)).toBe(true);
-    expect(isAvailable(webllmEntry, av)).toBe(false);
+    expect(canLoad(webllmEntry, av, ALL_ENGINES)).toBe(true);
+    expect(isAvailable(webllmEntry, av, ALL_ENGINES)).toBe(false);
   });
 
   it('webllm exceeding VRAM cap cannot be loaded', () => {
@@ -241,10 +242,10 @@ describe('canLoad', () => {
       device: { hasGPU: true, gpuMaxBuffer: 100_000_000 }, // 100 MB
       cachedModels: new Set(),
     });
-    expect(canLoad(webllmEntry, av)).toBe(false);
+    expect(canLoad(webllmEntry, av, ALL_ENGINES)).toBe(false);
   });
 
   it('cloud entries always canLoad', () => {
-    expect(canLoad(cloudEntry, NO_AVAILABILITY)).toBe(true);
+    expect(canLoad(cloudEntry, NO_AVAILABILITY, ALL_ENGINES)).toBe(true);
   });
 });

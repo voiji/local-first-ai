@@ -23,6 +23,7 @@ import { untilEvent } from './helpers/await-signal';
 import { createFakeClock, type FakeClock, settle } from './helpers/fake-clock';
 import { createFakeEngine, type FakeEngine } from './helpers/fake-engine';
 import { call, readAll, stateOf } from './helpers/limits-harness';
+import { webllm, withBuilder } from './helpers/local-engines';
 
 /**
  * The stall limit and the speed floor, seen from `aiRouter()`: the two keys of
@@ -99,18 +100,8 @@ const rig = (
     {
       providers: {
         ...(opts.cloud !== false && { anthropic: { apiKey: 'sk-test', fetch: endpoint.fetch } }),
-        local: { webllm: true },
-      },
-      ...config,
-    },
-    {
-      availability: { device: opts.device ?? roomy, cachedModels: new Set(opts.cached) },
-      ...(prep !== 'default' && { prep }),
-      ...(opts.localWorkers !== undefined && { localWorkers: opts.localWorkers }),
-      internals: {
-        clock,
-        localBuilders: {
-          webllm: {
+        local: [
+          withBuilder(webllm, {
             languageModel: (suffix, ctx) => {
               built.push({ suffix, ctx });
               const made =
@@ -118,9 +109,16 @@ const rig = (
               engines.set(suffix, made);
               return made.model;
             },
-          },
-        },
+          }),
+        ],
       },
+      ...config,
+    },
+    {
+      availability: { device: opts.device ?? roomy, cachedModels: new Set(opts.cached) },
+      ...(prep !== 'default' && { prep }),
+      ...(opts.localWorkers !== undefined && { localWorkers: opts.localWorkers }),
+      internals: { clock },
     },
   );
   const suffixOf = (id: ModelId): string => id.slice('webllm/'.length);
@@ -478,7 +476,7 @@ describe('the upgrade event', () => {
   it('fires when a prepared local model becomes current', async () => {
     const endpoint = anthropicEndpoint();
     const r = aiRouter(
-      { providers: { anthropic: { apiKey: 'sk-test', fetch: endpoint.fetch }, local: { webllm: true } } },
+      { providers: { anthropic: { apiKey: 'sk-test', fetch: endpoint.fetch }, local: [webllm] } },
       {
         availability: { device: roomy, cachedModels: new Set<ModelId>() },
         loadEngine: async () => {},

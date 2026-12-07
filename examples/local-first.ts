@@ -11,15 +11,21 @@
  */
 import { generateText } from 'ai';
 import { aiRouter, allWebllmSuffixes, probeBrowser } from 'ai-router';
+import { promptApi } from 'ai-router/prompt-api';
+import { transformersJs } from 'ai-router/transformers-js';
+import { webllm } from 'ai-router/webllm';
 import { env } from './env';
 
 // `allWebllmSuffixes()` lists every WebLLM model of the bundled catalog,
 // without the `webllm/` prefix. This example asks about the Qwen3.5 models only.
 const webllmCandidates = allWebllmSuffixes().filter((suffix) => suffix.startsWith('Qwen3.5-'));
 
+// The engines of the router. `probeBrowser` asks the same engines.
+const local = [webllm, transformersJs, promptApi];
+
 const { model, control } = aiRouter(
-  { providers: { anthropic: env.ANTHROPIC_API_KEY, local: true } },
-  { availability: await probeBrowser({ webllmCandidates }) },
+  { providers: { anthropic: env.ANTHROPIC_API_KEY, local } },
+  { availability: await probeBrowser({ local, webllmCandidates }) },
 );
 
 // The local model is ready, and later calls run on the device.

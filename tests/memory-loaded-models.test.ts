@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import type { LanguageModelV4CallOptions, LanguageModelV4GenerateResult } from '@ai-sdk/provider';
 import { aiRouter } from '../src';
-import { transformersJsAdapter, webllmAdapter } from '../src/adapters';
 import type { LoadableModel } from '../src/adapters/serial-model';
 import { createTransformersJsAdapter } from '../src/adapters/transformers-js';
 import { createWebllmAdapter } from '../src/adapters/webllm';
@@ -13,6 +12,7 @@ import type { DeviceCapabilities } from '../src/probes/device';
 import type { Registry, RegistryEntry } from '../src/registry';
 import { pickCandidates, type RouterDeps } from '../src/router';
 import type { ModelId } from '../src/types/branded';
+import { ALL_ENGINES, transformersJsAdapter, webllm, webllmAdapter } from './helpers/local-engines';
 
 /**
  * Seen in Chrome 158 with no Worker: a preparation loaded Qwen3.5-4B while
@@ -109,7 +109,7 @@ async function webllmLoad(
 const NO_FLOOR = { privacy: 'any', costCeiling: 'standard', minLocalQuality: 0 } as const;
 const webllmById = new Map(webllmAdapter.catalog.map((e) => [e.id, e]));
 const prepIds = (av: AvailabilitySnapshot, byId: ReadonlyMap<ModelId, RegistryEntry> = webllmById): string[] =>
-  pickPrepTargets(byId, { ...av, cachedModels: new Set() }, NO_FLOOR, (e) => e.quality).map((e) => e.id);
+  pickPrepTargets(byId, { ...av, cachedModels: new Set() }, NO_FLOOR, (e) => e.quality, ALL_ENGINES).map((e) => e.id);
 
 const registryOf = (entries: readonly RegistryEntry[]): Registry => {
   const byProvider = new Map<RegistryEntry['provider'], RegistryEntry[]>();
@@ -119,6 +119,7 @@ const registryOf = (entries: readonly RegistryEntry[]): Registry => {
 const callIds = (av: AvailabilitySnapshot, entries: readonly RegistryEntry[] = webllmAdapter.catalog): string[] => {
   const deps: RouterDeps = {
     registry: registryOf(entries),
+    local: ALL_ENGINES,
     health: createHealth(),
     config: NO_FLOOR,
     availability: av,
@@ -164,7 +165,7 @@ describe('the adapters record a model when its load starts', () => {
 describe('with Qwen3.5-2B loaded on an 8192 MB budget', () => {
   it('2B never counts against itself: it still passes its own gate and stays call-eligible', async () => {
     const av = snapshot(8192, await webllmLoad([Q2]));
-    expect(canLoad(webllmRow(Q2), av)).toBe(true);
+    expect(canLoad(webllmRow(Q2), av, ALL_ENGINES)).toBe(true);
     expect(callIds(av)).toContain(webllmRow(Q2).id);
   });
 
@@ -228,8 +229,8 @@ describe('what stays loaded and counts', () => {
     record.started(tjsRowWithPeak(4529), false);
     const av = snapshot(8192, record.view);
     // 8192 - 4529 = 3663, below the 4324 of 2B.
-    expect(canLoad(webllmRow(Q2), av)).toBe(false);
-    expect(canLoad(webllmRow(SMOL), av)).toBe(true);
+    expect(canLoad(webllmRow(Q2), av, ALL_ENGINES)).toBe(false);
+    expect(canLoad(webllmRow(SMOL), av, ALL_ENGINES)).toBe(true);
   });
 
   it('two loaded models both count', () => {
@@ -238,8 +239,8 @@ describe('what stays loaded and counts', () => {
     record.started(webllmRow(Q08), false);
     // 12288 - 1256 - 4126 = 6906: 2B fits, 4B does not.
     const av = snapshot(12288, record.view);
-    expect(canLoad(webllmRow(Q2), av)).toBe(true);
-    expect(canLoad(webllmRow(Q4), av)).toBe(false);
+    expect(canLoad(webllmRow(Q2), av, ALL_ENGINES)).toBe(true);
+    expect(canLoad(webllmRow(Q4), av, ALL_ENGINES)).toBe(false);
   });
 
   it('two models that are both loaded do not shut each other out', () => {
@@ -250,8 +251,8 @@ describe('what stays loaded and counts', () => {
     record.started(webllmRow(Q2), false);
     record.started(webllmRow(Q08), false);
     const av = snapshot(8192, record.view);
-    expect(canLoad(webllmRow(Q2), av)).toBe(true);
-    expect(canLoad(webllmRow(Q08), av)).toBe(true);
+    expect(canLoad(webllmRow(Q2), av, ALL_ENGINES)).toBe(true);
+    expect(canLoad(webllmRow(Q08), av, ALL_ENGINES)).toBe(true);
     const ids = callIds(av);
     expect(ids).toContain(webllmRow(Q2).id);
     expect(ids).toContain(webllmRow(Q08).id);
@@ -274,11 +275,11 @@ describe('the record is kept per load, not per catalog id', () => {
     const second = record.started(webllmRow(Q2), false);
     // Counted once: 8192 - 4324 = 3868 leaves room for SmolLM2 (1256), not for 0.8B (4126).
     const av = snapshot(8192, record.view);
-    expect(canLoad(webllmRow(SMOL), av)).toBe(true);
-    expect(canLoad(webllmRow(Q08), av)).toBe(false);
+    expect(canLoad(webllmRow(SMOL), av, ALL_ENGINES)).toBe(true);
+    expect(canLoad(webllmRow(Q08), av, ALL_ENGINES)).toBe(false);
     second?.failed();
     expect([...record.view.keys()]).toEqual([webllmRow(Q2).id]);
-    expect(canLoad(webllmRow(Q08), snapshot(8192, record.view))).toBe(false);
+    expect(canLoad(webllmRow(Q08), snapshot(8192, record.view), ALL_ENGINES)).toBe(false);
   });
 
   it('a model with a load off a Worker is not on a Worker, whatever its other loads are', () => {
@@ -311,7 +312,7 @@ describe('the record is kept per load, not per catalog id', () => {
 });
 
 describe('aiRouter hands the page record to the gate', () => {
-  const config = { providers: { local: { webllm: true } } } as const;
+  const config = { providers: { local: [webllm] } } as const;
   const availableIds = (r: ReturnType<typeof aiRouter>): string[] =>
     r.control.candidates
       .get()
@@ -350,8 +351,8 @@ describe('the gate subtracts loaded models from the budget of a device with no t
       cachedModels: new Set<ModelId>(webllmAdapter.catalog.map((e) => e.id)),
       loadedModels: record.view,
     };
-    expect(canLoad(webllmRow(SMOL), av)).toBe(true);
-    expect(canLoad(webllmRow(Q08), av)).toBe(false);
+    expect(canLoad(webllmRow(SMOL), av, ALL_ENGINES)).toBe(true);
+    expect(canLoad(webllmRow(Q08), av, ALL_ENGINES)).toBe(false);
   });
 });
 
@@ -371,6 +372,6 @@ describe('a handle whose load already failed', () => {
     record.started(webllmRow(Q2), false);
     first?.failed();
     expect([...record.view.keys()]).toEqual([webllmRow(Q2).id]);
-    expect(canLoad(webllmRow(Q08), snapshot(8192, record.view))).toBe(false);
+    expect(canLoad(webllmRow(Q08), snapshot(8192, record.view), ALL_ENGINES)).toBe(false);
   });
 });

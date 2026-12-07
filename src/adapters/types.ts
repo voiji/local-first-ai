@@ -160,6 +160,17 @@ export interface LocalAdapter extends AdapterBase {
 export type Adapter = CloudAdapter | LocalAdapter;
 
 /**
+ * One local engine of this page. Get it from its subpath:
+ *   import { webllm } from 'ai-router/webllm';
+ *   import { transformersJs } from 'ai-router/transformers-js';
+ *   import { promptApi } from 'ai-router/prompt-api';
+ * Each subpath exports ONE instance for the page. Pass it in
+ * `providers.local` and in `probeBrowser({ local })`. The members of this type
+ * are internal and can change in a minor release.
+ */
+export type LocalEngine = LocalAdapter;
+
+/**
  * The local engines of one router, by id: the engines the application passed.
  * A local entry whose engine is not here cannot load and is not available.
  */

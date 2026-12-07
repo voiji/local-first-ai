@@ -8,6 +8,7 @@ import { createHealth } from '../src/health';
 import type { Registry, RegistryEntry } from '../src/registry';
 import { createRouter, type RouterDeps } from '../src/router';
 import type { ModelId } from '../src/types/branded';
+import { ALL_ENGINES } from './helpers/local-engines';
 import { entry } from './helpers/registry-entry';
 
 const buildRegistry = (entries: readonly RegistryEntry[]): Registry => {
@@ -57,6 +58,7 @@ const baseDeps = (overrides: Partial<RouterDeps> & { models?: Map<ModelId, Langu
   const registry = overrides.registry ?? buildRegistry([]);
   return {
     registry,
+    local: ALL_ENGINES,
     health: overrides.health ?? createHealth(),
     config: overrides.config ?? { privacy: 'any', costCeiling: 'high' },
     ...(overrides.availability !== undefined && { availability: overrides.availability }),

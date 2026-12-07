@@ -14,13 +14,16 @@
  */
 import { generateText } from 'ai';
 import { aiRouter } from 'ai-router';
+import { promptApi } from 'ai-router/prompt-api';
+import { transformersJs } from 'ai-router/transformers-js';
+import { webllm } from 'ai-router/webllm';
 import { env } from './env';
 
 const { model, control } = aiRouter({
   providers: {
     anthropic: env.ANTHROPIC_API_KEY,
     openai: env.OPENAI_API_KEY,
-    local: true,
+    local: [webllm, transformersJs, promptApi],
   },
 });
 

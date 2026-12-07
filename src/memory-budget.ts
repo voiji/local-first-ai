@@ -3,10 +3,9 @@ import type { RegistryEntry } from './registry';
 import type { ModelId, ProviderName } from './types/branded';
 
 /**
- * Memory-budget gates extracted out of availability.ts so adapter
- * files can use them without forming a runtime cycle (availability.ts
- * imports ADAPTERS, which loads each adapter file; adapters need
- * fitsMemoryBudget to implement per-engine canLoadEntry).
+ * Memory-budget gates, in a module of their own so that the local adapters
+ * can use them to implement `canLoadEntry` without importing availability.ts,
+ * which reads the router's engines.
  */
 
 /**
@@ -121,8 +120,8 @@ export function createLoadedModelsRecord(): LoadedModelsRecord {
 }
 
 /**
- * The one record of the page. `webllmAdapter` and `transformersJsAdapter` write
- * it, and `aiRouter` hands its view to the gate (`AvailabilitySnapshot.loadedModels`).
+ * The one record of the page. The engines `webllm` and `transformersJs`
+ * (`src/engines/*`) write it, and `aiRouter` hands its view to the gate (`AvailabilitySnapshot.loadedModels`).
  * An adapter that a test makes with `createWebllmAdapter` or
  * `createTransformersJsAdapter` gets a record of its own.
  */

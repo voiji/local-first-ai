@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'bun:test';
 import type { LanguageModelV4CallOptions } from '@ai-sdk/provider';
-import { transformersJsAdapter, webllmAdapter } from '../src/adapters';
 import type { LocalAdapter } from '../src/adapters/types';
 import { PAGE_LOADED_MODELS } from '../src/memory-budget';
+import { transformersJsAdapter, webllmAdapter } from './helpers/local-engines';
 
 /**
  * Review finding F5 (row ai-router-05f). The page's two engine singletons,

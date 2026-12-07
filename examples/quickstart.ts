@@ -14,22 +14,31 @@
  */
 import { streamText } from 'ai';
 import { aiRouter, type ControlCurrent, probeBrowser, RouterError } from 'ai-router';
+import { promptApi } from 'ai-router/prompt-api';
+import { transformersJs } from 'ai-router/transformers-js';
+import { webllm } from 'ai-router/webllm';
 import { env } from './env';
 
 // ---------------------------------------------------------------------------
 // Part 1. The core: make the router, call `streamText`, print the stream.
 // ---------------------------------------------------------------------------
 
+// The local engines. Each import is one engine. The router uses only the
+// engines in this list, and a bundle holds only the engines it imports.
+const local = [webllm, transformersJs, promptApi];
+
 // `probeBrowser()` reads the device: WebGPU, memory, and the models in the
-// browser cache. Without `availability`, the router uses no local model.
+// browser cache. It asks each engine in `local` which of its models are in
+// the cache, so pass it the same list as the router. Without `availability`,
+// the router uses no local model.
 //
 // `minLocalQuality: 0` turns the quality floor off, so that a browser page
 // shows the local path today. The cost: a small local model answers, and
 // its answers can be poor. Remove that line to get the default floor of
 // 0.5. The notes below say what happens in each case.
 const { model, control } = aiRouter(
-  { providers: { anthropic: env.ANTHROPIC_API_KEY, local: true }, minLocalQuality: 0 },
-  { availability: await probeBrowser() },
+  { providers: { anthropic: env.ANTHROPIC_API_KEY, local }, minLocalQuality: 0 },
+  { availability: await probeBrowser({ local }) },
 );
 const result = streamText({ model, prompt: 'Explain in two sentences what a router does.' });
 for await (const chunk of result.textStream) write(chunk);

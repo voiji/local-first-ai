@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'bun:test';
-import { promptApiAdapter, transformersJsAdapter, webllmAdapter } from '../src/adapters';
 import { isLocalEngineId, LOCAL_CATALOGS } from '../src/adapters/local-catalogs';
 import { buildRegistry } from '../src/registry';
+import { promptApiAdapter, transformersJsAdapter, webllmAdapter } from './helpers/local-engines';
 
 /**
  * The rows of a local engine are written once, in the core catalog module.

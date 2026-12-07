@@ -5,6 +5,7 @@ import type { LoadableModel } from '../src/adapters/serial-model';
 import { createWebllmAdapter } from '../src/adapters/webllm';
 import { createLoadedModelsRecord } from '../src/memory-budget';
 import { type ModelId, modelIdOrThrow } from '../src/types/branded';
+import { webllm, withBuilder } from './helpers/local-engines';
 
 /**
  * Review finding F2 (row ai-router-05f), the path of the Chrome 158
@@ -66,7 +67,7 @@ async function firstCallThenPrep(tabBudgetMB: number) {
   const record = createLoadedModelsRecord();
   const adapter = createWebllmAdapter((suffix) => fakeModel(suffix, loads), undefined, record);
   const { model, control } = aiRouter(
-    { providers: { local: { webllm: true } } },
+    { providers: { local: [withBuilder(webllm, adapter.createProvider())] } },
     {
       availability: {
         device: { hasGPU: true, gpuMaxBuffer: 64_000 * MIB, memoryGB: tabBudgetMB / 512, tabBudgetMB },
@@ -74,7 +75,6 @@ async function firstCallThenPrep(tabBudgetMB: number) {
         loadedModels: record.view,
       },
       prep: { mode: 'sequential', respectsConnection: false },
-      internals: { localBuilders: { webllm: adapter.createProvider() } },
     },
   );
   const deferred: PrepDeferredEvent[] = [];

@@ -129,11 +129,8 @@ export interface RouterDeps {
   readonly config: RouterConfig;
   /** Local-engine availability snapshot. Defaults to NO_AVAILABILITY (no GPU, no cache). */
   readonly availability?: AvailabilitySnapshot;
-  /**
-   * The local engines of this router: the gates ask them about their entries.
-   * Absent: every local engine of the page (a transitional default).
-   */
-  readonly local?: LocalEngines;
+  /** The local engines of this router: the gates ask them about their entries. */
+  readonly local: LocalEngines;
   /** Event emitter for `'attempt'` events. Optional; tests omit. */
   readonly events?: EventEmitter;
   resolveModel(entry: RegistryEntry): LanguageModelV4;

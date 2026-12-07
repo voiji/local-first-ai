@@ -1,12 +1,13 @@
 import { type LanguageModelV4, LoadSettingError } from '@ai-sdk/provider';
-import { ADAPTERS } from './adapters';
+import { CLOUD_ADAPTERS } from './adapters';
 import { buildContextOf } from './adapters/build-context';
-import type { BuildContext, LanguageModelBuilder, LocalAdapterId } from './adapters/types';
+import { isLocalEngineId } from './adapters/local-catalogs';
+import type { BuildContext, LanguageModelBuilder, LocalAdapterId, LocalEngines } from './adapters/types';
 import { type AvailabilitySnapshot, canLoad, isAvailable, NO_AVAILABILITY } from './availability';
 import { parseConfig, type ResolvedConfig, resolveConfig } from './config';
 import { type CrossTab, withCrossTab } from './cross-tab';
 import { addConnectionChangeListener, getNavigatorConnection } from './dom-glue';
-import { isLocalRefusal, LocalEngineUnusableError } from './errors';
+import { InvalidProviderConfigError, isLocalRefusal, LocalEngineUnusableError } from './errors';
 import {
   type AttemptAbortedEvent,
   type AttemptEvent,
@@ -36,6 +37,7 @@ import type { Config } from './schemas';
 import { createSignal, type Signal } from './signal';
 import { type ModelId, modelId } from './types/branded';
 
+export type { LocalEngine, LocalEngineId } from './adapters/types';
 export { type AvailabilitySnapshot, NO_AVAILABILITY } from './availability';
 export {
   type CrossTab,
@@ -99,7 +101,7 @@ export {
 export type { QualityConfig, QualityFn, RankContext } from './quality';
 export type { QualitySource, RegistryEntry } from './registry';
 export { DEFAULT_LOCAL_STALL_MS, DEFAULT_MIN_LOCAL_TOKENS_PER_SECOND } from './router';
-export type { Config, LocalProviderConfig, ProviderApiConfig, ProviderErrorShape } from './schemas';
+export type { Config, ProviderApiConfig, ProviderErrorShape } from './schemas';
 export type { Signal } from './signal';
 export { type ModelId, modelId, modelIdOrThrow, type ProviderName } from './types/branded';
 
@@ -328,19 +330,19 @@ export interface AiRouterOptions {
    * A Worker runs one model per page. Once a Worker of an engine holds
    * a model, every other model of that engine is refused with
    * `LocalWorkerHeldError` until the page reloads.
+   *
+   * A Worker for an engine that is not in `providers.local` throws
+   * `InvalidProviderConfigError` at construction.
    */
   readonly localWorkers?: Readonly<Partial<Record<LocalAdapterId, Worker>>>;
 
   /**
    * Test seam. Not part of the public surface, and it can change in any
-   * release. `localBuilders` replaces the provider of a local adapter by
-   * adapter id: the adapters' own providers need a browser. `clock` is the
-   * clock and the timer of the router and of a preparation, and the clock of
-   * `control`. Absent: the adapters' own providers, `Date.now` and the
+   * release. `clock` is the clock and the timer of the router and of a
+   * preparation, and the clock of `control`. Absent: `Date.now` and the
    * `setTimeout` of the page.
    */
   readonly internals?: {
-    readonly localBuilders?: Readonly<Partial<Record<string, LanguageModelBuilder>>>;
     readonly clock?: Pick<RouterDeps, 'now' | 'setTimer'>;
   };
 }
@@ -456,9 +458,48 @@ function normalizePrep(input: AiRouterOptions['prep']): ResolvedPrep {
   };
 }
 
+/**
+ * Refuses a setup where the application stated a local intent that the
+ * engines it passed cannot meet. A throw at construction, and no event: it is
+ * a programming error, the same on every device, and the application holds no
+ * listener yet.
+ *
+ *   - The snapshot came from `probeBrowser` (it names `probedEngines`) and did
+ *     not ask an engine of `providers.local`. It then says nothing true about
+ *     that engine: not supported, nothing cached.
+ *   - `localWorkers` gives a Worker to an engine that is not in
+ *     `providers.local`, or under a key that names no engine. Nothing would
+ *     ever use it.
+ *
+ * A snapshot built by hand has no `probedEngines`, and is not checked.
+ */
+function assertLocalWiring(local: LocalEngines, opts: AiRouterOptions): void {
+  const probed = opts.availability?.probedEngines;
+  if (probed !== undefined) {
+    for (const id of local.keys()) {
+      if (!probed.has(id)) {
+        throw new InvalidProviderConfigError(
+          'local',
+          `the engine '${id}' is in providers.local, and the availability snapshot came from probeBrowser without it. Pass the same list to probeBrowser({ local }).`,
+        );
+      }
+    }
+  }
+  for (const [id, worker] of Object.entries(opts.localWorkers ?? {})) {
+    if (worker === undefined) continue;
+    if (!(isLocalEngineId(id) && local.has(id))) {
+      throw new InvalidProviderConfigError(
+        'localWorkers',
+        `a Worker is given for the engine '${id}', which is not in providers.local. Pass the engine in providers.local, or drop the Worker.`,
+      );
+    }
+  }
+}
+
 export function aiRouter(input: Config, opts: AiRouterOptions = {}): { model: LanguageModelV4; control: Control } {
   const written = snapshotConfig(input);
   const resolved = resolveConfig(written);
+  assertLocalWiring(resolved.localEngines, opts);
   const initial = opts.availability ?? NO_AVAILABILITY;
   // Live snapshot — cachedModels is mutated when prep completes so the
   // router's next call routes to the freshly-cached entry. Shared by
@@ -475,7 +516,7 @@ export function aiRouter(input: Config, opts: AiRouterOptions = {}): { model: La
 
   const health = createHealth({ storage: createSessionHealthStorage(SESSION_HEALTH_KEY) });
   const clock = opts.internals?.clock ?? { now: () => Date.now() };
-  const builders = createBuilders(resolved, opts.internals);
+  const builders = createBuilders(resolved);
   const events = createEvents();
   // The preparation targets follow the root configuration: its policy, its
   // floor, and its `quality` override resolved outside any one call.
@@ -754,15 +795,14 @@ function defaultEngineLoader(
  */
 type Builders = ReadonlyMap<string, LanguageModelBuilder>;
 
-function createBuilders(resolved: ResolvedConfig, internals?: AiRouterOptions['internals']): Builders {
+function createBuilders(resolved: ResolvedConfig): Builders {
   const out = new Map<string, LanguageModelBuilder>();
-  for (const adapter of ADAPTERS) {
-    if (adapter.kind !== 'cloud') continue;
+  for (const adapter of CLOUD_ADAPTERS) {
     const cfg = resolved.providers[adapter.id];
     if (cfg !== undefined) out.set(adapter.id, adapter.createProvider(cfg));
   }
   for (const engine of resolved.localEngines.values()) {
-    out.set(engine.id, internals?.localBuilders?.[engine.id] ?? engine.createProvider());
+    out.set(engine.id, engine.createProvider());
   }
   return out;
 }

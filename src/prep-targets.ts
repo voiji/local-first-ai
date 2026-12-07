@@ -43,7 +43,7 @@ import type { ModelId } from './types/branded';
  * `transformersJsAdapter.canLoadEntry` rejects an entry whose `vramMB`
  * exceeds `gpuMaxBuffer`.
  *
- * `local` is the router's engines. Absent: every local engine of the page.
+ * `local` is the router's engines.
  *
  * Exported as a standalone module so tests can derive fixtures from
  * the same selection rule production uses. Not part of the public
@@ -54,7 +54,7 @@ export function pickPrepTargets(
   availability: AvailabilitySnapshot,
   config: PolicyConfig,
   score: ScoreFn,
-  local?: LocalEngines,
+  local: LocalEngines,
 ): readonly RegistryEntry[] {
   if (!availability.device.hasGPU) return [];
   const all = [...byId.values()];

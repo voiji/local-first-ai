@@ -1,4 +1,4 @@
-import type * as AiRouterModule from '../../src/index';
+import type * as AiRouterModule from '../bundle-entry';
 
 // The globals the fixture page (playwright/serve.ts) sets once its module
 // script has imported the browser bundle.

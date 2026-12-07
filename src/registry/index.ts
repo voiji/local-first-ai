@@ -1,4 +1,4 @@
-import { ADAPTERS } from '../adapters';
+import { CLOUD_ADAPTERS } from '../adapters';
 import { isLocalEngineId, LOCAL_CATALOGS } from '../adapters/local-catalogs';
 import type { ModelId, ProviderName } from '../types/branded';
 
@@ -125,7 +125,7 @@ export interface Registry {
  */
 function catalogOf(name: string): readonly RegistryEntry[] | undefined {
   if (isLocalEngineId(name)) return LOCAL_CATALOGS[name];
-  const adapter = ADAPTERS.find((a) => a.kind === 'cloud' && a.id === name);
+  const adapter = CLOUD_ADAPTERS.find((a) => a.id === name);
   return adapter?.catalog;
 }
 

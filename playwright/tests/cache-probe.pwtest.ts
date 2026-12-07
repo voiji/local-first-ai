@@ -81,10 +81,10 @@ function probe(page: Page): Promise<ProbeView> {
   return page.evaluate(async () => {
     const mod = window.aiRouter;
     if (!mod) throw new Error('ai-router bundle is not loaded');
-    const snapshot = await mod.probeBrowser();
+    const snapshot = await mod.probeBrowser({ local: [mod.webllm, mod.transformersJs, mod.promptApi] });
     // The cloud key is never used: no call is made on this router.
     const { control } = mod.aiRouter(
-      { providers: { anthropic: 'sk-test', local: { transformersJs: true } }, minLocalQuality: 0 },
+      { providers: { anthropic: 'sk-test', local: [mod.transformersJs] }, minLocalQuality: 0 },
       { availability: snapshot, prep: 'off' },
     );
     const cache = await caches.open('transformers-cache');
@@ -105,9 +105,9 @@ function loadThroughRouter(page: Page): Promise<LoadView> {
     async ({ pin, pollMs }) => {
       const mod = window.aiRouter;
       if (!mod) throw new Error('ai-router bundle is not loaded');
-      const snapshot = await mod.probeBrowser();
+      const snapshot = await mod.probeBrowser({ local: [mod.webllm, mod.transformersJs, mod.promptApi] });
       const { model } = mod.aiRouter(
-        { providers: { local: { transformersJs: true } }, pin },
+        { providers: { local: [mod.transformersJs] }, pin },
         { availability: snapshot, prep: 'off' },
       );
 
@@ -117,7 +117,10 @@ function loadThroughRouter(page: Page): Promise<LoadView> {
       let cachedWhileLoading: { atMs: number; cacheKeys: string[] } | null = null;
       const watch = (async () => {
         while (!settled) {
-          const seen = await mod.probeBrowser({ webllmCandidates: [] });
+          const seen = await mod.probeBrowser({
+            local: [mod.webllm, mod.transformersJs, mod.promptApi],
+            webllmCandidates: [],
+          });
           if (settled) return;
           polls += 1;
           if (cachedWhileLoading === null && [...seen.cachedModels].some((id) => id === pin)) {
@@ -237,7 +240,7 @@ function probeWebllm(page: Page): Promise<WebllmProbeView> {
   return page.evaluate(async () => {
     const mod = window.aiRouter;
     if (!mod) throw new Error('ai-router bundle is not loaded');
-    const snapshot = await mod.probeBrowser();
+    const snapshot = await mod.probeBrowser({ local: [mod.webllm, mod.transformersJs, mod.promptApi] });
     const stored: { name: string; entries: number }[] = [];
     for (const name of await caches.keys()) {
       const cache = await caches.open(name);
@@ -259,9 +262,9 @@ function loadWebllm(page: Page): Promise<{ ok: boolean; ms: number; text: string
     async ({ pin }) => {
       const mod = window.aiRouter;
       if (!mod) throw new Error('ai-router bundle is not loaded');
-      const snapshot = await mod.probeBrowser();
+      const snapshot = await mod.probeBrowser({ local: [mod.webllm, mod.transformersJs, mod.promptApi] });
       const { model } = mod.aiRouter(
-        { providers: { local: { webllm: true } }, pin },
+        { providers: { local: [mod.webllm] }, pin },
         { availability: snapshot, prep: 'off' },
       );
       const t0 = performance.now();

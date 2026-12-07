@@ -140,11 +140,11 @@ function start(page: Page): Promise<StartView> {
     async ({ target, budgetMs }) => {
       const mod = window.aiRouter;
       if (!mod) throw new Error('ai-router bundle is not loaded');
-      const snapshot = await mod.probeBrowser();
+      const snapshot = await mod.probeBrowser({ local: [mod.webllm, mod.transformersJs, mod.promptApi] });
       const { model, control } = mod.aiRouter(
         {
           // The key is never sent to a provider: the spec answers the endpoint.
-          providers: { anthropic: 'sk-test', local: { webllm: true } },
+          providers: { anthropic: 'sk-test', local: [mod.webllm] },
           // Only the target is above the floor, so it is the one preparation target.
           quality: (entry) => (entry.id === target ? 0.9 : entry.local ? 0 : null),
         },
@@ -212,7 +212,7 @@ function start(page: Page): Promise<StartView> {
           current: describeCurrent(),
         }),
         async cachedModels() {
-          const seen = await mod.probeBrowser();
+          const seen = await mod.probeBrowser({ local: [mod.webllm, mod.transformersJs, mod.promptApi] });
           return [...seen.cachedModels].map((id) => String(id));
         },
       };

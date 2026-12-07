@@ -7,6 +7,7 @@ import type { AvailabilitySnapshot } from '../src/availability';
 import { DEFAULT_MIN_LOCAL_QUALITY } from '../src/pipeline/constants';
 import { type ModelId, modelIdOrThrow } from '../src/types/branded';
 import { untilEvent } from './helpers/await-signal';
+import { ALL_LOCAL, webllm } from './helpers/local-engines';
 import { offlineAnthropic } from './helpers/offline-provider';
 
 /**
@@ -126,7 +127,7 @@ describe('after a health cooldown ran out', () => {
     });
     let failSecond: () => void = () => {};
     const r = aiRouter(
-      { providers: { local: { webllm: true } } },
+      { providers: { local: [webllm] } },
       {
         availability: roomy,
         loadEngine: (id) => {
@@ -240,9 +241,9 @@ describe('control.with() keeps the preferences of the parent', () => {
       cachedModels: new Set<ModelId>([modelIdOrThrow(bestWebllm.id)]),
       promptApi: true,
     };
-    const latencyFirst = aiRouter({ providers: { local: true } }, { availability, prep: 'off' });
+    const latencyFirst = aiRouter({ providers: { local: ALL_LOCAL } }, { availability, prep: 'off' });
     const qualityFirst = aiRouter(
-      { providers: { local: true }, localPreference: 'quality' },
+      { providers: { local: ALL_LOCAL }, localPreference: 'quality' },
       { availability, prep: 'off' },
     );
     expect(latencyFirst.control.current.get().id).toBe('prompt-api/text');
@@ -261,7 +262,7 @@ describe('the availability snapshot reaches the transformers-js adapter', () => 
 
   it('transformersJs: true makes the transformers-js entries servable', () => {
     const r = aiRouter(
-      { providers: { local: true } },
+      { providers: { local: ALL_LOCAL } },
       { availability: { device, cachedModels: new Set(), transformersJs: true }, prep: 'off' },
     );
     const servable = r.control.candidates.get().filter((c) => c.available);
@@ -273,7 +274,7 @@ describe('the availability snapshot reaches the transformers-js adapter', () => 
 
   it('without the flag no transformers-js entry is servable', () => {
     const r = aiRouter(
-      { providers: { local: true } },
+      { providers: { local: ALL_LOCAL } },
       { availability: { device, cachedModels: new Set() }, prep: 'off' },
     );
     expect(r.control.candidates.get().filter((c) => c.available)).toEqual([]);
@@ -291,7 +292,7 @@ describe('control after a preparation', () => {
 
   it('a finished preparation makes the target current, not degraded, and servable in candidates', async () => {
     const r = aiRouter(
-      { providers: { anthropic: offlineAnthropic, local: { webllm: true } }, quality: everyLocalPassesTheFloor },
+      { providers: { anthropic: offlineAnthropic, local: [webllm] }, quality: everyLocalPassesTheFloor },
       { availability, loadEngine: async () => {} },
     );
     expect(r.control.candidates.get().filter((c) => c.id.startsWith('webllm/') && c.available)).toEqual([]);
@@ -318,7 +319,7 @@ describe('control after a preparation', () => {
     const loaded: ModelId[] = [];
     const r = aiRouter(
       {
-        providers: { anthropic: { apiKey: 'sk-test', fetch: endpoint.fetch }, local: { webllm: true } },
+        providers: { anthropic: { apiKey: 'sk-test', fetch: endpoint.fetch }, local: [webllm] },
         quality: everyLocalPassesTheFloor,
       },
       {
@@ -372,7 +373,7 @@ describe('control after a preparation', () => {
     const tried: ModelId[] = [];
     const upgrades: UpgradeEvent[] = [];
     const r = aiRouter(
-      { providers: { local: { webllm: true } } },
+      { providers: { local: [webllm] } },
       {
         availability,
         loadEngine: async (id) => {

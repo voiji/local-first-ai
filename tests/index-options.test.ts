@@ -18,6 +18,7 @@ import { DEFAULT_MIN_LOCAL_QUALITY } from '../src/pipeline/constants';
 import { type ModelId, modelIdOrThrow } from '../src/types/branded';
 import { anthropicEndpoint } from './helpers/anthropic-endpoint';
 import { untilEvent, untilSignal } from './helpers/await-signal';
+import { transformersJs, webllm } from './helpers/local-engines';
 import { offlineAnthropic } from './helpers/offline-provider';
 
 /**
@@ -54,7 +55,7 @@ const roomyDevice: AvailabilitySnapshot = {
   cachedModels: new Set<ModelId>(),
 };
 
-const mixed = { providers: { anthropic: offlineAnthropic, local: { webllm: true } } };
+const mixed = { providers: { anthropic: offlineAnthropic, local: [webllm] } };
 
 /** A loader that never finishes on its own; it rejects when the router aborts it. */
 function hangingLoader(): { readonly loadEngine: NonNullable<AiRouterOptions['loadEngine']>; aborted: boolean } {
@@ -204,7 +205,7 @@ describe('the connection decides whether a model is prepared in the background',
     const loader = hangingLoader();
     const r = aiRouter(
       {
-        providers: { anthropic: { apiKey: 'sk-test', fetch: endpoint.fetch }, local: { webllm: true } },
+        providers: { anthropic: { apiKey: 'sk-test', fetch: endpoint.fetch }, local: [webllm] },
         costCeiling: 'high',
         // Two anthropic models share the best step. The 0.95 gives the scenario one best model.
         quality: (e: RegistryEntry): number | null =>
@@ -354,7 +355,7 @@ describe('control.with(): what a child keeps and what it replaces', () => {
     });
 
     // No GPU, nothing cached: no webllm model can be served, pinned or not.
-    const localOnly = aiRouter({ providers: { local: { webllm: true } } }, { prep: 'off' });
+    const localOnly = aiRouter({ providers: { local: [webllm] } }, { prep: 'off' });
     const pin = webllmCatalogJson[0]?.id ?? '';
     expect(localOnly.control.with({ pin }).control.current.get()).toEqual({
       id: pin,
@@ -374,7 +375,7 @@ describe('what a failed preparation leaves behind', () => {
     // minLocalQuality: 0 because this test is about health after a failed
     // download. The default floor keeps the small models out of the candidates.
     const r = aiRouter(
-      { providers: { anthropic: offlineAnthropic, local: { transformersJs: true } }, minLocalQuality: 0 },
+      { providers: { anthropic: offlineAnthropic, local: [transformersJs] }, minLocalQuality: 0 },
       {
         availability,
         loadEngine: async (id) => {
@@ -408,7 +409,7 @@ describe('what a failed preparation leaves behind', () => {
     if (smallest === undefined) throw new Error('webllm catalog empty — edit the catalog by hand');
     const upgrades: UpgradeEvent[] = [];
     const r = aiRouter(
-      { providers: { local: { webllm: true } }, quality: { [smallest.id]: 1 } },
+      { providers: { local: [webllm] }, quality: { [smallest.id]: 1 } },
       {
         availability: {
           device: { hasGPU: true, gpuMaxBuffer: (smallest.vramMB ?? 0) * MIB, memoryGB: 64, tabBudgetMB: 64_000 },
@@ -460,7 +461,7 @@ describe('health survives into the next router of the same browser session', () 
     const tried: ModelId[] = [];
     const prepErrors: PrepErrorEvent[] = [];
     const r = aiRouter(
-      { providers: { anthropic: offlineAnthropic, local: { transformersJs: true } }, minLocalQuality: 0 },
+      { providers: { anthropic: offlineAnthropic, local: [transformersJs] }, minLocalQuality: 0 },
       {
         availability: { ...roomyDevice, transformersJs: true },
         loadEngine: async (id) => {
@@ -497,7 +498,7 @@ describe('health survives into the next router of the same browser session', () 
     const prepErrors: PrepErrorEvent[] = [];
     const r = aiRouter(
       {
-        providers: { anthropic: offlineAnthropic, local: { webllm: true, transformersJs: true } },
+        providers: { anthropic: offlineAnthropic, local: [webllm, transformersJs] },
         minLocalQuality: 0,
       },
       {
@@ -525,7 +526,7 @@ describe('health survives into the next router of the same browser session', () 
   it('a Worker held by another model ends no engine: every other target is still tried', async () => {
     const tried: ModelId[] = [];
     const r = aiRouter(
-      { providers: { anthropic: offlineAnthropic, local: { webllm: true } }, minLocalQuality: 0 },
+      { providers: { anthropic: offlineAnthropic, local: [webllm] }, minLocalQuality: 0 },
       {
         availability: roomyDevice,
         loadEngine: async (id) => {

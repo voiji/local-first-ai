@@ -10,7 +10,7 @@
  * application with code splitting downloads them only then.
  */
 
-import type { LocalAdapter } from '../adapters/types';
+import type { LocalEngine } from '../adapters/types';
 import { createWebllmAdapter } from '../adapters/webllm';
 import { PAGE_LOADED_MODELS } from '../memory-budget';
 
@@ -19,7 +19,7 @@ import { PAGE_LOADED_MODELS } from '../memory-budget';
  * package, the Worker holds, and the page's record of loaded models. Pass it in
  * `providers.local`. Two routers of one page share it.
  */
-export const webllm: LocalAdapter = createWebllmAdapter(
+export const webllm: LocalEngine = createWebllmAdapter(
   undefined,
   { provider: () => import('@browser-ai/web-llm'), mlc: () => import('@mlc-ai/web-llm') },
   PAGE_LOADED_MODELS,
