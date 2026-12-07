@@ -135,13 +135,14 @@ Tests (`tests/memory-loaded-models.test.ts`, "the record is kept per load"): two
 
 The first version (`02ea86b`) wrapped `deps` in a copy per call. `heldEngineOf` keys the engines that a router used on the identity of `deps`, so the copy lost the note of a held engine, and `tests/call-limits.test.ts` ("a call that finds no candidate while the engine is held") went red in the full suite. `35b1039` replaces it with the call in the loop.
 
-Tests (`tests/memory-failover.test.ts`, 4 tests, for `doGenerate` and `doStream`): at 8192 MB, 2B loads through the adapter and its generation fails. 0.8B is in the attempts with a `LocalMemoryBudgetError`, never starts a load, and stays healthy. 2B is marked. At 16384 MB, 0.8B fits beside 2B (8450 MB) and loads.
+Tests (`tests/memory-failover.test.ts`, 5 tests, 4 of them for `doGenerate` and `doStream` each): at 8192 MB, 2B loads through the adapter and its generation fails. 0.8B is in the attempts with a `LocalMemoryBudgetError`, never starts a load, and stays healthy. 2B is marked. At 16384 MB, 0.8B fits beside 2B (8450 MB) and loads. A pinned call to 0.8B with 2B loaded at 8192 MB is not gated and loads 0.8B: the first candidate is not asked again.
 
 | Inversion | Tests that failed |
 |---|---|
 | `memoryRefusal` never refuses | both 8192 MB tests (the call did not fail: 0.8B loaded and answered) |
 | `streamWithFailover` does not call it | the 8192 MB `doStream` test |
 | `LocalMemoryBudgetError` is not a refusal | both 8192 MB tests (0.8B marked unhealthy) |
+| The first candidate is asked again too | the pinned test. Before that test was added, the full suite stayed green with this inversion |
 
 ### F2. The start of a preparation asks the gate again (`3cc5464`, tests `6bc4f45`)
 
@@ -185,6 +186,7 @@ What F2 does not close:
 - Fix round: `bun run ci` on `c337cb8`: exit 0. `bun test` 1756 pass, 0 fail, 89 files. The ESM and DTS builds succeeded.
 - Fix round: `bash scripts/e2e-full.sh` on `c337cb8` (port 3213): 5 passed, 0 failed, 8 skipped, and the stamp names `c337cb8`. As before, no spec loads a model, so the sweep exercised none of the fixes. The commits after it change only `CHANGELOG.md`, `README.md` and `docs/`, which the browser does not reach.
 - Fix round: `bun run gates` on `f29b47e`: 23 rows, 20 ran. 14 `ok` (`dedupe-check`, `biome-check`, `slop-check`, `no-cast`, `ci-skips`, `e2e-discovery`, `e2e-freshness`, `hook-receipts`, `parked-items`, `review-undone`, `lane-pending`, `type-laundering`, `baseline-commits`, `temp-dirs`). 4 `skip` (`red-arms`, `breakpoints`, `mirrors`, `test-clones`, each with nothing to hold). 1 `BYPASS` (`board-sync`, `docs/board.jsonl` is stale against `bd` in a lane). 1 `FAIL`: `mutation-score`, with no mutation report for this tree. That is expected in a lane, and no stamp is written. `type-check`, `test` and `build` did not run in the gate set. `bun run ci` on `c337cb8` covers all three.
+- The inversions were run by hand, as the tables say. The `/earn-the-green` skill was not run over these claims.
 - First round: `bun run gates` on the report commit: 23 rows. 14 `ok`, 4 `skip` (`red-arms`, `breakpoints`, `mirrors`, `test-clones`, each with nothing to hold), 1 `BYPASS` (`board-sync`: `docs/board.jsonl` is stale against `bd` in a lane, and main's gates decide). `mutation-score` fails (see "Left undone"), so the run stops and writes no stamp. The 3 rows after it did not run in the gate set. Each one run by itself exited 0: `type-check` (both type checks), `test` (1742 pass, 0 fail, 86 files, on `60e6678`), and `build`.
 
 ## Left undone
@@ -206,4 +208,4 @@ Board writes happen on main only, so each item is listed under "Board changes ow
 - Drop the row that the first round owed ("At the start of a preparation, nothing checks its target against the loaded models"). 3cc5464 fixes it.
 - New row: No device without shader-f16 ran the shader-f16 block. Default: every WebLLM row stays blocked on such an adapter. Cost: low, a device that can run a row goes to the cloud. Condition: `human`.
 - New row: `control` shows stale availability after a call loads a model, because it reads availability again only on health, slow and preparation events. Default: the behavior stays. Cost: low, a model reads as available, a call refuses it and fails over. Condition: `human`.
-- New row: After row ai-router-16b, a model that another model replaces on a Worker stays in the record of loaded models. Default: the replaced model keeps counting against the other engine. Cost: low while the hold exists. Condition: `gone:src/adapters/webllm.ts|createWorkerOwners` (the hold of the Worker is gone, which is when the defect becomes live).
+- New row: After row ai-router-16b, a model that another model replaces on a Worker stays in the record of loaded models. Default: the replaced model keeps counting against the other engine. Cost: low while the hold exists. Condition: `human`. It depends on ai-router-16b. No `gone:` pattern ripens on a fix of this defect: a fix adds a removal and leaves the hold code in place.
