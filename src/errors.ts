@@ -295,19 +295,45 @@ export class LocalCallSlowError extends Error {
 }
 
 /**
- * The one rule for "this failure is a refusal". The two errors above say that a
- * model cannot run in this page. They do not say that the model is broken. A
+ * A local model that the router did not try, because the models that the page
+ * loaded since the call began leave too little memory for it. The candidates of
+ * a call pass the memory gate when the call begins (`pickCandidates`). An
+ * earlier candidate of the same call can load a model and then fail. So the
+ * router asks the gate again before each candidate after the first, and refuses
+ * one that no longer fits. Nothing was loaded and nothing was downloaded.
+ * `model` is the id of the model, `peakMemoryMB` its catalog peak memory.
+ *
+ * It is a refusal (`isLocalRefusal`): the model is not broken, so the router
+ * marks no health for it.
+ */
+export class LocalMemoryBudgetError extends Error {
+  constructor(
+    public readonly model: string,
+    public readonly peakMemoryMB: number | undefined,
+  ) {
+    super(
+      `ai-router: local model '${model}' was not tried, because the models that the page loaded during this call leave too little memory for it`,
+    );
+    this.name = 'LocalMemoryBudgetError';
+  }
+}
+
+/**
+ * The one rule for "this failure is a refusal". These errors say that a
+ * model cannot run in this page now. They do not say that the model is broken. A
  * page reload frees the Worker and the engine, and health is stored in
  * `sessionStorage`, which survives a reload. So the router records the attempt
  * and marks no health for a refusal, on `doGenerate` and on `doStream`. The
- * adapter that threw the error answers `canLoadEntry` with `false` from then on,
- * which is what keeps the model out of the next call.
+ * adapter that threw the error, or the memory gate for `LocalMemoryBudgetError`,
+ * answers `canLoadEntry` with `false` from then on, which is what keeps the model
+ * out of the next call.
  */
 export function isLocalRefusal(err: unknown): boolean {
   return (
     err instanceof LocalWorkerHeldError ||
     err instanceof LocalEngineUnusableError ||
-    err instanceof LocalEngineHeldError
+    err instanceof LocalEngineHeldError ||
+    err instanceof LocalMemoryBudgetError
   );
 }
 

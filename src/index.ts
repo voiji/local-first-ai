@@ -60,6 +60,7 @@ export {
   LocalEngineHeldError,
   LocalEnginePackageError,
   LocalEngineUnusableError,
+  LocalMemoryBudgetError,
   LocalWorkerHeldError,
   MissingPinnedModelError,
   NoProvidersError,

@@ -15,6 +15,7 @@ import {
   isFailedFinish,
   isLocalRefusal,
   LocalCallSlowError,
+  LocalMemoryBudgetError,
   RouterError,
 } from './errors';
 import type { EventEmitter } from './events';
@@ -151,8 +152,39 @@ export function createRouter(deps: RouterDeps): LanguageModelV4 {
     provider: 'ai-router',
     modelId: 'router',
     supportedUrls: {},
-    doGenerate: (options) => runFailover(deps, options),
-    doStream: (options) => streamWithFailover(deps, options),
+    doGenerate: (options) => runFailover(gatedPerCall(deps, options), options),
+    doStream: (options) => streamWithFailover(gatedPerCall(deps, options), options),
+  };
+}
+
+/**
+ * The deps of one call, with the memory gate asked again before each candidate
+ * after the first. `pickCandidates` gates every candidate when the call begins,
+ * before any load. A candidate can then load a model and fail, and the model
+ * stays in the page. So a later local candidate that no longer fits the budget
+ * that the loaded models leave (`fitsMemoryBudgetAtCtx`, read from the live
+ * record) is refused with `LocalMemoryBudgetError`: it is not built, loaded or
+ * marked, and the refusal is a failed attempt of the call like every other.
+ *
+ * The check sits in `resolveModel` because both failover loops ask it once per
+ * candidate, in order, and record a throw from it as a failed attempt. The
+ * first candidate is never asked again: the gate passed it a moment ago, and a
+ * pinned call (one candidate, no gate) stays ungated.
+ */
+function gatedPerCall(deps: RouterDeps, options: LanguageModelV4CallOptions): RouterDeps {
+  const availability = deps.availability ?? NO_AVAILABILITY;
+  const ctxTokens = estimateRequestedTokens(options);
+  let resolved = 0;
+  return {
+    ...deps,
+    resolveModel: (entry) => {
+      const later = resolved > 0;
+      resolved++;
+      if (later && !fitsMemoryBudgetAtCtx(entry, availability, ctxTokens)) {
+        throw new LocalMemoryBudgetError(entry.id, entry.peakMemoryMB);
+      }
+      return deps.resolveModel(entry);
+    },
   };
 }
 
