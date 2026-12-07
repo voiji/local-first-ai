@@ -242,6 +242,23 @@ describe('what stays loaded and counts', () => {
     expect(canLoad(webllmRow(Q4), av)).toBe(false);
   });
 
+  it('two models that are both loaded do not shut each other out', () => {
+    // A load that started without asking the gate again (the start of a
+    // preparation, for example) can leave 2B and 0.8B loaded together. Each is
+    // over the budget that the other leaves, and refusing either frees nothing.
+    const record = createLoadedModelsRecord();
+    record.started(webllmRow(Q2), false);
+    record.started(webllmRow(Q08), false);
+    const av = snapshot(8192, record.view);
+    expect(canLoad(webllmRow(Q2), av)).toBe(true);
+    expect(canLoad(webllmRow(Q08), av)).toBe(true);
+    const ids = callIds(av);
+    expect(ids).toContain(webllmRow(Q2).id);
+    expect(ids).toContain(webllmRow(Q08).id);
+    // A third model still meets both: 8192 - 4324 - 4126 is below zero.
+    expect(ids).not.toContain(webllmRow(SMOL).id);
+  });
+
   it('a row with no peak memory is not recorded: nothing known can be subtracted', () => {
     const record = createLoadedModelsRecord();
     const { peakMemoryMB: _drop, ...noPeak } = webllmRow(Q2);
