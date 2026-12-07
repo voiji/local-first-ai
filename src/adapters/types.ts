@@ -107,6 +107,8 @@ export interface CloudAdapter extends AdapterBase {
 
 export interface LocalAdapter extends AdapterBase {
   readonly kind: 'local';
+  /** The engine id. Matches the `provider` field of its catalog rows. */
+  readonly id: LocalEngineId;
   /**
    * `true` for browser-shipped engines (Chrome's Built-in AI / Gemini Nano).
    * Drives tier 0 in rankByTier — these win over cached webllm because the
@@ -156,3 +158,9 @@ export interface LocalAdapter extends AdapterBase {
 }
 
 export type Adapter = CloudAdapter | LocalAdapter;
+
+/**
+ * The local engines of one router, by id: the engines the application passed.
+ * A local entry whose engine is not here cannot load and is not available.
+ */
+export type LocalEngines = ReadonlyMap<LocalEngineId, LocalAdapter>;

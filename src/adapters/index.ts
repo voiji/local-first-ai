@@ -11,7 +11,7 @@ import { openrouterAdapter } from './openrouter';
 import { promptApiAdapter } from './prompt-api';
 import { sambanovaAdapter } from './sambanova';
 import { transformersJsAdapter } from './transformers-js';
-import type { Adapter } from './types';
+import type { Adapter, LocalEngines } from './types';
 import { webllmAdapter } from './webllm';
 
 /**
@@ -36,7 +36,17 @@ export const ADAPTERS: readonly Adapter[] = [
   promptApiAdapter,
 ];
 
-export type { Adapter, AdapterBase, CloudAdapter, LocalAdapter } from './types';
+/**
+ * Every local engine of the page, by id, in the fixed order webllm,
+ * transformers.js, Prompt API. A transitional default: a gate or a
+ * router that is given no engine map reads this one. It goes when every caller
+ * passes its own map.
+ */
+export const ALL_LOCAL_ENGINES: LocalEngines = new Map(
+  [webllmAdapter, transformersJsAdapter, promptApiAdapter].map((a) => [a.id, a]),
+);
+
+export type { Adapter, AdapterBase, CloudAdapter, LocalAdapter, LocalEngines } from './types';
 export {
   anthropicAdapter,
   cerebrasAdapter,

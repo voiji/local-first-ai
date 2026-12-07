@@ -228,7 +228,7 @@ Why a throw and not another signal:
 
 The algorithms do not change. What changes is where the engine object comes from: the application's list, carried in `ResolvedConfig`, instead of the global `ADAPTERS`.
 
-- Routing gates. `resolveConfig` builds `local: ReadonlyMap<LocalEngineId, LocalEngine>` from `providers.local`. `canLoad(entry, av, local)` and `isAvailable(entry, av, local)` find a local entry's engine in that map. A cloud entry stays always available. An entry with no engine in the map answers `false`, and the registry never holds one. The router (`RouterDeps`), `pickPrepTargets` and `buildControl` pass the map on.
+- Routing gates. `resolveConfig` builds `localEngines: ReadonlyMap<LocalEngineId, LocalEngine>` from `providers.local`. `canLoad(entry, av, local)` and `isAvailable(entry, av, local)` find a local entry's engine in that map. A cloud entry stays always available. An entry with no engine in the map answers `false`, and the registry never holds one. The router (`RouterDeps`), `pickPrepTargets` and `buildControl` pass the map on.
 - WebLLM. `isCached` asks `hasModelInCache` of `@mlc-ai/web-llm` through the engine's one `createEnginePackage` (one import for the page, and a failed import answers `false` with no second try). `isSupported` needs WebGPU and an unrefused package. `canLoadEntry` reads the GPU gates, the memory budget, the queue stall and the Worker hold. `isEntryAvailable` adds `cachedModels.has(id)`.
 - transformers.js. `isCached` opens the `transformers-cache` Cache API store and needs no package. If the package imports, `isSupported` asks `doesBrowserSupportTransformersJS`. If it does not, `isSupported` reads WebGPU or WebAssembly. If the engine is in `local`, `probeBrowser` sets `transformersJs` from `isSupported`. If it is not, `probeBrowser` sets `false`.
 - Prompt API. `isSupported` reads the `LanguageModel` global with no package. `isCached` answers `true`. A built-in engine is not cache-probed (`idsToProbe` returns no id). If the engine is in `local`, `probeBrowser` sets `promptApi` from `isSupported`. If it is not, `probeBrowser` sets `false`.
@@ -311,9 +311,10 @@ export type LocalEngineId = 'webllm' | 'transformers-js' | 'prompt-api';
 export interface LocalAdapter extends AdapterBase { readonly id: LocalEngineId; /* rest unchanged */ }
 export type LocalEngines = ReadonlyMap<LocalEngineId, LocalAdapter>;
 
-// src/config.ts: ResolvedConfig.providers.local becomes LocalEngines.
+// src/config.ts: ResolvedConfig gets `localEngines: LocalEngines`.
 // For this task only, resolveConfig still builds the map from the boolean `local`
-// and the singletons in ADAPTERS.
+// and the singletons in ADAPTERS, and `providers.local` keeps its boolean record,
+// because existing tests read it. T4 deletes `providers.local` from ResolvedConfig.
 
 // src/availability.ts
 export function canLoad(entry: RegistryEntry, av: AvailabilitySnapshot, local?: LocalEngines): boolean;
@@ -326,8 +327,8 @@ export interface RouterDeps { /* ... */ readonly local?: LocalEngines }
 export function pickPrepTargets(byId, availability, config, score, local?: LocalEngines): readonly RegistryEntry[];
 ```
 
-For T2 only, an absent `local` means the map of every local singleton, so a test that calls these functions directly needs no edit. That transitional default is the one place outside the configuration that still reads `ADAPTERS`. T4 makes the parameter required and deletes the default, and the type check then names every caller.
-`createBuilders` iterates the cloud adapters and `resolved.providers.local`. `LOCAL_ADAPTER_TO_KEY` and `normalizeLocal` move into `resolveConfig` for this task and are deleted in T4.
+For T2 only, an absent `local` means the map of every local singleton (`ALL_LOCAL_ENGINES` in `src/adapters/index.ts`), so a test that calls these functions directly needs no edit. That transitional default is the one place outside the configuration that still reads the singletons. T4 makes the parameter required and deletes the default, and the type check then names every caller.
+`createBuilders` iterates the cloud adapters and `resolved.localEngines`. `LOCAL_ADAPTER_TO_KEY` and `normalizeLocal` stay in `src/config.ts` for this task (a test reads `LOCAL_ADAPTER_TO_KEY`) and are deleted in T4.
 Test intent: unchanged oracles. The whole unit suite passes with no edit to an existing test. A new test asserts that `canLoad` and `isAvailable` answer `false` for a local entry whose engine is absent from the map.
 
 ### T3. The engine entries, and the cache probe deleted
