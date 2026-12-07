@@ -131,10 +131,14 @@ export interface CapabilityMismatchEvent {
  *     skipping prep this session entirely.
  *   `'off'`        — consumer explicitly disabled prep via
  *     `prep: 'off'`.
+ *   `'memory'`     — a preparation was about to start, and its target
+ *     no longer fits the memory budget that the loaded models leave
+ *     (a call loaded a model after the target was chosen). The target
+ *     is not loaded.
  */
 export interface PrepDeferredEvent {
   readonly target: string;
-  readonly reason: 'sequential' | 'network' | 'off';
+  readonly reason: 'sequential' | 'network' | 'off' | 'memory';
 }
 
 /**
