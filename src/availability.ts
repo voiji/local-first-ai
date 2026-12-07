@@ -1,5 +1,5 @@
 import { ADAPTERS } from './adapters';
-import { fitsMemoryBudget, fitsMemoryBudgetAtCtx } from './memory-budget';
+import { fitsMemoryBudget, fitsMemoryBudgetAtCtx, type LoadedModels } from './memory-budget';
 import { type DeviceCapabilities, NO_DEVICE } from './probes/device';
 import type { RegistryEntry } from './registry';
 import type { ModelId } from './types/branded';
@@ -14,6 +14,14 @@ export interface AvailabilitySnapshot {
   readonly promptApi?: boolean;
   /** Browser supports transformers.js (WebGPU OR WASM). Default false. */
   readonly transformersJs?: boolean;
+  /**
+   * The local models that the page holds. The memory gate subtracts the peak
+   * memory of every other one from the budget of a model (`fitsMemoryBudget`).
+   * Leave it out: `aiRouter` then reads the page's own record, which the local
+   * adapters keep as their loads start and fail. Absent elsewhere means
+   * nothing is loaded.
+   */
+  readonly loadedModels?: LoadedModels;
 }
 
 export const NO_AVAILABILITY: AvailabilitySnapshot = {

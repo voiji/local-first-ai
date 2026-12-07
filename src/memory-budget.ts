@@ -1,5 +1,6 @@
 import type { DeviceCapabilities } from './probes/device';
 import type { RegistryEntry } from './registry';
+import type { ModelId, ProviderName } from './types/branded';
 
 /**
  * Memory-budget gates extracted out of availability.ts so adapter
@@ -27,9 +28,94 @@ const MEMORY_HEADROOM = 0.5;
  */
 export const BASELINE_CTX_TOKENS = 4096;
 
+/**
+ * A local model whose load has started and has not failed. The gate subtracts
+ * its peak memory from the budget of every OTHER model, because it stays in
+ * the page while the other model loads.
+ */
+export interface LoadedModel {
+  /** The local engine that holds it (`RegistryEntry.provider`). */
+  readonly engine: ProviderName;
+  /** Its `peakMemoryMB` from the catalog. */
+  readonly peakMemoryMB: number;
+  /**
+   * True when it loaded on a Worker of the caller. A Worker runs one model
+   * (`createWorkerOwners`): another model of the same engine is refused while
+   * it holds the Worker, and would replace it on that Worker if the hold were
+   * lifted (board row ai-router-16b). So it never counts against a model of its
+   * own engine. It counts against a model of another engine.
+   */
+  readonly onWorker: boolean;
+}
+
+/** The models that the page holds, by catalog id. */
+export type LoadedModels = ReadonlyMap<ModelId, LoadedModel>;
+
+/**
+ * The record of loaded models that one local adapter writes and the memory
+ * gate reads (`view`). Page state, like the adapter that writes it.
+ */
+export interface LoadedModelsRecord {
+  readonly view: LoadedModels;
+  /**
+   * `entry` starts to load. Call it when the load step starts, not when it
+   * ends: a load in progress takes its memory too. An entry with no
+   * `peakMemoryMB` is not recorded, because nothing known can be subtracted.
+   */
+  started(entry: RegistryEntry, onWorker: boolean): void;
+  /** The load of `id` failed: the model is not in the page. */
+  failed(id: ModelId): void;
+}
+
+export function createLoadedModelsRecord(): LoadedModelsRecord {
+  const loaded = new Map<ModelId, LoadedModel>();
+  return {
+    view: loaded,
+    started(entry, onWorker) {
+      if (entry.peakMemoryMB === undefined) return;
+      loaded.set(entry.id, { engine: entry.provider, peakMemoryMB: entry.peakMemoryMB, onWorker });
+    },
+    failed(id) {
+      loaded.delete(id);
+    },
+  };
+}
+
+/**
+ * The one record of the page. `webllmAdapter` and `transformersJsAdapter` write
+ * it, and `aiRouter` hands its view to the gate (`AvailabilitySnapshot.loadedModels`).
+ * An adapter that a test makes with `createWebllmAdapter` or
+ * `createTransformersJsAdapter` gets a record of its own.
+ */
+export const PAGE_LOADED_MODELS: LoadedModelsRecord = createLoadedModelsRecord();
+
 /** Subset of AvailabilitySnapshot relevant to the memory gate. */
 interface MemoryAvailability {
   readonly device: DeviceCapabilities;
+  readonly loadedModels?: LoadedModels;
+}
+
+/**
+ * The peak memory, in MB, of the models that stay in the page while `entry`
+ * loads.
+ *
+ * - A model never counts against itself: a loaded model keeps passing its own
+ *   gate and keeps serving.
+ * - Every engine counts against every other. The budget is one number for the
+ *   tab (`tabBudgetMB`, else half of the system memory), and the weights of
+ *   both engines take memory of the same device: on a machine with unified
+ *   memory, GPU buffers and the WebAssembly heap are both system memory.
+ * - A model that holds a Worker does not count against a model of its own
+ *   engine (see `LoadedModel.onWorker`).
+ */
+function heldByOthersMB(entry: RegistryEntry, av: MemoryAvailability): number {
+  let held = 0;
+  for (const [id, model] of av.loadedModels ?? []) {
+    if (id === entry.id) continue;
+    if (model.onWorker && model.engine === entry.provider) continue;
+    held += model.peakMemoryMB;
+  }
+  return held;
 }
 
 /**
@@ -44,6 +130,10 @@ interface MemoryAvailability {
  * specific caps like Safari's tab reaper threshold) takes precedence
  * over the system-RAM heuristic. The heuristic only kicks in when a
  * consumer constructs an AvailabilitySnapshot by hand without it.
+ *
+ * The peak memory of the OTHER models that the page holds
+ * (`av.loadedModels`) is subtracted from the budget first (see
+ * `heldByOthersMB`). With nothing loaded the gate is the same as before.
  */
 export function fitsMemoryBudget(entry: RegistryEntry, av: MemoryAvailability): boolean {
   return fitsMemoryBudgetAtCtx(entry, av, BASELINE_CTX_TOKENS);
@@ -82,8 +172,9 @@ export function fitsMemoryBudgetAtCtx(entry: RegistryEntry, av: MemoryAvailabili
     const extraBytes = entry.kvBytesPerCtxToken * (ctxTokens - BASELINE_CTX_TOKENS);
     adjustedPeak += extraBytes / 1024 / 1024;
   }
-  if (av.device.tabBudgetMB !== undefined) return adjustedPeak <= av.device.tabBudgetMB;
+  const held = heldByOthersMB(entry, av);
+  if (av.device.tabBudgetMB !== undefined) return adjustedPeak <= av.device.tabBudgetMB - held;
   const memoryGB = av.device.memoryGB ?? FALLBACK_DEVICE_MEMORY_GB;
   const budgetMB = memoryGB * 1024 * MEMORY_HEADROOM;
-  return adjustedPeak <= budgetMB;
+  return adjustedPeak <= budgetMB - held;
 }

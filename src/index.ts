@@ -22,6 +22,7 @@ import {
   type UpgradeEvent,
 } from './events';
 import { createHealth, createSessionHealthStorage, createSlowMarks, type Health, type SlowMarks } from './health';
+import { PAGE_LOADED_MODELS } from './memory-budget';
 import { NO_CAPS } from './pipeline/constants';
 import { filterEligible, isBelowLocalFloor, type ScoreFn } from './pipeline/policy';
 import { moveOf, rankByTier, slowLast } from './pipeline/ranking';
@@ -77,6 +78,7 @@ export type {
   PrepSlowEvent,
   UpgradeEvent,
 } from './events';
+export type { LoadedModel, LoadedModels } from './memory-budget';
 export type { RequiredCapabilities } from './pipeline/capability';
 export { DEFAULT_MIN_LOCAL_QUALITY } from './pipeline/constants';
 export type { DropReason } from './pipeline/policy';
@@ -464,6 +466,8 @@ export function aiRouter(input: Config, opts: AiRouterOptions = {}): { model: La
     cachedModels: new Set(initial.cachedModels),
     ...(initial.promptApi !== undefined && { promptApi: initial.promptApi }),
     ...(initial.transformersJs !== undefined && { transformersJs: initial.transformersJs }),
+    // A live view: the adapters add a model when its load starts.
+    loadedModels: initial.loadedModels ?? PAGE_LOADED_MODELS.view,
   };
 
   const health = createHealth({ storage: createSessionHealthStorage(SESSION_HEALTH_KEY) });

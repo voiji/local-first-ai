@@ -4,7 +4,12 @@ import * as v from 'valibot';
 import type { AvailabilitySnapshot } from '../availability';
 import { getGPU } from '../dom-glue';
 import { isAbort, LocalEngineUnusableError } from '../errors';
-import { fitsMemoryBudget } from '../memory-budget';
+import {
+  createLoadedModelsRecord,
+  fitsMemoryBudget,
+  type LoadedModelsRecord,
+  PAGE_LOADED_MODELS,
+} from '../memory-budget';
 import type { BrowserEngine } from '../probes/device';
 import type { RegistryEntry } from '../registry';
 import type { ModelId } from '../types/branded';
@@ -39,6 +44,9 @@ import type { BuildContext, LanguageModelBuilder, LocalAdapter } from './types';
  */
 const parsedCatalog = v.parse(CatalogJsonSchema, catalogJson);
 const catalog: readonly RegistryEntry[] = parsedCatalog.map((e) => toRegistryEntry(e, 'transformers-js'));
+
+/** Catalog id → catalog row, for the record of loaded models. */
+const ROW_BY_ID: ReadonlyMap<string, RegistryEntry> = new Map(catalog.map((e) => [e.id, e]));
 
 /**
  * Catalog id → HF base model id. Built directly from the catalog
@@ -212,6 +220,7 @@ function tenantOf(id: string, device: TransformersSettings['device']): WorkerTen
 export function createTransformersJsAdapter(
   createModel?: (suffix: string, settings: TransformersSettings) => LoadableModel,
   importer: () => Promise<TransformersJsPackage> = importPackage,
+  loaded: LoadedModelsRecord = createLoadedModelsRecord(),
 ): LocalAdapter {
   const enginePackage = createEnginePackage(ENGINE, '@browser-ai/transformers-js', importer);
 
@@ -262,18 +271,29 @@ export function createTransformersJsAdapter(
    * The mark follows the load's own failure, not the caller's signal. An abort
    * alone never marks. A load that fails after its caller has left marks all the
    * same. A load that rejects with an abort error of its own marks nothing.
+   *
+   * A load that starts is written to the record of loaded models, and a load
+   * that fails leaves it, as for WebLLM (see `createWebllmAdapter`). The memory
+   * gate subtracts a model in the record from the budget of every other model.
    */
-  const rulesFor = (worker: Worker | undefined, tenant: WorkerTenant): LoadRules => ({
-    refuse: () => {
-      enginePackage.assertImported();
-      assertUsable();
-      owners.assertFree(tenant);
-    },
-    claim: () => owners.claim(worker, tenant),
-    loadFailed: (reason) => {
-      if (!isAbort(reason) && broken === null) broken = { cause: reason };
-    },
-  });
+  const rulesFor = (worker: Worker | undefined, tenant: WorkerTenant): LoadRules => {
+    const row = ROW_BY_ID.get(tenant.id);
+    return {
+      refuse: () => {
+        enginePackage.assertImported();
+        assertUsable();
+        owners.assertFree(tenant);
+      },
+      claim: () => {
+        owners.claim(worker, tenant);
+        if (row !== undefined) loaded.started(row, worker !== undefined);
+      },
+      loadFailed: (reason) => {
+        if (row !== undefined) loaded.failed(row.id);
+        if (!isAbort(reason) && broken === null) broken = { cause: reason };
+      },
+    };
+  };
 
   /**
    * One model instance per device and model id, for the life of the page.
@@ -392,4 +412,8 @@ export function createTransformersJsAdapter(
   };
 }
 
-export const transformersJsAdapter: LocalAdapter = createTransformersJsAdapter();
+export const transformersJsAdapter: LocalAdapter = createTransformersJsAdapter(
+  undefined,
+  importPackage,
+  PAGE_LOADED_MODELS,
+);

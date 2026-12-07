@@ -5,7 +5,12 @@ import * as v from 'valibot';
 import type { AvailabilitySnapshot } from '../availability';
 import { getGPU } from '../dom-glue';
 import { failedFinishError } from '../errors';
-import { fitsMemoryBudget } from '../memory-budget';
+import {
+  createLoadedModelsRecord,
+  fitsMemoryBudget,
+  type LoadedModelsRecord,
+  PAGE_LOADED_MODELS,
+} from '../memory-budget';
 import type { RegistryEntry } from '../registry';
 import type { ModelId } from '../types/branded';
 import { CatalogJsonSchema, toRegistryEntry } from './catalog';
@@ -86,6 +91,9 @@ function buildAppConfigWithContextOverride(prebuilt: AppConfig, mlcId: string, c
  */
 const parsedCatalog = v.parse(CatalogJsonSchema, catalogJson);
 const catalog: readonly RegistryEntry[] = parsedCatalog.map((e) => toRegistryEntry(e, 'webllm'));
+
+/** Catalog id → catalog row, for the record of loaded models. */
+const ROW_BY_ID: ReadonlyMap<string, RegistryEntry> = new Map(catalog.map((e) => [e.id, e]));
 
 /**
  * MLC model_id → catalog's declared contextWindow. Used by
@@ -310,10 +318,20 @@ const IMPORT_PACKAGES: WebllmPackages = {
  * used, so another model may take the Worker. The hold is for the page: it
  * refuses the other models on every Worker and with none, because availability
  * is asked with no Worker and an attempt must agree with it.
+ *
+ * ## The record of loaded models
+ *
+ * A model is written to `loaded` when its load step starts, and removed when
+ * that load fails. With no Worker each model has an engine of its own, and
+ * nothing unloads it, so it stays in the page beside the next one. The memory
+ * gate subtracts it from the budget of every other model (`fitsMemoryBudget`).
+ * `webllmAdapter` writes the page's record (`PAGE_LOADED_MODELS`). An adapter
+ * made here for a test gets a record of its own unless it passes one.
  */
 export function createWebllmAdapter(
   createModel?: (suffix: string, ctx: BuildContext) => LoadableModel,
   packages: WebllmPackages = IMPORT_PACKAGES,
+  loaded: LoadedModelsRecord = createLoadedModelsRecord(),
 ): LocalAdapter {
   const providerPackage = createEnginePackage(ENGINE, '@browser-ai/web-llm', packages.provider);
   const mlcPackage = createEnginePackage(ENGINE, '@mlc-ai/web-llm', packages.mlc);
@@ -384,9 +402,11 @@ export function createWebllmAdapter(
     const id = `${ENGINE}/${suffix}`;
     // One build per model, so the catalog id is the key. `canLoad` reads the same key.
     const tenant: WorkerTenant = { key: id, id };
+    const row = ROW_BY_ID.get(id);
     // What this engine adds to the load step: a call is refused when a package
     // of the engine failed its import or while the Worker is held by another
-    // model, and a failed load gives the Worker back.
+    // model, and a failed load gives the Worker back. A load that starts is
+    // written to the record of loaded models, and a load that fails leaves it.
     // The download fractions of the load go to whoever watches this model
     // (`watchLoadProgress`): the default loader of a preparation does.
     const model: LanguageModelV4 = loadFirst(
@@ -398,8 +418,14 @@ export function createWebllmAdapter(
           assertPackages();
           owners.assertFree(tenant);
         },
-        claim: () => owners.claim(worker, tenant),
-        loadFailed: () => owners.release(worker, tenant),
+        claim: () => {
+          owners.claim(worker, tenant);
+          if (row !== undefined) loaded.started(row, worker !== undefined);
+        },
+        loadFailed: () => {
+          owners.release(worker, tenant);
+          if (row !== undefined) loaded.failed(row.id);
+        },
       },
       (fraction) => reportLoadProgress(model, fraction),
       // The stream of the provider drops the usage and the finish reason of
@@ -461,4 +487,4 @@ export function createWebllmAdapter(
   };
 }
 
-export const webllmAdapter: LocalAdapter = createWebllmAdapter();
+export const webllmAdapter: LocalAdapter = createWebllmAdapter(undefined, IMPORT_PACKAGES, PAGE_LOADED_MODELS);
