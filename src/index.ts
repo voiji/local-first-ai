@@ -488,16 +488,17 @@ function assertLocalWiring(local: LocalEngines, opts: AiRouterOptions): void {
   }
   for (const [id, worker] of Object.entries(opts.localWorkers ?? {})) {
     if (worker === undefined) continue;
+    // Before the check of providers.local: passing the engine would not make its Worker usable.
+    if (isLocalEngineId(id) && !takesWorker(id)) {
+      throw new InvalidProviderConfigError(
+        'localWorkers',
+        `a Worker is given for the engine '${id}', which takes no Worker. Drop the Worker.`,
+      );
+    }
     if (!(isLocalEngineId(id) && local.has(id))) {
       throw new InvalidProviderConfigError(
         'localWorkers',
         `a Worker is given for the engine '${id}', which is not in providers.local. Pass the engine in providers.local, or drop the Worker.`,
-      );
-    }
-    if (!takesWorker(id)) {
-      throw new InvalidProviderConfigError(
-        'localWorkers',
-        `a Worker is given for the engine '${id}', which takes no Worker. Drop the Worker.`,
       );
     }
   }
