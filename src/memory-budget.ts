@@ -91,15 +91,14 @@ export function createLoadedModelsRecord(): LoadedModelsRecord {
   const view = new Map<ModelId, LoadedModel>();
   const loads = new Map<ModelId, Set<LoadedModel>>();
   const update = (id: ModelId): void => {
-    const live = loads.get(id);
-    if (live === undefined || live.size === 0) {
+    const live = [...(loads.get(id) ?? [])];
+    const [first] = live;
+    if (first === undefined) {
       loads.delete(id);
       view.delete(id);
       return;
     }
-    const [first] = live;
-    if (first === undefined) return;
-    view.set(id, { ...first, onWorker: [...live].every((load) => load.onWorker) });
+    view.set(id, { ...first, onWorker: live.every((load) => load.onWorker) });
   };
   return {
     view,
