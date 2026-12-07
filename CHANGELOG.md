@@ -23,6 +23,8 @@ github · nvidia · sambanova · hyperbolic · mistral
 
 The device probe reads the WebGPU adapter limits that WebLLM needs. An adapter below one of them offers no WebLLM model. One Firefox on macOS reported 9 storage buffers for each shader stage, and WebLLM needs 10. Background preparation starts no download for such an adapter. A failed call then names the limit, the value that WebLLM needs and the value of the adapter. A pinned WebLLM model is still tried.
 
+The probe also reads the `shader-f16` feature of the adapter. Every WebLLM row is a `q4f16` build, and its shaders need that feature. An adapter that is known to lack it offers no WebLLM model, and a failed call names the feature. A `features` object that is absent or cannot be read blocks nothing. `WebllmGpuBlock` is a union of `WebllmGpuLimitBlock` and `WebllmGpuFeatureBlock`. Code that reads `limit` must first check `'limit' in block`.
+
 **Device choice of transformers.js.** A transformers.js catalog row can state its measured speed in tokens per second for each browser engine and each device (`measuredTokensPerSecond`). The device probe reads the engine from the user agent (`browserEngine`: `chromium`, `gecko` or `webkit`). If a row has a speed for both devices in the engine of the page, it loads on the faster device. In every other case it loads on WebGPU when the device has a GPU, and on WebAssembly when not. In Zen (Gecko 161) on an Apple M1 Pro, `Qwen2.5-1.5B-Instruct` ran at 0.25 tokens per second on WebAssembly and at 0.075 on WebGPU, so a Gecko browser now loads it on WebAssembly. With the default memory budget a Gecko browser does not load this row at all.
 
 **Routing**
