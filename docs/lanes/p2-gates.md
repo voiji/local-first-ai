@@ -1,11 +1,12 @@
 # Lane p2-gates (bd ai-router-bo5, then ai-router-05f)
 
-Both rows are tracer tier. Base: `a4c45a6`. `git log a4c45a6..lane/p2-gates` lists the commits: three per row, one fix with its test for 05f after review, and the report.
+Both rows are tracer tier. Base: `a4c45a6`. `git log a4c45a6..lane/p2-gates` lists the commits: three per row, one fix with its test for 05f after review, the report, and the fix round after the second review (F1 to F5, from `c2279be` on).
 
 ## Outside the allowlist
 
 - `src/errors.ts` changed. The brief asks that the error text of the GPU block name the feature. That text is the `gpuNote` of `RouterError` in `src/errors.ts`, not in `src/events.ts`. With the union, the old sentence does not type-check. The change adds one branch for the feature. The sentence for a limit is unchanged, byte for byte. It is in commit `0b1ed60`.
-- `README.md` line 366 is now untrue, and the file is outside the allowlist, so it was not changed. It says: "Only the three numeric limits are read: an adapter without the `shader-f16` feature is still offered WebLLM models." The person who merges must remove that sentence or replace it with: "An adapter without the `shader-f16` feature offers no WebLLM model either, and the error names the feature."
+- `src/streaming.ts` changed in the fix round (`9e79b88`). The fix-round brief names `streamWithFailover`, which is in that file. The change is one call to `memoryRefusal` in `src/router.ts`, in a commit of its own. A first version avoided the file with a copy of `deps` per call, and that broke a test (see F1).
+- The fix-round brief allows `src/errors.ts` and `README.md`. The README sentence on `shader-f16` was fixed by the merger in `eb2eb25`. The fix round changed the `prep-deferred` row of the README event table.
 
 ## Row bo5: the probe reads shader-f16
 
@@ -68,21 +69,21 @@ The predicate test checks the helper of the test file itself, so no change in `s
 - `canLoadEntry` is synchronous, and a model's `availability()` is asynchronous. So the adapter writes the record at the start of a load. It does not read the model.
 - The gate runs in two places: `canLoad` of each adapter, and `fitsMemoryBudgetAtCtx` in `pickCandidates`. Both read the snapshot, so the subtraction lives once, in `fitsMemoryBudgetAtCtx`.
 - `pickPrepTargets` and `pickCandidates` go through the `ADAPTERS` singletons. So the record travels in the snapshot (`AvailabilitySnapshot.loadedModels`). A test loads through a fresh adapter with its own record and hands that record's view to the snapshot.
-- `aiRouter` chooses the preparation target once, as it builds the router (`pickPrepTargets` in `src/index.ts`). The preparation starts after the first call. A model that the first call loads is not subtracted from that choice. This is the likely path of the Chrome observation, and this lane does not close it (see "Left undone").
+- `aiRouter` chooses the preparation target once, as it builds the router (`pickPrepTargets` in `src/index.ts`). The preparation starts after the first call. A model that the first call loads is not subtracted from that choice. This is the likely path of the Chrome observation. The fix round (F2) checks the target again when the preparation starts.
 - With a Worker, the hold (`createWorkerOwners`) already refuses every other model of the engine. "Loading another replaces it" is true only after row ai-router-16b lifts the hold.
 
 ### Decisions
 
 - The record (`createLoadedModelsRecord` in `src/memory-budget.ts`) is page state. `webllmAdapter` and `transformersJsAdapter` write the one record of the page (`PAGE_LOADED_MODELS`). `createWebllmAdapter` and `createTransformersJsAdapter` take a record as a new last parameter. A test adapter gets a fresh record by default. So no test leaks a load into another file.
 - The adapter records a model at the start of its load step. It removes the model after that load fails. A load that runs takes its memory too. Nothing unloads a model, so nothing else removes it.
-- A model that is in the record already skips the subtraction: refusing it frees no memory. So 2B (4324 MB) loaded on 8192 MB still passes its own gate and stays call-eligible. And two loaded models never shut each other out. The first version only skipped the model itself. A loaded 2B and a loaded 0.8B at 8192 MB then each read as over the budget that the other left. The page lost every local model. Review found it, and 3f848ba fixes it.
+- Nothing is subtracted for a model that is in the record already, from that model or from any other loaded model: refusing it frees no memory. So 2B (4324 MB) loaded on 8192 MB still passes its own gate and stays call-eligible. And two loaded models never shut each other out. The first version only skipped the model itself. A loaded 2B and a loaded 0.8B at 8192 MB then each read as over the budget that the other left. The page lost every local model. Review found it, and 3f848ba fixes it.
 - Cross-engine: a loaded transformers.js model counts against WebLLM, and the reverse. The budget is one number for the tab, and on a machine with unified memory GPU buffers and the WebAssembly heap are both system memory. The comment on `heldByOthersMB` states this.
 - Worker: a model on a Worker of the caller does not count against a model of its own engine. The hold refuses that model today, and after ai-router-16b the load replaces the model on the Worker. It counts against a model of the other engine, because it stays loaded.
 - A row with no `peakMemoryMB` is not recorded: nothing known can be subtracted. Every current local row has one.
 - If the caller states `availability.loadedModels`, `aiRouter` uses it. If not, `aiRouter` uses the page record. A given record is never dropped.
 - With nothing loaded, the arithmetic is the same as before (`budget - 0`). The existing memory-gate tests ran unchanged and pass.
 
-### Tests (`tests/memory-loaded-models.test.ts`, 18 tests)
+### Tests (`tests/memory-loaded-models.test.ts`, 18 tests before the fix round, 21 after it)
 
 Budgets are realistic: 8192 MB is the tab budget of a 16 GB Chrome.
 
@@ -112,25 +113,89 @@ Budgets are realistic: 8192 MB is the tab budget of a 16 GB Chrome.
 
 One test never turned red: 4B at 8192 MB beside 2B. That is the brief's case, and 4B fails 8192 MB alone. The 12288 MB case carries the proof.
 
+## Fix round: review findings F1 to F5
+
+An independent review found five problems. Each fix has a test, and each test was run with the fix undone in `src/`. The table in each part lists what failed then.
+
+### F3. The record is kept per load (`c2279be`, tests `b0c8a70`)
+
+The record was keyed by catalog id. One id can have two live loads: WebLLM `modelFor` replaces its entry when the Worker differs, and the engine of the first build stays in memory. A failed load of the second build deleted the entry of the first, and the gate undercounted.
+
+`createLoadedModelsRecord` now keeps a set of loads per id. `started` returns a handle, and `failed` on the handle removes that load only. `view` has one entry per id while any load lives, so a model counts once. It reads as on a Worker only when every live load is on one. Each adapter keeps the handle of its model instance and records once per instance. A comment at `createLoadedModelsRecord` gives the reason for the key.
+
+Tests (`tests/memory-loaded-models.test.ts`, "the record is kept per load"): two loads of 2B count once and a failed one leaves the other; a load off a Worker keeps the model off a Worker; through `createWebllmAdapter`, a build with no Worker loads 2B, a build for a Worker fails its load, and 2B stays recorded.
+
+| Inversion | Tests that failed |
+|---|---|
+| A failed load removes every load of the id | all three tests |
+
+### F1. Failover asks the gate again (`02ea86b`, `35b1039`, `9e79b88`, tests `174a57b`)
+
+`pickCandidates` gates every candidate before any load. A candidate that loads a model and fails leaves the model in the page, and the loop went on to the next candidate with no check. `memoryRefusal` in `src/router.ts` now asks `fitsMemoryBudgetAtCtx` again, with the live record, before each candidate after the first. A candidate that does not fit gets a `LocalMemoryBudgetError`, a new class in `src/errors.ts` that `isLocalRefusal` knows. It is recorded through `failedAttempt` as other refusals are: an `attempt` event with `ok: false`, an entry in `RouterError.attempts` and `detail`, and no health mark. The first candidate is not asked again, so a pinned call stays ungated. `runFailover` and `streamWithFailover` both call it. `laterServes` needed no change: `canLoad` of both adapters already applies the memory gate.
+
+The first version (`02ea86b`) wrapped `deps` in a copy per call. `heldEngineOf` keys the engines that a router used on the identity of `deps`, so the copy lost the note of a held engine, and `tests/call-limits.test.ts` ("a call that finds no candidate while the engine is held") went red in the full suite. `35b1039` replaces it with the call in the loop.
+
+Tests (`tests/memory-failover.test.ts`, 4 tests, for `doGenerate` and `doStream`): at 8192 MB, 2B loads through the adapter and its generation fails. 0.8B is in the attempts with a `LocalMemoryBudgetError`, never starts a load, and stays healthy. 2B is marked. At 16384 MB, 0.8B fits beside 2B (8450 MB) and loads.
+
+| Inversion | Tests that failed |
+|---|---|
+| `memoryRefusal` never refuses | both 8192 MB tests (the call did not fail: 0.8B loaded and answered) |
+| `streamWithFailover` does not call it | the 8192 MB `doStream` test |
+| `LocalMemoryBudgetError` is not a refusal | both 8192 MB tests (0.8B marked unhealthy) |
+
+### F2. The start of a preparation asks the gate again (`3cc5464`, tests `6bc4f45`)
+
+`checkMemoryAtStart` in `src/index.ts` wraps the preparation. Every start passes it: the trigger after the first call, `control.warm()` and the rotation. A target that does not fit the budget that the loaded models leave is not loaded, and `'prep-deferred'` fires with a new reason, `'memory'`. No existing reason was true for this: `'sequential'`, `'network'` and `'off'` each say something else. The rotation after a failure picks its next target with the same check, so `final` of `prep-error` is true when nothing that can start is left.
+
+Tests (`tests/memory-prep-start.test.ts`, 4 tests): `aiRouter` with a WebLLM provider around fakes, 2B cached. The first call loads 2B, and the sequential preparation starts after it.
+
+- 8192 MB: the target is 0.8B (4126), 3868 MB is left, nothing loads, `prep-deferred` names 0.8B.
+- 12288 MB: the target is 4B (9534), 7964 MB is left, nothing loads.
+- 13857 MB: 4B still does not load.
+- 13858 MB, the sum of 4B and 2B: 4B loads. This control did not turn red in the inversion.
+
+| Inversion | Tests that failed |
+|---|---|
+| The start does not check | the 8192, 12288 and 13857 MB tests |
+
+The rotation check has no test of its own that turns red: the start check already keeps a target that does not fit from loading, and the rotation check changes only the `final` flag.
+
+What F2 does not close:
+
+- The gate lets 4B load beside 2B when the budget is 13858 MB or more, because the budget says that both fit. Row ai-router-05f says that the Chrome 158 run forced a very large budget. So that run would load the pair again. The change prevents the pair only below 13858 MB.
+- With `prep: 'concurrent'`, the preparation starts before the first call loads its model. Run with the F2 test in concurrent mode: at 12288 MB the preparation loaded 4B and the call then loaded 2B (`loads` was `[4B, 2B]`, with no `prep-deferred`). At 8192 MB, 0.8B and 2B. The call gates its first candidate before the load of the preparation is recorded, and the first candidate is not asked again.
+
+### F4. The documents say what the code does (`c337cb8`, `f29b47e`)
+
+`heldByOthersMB` returns 0 for every model that is in the record, not only for the model itself. The JSDoc of `LoadedModel`, of `AvailabilitySnapshot.loadedModels`, the comments in both adapters, the CHANGELOG and `docs/DESIGN.md` now say that nothing is subtracted for a model that is already loaded, because refusing it frees no memory. No test: the change is text.
+
+### F5. The wiring of the singletons (`dd00e2e`)
+
+`tests/loaded-models-wiring.test.ts` stands in for `PAGE_LOADED_MODELS.started` and throws from it. It then starts a load on `webllmAdapter` and on `transformersJsAdapter`, with the real packages. The load step reaches the claim before the network or the GPU, so the throw stops the load before it starts. Nothing is downloaded, and no failed load marks the engine. The test checks that each singleton called the page record with its row. The read side, that `aiRouter` hands `PAGE_LOADED_MODELS.view` to the gate, is "a model that the page loaded counts against the next router" in `tests/memory-loaded-models.test.ts`. Together they cover the wiring. No line of verification is owed.
+
+| Inversion | Tests that failed |
+|---|---|
+| `webllmAdapter` gets a record of its own | "webllmAdapter writes PAGE_LOADED_MODELS when a load starts" |
+| `transformersJsAdapter` gets a record of its own | "transformersJsAdapter writes PAGE_LOADED_MODELS when a load starts" |
+
 ## Verification
 
 - `bun run ci` on `2316b84`: exit 0. `bun test` 1741 pass, 0 fail, 86 files. The ESM and DTS builds succeeded. After the lockout fix, `bun test` of the two new files: 32 pass, 0 fail.
 - `bash scripts/e2e-full.sh` on `60e6678` (port 3213): 5 passed, 0 failed, 8 skipped, and the stamp names `60e6678`. The baseline allows 0 failures. The 8 skipped specs need a model download or the installed Google Chrome. So the sweep exercised neither change: headless Chromium has no adapter, and no spec loaded a model. A report commit after it does not touch a path that the browser reaches, so the stamp stays valid.
-- `bun run gates` on the report commit: 23 rows. 14 `ok`, 4 `skip` (`red-arms`, `breakpoints`, `mirrors`, `test-clones`, each with nothing to hold), 1 `BYPASS` (`board-sync`: `docs/board.jsonl` is stale against `bd` in a lane, and main's gates decide). `mutation-score` fails (see "Left undone"), so the run stops and writes no stamp. The 3 rows after it did not run in the gate set. Each one run by itself exited 0: `type-check` (both type checks), `test` (1742 pass, 0 fail, 86 files, on `60e6678`), and `build`.
+- Fix round: `bun run ci` on `c337cb8`: exit 0. `bun test` 1756 pass, 0 fail, 89 files. The ESM and DTS builds succeeded.
+- Fix round: `bash scripts/e2e-full.sh` on `c337cb8` (port 3213): 5 passed, 0 failed, 8 skipped, and the stamp names `c337cb8`. As before, no spec loads a model, so the sweep exercised none of the fixes. The commits after it change only `CHANGELOG.md`, `README.md` and `docs/`, which the browser does not reach.
+- Fix round: `bun run gates` on `f29b47e`: 23 rows, 20 ran. 14 `ok` (`dedupe-check`, `biome-check`, `slop-check`, `no-cast`, `ci-skips`, `e2e-discovery`, `e2e-freshness`, `hook-receipts`, `parked-items`, `review-undone`, `lane-pending`, `type-laundering`, `baseline-commits`, `temp-dirs`). 4 `skip` (`red-arms`, `breakpoints`, `mirrors`, `test-clones`, each with nothing to hold). 1 `BYPASS` (`board-sync`, `docs/board.jsonl` is stale against `bd` in a lane). 1 `FAIL`: `mutation-score`, with no mutation report for this tree. That is expected in a lane, and no stamp is written. `type-check`, `test` and `build` did not run in the gate set. `bun run ci` on `c337cb8` covers all three.
+- First round: `bun run gates` on the report commit: 23 rows. 14 `ok`, 4 `skip` (`red-arms`, `breakpoints`, `mirrors`, `test-clones`, each with nothing to hold), 1 `BYPASS` (`board-sync`: `docs/board.jsonl` is stale against `bd` in a lane, and main's gates decide). `mutation-score` fails (see "Left undone"), so the run stops and writes no stamp. The 3 rows after it did not run in the gate set. Each one run by itself exited 0: `type-check` (both type checks), `test` (1742 pass, 0 fail, 86 files, on `60e6678`), and `build`.
 
 ## Left undone
 
 Board writes happen on main only, so each item is listed under "Board changes owed".
 
-- The router chooses the preparation target as it is built. Nothing checks the target again at the start of the preparation. The first call can load a cached model after that choice, and the target then loads beside it. This reaches the default budget: on a local-only router at 8192 MB with 2B cached, `pickPrepTargets` returns 0.8B first, and 2B and 0.8B together need 8450 MB. The rotation to the next target after a failure (`prepTargets.find` in `src/index.ts`) does not check the gate again either. Default on silence: the behavior stays. Since 3f848ba both models stay usable after such a load. The cost of a wrong default is medium: the out-of-memory risk of ai-router-05f. A fix checks the gate again at the start of each preparation. It then moves to the next target with no health mark. That needs a refusal that `isLocalRefusal` knows. -> dismissed: owed under ## Board changes owed (docs/lanes/p2-gates.md)
-- No device without `shader-f16` ran bo5. For the five rows whose prebuilt record lists no required feature, the failure without the feature is a shader compile error that nobody observed. Default on silence: every WebLLM row stays blocked on such an adapter. The cost of a wrong default is low: a device that can run a row goes to the cloud. -> dismissed: owed under ## Board changes owed (docs/lanes/p2-gates.md)
-- The `mutation-score` gate row fails: five files in its scope changed (`src/availability.ts`, `src/errors.ts`, `src/index.ts`, `src/memory-budget.ts`, `src/probes/device.ts`) and no mutation run measured this tree. -> dismissed: the `mutation-score` gate needs a mutation run on main after the merge, and the baseline is written there
-- Two builds of one transformers.js row (WebGPU and WebAssembly) share one entry of the record. Default on silence: one peak counts for both. The cost of a wrong default is low: the case needs two routers with different devices in one page. -> dismissed: one page probes one device, so its routers choose one build of a row. Only a hand-built snapshot with another `hasGPU` makes two builds
-
-## Board changes owed
+- With `prep: 'concurrent'`, a preparation and the first call can load two models together (F2, "What F2 does not close"). Default on silence: the behavior stays, and `'sequential'` is the default mode. The cost of a wrong default is medium: the out-of-memory risk of ai-router-05f, for a caller who chose concurrent mode. -> dismissed: owed under ## Board changes owed
 
 - Close ai-router-bo5. Reason: the probe reads `shader-f16`, and an adapter known to lack it offers no WebLLM model. Fixed in 0b1ed60, tests in 77ffe3c.
-- Close ai-router-05f. Reason: the memory gate subtracts the peak memory of the other models that the page holds. Fixed in dda2958 and 3f848ba, tests in 1507014 and 60e6678.
-- New row: At the start of a preparation, nothing checks its target against the loaded models. Default: the behavior stays. Cost: medium, two models can load together, also at the default 8192 MB budget of a local-only router. Condition: human. Label: `needs-human`.
-- New row: No device without shader-f16 ran the shader-f16 block. Default: every WebLLM row stays blocked on such an adapter. Cost: low, a device that can run a row goes to the cloud. Condition: human.
-- Not a board row, for the merger: `README.md` line 366 is untrue after bo5 (see "Outside the allowlist").
+- Do not close ai-router-05f. The path of the observation is closed below 13858 MB: the gate subtracts loaded models (dda2958, 3f848ba, c2279be), failover asks it again (35b1039, 9e79b88), and the start of a preparation asks it again (3cc5464). Two things stay open. The Chrome 158 run forced a very large budget, and at 13858 MB or more the gate lets 4B load beside 2B, because that budget says that both fit. And with `prep: 'concurrent'` the two loads can still overlap. Suggested new `board.what`: "With prep 'concurrent' a preparation and the first call can load two models together, because each is gated before the other load is recorded. At a budget of 13858 MB or more, 4B beside 2B passes the gate by design." Keep its condition `human` and its label `needs-human`.
+- Drop the row that the first round owed ("At the start of a preparation, nothing checks its target against the loaded models"). 3cc5464 fixes it.
+- New row: No device without shader-f16 ran the shader-f16 block. Default: every WebLLM row stays blocked on such an adapter. Cost: low, a device that can run a row goes to the cloud. Condition: `human`.
+- New row: `control` shows stale availability after a call loads a model, because it reads availability again only on health, slow and preparation events. Default: the behavior stays. Cost: low, a model reads as available, a call refuses it and fails over. Condition: `human`.
+- New row: After row ai-router-16b, a model that another model replaces on a Worker stays in the record of loaded models. Default: the replaced model keeps counting against the other engine. Cost: low while the hold exists. Condition: `gone:src/adapters/webllm.ts|createWorkerOwners` (the hold of the Worker is gone, which is when the defect becomes live).
