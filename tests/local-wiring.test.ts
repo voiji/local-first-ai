@@ -135,6 +135,24 @@ describe('aiRouter refuses a Worker for an engine it was not given', () => {
     );
   });
 
+  it('throws for a Worker given to the Prompt API, which takes none, from JavaScript', () => {
+    // The type has no 'prompt-api' key. JavaScript can write one.
+    const opts: unknown = { localWorkers: { 'prompt-api': fakeWorker() } };
+
+    // The engine is passed: the refusal says that it takes no Worker.
+    const passed = thrown(() => aiRouter({ providers: { local: [promptApi] } }, Object.assign({}, opts)));
+    expect(passed).toBeInstanceOf(InvalidProviderConfigError);
+    const message = passed instanceof Error ? passed.message : '';
+    expect(message).toContain('localWorkers');
+    expect(message).toContain("'prompt-api'");
+    expect(message).toContain('takes no Worker');
+
+    // The engine is not passed: the refusal of an engine that is not in providers.local comes first.
+    const absent = thrown(() => aiRouter({ providers: { local: [webllm] } }, Object.assign({}, opts)));
+    expect(absent).toBeInstanceOf(InvalidProviderConfigError);
+    expect(absent instanceof Error ? absent.message : '').toContain('not in providers.local');
+  });
+
   it('accepts a Worker for an engine it holds, and a key whose value is undefined', () => {
     expect(() =>
       aiRouter({ providers: { local: [webllm, transformersJs] } }, { localWorkers: { webllm: fakeWorker() } }),
