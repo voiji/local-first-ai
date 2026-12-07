@@ -77,8 +77,8 @@ Unit suite at base: `bun test tests/` 1765 pass, 0 fail, 89 files.
 
 ## T3 notes
 
-- The factories got two overloads instead of a required `packages` parameter. A test model with optional packages, or no test model and the packages required. A call with neither does not compile. So the eleven test calls that pass only a test model, or `undefined` for the packages, stay as they were. The default for a test model is an importer that rejects, so a test model that reached a package would fail by name. `docs/ENGINES.md` says so in T3.
-- The test edits of T3 are import lines only. Six files import a singleton from an adapter file, and now import it from `src/engines/*` under the old name (`import { webllm as webllmAdapter }`): `tests/adapters-local.test.ts`, `tests/load-fallback.test.ts`, `tests/local-engine-packages.test.ts`, `tests/serial-model.test.ts`, `tests/transformers-engine.test.ts` and `tests/webllm-engine.test.ts`. No body or assertion changed.
+- The factories got two overloads instead of a required `packages` parameter. A test model with optional packages, or no test model and the packages required. A call with neither does not compile. So the eleven test calls that pass only a test model, or `undefined` for the packages, stay as they were. The default for a test model is an importer that rejects. `docs/ENGINES.md` says so in T3. That default was not inert: `isSupported` (transformers.js) and `isCached` (WebLLM) read the package, and after a failed read a call is refused with `LocalEnginePackageError` before the test model is asked. The review found one test that passed for that reason (R1 in "Fix round after the review").
+- The test edits of T3 are import lines only. Six files import a singleton from an adapter file, and now import it from `src/engines/*` under the old name (`import { webllm as webllmAdapter }`): `tests/adapters-local.test.ts`, `tests/load-fallback.test.ts`, `tests/local-engine-packages.test.ts`, `tests/serial-model.test.ts`, `tests/transformers-engine.test.ts` and `tests/webllm-engine.test.ts`. No line of a body or an assertion changed in T3. What one test exercised did change: on main, an adapter built around a test model imported the real `@browser-ai/transformers-js`, and from T3 on it got the importer that rejects. In `tests/transformers-engine.test.ts`, "isSupported, canLoadEntry and isEntryAvailable all turn false" then passed because `isSupported` settled a failed import and the call was refused with `LocalEnginePackageError`, not because the session failure marked the engine unusable. The fix round gave every adapter around a test model a package that resolves, and the test now asserts one load and the session failure as the reason (R1).
 - `tests/cache-probe.test.ts` (4 tests) is deleted with `src/probes/cache.ts` (owner decision Q3). The suite went from 1773 to 1769 tests.
 - Outside the allowlist: `.drift-referents.json` gets one `allowedPaths` entry for `src/probes/cache.ts`. Two earlier lane reports (`docs/lanes/mutation-scope.md` and `docs/lanes/packaging.md`) name the file as it was then, and the drift test refuses a path that no tracked file resolves. The entry is narrower than a historical banner on those two reports, and it does not go stale while they name the file.
 - The reach check on the T3 `dist/` shows each engine entry reaching its own packages, and the core still reaching all four (the core imports the engines through `ADAPTERS` until T4). It also shows that the prototype walker reads comments: `./webllm (types)` lists the bare specifier `ai-router/webllm`, from the example line of a doc comment. T5 strips comments before it matches.
@@ -234,21 +234,85 @@ At `ff6e61f`, the last commit that changes a path the browser can reach (every l
 - `bun run gates`: exit 1 at `mutation-score`, as the brief expects in a lane. Every row before it: 15 ok (`dedupe-check`, `biome-check`, `slop-check`, `no-cast`, `ci-skips`, `e2e-discovery`, `e2e-freshness`, `hook-receipts`, `board-sync`, `parked-items`, `review-undone`, `lane-pending`, `type-laundering`, `baseline-commits`, `temp-dirs`), 4 skip with nothing to hold (`red-arms`, `breakpoints`, `mirrors`, `test-clones`), 1 FAIL (`mutation-score`, STALE). The gate script did not report `type-check`, `test` and `build`, because an earlier row failed. `bun run ci` covers all three.
 - `e2e-freshness` passed on the stamp, with no bypass.
 
+## Fix round after the review
+
+An independent review of the whole branch at `b63cc2a` found four problems (R1 to R4) and asked for this record (R5). The fix round starts at `b63cc2a`.
+
+### R1 (blocking): a transformers.js test passed for the wrong reason
+
+Commits: `e2b1e04`, `d698995`, `883cc0a`.
+
+- The cause is in "T3 notes": the default importer of an adapter around a test model rejects, and `isSupported` reads it.
+- How many tests reach that importer: an instrumented run (a `console.error` in both no-package importers, reverted after) of the whole suite at `b63cc2a` hit it once, in `tests/transformers-engine.test.ts`. No WebLLM test and no Prompt API test reached it. The Prompt API adapter has no test-model form: a test always passes its importer.
+- `tests/helpers/local-engines.ts` holds `RESOLVED_TRANSFORMERS_PACKAGE` and `RESOLVED_WEBLLM_PACKAGES`: packages that resolve, with no cast. Their provider factories throw, because a test model never needs them.
+- `adapterWith` in `tests/transformers-engine.test.ts` passes the stub. The test asserts `a.counts.loads === 1`, that the reason of the call is the session failure object itself, and that it is not a `LocalEnginePackageError`. The last assertion is needed because `LocalEnginePackageError` extends `LocalEngineUnusableError`.
+- Every other call site that builds an adapter around a test model (16 sites in 8 files) passes a stub too, so a later probe call cannot turn a test into a package refusal.
+- Inversion: with the stub removed from `adapterWith` only, the test fails (`Expected: 1, Received: 0` for the loads). With the stub, it passes.
+
+### R2: the engine-reach check could pass when it should fail
+
+Commits: `59b81d1` (`docs/ENGINES.md` first), `6fc0301` (the script), `f6f2dee` (the tests).
+
+- The script now parses each walked file with the TypeScript compiler API (`typescript` is a dev dependency) instead of matching a pattern. A pattern could not follow `ai-router/*`: the refusal message of `providers.local` (`src/schemas.ts`, `src/config.ts`) holds the text `from 'ai-router/webllm'`, so the real build failed with a pattern that followed self-references.
+- It reads import and export declarations, `import()`, `require()`, `import x = require()` and import types, with a string literal or a template with no substitution. It follows a relative specifier, and a self-reference through `exports` (the types target from a .d.ts, the JS target from a JS file).
+- Rules: it fails when one of the six keys is absent or has no JS target, when a walked file does not parse, when an import has a specifier that is not a literal (a template with `${…}` included: the walk cannot follow it), and when a self-reference names a subpath that the exports do not name. It reads the short string form of an export.
+- The verdict on a core entry is the parse result together with the old pattern over the raw text, so the new script fails on everything the old one failed on. The positive control and the followed edges come from the parse only.
+- The script reads `parseDiagnostics`, which is not in the public types of the compiler API. If a TypeScript release removes it, the check fails with a message and does not pass.
+- The fixture of `tests/check-engine-reach.test.ts` now has all six keys. The eight old tests keep their assertions.
+- Inversion: the 21 tests against the script of `b63cc2a` give 10 pass, 11 fail. The 11 are the gap tests: the followed `ai-router/webllm` import, the unknown subpath, `import"x"`, a template literal, `require()`, a specifier with `${…}`, a parse error, the short string form, an absent key, a key with no JS target, and a message string that names an engine package in an engine entry. Two new tests pass on the old script, and they are guards, not gap tests: a message string that holds `from 'ai-router/webllm'` (the parse must not follow it), and `export*from"x"` (the old pattern already matched it).
+- The real `dist/`, before and after: exit 0 both times. One difference: `ai-router/webllm` leaves the bare lists of `.`, `./webllm`, `./transformers-js` and `./prompt-api`, because it was the message text. Every file count and every other line is the same.
+
+### R3: a Worker for the Prompt API was accepted and never used
+
+Commits: `9567c43` (`docs/ENGINES.md` first), `46f88cd`, `aed7cf6`, `50e55f6` (CHANGELOG and README).
+
+- `takesWorker` in `src/adapters/local-catalogs.ts` reads a record typed `Record<LocalAdapterId, true>`. `LocalAdapterId` is the key type of `localWorkers`, so the type and the check cannot disagree. `assertLocalWiring` throws `InvalidProviderConfigError` (path `localWorkers`) with "a Worker is given for the engine 'prompt-api', which takes no Worker. Drop the Worker." The doc comment of `localWorkers` said a Prompt API Worker was a no-op, and now says that it throws.
+- The test in `tests/local-wiring.test.ts` covers both orders: the Prompt API passed (the new message) and not passed (the existing "not in providers.local" message comes first).
+- Inversion: with the `src/index.ts` change stashed, the test fails (`the call did not throw`).
+
+### R4: untrue comments
+
+Commits: `c547281`, `930ebe0`, `a3ba7d0`.
+
+- `src/prep-targets.ts` named `transformersJsAdapter.canLoadEntry`. It now names the `canLoadEntry` of the transformers.js engine (`createTransformersJsAdapter`).
+- `src/index.ts` (`snapshotConfig`) named "the object form of `local`". It now names the list of `local`, with the engines kept by reference.
+- `src/probes/browser.ts` (`enginesToProbe`) said that a probe and a router refuse the same values. They differ on two different objects with one id: the probe keeps both, asks each about the cache of its catalog, and asks the first about support. The router refuses that list at construction. The comment now says so, and the code is unchanged, because the application hears of the list from the router and nothing is lost in silence. A new test in `tests/browser-probe.test.ts` pins this behavior. Inversion: with `find` changed to `findLast` in `supportedBy`, the test fails.
+- `tests/local-engine-packages.test.ts` said "`probeBrowser()` with its default detectors". It now says `probeBrowser({ local: [engine] })`.
+- Found while fixing R1: `src/adapters/transformers-js.ts` and `src/adapters/webllm.ts` said a test model never reaches the package. The probes read it, so both comments now say that.
+- A comment has no test that fails when it is reverted. The probe test above is the one claim that a test can hold.
+
+### R5 and close-out of the fix round
+
+- `control.with({ providers })` drops `providers` with no word. The board row `ai-router-any` ("control.with({ providers }) ignores the providers override and reports nothing", condition `human`) already holds this fact, so the lane owes no new row.
+- The close-out numbers are in "Close-out of the fix round", next.
+
+### Close-out of the fix round
+
+At `a3ba7d0`, the last commit of the fix round that changes a path the browser can reach (every later commit changes only this report):
+
+- `bun run ci`: exit 0. `bun test` ran 1815 tests across 92 files: 1815 pass, 0 fail (1800 at `b63cc2a`). The build ran the new `scripts/check-engine-reach.mjs` after tsup, exit 0, with the output described in R2.
+- `bash scripts/e2e-full.sh`: exit 0, `6 passed, 0 failed, 8 skipped`, stamp at `a3ba7d0`. The comment edits of R4 and the refusal of R3 change `src/`, so the stamp of `ff6e61f` was void.
+- `bun run gates`, with this report as the only change after `a3ba7d0`: exit 1 at `mutation-score`, as the brief expects in a lane. Every row before it: 15 ok (`dedupe-check`, `biome-check`, `slop-check`, `no-cast`, `ci-skips`, `e2e-discovery`, `e2e-freshness`, `hook-receipts`, `board-sync`, `parked-items`, `review-undone`, `lane-pending`, `type-laundering`, `baseline-commits`, `temp-dirs`), 4 skip with nothing to hold (`red-arms`, `breakpoints`, `mirrors`, `test-clones`), 1 FAIL (`mutation-score`). The gate printed "no report to compare", because the stamp file `reports/mutation/stamp.json` does not exist in this worktree (`reports/` is ignored by git). The gate script did not report `type-check`, `test` and `build`, because an earlier row failed. `bun run ci` covers all three.
+- `lane-pending` refused a placeholder word in a first draft of this section. The word is gone, and the row is ok.
+
 ## Deviations from the brief
 
 - `.drift-referents.json` changed in T3, and it is outside the allowlist. The deleted cache probe was a path the drift test held, and the test failed without the edit. It is committed, and named here.
 - T4 rewrote assertions in test files, and the brief allowed mechanical changes only. A test that read `providers.local` as a record, or that passed `local: true` or `local: false`, has no mechanical form under the new type. Each such file is in "Test files changed in T4" with what changed.
 - The Playwright edits moved from T7 to T4, because the type check of `playwright/` fails at T4 without them. `docs/ENGINES.md` says so in T7.
 - List F of the appendix adds five test files that no list held. `docs/ENGINES.md` names them.
-- `tests/check-engine-reach.test.ts` is a new file that no list of the spec names. It tests the T5 check script on fixture packages (8 cases), and the brief allows a new check script, so it is committed and named here.
+- `tests/check-engine-reach.test.ts` is a new file that no list of the spec names. It tests the T5 check script on fixture packages (8 cases at T5, 21 after the fix round), and the brief allows a new check script, so it is committed and named here.
+- The fix round changed seven test files that no list of the spec names: `tests/call-limits.test.ts`, `tests/memory-failover.test.ts`, `tests/memory-loaded-models.test.ts`, `tests/memory-prep-start.test.ts`, `tests/transformers-measured-speed.test.ts`, `tests/webllm-engine.test.ts` and `tests/serial-model.test.ts`. The fix brief (R1) asks for every call site that builds an adapter around a test model. Each edit adds the stub package as an argument and an import line.
 - `stryker.config.json` changed in `05e6d42` for the moved Prompt API catalog row. That is the moved-file case the brief allows.
 
 ## Left undone
 
 - esbuild cannot bundle an application that imports `ai-router/webllm`, because `@mlc-ai/web-llm` 0.2.83 imports `url` (surprise 7 of `docs/ENGINES.md`). It exists on main today, and the subpath only moves it to one place. Default on silence: esbuild users of WebLLM add `--external:url`, and whether the page then runs was not checked. The cost of a wrong default is low: Bun, and esbuild for the other two engines, bundle with no error. -> dismissed: owed under ## Board changes owed (docs/lanes/engine-subpaths.md)
-- The `mutation-score` gate fails as STALE: 11 files of the mutation scope changed since `4051821`. They are `src/adapters/index.ts`, `src/adapters/local-catalogs.ts`, `src/adapters/prompt-api.ts`, `src/availability.ts`, `src/config.ts`, `src/index.ts`, `src/memory-budget.ts`, `src/prep-targets.ts`, `src/router.ts`, `src/schemas.ts` and `stryker.config.json`. No mutation run measured this tree, so nothing says whether `assertLocalWiring` and `isLocalEngine` leave survivors. -> dismissed: the `mutation-score` gate needs a mutation run on main after the merge, and the baseline is written there (`docs/MUTATION.md`)
+- The `mutation-score` gate fails as STALE: 11 files of the mutation scope changed since `4051821`. They are `src/adapters/index.ts`, `src/adapters/local-catalogs.ts`, `src/adapters/prompt-api.ts`, `src/availability.ts`, `src/config.ts`, `src/index.ts`, `src/memory-budget.ts`, `src/prep-targets.ts`, `src/router.ts`, `src/schemas.ts` and `stryker.config.json`. No mutation run measured this tree, so nothing says whether `assertLocalWiring`, `isLocalEngine` and `takesWorker` (fix round, R3) leave survivors. The fix round changed three files of the scope, all already in this list (`src/index.ts`, `src/adapters/local-catalogs.ts`, `src/prep-targets.ts`). In the fix round the gate printed "no report to compare": this worktree holds no `reports/mutation/`. -> dismissed: the `mutation-score` gate needs a mutation run on main after the merge, and the baseline is written there (`docs/MUTATION.md`)
 - The published `LocalEngine` type shows the members of the internal `LocalAdapter`, so a TypeScript user can build an engine by hand and the structural test accepts it. -> dismissed: the owner decided that `LocalEngine` is a public alias with a doc comment that says the members are internal (`docs/ENGINES.md` section 12)
 
 ## Board changes owed
+
+- None for `control.with({ providers })`: the open row `ai-router-any` already covers it (fix round, R5).
 
 - New row: esbuild cannot bundle an application that imports `ai-router/webllm`, because `@mlc-ai/web-llm` imports the Node module `url` (surprise 7 of `docs/ENGINES.md`). Default: esbuild users of WebLLM pass `--external:url`. Cost: low, Bun bundles the same import, and the other two engines bundle with esbuild. Condition: `human`, to be checked when `@mlc-ai/web-llm` bundles with esbuild `--platform=browser` and no `--external`.
