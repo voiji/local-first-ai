@@ -3,7 +3,7 @@ import type { RegistryEntry } from '../registry';
 import { modelIdOrThrow } from '../types/branded';
 import { type CatalogJsonEntry, CatalogJsonSchema, toRegistryEntry } from './catalog';
 import transformersJsCatalogJson from './transformers-js-catalog.json';
-import type { LocalEngineId } from './types';
+import type { LocalAdapterId, LocalEngineId } from './types';
 import webllmCatalogJson from './webllm-catalog.json';
 
 /**
@@ -75,4 +75,17 @@ export const LOCAL_CATALOGS: Readonly<Record<LocalEngineId, readonly RegistryEnt
  */
 export function isLocalEngineId(name: string): name is LocalEngineId {
   return Object.hasOwn(LOCAL_CATALOGS, name);
+}
+
+/**
+ * The engines that run a model in a Worker from `localWorkers`. Its type is a
+ * `Record` of `LocalAdapterId`, the key type of `localWorkers`, so the guard
+ * below and that type cannot disagree. The Prompt API is not here: Chrome runs
+ * Gemini Nano in its own process.
+ */
+const WORKER_ENGINES: Readonly<Record<LocalAdapterId, true>> = { webllm: true, 'transformers-js': true };
+
+/** Whether a local engine takes a Worker from `localWorkers`. */
+export function takesWorker(id: LocalEngineId): id is LocalAdapterId {
+  return Object.hasOwn(WORKER_ENGINES, id);
 }

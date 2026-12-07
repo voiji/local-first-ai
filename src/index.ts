@@ -1,7 +1,7 @@
 import { type LanguageModelV4, LoadSettingError } from '@ai-sdk/provider';
 import { CLOUD_ADAPTERS } from './adapters';
 import { buildContextOf } from './adapters/build-context';
-import { isLocalEngineId } from './adapters/local-catalogs';
+import { isLocalEngineId, takesWorker } from './adapters/local-catalogs';
 import type { BuildContext, LanguageModelBuilder, LocalAdapterId, LocalEngines } from './adapters/types';
 import { type AvailabilitySnapshot, canLoad, isAvailable, NO_AVAILABILITY } from './availability';
 import { parseConfig, type ResolvedConfig, resolveConfig } from './config';
@@ -324,8 +324,9 @@ export interface AiRouterOptions {
    * Each adapter requires its own Worker constructed from its own
    * handler script (`TransformersJSWorkerHandler` /
    * `WebWorkerMLCEngineHandler`); they are NOT interchangeable.
-   * `'prompt-api'` has no worker — Chrome runs Gemini Nano in its
-   * own process; supplying one is a no-op.
+   * `'prompt-api'` takes no Worker: Chrome runs Gemini Nano in its own
+   * process. The type has no `'prompt-api'` key, and from JavaScript one
+   * throws `InvalidProviderConfigError` at construction.
    *
    * A Worker runs one model per page. Once a Worker of an engine holds
    * a model, every other model of that engine is refused with
@@ -468,8 +469,8 @@ function normalizePrep(input: AiRouterOptions['prep']): ResolvedPrep {
  *     not ask an engine of `providers.local`. It then says nothing true about
  *     that engine: not supported, nothing cached.
  *   - `localWorkers` gives a Worker to an engine that is not in
- *     `providers.local`, or under a key that names no engine. Nothing would
- *     ever use it.
+ *     `providers.local`, under a key that names no engine, or to an engine
+ *     that takes no Worker (`prompt-api`). Nothing would ever use it.
  *
  * A snapshot built by hand has no `probedEngines`, and is not checked.
  */
@@ -491,6 +492,12 @@ function assertLocalWiring(local: LocalEngines, opts: AiRouterOptions): void {
       throw new InvalidProviderConfigError(
         'localWorkers',
         `a Worker is given for the engine '${id}', which is not in providers.local. Pass the engine in providers.local, or drop the Worker.`,
+      );
+    }
+    if (!takesWorker(id)) {
+      throw new InvalidProviderConfigError(
+        'localWorkers',
+        `a Worker is given for the engine '${id}', which takes no Worker. Drop the Worker.`,
       );
     }
   }
