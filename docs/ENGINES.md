@@ -1,6 +1,6 @@
 # Engine subpaths (board row ai-router-9r8)
 
-Status: the design of the change. The lane `engine-subpaths` implements it from main `06a384b`. Its progress ledger and its measurements are in `docs/lanes/engine-subpaths.md`. The design was written and prototyped at main `a4c45a6` on 2026-12-07. The owner decided its open questions on the same day, and this text holds those decisions.
+Status: implemented on the lane `engine-subpaths`, from main `06a384b`, in tasks T1 to T8. The three oracles of section 9 pass, and the ledger holds their red and green arms. Its progress ledger and its measurements are in `docs/lanes/engine-subpaths.md`. The design was written and prototyped at main `a4c45a6` on 2026-12-07. The owner decided its open questions on the same day, and this text holds those decisions.
 Tier: arc (a public API change before 1.0. It touches the routing gates, the probe, the configuration schema, the build and the browser sweep).
 
 The decision: each local engine moves behind its own export (`ai-router/webllm`, `ai-router/transformers-js`, `ai-router/prompt-api`). The application passes the engines it uses. The entries `.`, `./registry` and `./svelte` reach no engine package specifier.
@@ -233,7 +233,7 @@ The algorithms do not change. What changes is where the engine object comes from
 - transformers.js. `isCached` opens the `transformers-cache` Cache API store and needs no package. If the package imports, `isSupported` asks `doesBrowserSupportTransformersJS`. If it does not, `isSupported` reads WebGPU or WebAssembly. If the engine is in `local`, `probeBrowser` sets `transformersJs` from `isSupported`. If it is not, `probeBrowser` sets `false`.
 - Prompt API. `isSupported` reads the `LanguageModel` global with no package. `isCached` answers `true`. A built-in engine is not cache-probed (`idsToProbe` returns no id). If the engine is in `local`, `probeBrowser` sets `promptApi` from `isSupported`. If it is not, `probeBrowser` sets `false`.
 - `probeBrowser({ local })` asks only the engines in `local`, and sets `probedEngines` to their ids on every return. That includes the early return with no `navigator`, which becomes `{ ...NO_AVAILABILITY, probedEngines }`. `ProbeBrowserDeps.localAdapters` (the test seam) goes away, because `local` is now that seam. If `local` is not a list of engines, `probeBrowser` throws `InvalidProviderConfigError('local', …)` through the same `isLocalEngine` test as the schema.
-- The catalog rows stay in the core. The module `src/adapters/local-catalogs.ts` (planned in T1) parses `webllm-catalog.json` and `transformers-js-catalog.json` and holds the Prompt API row. `buildRegistry` reads it. Each engine reads its `catalog` and its derived maps (`CTX_BY_MLC_ID`, `BASE_MODEL_BY_CATALOG_ID`, `DTYPE_BY_SUFFIX`) from it, so the rows are written once. `scripts/verify-local-catalogs.ts` reads the JSON files by path and does not change.
+- The catalog rows stay in the core. The module `src/adapters/local-catalogs.ts` (T1) parses `webllm-catalog.json` and `transformers-js-catalog.json` and holds the Prompt API row. `buildRegistry` reads it. Each engine reads its `catalog` and its derived maps (`CTX_BY_MLC_ID`, `BASE_MODEL_BY_CATALOG_ID`, `DTYPE_BY_SUFFIX`) from it, so the rows are written once. `scripts/verify-local-catalogs.ts` reads the JSON files by path and does not change.
 
 ## 7. Build and packaging
 
@@ -244,7 +244,7 @@ entry: {
   index: 'src/index.ts',
   'registry/index': 'src/registry/index.ts',
   'svelte/index': 'src/svelte/index.ts',
-  // The three engine entries below are planned in T3.
+  // The three engine entries below come in T3.
   'webllm/index': 'src/engines/webllm.ts',
   'transformers-js/index': 'src/engines/transformers-js.ts',
   'prompt-api/index': 'src/engines/prompt-api.ts',
@@ -264,7 +264,7 @@ entry: {
 
 `peerDependencies` and `peerDependenciesMeta` stay as they are: the engine packages stay optional peers. `sideEffects: false` stays. An engine entry builds its instance at module scope. A bundler that drops an unused import then drops an engine that nobody passes, which is correct.
 
-`package.json` `build` becomes `tsup && node scripts/check-engine-reach.mjs` (the script is planned in T5). Every build then checks oracle (b): `bun run ci`, `prepublishOnly`, and the `build` row of `bun run gates`. The check lives in one place and is not a new gate row.
+`package.json` `build` becomes `tsup && node scripts/check-engine-reach.mjs` (the script comes in T5). Every build then checks oracle (b): `bun run ci`, `prepublishOnly`, and the `build` row of `bun run gates`. The check lives in one place and is not a new gate row.
 
 ## 8. Tasks
 
@@ -276,7 +276,7 @@ T1 and T2 are behavior-preserving: every test that existed before them passes wi
 
 Files:
 
-- `src/adapters/local-catalogs.ts` (new, planned)
+- `src/adapters/local-catalogs.ts` (new)
 - `src/adapters/types.ts` (the `LocalEngineId` alias, which `LOCAL_CATALOGS` needs)
 - `src/adapters/webllm.ts`
 - `src/adapters/transformers-js.ts`
@@ -284,7 +284,7 @@ Files:
 - `src/registry/index.ts`
 
 ```ts
-// src/adapters/local-catalogs.ts (planned in T1)
+// src/adapters/local-catalogs.ts (T1)
 export const WEBLLM_CATALOG_JSON: readonly CatalogJsonEntry[];          // parsed once
 export const TRANSFORMERS_JS_CATALOG_JSON: readonly CatalogJsonEntry[]; // parsed once
 export const LOCAL_CATALOGS: Readonly<Record<LocalEngineId, readonly RegistryEntry[]>>;
@@ -335,7 +335,7 @@ Test intent: unchanged oracles. The whole unit suite passes with no edit to an e
 
 Files:
 
-- `src/engines/webllm.ts`, `src/engines/transformers-js.ts`, `src/engines/prompt-api.ts` (new, planned)
+- `src/engines/webllm.ts`, `src/engines/transformers-js.ts`, `src/engines/prompt-api.ts` (new)
 - `src/adapters/webllm.ts`, `src/adapters/transformers-js.ts`, `src/adapters/prompt-api.ts`
 - `src/adapters/index.ts`
 - `src/probes/cache.ts` (deleted, with its test file `tests/cache-probe.test.ts`, deleted)
@@ -363,7 +363,7 @@ export function createWebllmAdapter(
 // createPromptApiAdapter(importer) has no test model, and its importer is required.
 // The `webllmAdapter`, `transformersJsAdapter` and `promptApiAdapter` singletons leave src/adapters/.
 
-// src/engines/webllm.ts (planned in T3): the only file with the two webllm specifiers.
+// src/engines/webllm.ts (T3): the only file with the two webllm specifiers.
 export const webllm: LocalEngine = createWebllmAdapter(
   undefined,
   { provider: () => import('@browser-ai/web-llm'), mlc: () => import('@mlc-ai/web-llm') },
@@ -386,8 +386,8 @@ Files:
 - `src/probes/browser.ts`
 - `src/availability.ts` (`probedEngines`, and the `local` parameters required)
 - `src/router.ts`, `src/prep-targets.ts` (the `local` parameters required)
-- `tests/helpers/local-engines.ts` (new, planned)
-- `tests/local-wiring.test.ts` (new, planned)
+- `tests/helpers/local-engines.ts` (new)
+- `tests/local-wiring.test.ts` (new)
 - the test files that write `local:` (list A), call a gate (list B) or use a singleton (list C)
 - the examples that write `local` or call `probeBrowser()` (list D)
 - `scripts/verify-catalogs.ts` and `tests/arbitraries.ts`: the first reads `CLOUD_ADAPTERS`, the second makes lists of engines
@@ -414,7 +414,7 @@ function assertLocalWiring(local: LocalEngines, opts: AiRouterOptions): void; //
 export interface ProbeBrowserOpts { readonly local: readonly LocalEngine[]; /* rest unchanged */ }
 export function probeBrowser(opts: ProbeBrowserOpts): Promise<AvailabilitySnapshot>; // no `deps` parameter
 
-// tests/helpers/local-engines.ts (planned in T4)
+// tests/helpers/local-engines.ts (T4)
 export const ALL_LOCAL: readonly LocalEngine[]; // [webllm, transformersJs, promptApi] from src/engines
 /** `base` with its builder replaced: what internals.localBuilders did, said as an engine. */
 export function withBuilder(base: LocalEngine, builder: LanguageModelBuilder): LocalEngine;
@@ -436,7 +436,7 @@ A test that used `internals.localBuilders` keeps the real engine's gates through
 Test intent:
 
 - Unchanged oracles: every test that only had its `local:` or a call signature rewritten keeps its assertions. The `localBuilders` tests pass through `withBuilder` with no assertion edit.
-- New (`tests/local-wiring.test.ts`, planned). Each case asserts `toThrow(InvalidProviderConfigError)` and checks that the message names the subpath:
+- New (`tests/local-wiring.test.ts`). Each case asserts `toThrow(InvalidProviderConfigError)` and checks that the message names the subpath:
   - `local: true`, `local: { webllm: true }`, `local: ['webllm']` and `local: [undefined]` throw.
   - A snapshot with `probedEngines: {'webllm'}` and `local: [webllm, transformersJs]` throws.
   - A snapshot with no `probedEngines` and the same `local` does not throw.
@@ -449,12 +449,12 @@ Test intent:
 
 Files:
 
-- `scripts/check-engine-reach.mjs` (new, planned)
+- `scripts/check-engine-reach.mjs` (new)
 - `package.json` (`build` script)
 - a new unit test in `tests/` of the script's walker, on a fixture `dist` in a temp directory that follows the temp-dir rules of `scripts/check-temp-dirs.mjs`
 
 ```
-node scripts/check-engine-reach.mjs [packageRoot]   (planned in T5)
+node scripts/check-engine-reach.mjs [packageRoot]   (T5)
   For each key of package.json `exports`, walks the JS closure (from `import`) and the
   .d.ts closure (from `types`) over relative specifiers: static `from`, bare `import '…'`,
   `export … from`, and dynamic `import('…')`. Exit 1 when an entry of `.`, `./registry`
@@ -490,16 +490,16 @@ Test intent: the red arm. The script, run against the base commit, fails at the 
 
 Files:
 
-- `playwright/bundle-entry.ts` (new, planned)
-- `playwright.config.ts` (`webServer.command` builds the planned `playwright/bundle-entry.ts` instead of `src/index.ts`)
+- `playwright/bundle-entry.ts` (new)
+- `playwright.config.ts` (`webServer.command` builds `playwright/bundle-entry.ts` instead of `src/index.ts`)
 - `playwright/tests/window.d.ts`
 - the specs that write `local` or call `probeBrowser()`: list E of the appendix
-- `scripts/lib/browser-reach.mjs` (add the planned `playwright/bundle-entry.ts` to `WATCHED`, with its reason)
+- `scripts/lib/browser-reach.mjs` (add `playwright/bundle-entry.ts` to `WATCHED`, with its reason)
 
 T4 makes these edits, the smoke assertion included, because the type check reads `playwright/tests` (see T4). T7 runs the two arms.
 
 ```ts
-// playwright/bundle-entry.ts (planned in T7): ONE build graph for the page, so the core and the engines
+// playwright/bundle-entry.ts (T7): ONE build graph for the page, so the core and the engines
 // share serial-model.ts, memory-budget.ts and errors.ts (surprises 6 and 16).
 export * from '../src/index';
 export { webllm } from '../src/engines/webllm';
