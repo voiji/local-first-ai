@@ -15,6 +15,10 @@ The task: run `bun run verify-catalogs` with provider keys, fix each catalog row
 
 The lane did not replace the row with `mistral-medium-latest`. Mistral deprecated that model in favor of Large 4, and the swap only works around the key. The owner can remove the best Mistral row until a key can see it. That change is one row of `src/adapters/mistral-catalog.json` and the `mistral` row of the table in `docs/LADDER.md`.
 
+## The second fork: the replacement of the Groq 70B row
+
+The lane removed `groq/llama-3.1-8b-instant`, because Groq names `openai/gpt-oss-20b` as its successor and that model is already a row. For `groq/llama-3.3-70b-versatile`, Groq names two successors. The first, `openai/gpt-oss-120b`, is already the standard row. The lane took the second, through its successor `qwen/qwen3.8-27b`, and Groq marks that model as Preview. The one-row alternative is to remove the row, as the lane did for the 8B row. Then `groq` keeps one standard row and one cheap row.
+
 ## Diagnosis of the two errors
 
 ### google: the key (owed by the owner)
@@ -88,7 +92,7 @@ Exit code 1. The two ERROR lines and the one DIFF line are each owed by the owne
 - `bun run ci` exits 0: lint, type check, type check of `examples/`, 1821 tests pass and 0 fail across 92 files, and the build.
 - `bun test tests/examples-model-ids.test.ts`: 8 pass, 0 fail.
 - `bash scripts/e2e-full.sh` (the catalogs are under `src/`): 6 passed, 0 failed, 8 skipped, stamped at `0ecbe76`.
-- `bun run gates` at `0ecbe76`: 23 rows, 19 ok, 4 skip, 0 fail. It stamped `0ecbe76`.
+- `bun run gates` at `0ecbe76`: 23 rows, 19 ok, 4 skip, 0 fail. It stamped `0ecbe76`. The commits after `0ecbe76` change only `docs/`, and the gates ran again on the head with the same rows.
 
 | Row | Result |
 |---|---|
