@@ -62,17 +62,61 @@ Places that named an old id, and what changed in each:
 
 ## Final `verify-catalogs` output
 
-Run in the lane on 2026-12-08 after the last catalog commit. No key is in it.
+Run in the lane on 2026-12-08 at `0ecbe76`. A script compared this output and every changed file with the 13 key values of the lane `.env`: 0 hits.
 
 ```
-GATES_PLACEHOLDER_VERIFY
+OK    openrouter: 3 entries verified
+ERROR github: HTTP 200 fetching https://models.github.ai/catalog/models: the body is not JSON (content-type text/plain): OK
+OK    groq: 3 entries verified
+OK    cerebras: 2 entries verified
+OK    nvidia: 2 entries verified
+OK    sambanova: 0 entries verified
+OK    hyperbolic: 0 entries verified
+DIFF  mistral: 1 mismatch
+        mistral/mistral-large-4-0: NOT FOUND at provider (renamed or deprecated?)
+ERROR google: HTTP 400 Bad Request fetching https://generativelanguage.googleapis.com/v1beta/models: { "error": { "code": 400, "message": "API key not valid. Please pass a valid API key.", "status": "INVALID_ARGUMENT", "details": [ { "@type": "type.googleapis.com/google.rpc.ErrorInfo", "reason": "API_KEY_INVALID", "domain": "googleapis.com", "metadata": { "service": "generativelanguage.googleapis.c…
+OK    anthropic: 4 entries verified
+OK    openai: 4 entries verified
+
+1 mismatch across catalogs — edit the catalog files by hand to match.
 ```
 
 Exit code 1. The two ERROR lines and the one DIFF line are each owed by the owner or by GitHub, as the sections above say.
 
 ## Verification
 
-GATES_PLACEHOLDER_VERIFICATION
+- `bun run ci` exits 0: lint, type check, type check of `examples/`, 1821 tests pass and 0 fail across 92 files, and the build.
+- `bun test tests/examples-model-ids.test.ts`: 8 pass, 0 fail.
+- `bash scripts/e2e-full.sh` (the catalogs are under `src/`): 6 passed, 0 failed, 8 skipped, stamped at `0ecbe76`.
+- `bun run gates` at `0ecbe76`: 23 rows, 19 ok, 4 skip, 0 fail. It stamped `0ecbe76`.
+
+| Row | Result |
+|---|---|
+| dedupe-check | ok |
+| biome-check | ok |
+| slop-check | ok |
+| no-cast | ok |
+| ci-skips | ok |
+| e2e-discovery | ok |
+| e2e-freshness | ok |
+| red-arms | skip: no oracle claims a red arm |
+| hook-receipts | ok |
+| board-sync | ok |
+| parked-items | ok |
+| review-undone | ok |
+| lane-pending | ok |
+| breakpoints | skip: no width media features, empty baseline |
+| mirrors | skip: no `@mirrors` annotations |
+| test-clones | skip: no duplicate test declarations |
+| type-laundering | ok |
+| baseline-commits | ok |
+| temp-dirs | ok |
+| mutation-score | ok |
+| type-check | ok |
+| test | ok |
+| build | ok |
+
+The brief expected `mutation-score` to fail in a lane. It passed, because no file of the mutation scope changed: the catalogs are JSON, and `scripts/provider-probes.ts` is outside the scope. The four skipped rows measured nothing.
 
 ## Deviations from the brief
 
