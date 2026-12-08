@@ -82,7 +82,7 @@ A host serves open-weight models. A host holds no `frontier` row. Its best model
 
 So each provider with rows has a row that the default `costCeiling: 'standard'` accepts.
 
-The catalogs of `github`, `hyperbolic` and `sambanova` are empty. Nobody verified a model id of these hosts. The adapters stay. If one of them is the only configured provider, `aiRouter()` throws `EmptyCandidatePoolError` and names it. If it is configured beside a provider with rows, it adds no candidate.
+The catalogs of `hyperbolic` and `sambanova` are empty. Nobody verified a model id of these hosts. The adapters stay. If one of them is the only configured provider, `aiRouter()` throws `EmptyCandidatePoolError` and names it. If it is configured beside a provider with rows, it adds no candidate.
 
 `bun run verify-catalogs` ran with provider keys on 2026-12-08. What it verified depends on what the listing of each provider states:
 
@@ -100,7 +100,7 @@ Groq retired `llama-3.3-70b-versatile` and `llama-3.1-8b-instant` on 2026-08-16,
 
 The Mistral listing states `vision` for `ministral-8b-latest`, so that row is `true`. The Cerebras rows state the context of the free tier, 65536.
 
-The GitHub Models listing (`https://models.github.ai/catalog/models`) answered a bare `OK` as text/plain on 2026-12-08, so the check prints an error for `github`. The `github` catalog is empty, and no row depends on that listing.
+GitHub retired GitHub Models on July 30, 2026, and its listing answered a bare `OK` as text/plain on 2026-12-08. The `github` provider is removed, so the check no longer asks that listing.
 
 Two best models of one provider tie at 0.9. With `costCeiling: 'high'`, the catalog order decides between `claude-fable-5-2` and `claude-opus-5-5`.
 

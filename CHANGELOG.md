@@ -15,13 +15,17 @@ This change came before the release. It breaks code written against the earlier 
 - `probeBrowser({ local })` takes the same list of engines and asks only those. The snapshot names them in `probedEngines`. `aiRouter()` throws `InvalidProviderConfigError` when that snapshot did not ask an engine of `providers.local`, when `localWorkers` gives a Worker to an engine that is not in `providers.local`, and when it gives one to `prompt-api`, which takes no Worker.
 - `createCacheProbe`, `CacheProbe` and `CacheProbeOpts` are removed. `probeBrowser({ local, webllmCandidates })` asks about a shorter list of WebLLM models.
 
+### Breaking: the `github` provider key is removed
+
+- GitHub retired GitHub Models on July 30, 2026, with its catalog and its inference API, so the key `github` is removed from `providers`. A configuration that still passes it gets what any unknown key gets: the schema drops the key. Alone, it throws `NoProvidersError`.
+
 ### What's in 1.0.0
 
-**Cloud providers** (11 keys, 10 with models). First-party AI SDK adapters; the library does not bundle them. The Cerebras catalog is empty in this release. The key `cerebras` is accepted and adds no model. With `cerebras` as the only provider, `aiRouter()` throws `EmptyCandidatePoolError`.
+**Cloud providers** (10 keys, 8 with models). First-party AI SDK adapters; the library does not bundle them. The catalogs of `hyperbolic` and `sambanova` are empty in this release. Their keys are accepted and add no model. With one of them as the only provider, `aiRouter()` throws `EmptyCandidatePoolError`.
 
 ```
 anthropic · openai · google · openrouter · groq · cerebras ·
-github · nvidia · sambanova · hyperbolic · mistral
+nvidia · sambanova · hyperbolic · mistral
 ```
 
 **Local engines** (3). Each is an import from its own subpath, and `providers.local` lists the engines to use: `local: [webllm, transformersJs, promptApi]`, or any subset.
@@ -91,7 +95,7 @@ interface Config {
   providers: {
     anthropic?:  string | ProviderApiConfig;
     openai?:     string | ProviderApiConfig;
-    // ...one key for each of the 11 cloud providers. `cerebras` has no model today.
+    // ...one key for each of the 10 cloud providers. `hyperbolic` and `sambanova` have no model today.
     local?:      readonly LocalEngine[];        // from ai-router/webllm, ai-router/transformers-js, ai-router/prompt-api
   };
   privacy?:         'local' | 'any';            // default: 'any'

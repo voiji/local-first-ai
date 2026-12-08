@@ -188,9 +188,9 @@ const { model, control } = aiRouter(config, options);
 | `costPreference` | `'quality'`, `'free'` | `'quality'` | `'free'` puts free models first inside a group. |
 | `localPreference` | `'latency'`, `'quality'` | `'latency'` | `'latency'` puts the built-in browser model above a cached local model. `'quality'` puts both in one group, where the quality number decides. |
 
-`providers` takes a key for each cloud provider: `anthropic`, `openai`, `google`, `mistral`, `openrouter`, `groq`, `github`, `nvidia`, `sambanova`, `hyperbolic`. A key is a string, or an object `{ apiKey, baseURL?, headers?, fetch? }`.
+`providers` takes a key for each cloud provider: `anthropic`, `openai`, `google`, `mistral`, `openrouter`, `groq`, `cerebras`, `nvidia`, `sambanova`, `hyperbolic`. A key is a string, or an object `{ apiKey, baseURL?, headers?, fetch? }`.
 
-`providers` also accepts the key `cerebras`, and the Cerebras catalog holds no model today. So that key adds no candidate. A configuration with `cerebras` alone throws `EmptyCandidatePoolError`.
+The catalogs of `hyperbolic` and `sambanova` hold no model today. So these keys add no candidate. A configuration with one of them alone throws `EmptyCandidatePoolError`.
 
 `providers.local` is the list of the local engines to use: `webllm` from `ai-router/webllm`, `transformersJs` from `ai-router/transformers-js` and `promptApi` from `ai-router/prompt-api`. The router uses only the engines in the list. Any other value, `true` or an object of flags included, throws `InvalidProviderConfigError`, and the message names the subpath import.
 
@@ -252,7 +252,7 @@ The `examples/` directory has one file for each pattern.
   - `localWorkers` gives a Worker to an engine that is not in `providers.local`. The message names the engine.
   - `localWorkers` gives a Worker to `prompt-api`, which takes no Worker. The message names the engine.
 - `MissingPinnedModelError`: no configured provider serves the pinned id.
-- `EmptyCandidatePoolError`: two cases. The first is `privacy: 'local'` with no local engine turned on. The second is a configuration whose providers have no model in the catalogs. Today that is `cerebras` alone.
+- `EmptyCandidatePoolError`: two cases. The first is `privacy: 'local'` with no local engine turned on. The second is a configuration whose providers have no model in the catalogs. Today that is `hyperbolic` or `sambanova` alone.
 
 ### Errors of a call
 
@@ -383,7 +383,7 @@ A failed model goes into a cooldown and is skipped for a short time. An abort fr
 - The cloud model ids in the catalogs are not checked against the providers with a key. `bun run verify-catalogs` does that check.
 - A background download has no time limit (see [See the local path now](#see-the-local-path-now)). A download that never ends leaves `control.status` at `'preparing'` for the life of the page, and the cloud keeps answering.
 - `prep: 'off'` turns off the background download only. If no model is ready at the start of a call, that call can still load a local model that is not in the cache.
-- The keys `github`, `hyperbolic` and `sambanova` add no model, because their catalogs are empty in this release.
+- The keys `hyperbolic` and `sambanova` add no model, because their catalogs are empty in this release.
 - `control.progress` only rises, and that hides the download of a transformers.js model. That engine counts a file from the moment the file starts. Its small files arrive first, so `control.progress` is near 1 after about a second and stays there until the model is ready. With WebLLM the fraction follows the download.
 - An abort does not stop a model download that is running. The call rejects at once, the download goes on, and the next call uses the model.
 - The stall limit does not stop a local engine. If another model can serve, the router moves on. The engine stays held by the call that stalled until that call ends, and its models are not offered in that time.
