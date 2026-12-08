@@ -75,7 +75,7 @@ A host serves open-weight models. A host holds no `frontier` row. Its best model
 
 | Host | standard | cheap |
 |---|---|---|
-| groq | `openai/gpt-oss-120b` | `qwen/qwen3.8-27b`, `openai/gpt-oss-20b` |
+| groq | `openai/gpt-oss-120b` | `openai/gpt-oss-20b` |
 | cerebras | `qwen-3.8-27b` | `gpt-oss-120b` |
 | nvidia | `nvidia/nemotron-3-ultra-550b-a55b` | `nvidia/nemotron-3.5-lightning-30b-a3b` |
 | openrouter | `nvidia/nemotron-3-ultra-550b-a55b:free` | `nvidia/nemotron-3.5-super-vl:free`, `google/gemma-4-31b-it:free` |
@@ -90,14 +90,14 @@ The catalogs of `github`, `hyperbolic` and `sambanova` are empty. Nobody verifie
 - `groq`: the id and the context.
 - `openrouter` and `mistral`: the id, the context, tools and vision. For `mistral`, that is `mistral-small-latest` and `ministral-8b-latest`.
 
-`tools` and `vision` of `groq/qwen/qwen3.8-27b` come from the Groq model page, not from the check. Five ids are not verified:
+Five ids are not verified:
 
 - `mistral/mistral-large-4-0`. The Mistral documentation lists it as a current model. The model listing of the key that ran the check does not hold it, and that key gets 404 for `mistral-large-latest` and `mistral-large-2512` too. So the account of that key cannot see the Large models. The owner must check the account.
 - The four `google` ids. Google refused the key with `API_KEY_INVALID`, so the check read no listing.
 
 `docs/lanes/catalog-ids.md` holds the evidence for each id.
 
-Groq retired `llama-3.3-70b-versatile` and `llama-3.1-8b-instant` on 2026-08-16. `qwen/qwen3.8-27b` replaced the first, at the end of the chain of successors that Groq names. Groq marks it as a preview model. The second row is removed, because its named successor `openai/gpt-oss-20b` is already a row.
+Groq retired `llama-3.3-70b-versatile` and `llama-3.1-8b-instant` on 2026-08-16, and both rows are removed. Groq names `openai/gpt-oss-120b` or `qwen/qwen3.8-27b` as the successors of the first. `openai/gpt-oss-120b` is already the standard row. The owner chose not to add `qwen/qwen3.8-27b` on 2026-12-08, because Groq marks it as a preview model and it is a reasoning model whose output nobody checked. Groq names `openai/gpt-oss-20b` as the successor of the second, and it is already a row.
 
 The Mistral listing states `vision` for `ministral-8b-latest`, so that row is `true`. Nobody verified `vision` of `mistral-large-4-0`, and it is written as absent. The Cerebras rows state the context of the free tier, 65536.
 

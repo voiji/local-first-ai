@@ -182,7 +182,7 @@ describe('the ladder: cloud rows', () => {
         expect({ id: row.id, namespaced: row.id.startsWith(`${provider}/`) }).toEqual({ id: row.id, namespaced: true });
       }
     }
-    expect(seen).toBe(25);
+    expect(seen).toBe(24);
   });
 
   it('a provider with its own models holds each price step', async () => {

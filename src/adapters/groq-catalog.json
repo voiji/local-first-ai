@@ -13,19 +13,6 @@
     "capabilitySource": "openrouter"
   },
   {
-    "id": "groq/qwen/qwen3.8-27b",
-    "step": "cheap",
-    "quality": 0.5,
-    "qualitySource": "tier",
-    "contextWindow": 131072,
-    "tools": true,
-    "vision": true,
-    "costTier": "low",
-    "frontier": false,
-    "typicalFirstTokenMs": 530,
-    "capabilitySource": "provider"
-  },
-  {
     "id": "groq/openai/gpt-oss-20b",
     "step": "cheap",
     "quality": 0.5,
