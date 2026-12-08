@@ -80,7 +80,36 @@ A search without `-w` (for `githubAdapter`, `extractGitHub` and `GITHUB_TOKEN`) 
 
 ### Gate set and browser sweep
 
-PENDING-GATES
+`bash scripts/e2e-full.sh` ran on a clean tree at `df10610` and wrote the e2e stamp: 6 passed, 0 failed, 8 skipped. An earlier run at `cf8c50e` found the same counts, but it wrote no stamp, because this report was not committed yet. The paths under `docs/` are outside `scripts/lib/browser-reach.mjs`, so a later commit of this report does not make the stamp stale.
+
+`bun run gates` exits 1 at `mutation-score`, as the brief expected, and writes no stamp. The rows of the run on the working tree of this report:
+
+```
+dedupe-check      ok
+biome-check       ok
+slop-check        ok
+no-cast           ok
+ci-skips          ok
+e2e-discovery     ok
+e2e-freshness     ok
+red-arms          skip  (no oracle claims a red arm)
+hook-receipts     ok
+board-sync        ok
+parked-items      ok
+review-undone     ok
+lane-pending      ok
+breakpoints       skip  (0 width media features)
+mirrors           skip  (0 @mirrors annotations)
+test-clones       skip  (0 duplicate test declarations)
+type-laundering   ok
+baseline-commits  ok
+temp-dirs         ok
+mutation-score    FAIL  (exit 1)
+```
+
+That is 15 ok, 4 skip and 1 FAIL of the 23 names in `NAMES` of `scripts/gates.sh`. The set stops at the first failure, so `type-check`, `test` and `build` did not run in it. `bun run ci` ran the same three checks at `cf8c50e` and passed, and no file under `src/` or `tests/` changed after that commit.
+
+`mutation-score` fails for two reasons. The mutation report `reports/mutation/stamp.json` does not exist in the lane, and six files of the mutation scope changed since the baseline commit `ec55f27`: `src/adapters/index.ts`, `src/adapters/openai-compatible.ts`, `src/config.ts`, `src/schemas.ts`, `src/types/branded.ts` and `stryker.config.json`. The lane did not run `bun run mutation`, because the brief gives `scripts/mutation-baseline.json` to the merger on main.
 
 ## Deviations from the brief
 
