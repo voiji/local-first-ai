@@ -19,6 +19,8 @@ The lane did not replace the row with `mistral-medium-latest`. Mistral deprecate
 
 The lane removed `groq/llama-3.1-8b-instant`, because Groq names `openai/gpt-oss-20b` as its successor and that model is already a row. For `groq/llama-3.3-70b-versatile`, Groq names two successors. The first, `openai/gpt-oss-120b`, is already the standard row. The lane took the second, through its successor `qwen/qwen3.8-27b`, and Groq marks that model as Preview. The one-row alternative is to remove the row, as the lane did for the 8B row. Then `groq` keeps one standard row and one cheap row.
 
+The owner decided on 2026-12-08: remove the row. Groq marks `qwen/qwen3.8-27b` as Preview, and the reviewer noted that it is a reasoning model whose answer text nobody checked for thinking. The merger removed the row. `groq` now keeps `openai/gpt-oss-120b` (standard) and `openai/gpt-oss-20b` (cheap). The owner also decided to keep `mistral/mistral-large-4-0` and to board the key.
+
 ## Diagnosis of the two errors
 
 ### google: the key (owed by the owner)
@@ -41,11 +43,11 @@ One defect of the probe was real: it called `r.json()` on that body and printed 
 
 | Row | Change | Evidence |
 |---|---|---|
-| `groq/llama-3.3-70b-versatile` | replaced by `groq/qwen/qwen3.8-27b` (cheap, 0.5, `tier`) | `https://console.groq.com/docs/deprecations`, raw page: "August 16, 2026: llama-3.1-8b-instant and llama-3.3-70b-versatile ... We recommend migrating to openai/gpt-oss-20b (for Llama 3.1 8B Instant) and openai/gpt-oss-120b or qwen/qwen3.6-27b (for Llama 3.3 70B Versatile)". The same page: "we announced the deprecation of qwen/qwen3.6-27b in favor of qwen/qwen3.8-27b. Qwen 3.8 27B is the direct successor", shutdown 09/14/26. `openai/gpt-oss-120b` is already the standard row, so the cheap row takes the other named successor. The Groq `/openai/v1/models` listing holds `qwen/qwen3.8-27b`, `owned_by` "Alibaba Cloud", `active` true, `context_window` 131072. |
+| `groq/llama-3.3-70b-versatile` | removed (the lane first replaced it with `groq/qwen/qwen3.8-27b`, and the owner chose to remove it) | `https://console.groq.com/docs/deprecations`, raw page: "August 16, 2026: llama-3.1-8b-instant and llama-3.3-70b-versatile ... We recommend migrating to openai/gpt-oss-20b (for Llama 3.1 8B Instant) and openai/gpt-oss-120b or qwen/qwen3.6-27b (for Llama 3.3 70B Versatile)". The same page: "we announced the deprecation of qwen/qwen3.6-27b in favor of qwen/qwen3.8-27b. Qwen 3.8 27B is the direct successor", shutdown 09/14/26. `openai/gpt-oss-120b` is already the standard row, so the cheap row takes the other named successor. The Groq `/openai/v1/models` listing holds `qwen/qwen3.8-27b`, `owned_by` "Alibaba Cloud", `active` true, `context_window` 131072. |
 | `groq/llama-3.1-8b-instant` | removed | The same deprecation entry names `openai/gpt-oss-20b` as its replacement. That id is already a cheap row (`groq/openai/gpt-oss-20b`), and a second row of one model adds nothing. |
 | `mistral/ministral-8b-latest` | `vision` false to true, `capabilitySource` `openrouter` to `provider` | The Mistral `/v1/models` listing: `"id": "ministral-8b-latest"`, `"capabilities": {"function_calling": true, "vision": true, ...}`, `"max_context_length": 262144`, `"deprecation": null`. The field is `capabilities.vision`. The context and tools of the row already matched the listing, so all three capabilities of the row now come from the provider. |
 
-The fields of `groq/qwen/qwen3.8-27b` and where each comes from:
+The fields that the lane wrote for `groq/qwen/qwen3.8-27b`, before the owner removed the row:
 
 - `contextWindow` 131072: the Groq listing (`context_window`). `verify-catalogs` checks it.
 - `tools` true and `vision` true: the Groq model page `https://console.groq.com/docs/model/qwen/qwen3.8-27b`, raw page: "INPUT Text, images OUTPUT Text CAPABILITIES Tool Use , JSON Object Mode , JSON Schema Mode , Reasoning , Vision". The listing does not state tools or vision, so `verify-catalogs` does not check them.
@@ -125,16 +127,16 @@ The brief expected `mutation-score` to fail in a lane. It passed, because no fil
 ## Deviations from the brief
 
 - The brief asks for `verify-catalogs` to exit 0, or for each remaining line to be a key problem. The `github` line is neither: GitHub answers `OK` with every key and with none. The lane did not make the check skip `github`. A check that hides a broken listing is the failure that the check exists to catch.
-- The advisor of this lane said to keep `vision` false on the new Groq row, because the listing does not state it. The lane wrote `true`, because the Groq model page states "Vision" and image input in its raw text. The ministral rule of the brief (take the value the provider states) is the reason.
+- The advisor of this lane said to keep `vision` false on the new Groq row, because the listing does not state it. The lane wrote `true`, because the Groq model page states "Vision" and image input in its raw text. The ministral rule of the brief (take the value the provider states) is the reason. The row is now removed, so the question is moot.
 
 ## Left undone
 
 - `mistral/mistral-large-4-0` is not visible to the Mistral key of the lane, and `verify-catalogs` exits 1 on it. Default on silence: the row stays, and a Mistral account that cannot see Large 4 fails over to the next Mistral row on a call. -> dismissed: owed under ## Board changes owed (docs/lanes/catalog-ids.md)
 - The Google key is refused with `API_KEY_INVALID`, so the four `google` ids are not verified. -> dismissed: owed under ## Board changes owed (docs/lanes/catalog-ids.md)
 - GitHub Models answers its listing URL with a bare `OK`. -> dismissed: owed under ## Board changes owed (docs/lanes/catalog-ids.md)
-- `groq/qwen/qwen3.8-27b` is a preview model at Groq, and Groq can remove a preview model at short notice. Default on silence: it stays the cheap Groq row beside `openai/gpt-oss-20b`. -> dismissed: owed under ## Board changes owed (docs/lanes/catalog-ids.md)
+- (resolved) `groq/qwen/qwen3.8-27b` is a preview model at Groq. The owner removed the row on 2026-12-08. -> dismissed: the row is removed, so nothing is left to track
 - The tools and function-calling questions of yo8 (NVIDIA tools and context, Google function calling) need paid generation calls. The lane sent none. -> dismissed: owed under ## Board changes owed (docs/lanes/catalog-ids.md)
-- Files outside the allowlist of the lane that carry the same stale claim. `CLAUDE.md` and `AGENTS.md` say "The cloud model ids are unverified until `bun run verify-catalogs` runs with provider keys". `CHANGELOG.md` says "In this release every cloud entry is `'estimated'` ... and no entry is `'tier'`", which was false before this lane. The lane did not edit these sentences. -> dismissed: outside the file allowlist of the brief, so the merger edits `CLAUDE.md` and `AGENTS.md`, and the `CHANGELOG.md` sentence is older than this lane
+- Files outside the allowlist of the lane that carry the same stale claim. `CLAUDE.md` said "The cloud model ids are unverified until `bun run verify-catalogs` runs with provider keys". The merger corrected it. `AGENTS.md` is not a tracked file, and an earlier version of this report named it by mistake. `CHANGELOG.md` says "In this release every cloud entry is `'estimated'` ... and no entry is `'tier'`", and `docs/DESIGN.md` says every cloud entry is `'estimated'`. Both were false before this lane. -> dismissed: owed under ## Board changes owed (docs/lanes/catalog-ids.md)
 - The `contextWindow` of `mistral/mistral-large-4-0` is 1048576 in the catalog, and the Mistral documentation page says `"contextWindow":1000000`. No listing that the lane can see states either number. -> dismissed: the check did not report it, and a listing that holds the row is owed first (the Mistral row under ## Board changes owed)
 
 ## Board changes owed
@@ -143,4 +145,13 @@ The brief expected `mutation-score` to fail in a lane. It passed, because no fil
 - New row: the Mistral key of the owner cannot see `mistral-large-4-0` (404 for it, for `mistral-large-latest` and for `mistral-large-2512`), and `verify-catalogs` exits 1 on it. Default: the row stays. Cost: low. The default `costCeiling: 'standard'` excludes the row, because it is `frontier`. With `costCeiling: 'high'`, a call to it fails and fails over. Condition: `human`.
 - New row: Google refuses `GOOGLE_API_KEY` with 400 `API_KEY_INVALID`, so the four `google` ids are not verified. Default: the rows stay as written. Cost: an id that is wrong fails every call to it and fails over. Condition: `human`.
 - New row: `GET https://models.github.ai/catalog/models` answers 200 `text/plain` `OK`, so `verify-catalogs` prints an error for `github`. Default: the `github` catalog stays empty. Cost: low, no row depends on the listing. Condition: `human`. When that URL answers a JSON array, run `bun run verify-catalogs -- --provider github` again.
-- New row: `groq/qwen/qwen3.8-27b` is a preview model at Groq. Default: it stays the cheap Groq row. Cost: low, `groq/openai/gpt-oss-20b` serves the same step. Condition: `human`.
+- New row: `CHANGELOG.md` says no cloud entry is `'tier'`, and `docs/DESIGN.md` says every cloud entry is `'estimated'`. Every cloud row is `'tier'`. Default: the two sentences stay. Cost: low, a reader of those two files gets the source of the cloud numbers wrong. Condition: `human`.
+
+## Merger review
+
+An independent review (pr-review-toolkit:code-reviewer) found the branch fit to merge, with two fixes at merge time. The merger made both:
+
+- `capabilitySource: "provider"` on the Groq Qwen row claimed a source that the listing did not give. The row is removed, so the field is gone with it.
+- `CLAUDE.md` called every cloud id unverified. It now names what is still not verified.
+
+The reviewer also found that a key with spaces around it in the environment was not taken out of an echoed body. The probe now trims the key. The new test in `tests/provider-probes.test.ts` failed before the fix and passes after it.
