@@ -75,7 +75,7 @@ A host serves open-weight models. A host holds no `frontier` row. Its best model
 
 | Host | standard | cheap |
 |---|---|---|
-| groq | `openai/gpt-oss-120b` | `llama-3.3-70b-versatile`, `openai/gpt-oss-20b`, `llama-3.1-8b-instant` |
+| groq | `openai/gpt-oss-120b` | `qwen/qwen3.8-27b`, `openai/gpt-oss-20b` |
 | cerebras | `qwen-3.8-27b` | `gpt-oss-120b` |
 | nvidia | `nvidia/nemotron-3-ultra-550b-a55b` | `nvidia/nemotron-3.5-lightning-30b-a3b` |
 | openrouter | `nvidia/nemotron-3-ultra-550b-a55b:free` | `nvidia/nemotron-3.5-super-vl:free`, `google/gemma-4-31b-it:free` |
@@ -84,7 +84,18 @@ So each provider with rows has a row that the default `costCeiling: 'standard'` 
 
 The catalogs of `github`, `hyperbolic` and `sambanova` are empty. Nobody verified a model id of these hosts. The adapters stay. If one of them is the only configured provider, `aiRouter()` throws `EmptyCandidatePoolError` and names it. If it is configured beside a provider with rows, it adds no candidate.
 
-**The cloud ids are UNVERIFIED until `bun run verify-catalogs` runs with provider keys.** The proposal read the model pages of OpenAI, Google, Mistral, Groq and NVIDIA through a summarizing fetch, not as raw data. The ids in those catalogs are the ids that fetch returned. The Anthropic page, the Cerebras endpoint and the OpenRouter list were read as raw data. Two capabilities were not verified and are written as absent: `vision` is `false` for `mistral-large-4-0` and for `ministral-8b-latest`. The Cerebras rows state the context of the free tier, 65536.
+`bun run verify-catalogs` ran with provider keys on 2026-12-08. It found every cloud id of `anthropic`, `openai`, `openrouter`, `groq`, `cerebras` and `nvidia` in the model listing of the provider, with the context, tools and vision that the listing states. Five ids are not verified:
+
+- `mistral/mistral-large-4-0`. The Mistral documentation lists it as a current model. The model listing of the key that ran the check does not hold it, and that key gets 404 for `mistral-large-latest` and `mistral-large-2512` too. So the account of that key cannot see the Large models. The owner must check the account.
+- The four `google` ids. Google refused the key with `API_KEY_INVALID`, so the check read no listing.
+
+`docs/lanes/catalog-ids.md` holds the evidence for each id.
+
+Groq retired `llama-3.3-70b-versatile` and `llama-3.1-8b-instant` on 2026-08-16. `qwen/qwen3.8-27b` replaced the first, at the end of the chain of successors that Groq names. Groq marks it as a preview model. The second row is removed, because its named successor `openai/gpt-oss-20b` is already a row.
+
+The Mistral listing states `vision` for `ministral-8b-latest`, so that row is `true`. Nobody verified `vision` of `mistral-large-4-0`, and it is written as absent. The Cerebras rows state the context of the free tier, 65536.
+
+The GitHub Models listing (`https://models.github.ai/catalog/models`) answered a bare `OK` as text/plain on 2026-12-08, so the check prints an error for `github`. The `github` catalog is empty, and no row depends on that listing.
 
 Two best models of one provider tie at 0.9. With `costCeiling: 'high'`, the catalog order decides between `claude-fable-5-2` and `claude-opus-5-5`.
 
