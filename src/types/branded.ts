@@ -19,7 +19,6 @@ export type ProviderName =
   | 'openrouter'
   | 'groq'
   | 'cerebras'
-  | 'github'
   | 'nvidia'
   | 'sambanova'
   | 'hyperbolic'

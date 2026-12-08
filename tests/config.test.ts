@@ -21,6 +21,19 @@ describe('resolveConfig', () => {
     expect(() => resolveConfig({ providers: { local: 'sk-test' as never } })).toThrow(InvalidProviderConfigError);
   });
 
+  // `github` was a provider key until GitHub retired GitHub Models on 2026-07-30.
+  // It is now an unknown key, and the schema drops an unknown key like any other.
+  it('drops an unknown provider key: alone it leaves no provider', () => {
+    expect(() => resolveConfig({ providers: { github: 'k' } })).toThrow(NoProvidersError);
+  });
+
+  it('drops an unknown provider key: beside a known one it adds nothing', () => {
+    const r = resolveConfig({ providers: { github: 'k', anthropic: 'sk-test' } });
+    expect(Object.keys(r.providers)).toEqual(['anthropic']);
+    const providers = new Set([...r.registry.byId.values()].map((e) => e.provider));
+    expect([...providers]).toEqual(['anthropic']);
+  });
+
   it('accepts string shorthand for cloud provider', () => {
     const r = resolveConfig({ providers: { anthropic: 'sk-test' } });
     expect(r.providers.anthropic).toEqual({ apiKey: 'sk-test' });

@@ -5,7 +5,7 @@ import type { CloudAdapter, CloudProviderName, LanguageModelBuilder } from './ty
 /**
  * Factory for cloud adapters that speak the OpenAI Chat Completions
  * wire format but ARE NOT OpenAI itself. Covers OpenRouter, Groq,
- * Cerebras, GitHub Models, NVIDIA build, SambaNova, Hyperbolic — every
+ * Cerebras, NVIDIA build, SambaNova, Hyperbolic — every
  * provider that picked OpenAI's wire format without OpenAI's
  * provider-specific request shape (responses API, reasoning effort,
  * structured output v2). Canonical OpenAI keeps its own `openai.ts`

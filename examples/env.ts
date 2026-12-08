@@ -34,8 +34,7 @@ export const env = {
   SAMBANOVA_API_KEY: read('SAMBANOVA_API_KEY'),
   HYPERBOLIC_API_KEY: read('HYPERBOLIC_API_KEY'),
   MISTRAL_API_KEY: read('MISTRAL_API_KEY'),
-  // OpenRouter + GitHub Models — public listings, but inference still
-  // requires a token. Optional here; omit the provider entirely if not used.
+  // OpenRouter — a public listing, but inference still requires a token.
+  // Optional here; omit the provider entirely if not used.
   OPENROUTER_API_KEY: read('OPENROUTER_API_KEY'),
-  GITHUB_TOKEN: read('GITHUB_TOKEN'),
 };

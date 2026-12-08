@@ -27,7 +27,7 @@ const MODEL_MAKERS: readonly string[] = ['anthropic', 'google', 'mistral', 'open
 /** Hosts of open-weight models. A host holds no `frontier` entry. */
 const HOSTS: readonly string[] = ['cerebras', 'groq', 'nvidia', 'openrouter'];
 /** Hosts whose ids nobody verified. Their catalog files are empty and their adapters stay. */
-const DROPPED: readonly ('github' | 'hyperbolic' | 'sambanova')[] = ['github', 'hyperbolic', 'sambanova'];
+const DROPPED: readonly ('hyperbolic' | 'sambanova')[] = ['hyperbolic', 'sambanova'];
 
 const SIZE_STEPS: readonly CatalogStep[] = ['0.4B', '1B', '2B', '4B', '8B'];
 const PRICE_STEPS: readonly CatalogStep[] = ['best', 'standard', 'cheap'];

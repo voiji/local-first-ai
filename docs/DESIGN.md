@@ -45,8 +45,8 @@ interface Config {
   // Required
   providers: {
     // One key for each cloud provider: anthropic, openai, google, mistral, openrouter,
-    // groq, github, nvidia, sambanova, hyperbolic. The key `cerebras` is accepted too.
-    // Its catalog is empty today, so it adds no candidate.
+    // groq, cerebras, nvidia, sambanova, hyperbolic. The catalogs of `hyperbolic` and
+    // `sambanova` are empty today, so these keys add no candidate.
     anthropic?:  string | ProviderApiConfig;
     openai?:     string | ProviderApiConfig;
     local?:      readonly LocalEngine[];        // the engines from the subpaths; any other value throws
@@ -330,7 +330,7 @@ Construction-time errors are caught at `aiRouter(...)` time, not deferred to fir
 - `NoProvidersError` — `providers` is empty or no candidates can be derived.
 - `InvalidProviderConfigError` — a `providers` entry has the wrong shape (e.g., `{ anthropic: true }` when the cloud provider needs an API key).
 - `MissingPinnedModelError` — `pin` references a canonical id that no configured provider serves.
-- `EmptyCandidatePoolError`: two cases. The first is `privacy: 'local'` with no local provider enabled. The second is a set of providers with no row in the catalogs. Today that is `cerebras` alone.
+- `EmptyCandidatePoolError`: two cases. The first is `privacy: 'local'` with no local provider enabled. The second is a set of providers with no row in the catalogs. Today that is `hyperbolic` or `sambanova` alone.
 
 Pushing these errors to construction time means consumers see them on the line that constructed the router, not as the first user-visible call's failure.
 

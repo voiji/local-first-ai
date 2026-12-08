@@ -34,7 +34,6 @@
     "src/adapters/openrouter.ts",
     "src/adapters/groq.ts",
     "src/adapters/cerebras.ts",
-    "src/adapters/github.ts",
     "src/adapters/nvidia.ts",
     "src/adapters/sambanova.ts",
     "src/adapters/hyperbolic.ts",

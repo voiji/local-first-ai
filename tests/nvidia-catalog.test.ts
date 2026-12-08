@@ -16,7 +16,7 @@ describe('NVIDIA build adapter', () => {
 
   it('catalog: every id is namespaced under nvidia/ with upstream-org prefix', () => {
     // NVIDIA build also two-segments by upstream org (meta/, nvidia/,
-    // deepseek-ai/, qwen/) similar to GitHub Models.
+    // deepseek-ai/, qwen/).
     for (const entry of nvidiaAdapter.catalog) {
       expect(entry.id).toMatch(/^nvidia\/[a-z0-9-]+\/.+/);
     }

@@ -233,7 +233,7 @@ describe('rank', () => {
 
     it('within free band, sorts by quality desc', () => {
       const freeLo = entry('groq/free-lo', 0.3, { costTier: 'free' });
-      const freeHi = entry('github/free-hi', 0.7, { costTier: 'free' });
+      const freeHi = entry('cerebras/free-hi', 0.7, { costTier: 'free' });
       const result = rankByTier([freeLo, freeHi], NO_AVAILABILITY, undefined, undefined, undefined, 'free');
       expect(result.map((e) => e.id)).toEqual([freeHi.id, freeLo.id]);
     });

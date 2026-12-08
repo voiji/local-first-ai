@@ -137,36 +137,6 @@ function costTierFromOpenRouterPricing(
   return costTierFromBlendedPerMTok(blendedPerMTok);
 }
 
-// ---- GitHub Models -------------------------------------------------------
-
-const GitHubModelSchema = v.object({
-  id: v.string(),
-  capabilities: v.optional(v.array(v.string())),
-  supported_input_modalities: v.optional(v.array(v.string())),
-  limits: v.optional(
-    v.object({
-      max_input_tokens: v.optional(v.number()),
-    }),
-  ),
-});
-const GitHubListSchema = v.array(GitHubModelSchema);
-
-export function extractGitHub(raw: unknown): Map<string, RemoteFacts> {
-  const parsed = v.parse(GitHubListSchema, raw);
-  const out = new Map<string, RemoteFacts>();
-  for (const m of parsed) {
-    const facts: RemoteFacts = {};
-    if (m.limits?.max_input_tokens !== undefined) facts.contextWindow = m.limits.max_input_tokens;
-    if (m.capabilities !== undefined) facts.tools = m.capabilities.includes('tool-calling');
-    if (m.supported_input_modalities !== undefined) facts.vision = m.supported_input_modalities.includes('image');
-    // GitHub Models lists everything as free for the standard tier;
-    // costTier set explicitly so generator doesn't have to default.
-    facts.costTier = 'free';
-    out.set(m.id, facts);
-  }
-  return out;
-}
-
 // ---- Groq ----------------------------------------------------------------
 // Groq's /openai/v1/models returns OpenAI-wire shape with extra
 // `context_window` and `active` per entry. Tools/vision NOT exposed.
@@ -315,12 +285,6 @@ export const PROVIDER_PROBES: readonly ProviderProbe[] = [
     listingUrl: 'https://openrouter.ai/api/v1/models',
     authEnv: null,
     extract: extractOpenRouter,
-  },
-  {
-    id: 'github',
-    listingUrl: 'https://models.github.ai/catalog/models',
-    authEnv: null,
-    extract: extractGitHub,
   },
   {
     id: 'groq',

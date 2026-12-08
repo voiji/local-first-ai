@@ -149,7 +149,6 @@ export interface Config {
     openrouter?: string | ProviderApiConfig;
     groq?: string | ProviderApiConfig;
     cerebras?: string | ProviderApiConfig;
-    github?: string | ProviderApiConfig;
     nvidia?: string | ProviderApiConfig;
     sambanova?: string | ProviderApiConfig;
     hyperbolic?: string | ProviderApiConfig;
@@ -265,7 +264,6 @@ const ConfigSchemaImpl = v.object({
     openrouter: v.exactOptional(CloudProviderSchema),
     groq: v.exactOptional(CloudProviderSchema),
     cerebras: v.exactOptional(CloudProviderSchema),
-    github: v.exactOptional(CloudProviderSchema),
     nvidia: v.exactOptional(CloudProviderSchema),
     sambanova: v.exactOptional(CloudProviderSchema),
     hyperbolic: v.exactOptional(CloudProviderSchema),
