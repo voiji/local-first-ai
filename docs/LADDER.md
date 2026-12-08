@@ -62,14 +62,14 @@ Every cloud row is a `tier` row. Its number is the value of its price step.
 | standard | 0.7 | `false` |
 | cheap | 0.5 | `false` |
 
-A provider that makes its own models holds all three steps:
+A provider that makes its own models holds all three steps, except `mistral`, which has no best row:
 
 | Provider | best | standard | cheap |
 |---|---|---|---|
 | anthropic | `claude-fable-5-2`, `claude-opus-5-5` | `claude-sonnet-5-5` | `claude-haiku-5-5` |
 | openai | `gpt-6.2-astra` | `gpt-6.2-sol` | `gpt-6.1-terra`, `gpt-6-luna` |
 | google | `gemini-4-carbon` | `gemini-4-hydrogen` | `gemini-3.8-flash`, `gemini-3.5-flash-lite` |
-| mistral | `mistral-large-4-0` | `mistral-small-latest` | `ministral-8b-latest` |
+| mistral | none | `mistral-small-latest` | `ministral-8b-latest` |
 
 A host serves open-weight models. A host holds no `frontier` row. Its best model enters as standard, and the rest as cheap:
 
@@ -86,19 +86,19 @@ The catalogs of `github`, `hyperbolic` and `sambanova` are empty. Nobody verifie
 
 `bun run verify-catalogs` ran with provider keys on 2026-12-08. What it verified depends on what the listing of each provider states:
 
-- `anthropic`, `openai`, `cerebras` and `nvidia`: the id only. These listings state no capabilities, so the context, tools and vision of these rows are not verified.
+- `anthropic`, `openai`, `cerebras` and `nvidia`: the id only. These listings state no capabilities, so the context, tools and vision of these rows are not verified, with one exception. On 2026-12-08, one paid call per `nvidia` row returned a tool call, so `tools` of both `nvidia` rows is verified. Their context is not.
 - `groq` and `google`: the id and the context. The `google` rows were checked with a new key on 2026-12-08.
 - `openrouter` and `mistral`: the id, the context, tools and vision. For `mistral`, that is `mistral-small-latest` and `ministral-8b-latest`.
 
-One id is not verified:
+Every cloud id in the catalogs is verified. The owner removed `mistral/mistral-large-4-0` on 2026-12-08, because the Mistral key that ran the check cannot see any Large model (404 for `mistral-large-4-0`, `mistral-large-latest` and `mistral-large-2512`).
 
-- `mistral/mistral-large-4-0`. The Mistral documentation lists it as a current model. The model listing of the key that ran the check does not hold it, and that key gets 404 for `mistral-large-latest` and `mistral-large-2512` too. So the account of that key cannot see the Large models. The owner must check the account.
+On 2026-12-08, one paid call per `google` row asked for a function call. `gemini-3.5-flash-lite` returned one. `gemini-4-hydrogen` and `gemini-3.8-flash` answered 503 (high demand), and `gemini-4-carbon` answered 429 (no free-tier quota for the key). Function calling of those three rows is not verified.
 
 `docs/lanes/catalog-ids.md` holds the evidence for each id.
 
 Groq retired `llama-3.3-70b-versatile` and `llama-3.1-8b-instant` on 2026-08-16, and both rows are removed. Groq names `openai/gpt-oss-120b` or `qwen/qwen3.8-27b` as the successors of the first. `openai/gpt-oss-120b` is already the standard row. The owner chose not to add `qwen/qwen3.8-27b` on 2026-12-08, because Groq marks it as a preview model and it is a reasoning model whose output nobody checked. Groq names `openai/gpt-oss-20b` as the successor of the second, and it is already a row.
 
-The Mistral listing states `vision` for `ministral-8b-latest`, so that row is `true`. Nobody verified `vision` of `mistral-large-4-0`, and it is written as absent. The Cerebras rows state the context of the free tier, 65536.
+The Mistral listing states `vision` for `ministral-8b-latest`, so that row is `true`. The Cerebras rows state the context of the free tier, 65536.
 
 The GitHub Models listing (`https://models.github.ai/catalog/models`) answered a bare `OK` as text/plain on 2026-12-08, so the check prints an error for `github`. The `github` catalog is empty, and no row depends on that listing.
 
