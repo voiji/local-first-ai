@@ -18,7 +18,6 @@ export type CloudProviderName =
   | 'openrouter'
   | 'groq'
   | 'cerebras'
-  | 'github'
   | 'nvidia'
   | 'sambanova'
   | 'hyperbolic'

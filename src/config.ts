@@ -57,7 +57,6 @@ export interface ResolvedConfig {
     openrouter?: ProviderApiConfig;
     groq?: ProviderApiConfig;
     cerebras?: ProviderApiConfig;
-    github?: ProviderApiConfig;
     nvidia?: ProviderApiConfig;
     sambanova?: ProviderApiConfig;
     hyperbolic?: ProviderApiConfig;

@@ -45,7 +45,6 @@ const DEFAULT_ENDPOINT: Readonly<Record<CloudProviderName, string>> = {
   openrouter: 'https://openrouter.ai/api/v1/chat/completions',
   groq: 'https://api.groq.com/openai/v1/chat/completions',
   cerebras: 'https://api.cerebras.ai/v1/chat/completions',
-  github: 'https://models.github.ai/inference/chat/completions',
   nvidia: 'https://integrate.api.nvidia.com/v1/chat/completions',
   sambanova: 'https://api.sambanova.ai/v1/chat/completions',
   hyperbolic: 'https://api.hyperbolic.xyz/v1/chat/completions',

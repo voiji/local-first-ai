@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import {
-  extractGitHub,
   extractGoogle,
   extractGroq,
   extractIdsOnly,
@@ -9,7 +8,6 @@ import {
   fetchProbeFacts,
   type ProviderProbe,
 } from '../scripts/provider-probes';
-import githubFixture from './fixtures/github-models.json';
 import googleFixture from './fixtures/google-models.json';
 import groqFixture from './fixtures/groq-models.json';
 import mistralFixture from './fixtures/mistral-models.json';
@@ -83,49 +81,6 @@ describe('extractOpenRouter', () => {
   it('throws on unexpected response shape', () => {
     expect(() => extractOpenRouter({ data: [{ id: 42 }] })).toThrow();
     expect(() => extractOpenRouter({ wrong: 'shape' })).toThrow();
-  });
-});
-
-describe('extractGitHub', () => {
-  const facts = extractGitHub(githubFixture);
-
-  it('returns one entry per fixture model keyed by id', () => {
-    expect(facts.size).toBe(3);
-    expect(facts.has('openai/gpt-4o-mini')).toBe(true);
-    expect(facts.has('meta/llama-3.3-70b-instruct')).toBe(true);
-    expect(facts.has('microsoft/phi-4')).toBe(true);
-  });
-
-  it('maps limits.max_input_tokens → contextWindow', () => {
-    expect(facts.get('openai/gpt-4o-mini')?.contextWindow).toBe(131_072);
-    expect(facts.get('meta/llama-3.3-70b-instruct')?.contextWindow).toBe(128_000);
-    expect(facts.get('microsoft/phi-4')?.contextWindow).toBe(16_384);
-  });
-
-  it("infers tools=true when capabilities[] includes 'tool-calling'", () => {
-    expect(facts.get('openai/gpt-4o-mini')?.tools).toBe(true);
-  });
-
-  it("infers tools=false when capabilities[] lacks 'tool-calling'", () => {
-    // Llama-3.3-70B on GitHub Models is NOT advertised as tool-calling
-    // capable — only `agentsV2` and `streaming`. This is the silent bug
-    // the deterministic pivot caught; tests guard against regression.
-    expect(facts.get('meta/llama-3.3-70b-instruct')?.tools).toBe(false);
-    // Phi-4 has empty capabilities[] → tools also false.
-    expect(facts.get('microsoft/phi-4')?.tools).toBe(false);
-  });
-
-  it("infers vision=true when input_modalities[] includes 'image'", () => {
-    expect(facts.get('openai/gpt-4o-mini')?.vision).toBe(true);
-  });
-
-  it('infers vision=false when input_modalities[] is text-only', () => {
-    expect(facts.get('meta/llama-3.3-70b-instruct')?.vision).toBe(false);
-    expect(facts.get('microsoft/phi-4')?.vision).toBe(false);
-  });
-
-  it("sets costTier='free' unconditionally (GitHub Models standard tier)", () => {
-    for (const id of facts.keys()) expect(facts.get(id)?.costTier).toBe('free');
   });
 });
 
@@ -252,7 +207,7 @@ describe('fetchProbeFacts: what an error names', () => {
   };
 
   it('a 200 answer that is not JSON names the URL, the status, the content type and the body', async () => {
-    // GitHub Models answered this way on 2026-12-08: a bare `OK` as text/plain.
+    // The listing of the retired GitHub Models answered this way on 2026-12-08: a bare `OK` as text/plain.
     process.env[KEY_ENV] = FAKE_KEY;
     answer('OK', { status: 200, headers: { 'content-type': 'text/plain' } });
     const r = await fetchProbeFacts(probe);

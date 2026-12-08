@@ -26,7 +26,6 @@ const CLOUD_PROVIDERS: readonly ProviderName[] = [
   'openrouter',
   'groq',
   'cerebras',
-  'github',
   'nvidia',
   'sambanova',
   'hyperbolic',

@@ -1,6 +1,5 @@
 import { anthropicAdapter } from './anthropic';
 import { cerebrasAdapter } from './cerebras';
-import { githubAdapter } from './github';
 import { googleAdapter } from './google';
 import { groqAdapter } from './groq';
 import { hyperbolicAdapter } from './hyperbolic';
@@ -27,7 +26,6 @@ export const CLOUD_ADAPTERS: readonly CloudAdapter[] = [
   openrouterAdapter,
   groqAdapter,
   cerebrasAdapter,
-  githubAdapter,
   nvidiaAdapter,
   sambanovaAdapter,
   hyperbolicAdapter,
@@ -46,7 +44,6 @@ export type {
 export {
   anthropicAdapter,
   cerebrasAdapter,
-  githubAdapter,
   googleAdapter,
   groqAdapter,
   hyperbolicAdapter,
