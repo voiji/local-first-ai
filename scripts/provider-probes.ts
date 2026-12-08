@@ -409,9 +409,10 @@ export interface FetchResult {
  */
 export async function fetchProbeFacts(probe: ProviderProbe): Promise<FetchResult> {
   const headers: Record<string, string> = { Accept: 'application/json', ...probe.extraHeaders };
+  let key = '';
   if (probe.authEnv !== null) {
-    const key = process.env[probe.authEnv];
-    if (key === undefined || key.length === 0) {
+    key = process.env[probe.authEnv] ?? '';
+    if (key.length === 0) {
       return { ok: false, skipReason: `${probe.authEnv} not set` };
     }
     if (probe.authHeader === 'x-api-key' || probe.authHeader === 'x-goog-api-key') {
@@ -423,10 +424,22 @@ export async function fetchProbeFacts(probe: ProviderProbe): Promise<FetchResult
   let raw: unknown;
   try {
     const r = await fetch(probe.listingUrl, { headers });
+    const body = await r.text();
     if (!r.ok) {
-      return { ok: false, error: `HTTP ${r.status} ${r.statusText} fetching ${probe.listingUrl}` };
+      return {
+        ok: false,
+        error: `HTTP ${r.status} ${r.statusText} fetching ${probe.listingUrl}: ${bodyExcerpt(body, key)}`,
+      };
     }
-    raw = await r.json();
+    try {
+      raw = JSON.parse(body);
+    } catch {
+      const contentType = r.headers.get('content-type') ?? 'none';
+      return {
+        ok: false,
+        error: `HTTP ${r.status} fetching ${probe.listingUrl}: the body is not JSON (content-type ${contentType}): ${bodyExcerpt(body, key)}`,
+      };
+    }
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : String(err) };
   }
@@ -435,4 +448,14 @@ export async function fetchProbeFacts(probe: ProviderProbe): Promise<FetchResult
   } catch (err) {
     return { ok: false, error: `response shape unexpected — ${err instanceof Error ? err.message : String(err)}` };
   }
+}
+
+/**
+ * The start of a response body, for an error line. The key is taken out first:
+ * a provider can echo the key it refused, and the line goes to a terminal.
+ */
+function bodyExcerpt(body: string, key: string): string {
+  const redacted = key.length > 0 ? body.split(key).join('<redacted>') : body;
+  const flat = redacted.replace(/\s+/g, ' ').trim();
+  return flat.length > 300 ? `${flat.slice(0, 300)}…` : flat;
 }

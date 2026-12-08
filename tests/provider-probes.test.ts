@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'bun:test';
+import { afterEach, describe, expect, it } from 'bun:test';
 import {
   extractGitHub,
   extractGoogle,
@@ -6,6 +6,8 @@ import {
   extractIdsOnly,
   extractMistral,
   extractOpenRouter,
+  fetchProbeFacts,
+  type ProviderProbe,
 } from '../scripts/provider-probes';
 import githubFixture from './fixtures/github-models.json';
 import googleFixture from './fixtures/google-models.json';
@@ -223,5 +225,52 @@ describe('extractIdsOnly', () => {
 
   it('throws on missing data[] wrapper', () => {
     expect(() => extractIdsOnly({ models: [] })).toThrow();
+  });
+});
+
+describe('fetchProbeFacts: what an error names', () => {
+  const realFetch = globalThis.fetch;
+  const KEY_ENV = 'PROVIDER_PROBES_TEST_KEY';
+  // A made-up value that only this test sets. It is not a provider key.
+  const FAKE_KEY = 'fake-key-0123456789';
+  afterEach(() => {
+    globalThis.fetch = realFetch;
+    delete process.env[KEY_ENV];
+  });
+
+  function answer(body: string, init: ResponseInit): void {
+    globalThis.fetch = Object.assign(async (): Promise<Response> => new Response(body, init), {
+      preconnect: (): void => {},
+    });
+  }
+
+  const probe: ProviderProbe = {
+    id: 'test',
+    listingUrl: 'https://listing.example/models',
+    authEnv: KEY_ENV,
+    extract: extractIdsOnly,
+  };
+
+  it('a 200 answer that is not JSON names the URL, the status, the content type and the body', async () => {
+    // GitHub Models answered this way on 2026-12-08: a bare `OK` as text/plain.
+    process.env[KEY_ENV] = FAKE_KEY;
+    answer('OK', { status: 200, headers: { 'content-type': 'text/plain' } });
+    const r = await fetchProbeFacts(probe);
+    expect(r.ok).toBe(false);
+    expect(r.error).toBe(
+      'HTTP 200 fetching https://listing.example/models: the body is not JSON (content-type text/plain): OK',
+    );
+  });
+
+  it('an HTTP error names the body, with the key taken out', async () => {
+    // Google answered 400 API_KEY_INVALID on 2026-12-08. A body that echoes the key must not print it.
+    process.env[KEY_ENV] = FAKE_KEY;
+    answer(`{"error": {"message": "API key not valid: ${FAKE_KEY}"}}`, { status: 400, statusText: 'Bad Request' });
+    const r = await fetchProbeFacts(probe);
+    expect(r.ok).toBe(false);
+    expect(r.error).toBe(
+      'HTTP 400 Bad Request fetching https://listing.example/models: {"error": {"message": "API key not valid: <redacted>"}}',
+    );
+    expect(r.error).not.toContain(FAKE_KEY);
   });
 });
