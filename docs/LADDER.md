@@ -87,13 +87,12 @@ The catalogs of `github`, `hyperbolic` and `sambanova` are empty. Nobody verifie
 `bun run verify-catalogs` ran with provider keys on 2026-12-08. What it verified depends on what the listing of each provider states:
 
 - `anthropic`, `openai`, `cerebras` and `nvidia`: the id only. These listings state no capabilities, so the context, tools and vision of these rows are not verified.
-- `groq`: the id and the context.
+- `groq` and `google`: the id and the context. The `google` rows were checked with a new key on 2026-12-08.
 - `openrouter` and `mistral`: the id, the context, tools and vision. For `mistral`, that is `mistral-small-latest` and `ministral-8b-latest`.
 
-Five ids are not verified:
+One id is not verified:
 
 - `mistral/mistral-large-4-0`. The Mistral documentation lists it as a current model. The model listing of the key that ran the check does not hold it, and that key gets 404 for `mistral-large-latest` and `mistral-large-2512` too. So the account of that key cannot see the Large models. The owner must check the account.
-- The four `google` ids. Google refused the key with `API_KEY_INVALID`, so the check read no listing.
 
 `docs/lanes/catalog-ids.md` holds the evidence for each id.
 
