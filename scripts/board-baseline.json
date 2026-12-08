@@ -1,6 +1,7 @@
 {
   "_": "Board size, as a RATCHET. openRows is the number of open board rows in docs/board.jsonl (bd issues labelled board, projected by scripts/board-sync.mjs); rowsWithoutCondition is how many of them carry no board.condition that the grammar in docs/PARKED.md accepts. Both may FALL and may not RISE: `node scripts/check-parked-items.mjs --write` lowers them to a board that still holds rows, `--write --raise-baseline` raises them, and `--write --accept-empty-board=\"<reason>\"` records a board drained to zero (the reason goes in a `note` field here; without the flag an empty board after a non-empty baseline is BROKEN, because that is also what a snapshot from the wrong bd database looks like), all on a clean tree, with the reason written here. An empty board with no suppression file to scan and no parked marker but the canary is reported as nothing to hold (a skip), not as a pass; where a suppression file is scanned the gate measures that and the canary, and reads ok.",
-  "openRows": 50,
+  "openRows": 51,
   "rowsWithoutCondition": 0,
-  "baselineCommit": "0dda7a7"
+  "baselineCommit": "438dd1a",
+  "note": "2026-12-08, raised 50 -> 51: lane remove-github closed xz9 and measured two defects that the board must carry (ai-router-1f3, an unknown provider key dropped with no error, and ai-router-9oy, the provider ids written in eight places). A defect that is measured is boarded, not dismissed."
 }
