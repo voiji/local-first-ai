@@ -182,12 +182,15 @@ describe('the ladder: cloud rows', () => {
         expect({ id: row.id, namespaced: row.id.startsWith(`${provider}/`) }).toEqual({ id: row.id, namespaced: true });
       }
     }
-    expect(seen).toBe(24);
+    expect(seen).toBe(23);
   });
 
-  it('a provider with its own models holds each price step', async () => {
+  it('a provider with its own models holds each price step, except mistral, which has no best row', async () => {
+    // The owner removed mistral-large-4-0 on 2026-12-08: the key that ran verify-catalogs cannot see it.
     for (const provider of MODEL_MAKERS) {
-      expect({ provider, steps: stepsOf(await rowsOf(provider)) }).toEqual({ provider, steps: new Set(PRICE_STEPS) });
+      const steps =
+        provider === 'mistral' ? new Set(PRICE_STEPS.filter((step) => step !== 'best')) : new Set(PRICE_STEPS);
+      expect({ provider, steps: stepsOf(await rowsOf(provider)) }).toEqual({ provider, steps });
     }
   });
 
@@ -236,12 +239,6 @@ describe('the ladder: cloud rows', () => {
   it('Anthropic marks both of its best models frontier', async () => {
     const best = (await rowsOf('anthropic')).filter((row) => row.frontier === true);
     expect(idsOf(best)).toEqual(['anthropic/claude-fable-5-2', 'anthropic/claude-opus-5-5']);
-  });
-
-  it('a capability that nobody verified is written as absent', async () => {
-    const mistral = await rowsOf('mistral');
-    const id = 'mistral/mistral-large-4-0';
-    expect({ id, vision: mistral.find((row) => row.id === id)?.vision }).toEqual({ id, vision: false });
   });
 
   it('ministral-8b-latest takes vision from capabilities.vision of the Mistral listing', async () => {

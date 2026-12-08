@@ -175,6 +175,7 @@ Changes to the cloud rows after `bun run verify-catalogs` ran with provider keys
 - `groq/llama-3.3-70b-versatile` is removed. Groq retired it on 2026-08-16 and names `groq/openai/gpt-oss-120b`, which is already a row.
 - `groq/llama-3.1-8b-instant` is removed. Groq retired it on 2026-08-16 and names `groq/openai/gpt-oss-20b`, which is already a row.
 - `mistral/ministral-8b-latest` now states `vision: true`, as the Mistral model listing does.
+- `mistral/mistral-large-4-0` is removed. The key that ran the check cannot see it. The `mistral` catalog has no best row now.
 
 **Known limits**
 

@@ -1,18 +1,5 @@
 [
   {
-    "id": "mistral/mistral-large-4-0",
-    "step": "best",
-    "quality": 0.9,
-    "qualitySource": "tier",
-    "contextWindow": 1048576,
-    "tools": true,
-    "vision": false,
-    "costTier": "low",
-    "frontier": true,
-    "typicalFirstTokenMs": 1000,
-    "capabilitySource": "openrouter"
-  },
-  {
     "id": "mistral/mistral-small-latest",
     "step": "standard",
     "quality": 0.7,
