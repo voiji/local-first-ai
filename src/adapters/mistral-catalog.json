@@ -32,10 +32,10 @@
     "qualitySource": "tier",
     "contextWindow": 262144,
     "tools": true,
-    "vision": false,
+    "vision": true,
     "costTier": "low",
     "frontier": false,
     "typicalFirstTokenMs": 530,
-    "capabilitySource": "openrouter"
+    "capabilitySource": "provider"
   }
 ]

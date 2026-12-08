@@ -133,19 +133,19 @@ describe('extractGroq', () => {
   it('returns one entry per ACTIVE model, skipping inactive', () => {
     // Fixture has 4 models; the deprecated-old-model has active=false.
     expect(facts.size).toBe(3);
-    expect(facts.has('llama-3.3-70b-versatile')).toBe(true);
+    expect(facts.has('qwen/qwen3.8-27b')).toBe(true);
     expect(facts.has('openai/gpt-oss-120b')).toBe(true);
-    expect(facts.has('qwen/qwen3-32b')).toBe(true);
+    expect(facts.has('openai/gpt-oss-20b')).toBe(true);
     expect(facts.has('deprecated-old-model')).toBe(false);
   });
 
   it('maps context_window → contextWindow', () => {
-    expect(facts.get('llama-3.3-70b-versatile')?.contextWindow).toBe(131_072);
+    expect(facts.get('qwen/qwen3.8-27b')?.contextWindow).toBe(131_072);
     expect(facts.get('openai/gpt-oss-120b')?.contextWindow).toBe(131_072);
   });
 
   it('leaves tools/vision/costTier undefined (Groq does not expose them in /models)', () => {
-    const entry = facts.get('llama-3.3-70b-versatile');
+    const entry = facts.get('qwen/qwen3.8-27b');
     expect(entry?.tools).toBeUndefined();
     expect(entry?.vision).toBeUndefined();
     expect(entry?.costTier).toBeUndefined();

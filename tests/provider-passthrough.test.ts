@@ -78,7 +78,7 @@ describe('ProviderApiConfig.fetch + headers pass-through', () => {
     });
     await swallow(
       builder
-        .languageModel('llama-3.3-70b-versatile', { hasGPU: false })
+        .languageModel('openai/gpt-oss-20b', { hasGPU: false })
         .doGenerate({ prompt: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }] }),
     );
     expect(invoked).toBe(true);
