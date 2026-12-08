@@ -182,7 +182,7 @@ describe('the ladder: cloud rows', () => {
         expect({ id: row.id, namespaced: row.id.startsWith(`${provider}/`) }).toEqual({ id: row.id, namespaced: true });
       }
     }
-    expect(seen).toBe(26);
+    expect(seen).toBe(24);
   });
 
   it('a provider with its own models holds each price step', async () => {
@@ -238,11 +238,16 @@ describe('the ladder: cloud rows', () => {
     expect(idsOf(best)).toEqual(['anthropic/claude-fable-5-2', 'anthropic/claude-opus-5-5']);
   });
 
-  it('a capability that the proposal could not verify is written as absent', async () => {
+  it('a capability that nobody verified is written as absent', async () => {
     const mistral = await rowsOf('mistral');
-    for (const id of ['mistral/mistral-large-4-0', 'mistral/ministral-8b-latest']) {
-      expect({ id, vision: mistral.find((row) => row.id === id)?.vision }).toEqual({ id, vision: false });
-    }
+    const id = 'mistral/mistral-large-4-0';
+    expect({ id, vision: mistral.find((row) => row.id === id)?.vision }).toEqual({ id, vision: false });
+  });
+
+  it('ministral-8b-latest takes vision from capabilities.vision of the Mistral listing', async () => {
+    const mistral = await rowsOf('mistral');
+    const id = 'mistral/ministral-8b-latest';
+    expect({ id, vision: mistral.find((row) => row.id === id)?.vision }).toEqual({ id, vision: true });
   });
 
   it('Cerebras rows state the context of the free tier', async () => {

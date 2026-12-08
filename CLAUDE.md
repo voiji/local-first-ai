@@ -20,7 +20,7 @@ The catalogs (`src/adapters/*-catalog.json`) are kept by hand. Every catalog `qu
 
 The owner approved the ladder and the default floor. Both were applied on 2026-12-05, and `docs/LADDER.md` holds them. These things are still open:
 
-- The cloud model ids are unverified until `bun run verify-catalogs` runs with provider keys.
+- `bun run verify-catalogs` ran with provider keys on 2026-12-08. `mistral/mistral-large-4-0` and the four `google` ids are still not verified, and the tools and vision of most cloud rows are not verified. `docs/LADDER.md` says what the check covered.
 - The Qwen3.5 scores are vendor numbers.
 - `webllm/Qwen3.5-2B-q4f16_1-MLC` is the smallest local model at or above the floor. Its peak memory (4324 MB) is measured in Chrome 158 on one machine. It loads on a device that reports 16 GB or more. A device that reports 8 GB stays on the cloud (board row `ai-router-8gu`).
 - The Qwen3.5 builds think by default. The WebLLM adapter turns thinking off for them (`src/adapters/webllm-thinking.ts`).

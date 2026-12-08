@@ -13,33 +13,7 @@
     "capabilitySource": "openrouter"
   },
   {
-    "id": "groq/llama-3.3-70b-versatile",
-    "step": "cheap",
-    "quality": 0.5,
-    "qualitySource": "tier",
-    "contextWindow": 131072,
-    "tools": true,
-    "vision": false,
-    "costTier": "low",
-    "frontier": false,
-    "typicalFirstTokenMs": 603,
-    "capabilitySource": "openrouter"
-  },
-  {
     "id": "groq/openai/gpt-oss-20b",
-    "step": "cheap",
-    "quality": 0.5,
-    "qualitySource": "tier",
-    "contextWindow": 131072,
-    "tools": true,
-    "vision": false,
-    "costTier": "low",
-    "frontier": false,
-    "typicalFirstTokenMs": 530,
-    "capabilitySource": "openrouter"
-  },
-  {
-    "id": "groq/llama-3.1-8b-instant",
     "step": "cheap",
     "quality": 0.5,
     "qualitySource": "tier",

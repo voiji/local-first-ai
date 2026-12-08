@@ -170,6 +170,12 @@ Consumers correct the defaults via `Config.quality` — strictly optional, fully
 
 `docs/LADDER.md` says how the catalogs are kept and how to change a model. The list of models and their numbers can change in any release.
 
+Changes to the cloud rows after `bun run verify-catalogs` ran with provider keys on 2026-12-08:
+
+- `groq/llama-3.3-70b-versatile` is removed. Groq retired it on 2026-08-16 and names `groq/openai/gpt-oss-120b`, which is already a row.
+- `groq/llama-3.1-8b-instant` is removed. Groq retired it on 2026-08-16 and names `groq/openai/gpt-oss-20b`, which is already a row.
+- `mistral/ministral-8b-latest` now states `vision: true`, as the Mistral model listing does.
+
 **Known limits**
 
 The README lists them under "Known limits". The main ones:
