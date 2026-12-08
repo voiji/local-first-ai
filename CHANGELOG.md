@@ -17,6 +17,8 @@ This change came before the release. It breaks code written against the earlier 
 
 ### Breaking: the `github` provider key is removed
 
+This change came before the release. It breaks code written against the earlier builds of 1.0.0.
+
 - GitHub retired GitHub Models on July 30, 2026, with its catalog and its inference API, so the key `github` is removed from `providers`. A configuration that still passes it gets what any unknown key gets: the schema drops the key. Alone, it throws `NoProvidersError`.
 
 ### What's in 1.0.0
