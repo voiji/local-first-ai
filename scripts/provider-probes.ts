@@ -411,7 +411,7 @@ export async function fetchProbeFacts(probe: ProviderProbe): Promise<FetchResult
   const headers: Record<string, string> = { Accept: 'application/json', ...probe.extraHeaders };
   let key = '';
   if (probe.authEnv !== null) {
-    key = process.env[probe.authEnv] ?? '';
+    key = (process.env[probe.authEnv] ?? '').trim();
     if (key.length === 0) {
       return { ok: false, skipReason: `${probe.authEnv} not set` };
     }

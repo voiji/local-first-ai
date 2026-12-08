@@ -273,4 +273,14 @@ describe('fetchProbeFacts: what an error names', () => {
     );
     expect(r.error).not.toContain(FAKE_KEY);
   });
+
+  it('a key with spaces around it in the environment is still taken out of the body', async () => {
+    // A quoted .env value can keep spaces. fetch trims a header value, so a provider echoes the trimmed key.
+    process.env[KEY_ENV] = `  ${FAKE_KEY} `;
+    answer(`{"error": {"message": "API key not valid: ${FAKE_KEY}"}}`, { status: 400, statusText: 'Bad Request' });
+    const r = await fetchProbeFacts(probe);
+    expect(r.ok).toBe(false);
+    expect(r.error).not.toContain(FAKE_KEY);
+    expect(r.error).toContain('<redacted>');
+  });
 });
