@@ -84,7 +84,13 @@ So each provider with rows has a row that the default `costCeiling: 'standard'` 
 
 The catalogs of `github`, `hyperbolic` and `sambanova` are empty. Nobody verified a model id of these hosts. The adapters stay. If one of them is the only configured provider, `aiRouter()` throws `EmptyCandidatePoolError` and names it. If it is configured beside a provider with rows, it adds no candidate.
 
-`bun run verify-catalogs` ran with provider keys on 2026-12-08. It found every cloud id of `anthropic`, `openai`, `openrouter`, `groq`, `cerebras` and `nvidia` in the model listing of the provider, with the context, tools and vision that the listing states. Five ids are not verified:
+`bun run verify-catalogs` ran with provider keys on 2026-12-08. What it verified depends on what the listing of each provider states:
+
+- `anthropic`, `openai`, `cerebras` and `nvidia`: the id only. These listings state no capabilities, so the context, tools and vision of these rows are not verified.
+- `groq`: the id and the context.
+- `openrouter` and `mistral`: the id, the context, tools and vision. For `mistral`, that is `mistral-small-latest` and `ministral-8b-latest`.
+
+`tools` and `vision` of `groq/qwen/qwen3.8-27b` come from the Groq model page, not from the check. Five ids are not verified:
 
 - `mistral/mistral-large-4-0`. The Mistral documentation lists it as a current model. The model listing of the key that ran the check does not hold it, and that key gets 404 for `mistral-large-latest` and `mistral-large-2512` too. So the account of that key cannot see the Large models. The owner must check the account.
 - The four `google` ids. Google refused the key with `API_KEY_INVALID`, so the check read no listing.
