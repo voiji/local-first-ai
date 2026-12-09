@@ -1,5 +1,11 @@
 import { afterEach, describe, expect, it } from 'bun:test';
-import { classifyBrowserEngine, classifyMemoryByUA, classifyTabBudgetMB, probeDevice } from '../src/probes/device';
+import {
+  classifyBrowserBrand,
+  classifyBrowserEngine,
+  classifyMemoryByUA,
+  classifyTabBudgetMB,
+  probeDevice,
+} from '../src/probes/device';
 
 /**
  * `probeDevice()` reads four things off `navigator`: `deviceMemory`,
@@ -201,6 +207,41 @@ describe('classifyBrowserEngine', () => {
     expect(classifyBrowserEngine('curl/8.0')).toBeUndefined();
     expect(classifyBrowserEngine('Mozilla/5.0 (compatible; Something/1.0)')).toBeUndefined();
     expect(classifyBrowserEngine('')).toBeUndefined();
+  });
+});
+
+const androidEdge =
+  'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36 EdgA/120.0.0.0';
+
+describe('classifyBrowserBrand: Edge is told apart from Chrome', () => {
+  it('reads edge from Edge on the desktop, on Android and on iOS', () => {
+    expect(classifyBrowserBrand(edge)).toBe('edge');
+    expect(classifyBrowserBrand(androidEdge)).toBe('edge');
+    expect(classifyBrowserBrand(iosEdge)).toBe('edge');
+  });
+
+  it('reads nothing from Chrome, Firefox, Safari or an unknown user agent', () => {
+    expect(classifyBrowserBrand(desktopChrome)).toBeUndefined();
+    expect(classifyBrowserBrand(desktopFirefox)).toBeUndefined();
+    expect(classifyBrowserBrand(macSafari)).toBeUndefined();
+    expect(classifyBrowserBrand('curl/8.0')).toBeUndefined();
+    expect(classifyBrowserBrand('')).toBeUndefined();
+  });
+
+  it('a token that only contains "Edg/" inside another word is not Edge', () => {
+    expect(classifyBrowserBrand(`${desktopChrome} XEdg/1.0`)).toBeUndefined();
+  });
+});
+
+describe('probeDevice carries the browser brand', () => {
+  it('an Edge user agent gives edge', async () => {
+    setNavigator({ deviceMemory: 16, userAgent: edge, maxTouchPoints: 0, gpu: undefined });
+    expect((await probeDevice()).browserBrand).toBe('edge');
+  });
+
+  it('a Chrome user agent leaves the field absent', async () => {
+    setNavigator({ deviceMemory: 16, userAgent: desktopChrome, maxTouchPoints: 0, gpu: undefined });
+    expect('browserBrand' in (await probeDevice())).toBe(false);
   });
 });
 

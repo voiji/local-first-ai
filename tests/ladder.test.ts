@@ -159,7 +159,7 @@ describe('the ladder: local rows', () => {
     expect(entry?.quality).toBe(0.67);
     expect(entry?.qualitySource).toBe('estimated');
     expect(entry?.qualityRef).toBe(
-      'estimated: MMLU-Pro, 280 questions, two calibration models, 2026-12-09, docs/lanes/nano-eval.md',
+      'estimated: Gemini Nano in Chrome, MMLU-Pro, 280 questions, two calibration models, 2026-12-09, docs/lanes/nano-eval.md. Edge (Phi Silica) is not measured and keeps 0.4',
     );
     expect(entry?.quality).toBeGreaterThanOrEqual(DEFAULT_MIN_LOCAL_QUALITY);
   });
