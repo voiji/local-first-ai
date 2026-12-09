@@ -163,11 +163,12 @@ function main(): void {
   const nano2 = nano2Path === undefined ? undefined : readRows(nano2Path);
 
   const out: string[] = [];
-  for (const [label, rows] of [
+  const runs: ReadonlyArray<readonly [string, typeof nano]> = [
     ['Gemini Nano', nano],
     ['Qwen3.5-2B', qwen],
     ['Phi-4-mini', phi],
-  ] as const) {
+  ];
+  for (const [label, rows] of runs) {
     const missing = all.filter((id) => !rows.has(id));
     if (missing.length > 0) out.push(`**${label}: ${missing.length} of ${all.length} questions have no answer.**`);
   }
