@@ -6,5 +6,7 @@ declare global {
   interface Window {
     aiRouter?: typeof AiRouterModule;
     __aiRouterError?: string;
+    /** What the stub `LanguageModel` of `prompt-api-states.pwtest.ts` was asked. */
+    __promptApiAsked?: { availability: number; create: number };
   }
 }
