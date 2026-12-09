@@ -57,7 +57,7 @@ The built-in row is `prompt-api/text`, with quality 0.67 and `qualitySource: 'es
 - A mapping fixed before the Phi-4-mini run puts Nano at 0.67 on the vendor scale. The bootstrap range is 0.56 to 0.80.
 - The mapping assumes that Nano loses as much to this protocol as the two 4-bit calibration models. The eval cannot test that.
 
-The number is above the default floor. So the built-in model serves beside a cloud provider, and it ranks above Qwen3.5-2B (0.55) and Phi-4-mini (0.53). Chrome chooses the Nano build from the device and can update it without notice. The eval holds for `v3Nano` 2025.06.30.1229 only.
+The number is above the default floor. So the built-in model serves beside a cloud provider, and it ranks above Qwen3.5-2B (0.55) and Phi-4-mini (0.53). Chrome chooses the Nano build from the device and can update it without notice. The eval holds for `v3Nano` 2025.06.30.1229 only. Edge has the same `LanguageModel` global with another model (Phi Silica). The router gives it the same row and the same number. Nobody measured that model.
 
 ### Cloud rows
 

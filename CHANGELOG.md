@@ -198,7 +198,7 @@ Changes to the cloud rows after `bun run verify-catalogs` ran with provider keys
 Changes to the local rows on 2026-12-09:
 
 - `prompt-api/text` (Gemini Nano) has quality 0.67, before 0.4. It stays `'estimated'`. The number maps an MMLU-Pro run of 280 questions in Chrome 158 onto the vendor scale through two calibration models, Qwen3.5-2B and Phi-4-mini. The range is 0.56 to 0.80. `docs/lanes/nano-eval.md` holds the run. The number is above the default floor, so the built-in model now serves beside a cloud provider.
-- `webllm/Qwen3.5-0.8B-q4f16_1-MLC` has `peakMemoryMB` 2884, measured in Chrome 158. Before, it held 4126, extrapolated. `docs/lanes/measure-peak.md` holds the measurement. The row is below the default floor, so this changes nothing with a cloud key.
+- `webllm/Qwen3.5-0.8B-q4f16_1-MLC` has `peakMemoryMB` 2884, measured in Chrome 158. Before, it held 4126, extrapolated. `docs/lanes/measure-peak.md` holds the measurement. The row is below the default floor, so this changes nothing with a cloud key. With no cloud provider, a device that reports 8 GB now downloads this row in place of `webllm/SmolLM2-360M-Instruct-q4f16_1-MLC` (quality 0.11).
 
 **Known limits**
 

@@ -64,6 +64,7 @@ The conditions:
 - Five local models pass the default floor today: the built-in model and four WebLLM models. Of the WebLLM models, `webllm/Qwen3.5-2B-q4f16_1-MLC` needs the least memory: 4324 MB, measured in Chrome 158 on one machine.
 - The router gives a page half of the device memory that the browser reports. A device that reports 16 GB gets 8192 MB, and the model fits. A device that reports 8 GB gets 4096 MB, and so does a desktop browser that reports no memory. The model does not fit there. Safari on a Mac gets 1500 MB at most.
 - The router does not count memory for the built-in model. Chrome decides on which device it runs.
+- Edge has the same API with another built-in model. The router gives it the same quality number, and nobody measured that model.
 - Every transformers.js model is below the default floor. With a cloud key, it does not serve.
 
 On a device with the built-in model and WebGPU that reports 16 GB or more, the router still downloads a WebLLM model in the background. With the default `localPreference: 'latency'`, the built-in model ranks above that model, so the downloaded model does not serve, and no `upgrade` event fires. With `localPreference: 'quality'`, a downloaded model with a quality number above 0.67 serves. On a device that reports 32 GB, `webllm/Qwen3.5-4B-q4f16_1-MLC` (0.79) does.

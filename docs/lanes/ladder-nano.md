@@ -54,7 +54,7 @@ Proved on the real catalogs in `tests/nano-above-floor.test.ts`: `control.curren
 
 The flag is the global, not `LanguageModel.availability()`. `docs/lanes/nano-eval.md` saw Chrome 158 with the global and the states `unavailable` and `downloadable`. What the first call does then:
 
-- `unavailable`: `getSession` in `@browser-ai/core` throws `LoadSettingError` "Built-in model not available in this browser" (`node_modules/@browser-ai/core/dist/index.mjs:1268`). `classifyError` (`src/errors.ts:510`) gives `kind: 'other'`. It is not a refusal (`isLocalRefusal`), so the router marks health, and the cooldown is 30 s (`src/health.ts:5`). The router calls the cloud. After 30 s, the next call tries Nano again. Seen in a probe in this lane under bun: the attempts were `prompt-api/text`, then the two Anthropic rows.
+- `unavailable`: `getSession` in `@browser-ai/core` throws `LoadSettingError` "Built-in model not available in this browser" (`node_modules/@browser-ai/core/dist/index.mjs:1268`). `classifyError` (`src/errors.ts:510`) gives `kind: 'other'`. It is not a refusal (`isLocalRefusal`), so the router marks health, and the cooldown is 30 s (`src/health.ts:5`). The router calls the cloud. `tests/nano-above-floor.test.ts` proves it with a Prompt API builder that throws that error, a fake clock and an Anthropic endpoint that answers. The attempts are Nano, then the cloud. At 29 999 ms the next call goes to the cloud only. At 30 001 ms it tries Nano again.
 - `downloadable`: `getSession` calls `LanguageModel.create()` (`index.mjs:1273`) inside the call. The README says the Prompt API has no stall limit and no speed floor. So the call waits for whatever Chrome does: a download of about 4 GB (400 s in the nano-eval lane), or a refusal. Not run in this lane.
 
 ### The background download on a device where Nano answers
@@ -81,6 +81,16 @@ No rule ties `qualitySource: 'estimated'` to the floor. The floor test (`tests/l
 
 - `docs/LADDER.md:7` said the built-in row is a literal in `src/adapters/prompt-api.ts`. It is in `src/adapters/local-catalogs.ts`.
 - `docs/LADDER.md` said `bun run verify-local-catalogs` flags only `sizeMB`. Before this lane it already flagged the 2B `peakMemoryMB` too (7 failed checks). Now it also flags the 0.8B `peakMemoryMB` (8 failed checks). Both runs were made in this lane, before and after the edit.
+
+### No cloud provider, a device that reports 8 GB
+
+The 0.8B change has one effect with no cloud key. A probe in this lane built `aiRouter({ providers: { local: [webllm, transformersJs] } })` on a budget of 4096 MB and called `control.warm()`:
+
+- Before (catalog of `d29be65`): the download target was `webllm/SmolLM2-360M-Instruct-q4f16_1-MLC` (0.11).
+- After: the download target is `webllm/Qwen3.5-0.8B-q4f16_1-MLC` (0.30, 427 MB).
+- Both times `control.current` was the transformers.js SmolLM2 row, with `belowFloor: true`.
+
+`CHANGELOG.md` states it.
 
 ### Context
 
@@ -115,13 +125,16 @@ Nano quality (commit `6dea94a`):
 - `tests/ladder.test.ts`: "the built-in Prompt API entry is an estimate at or above the default floor": quality 0.4 to 0.67, the new `qualityRef`, and `toBeLessThan(DEFAULT_MIN_LOCAL_QUALITY)` to `toBeGreaterThanOrEqual`.
 - `tests/quality-source.test.ts`: the new `qualityRef`.
 - `tests/interactions.test.ts`: the `'quality'` case caches Qwen3.5-4B (0.79) in place of Phi-4-mini (0.53). The assertion (`provider` is `webllm`) is unchanged. A stale comment in the case beside it lost its sentence about the floor.
-- New file `tests/nano-above-floor.test.ts`, six cases on the real catalogs (see the table above).
+- New file `tests/nano-above-floor.test.ts`: six cases on the real catalogs (see the table above), and one case for a built-in model that is `unavailable`.
 
 ## Verification
 
-- Unit tests before the lane: 1814 pass, 1 fail. After: 1821 pass, 1 fail. The one failure is the same in both: `tests/no-cast.test.ts`, "exits 0 on the real source tree". See "Needs a human".
-- `bun run typecheck`: clean.
-- `bunx biome check .`: clean.
+- `bun run ci`: exit 1, at `lint:no-cast`, on the cast in `scripts/measure/nano-eval-calibrate.ts:166` (see "Needs a human"). `ci` stops there, so each later step ran alone:
+  - `biome check .`: clean, 253 files.
+  - `bun run typecheck`: exit 0.
+  - `bun run typecheck:examples`: exit 0.
+  - `bun run test`: 1822 pass, 1 fail, 1823 tests across 92 files. The one failure is `tests/no-cast.test.ts`, "exits 0 on the real source tree", the same cast. Before the lane: 1814 pass, 1 fail, the same failure.
+  - `bun run build`: exit 0.
 - `bun test tests/examples-model-ids.test.ts`: 8 pass, 0 fail.
 - `bun run verify-local-catalogs`: exit 1 before and after. 7 failed checks before, 8 after (the 0.8B peak joins).
 
@@ -133,9 +146,12 @@ Nano quality (commit `6dea94a`):
 - Prompts between 4000 and 8000 tokens go to Nano first, though its row states 4000. Default on silence: as today. Cost: if Chrome refuses the prompt, each such call has a failed attempt, and Nano goes into a cooldown of 30 s.
 - The 2B row and the load spike (see "The 2B row"). Default on silence: 4324 stays. Cost: if the gate must cover the load spike, 4324 understates the peak in most loads. A 16 GB device has 8192 MB, so the gate still passes there.
 - `src/schemas.ts:175` says "A cached Phi-4-mini (quality ~0.5) wins over Nano (quality 0.4)" under `localPreference: 'quality'`. With Nano at 0.67, Phi-4-mini loses. The file is outside this lane's list. Default on silence: the comment stays wrong.
+- Edge has the `LanguageModel` global too, with Phi Silica. Nothing in the router separates it from Gemini Nano, so it gets the row and the number 0.67. The eval measured Gemini Nano only. Default on silence: Edge serves with the built-in model at 0.67. Cost: if Phi Silica scores below the floor, Edge users with a cloud key get weaker answers than the cloud gives.
 - `AGENTS.md` does not exist in the lane. `CLAUDE.md` names it. The lane changed `CLAUDE.md` only.
 
 ## Deviations from the brief
+
+- The 0.8B row holds 2884, the highest sample, not about 2822, the value that the report gives at 4096 tokens. "The 0.8B number" says why. Default on silence: 2884 stays. Cost of a wrong default: none for routing, because both numbers fit 4096 MB and the row is below the floor.
 
 - `docs/DESIGN.md` and `CHANGELOG.md` each said that every cloud row is `'estimated'` and that no row is `'tier'`. Both sentences were wrong from 2026-12-05 on. The lane fixed both sentences, because they describe the `qualitySource` of the row that this lane changed.
 - `tests/nano-above-floor.test.ts` is a new file. The brief asked for the seam answers in the report. The test proves them on the real catalogs.
@@ -147,6 +163,8 @@ Nano quality (commit `6dea94a`):
 - Prompts of 4000 to 8000 tokens go to Nano first. -> dismissed: owed under ## Board changes owed (docs/lanes/ladder-nano.md)
 - The cast in `scripts/measure/nano-eval-calibrate.ts:166` fails `bun run ci`. -> dismissed: owed under ## Board changes owed (docs/lanes/ladder-nano.md)
 - The stale comment at `src/schemas.ts:175`. -> dismissed: owed under ## Board changes owed (docs/lanes/ladder-nano.md)
+- Whether the gate must cover the load spike of the 2B row. -> dismissed: owed under ## Board changes owed (docs/lanes/ladder-nano.md)
+- Edge serves Phi Silica with the number of Gemini Nano. -> dismissed: owed under ## Board changes owed (docs/lanes/ladder-nano.md)
 
 ## Board changes owed
 
@@ -157,8 +175,15 @@ This lane writes no board row.
 - New row: the background download runs on a device where Nano outranks every target. Default: the download stays. Cost: up to 2.3 GB per user for nothing. Condition: the 16 GB and 32 GB cases of `tests/nano-above-floor.test.ts` show no load with the default `localPreference`.
 - New row: prompts between the context of the Nano row (4000) and `LONG_CONTEXT_TOKENS` (8000) go to Nano. Default: as today. Condition: a call of 5000 tokens with a cloud key does not try `prompt-api/text`.
 - New row, or a fix before the merge: the cast in `scripts/measure/nano-eval-calibrate.ts:166`. Condition: `bun run lint:no-cast` exits 0.
+- The stale comment at `src/schemas.ts:175` can go with the fix of the cast, in one small commit. Condition: `grep -n "Nano (quality 0.4)" src/schemas.ts` prints nothing.
+- New row: the gate and the load spike of the 2B row. Default: 4324 stays. Condition: `human` (the owner decides whether `peakMemoryMB` covers the load spike).
+- New row: Edge and Phi Silica share the Nano row. Default: 0.67 for both. Condition: `human`, or an eval of Phi Silica as `docs/lanes/nano-eval.md` ran for Nano.
 - `ai-router-6u7` (growth across calls) needs no change. `docs/LADDER.md` now names it.
 
 ## The browser sweep
 
-The sweep result is added to this report after `bash scripts/e2e-full.sh` runs on the clean tree of these commits.
+`bash scripts/e2e-full.sh` ran once on the clean tree at `e22536d`: 6 passed, 0 failed, 8 skipped. The stamp names `e22536d`. The baseline allows 0 failures. The 8 skipped specs download a model and run only on request. The 6 that ran are the smoke specs, and none of them sends a call to the Prompt API.
+
+So no browser ran the new behavior. No Chrome with Gemini Nano `available` ran the default configuration with a cloud key in this lane. The answer about the first call rests on `tests/nano-above-floor.test.ts`. It runs the real catalogs and the real ranking under bun, with the `promptApi` flag set by hand.
+
+The commits after `e22536d` change `tests/nano-above-floor.test.ts` and the docs only. Neither is in `scripts/lib/browser-reach.mjs`, so the stamp stays valid.
