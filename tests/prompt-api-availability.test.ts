@@ -191,3 +191,40 @@ describe('a Chrome page whose model is `available`, with a cloud key', () => {
     expect(r.control.candidates.get()[0]?.id).toBe(NANO);
   });
 });
+
+/**
+ * A call that the snapshot cannot stop: a pin skips the policy and the
+ * availability gate, and a snapshot built by hand can say `promptApi: true`
+ * on a page whose model is not on the device. The engine asks Chrome again at
+ * the call, so even these calls do not wait for the download.
+ */
+describe('a call that reaches the built-in model while Chrome reports it not `available`', () => {
+  /** Rejects if the call is still running after one second: the call waits for the download. */
+  const withinASecond = <T>(p: Promise<T>): Promise<T> =>
+    Promise.race([p, new Promise<never>((_, reject) => setTimeout(() => reject(new Error('the call waited')), 1000))]);
+
+  for (const state of ['downloadable', 'downloading', 'unavailable']) {
+    it(`\`${state}\`, pinned: the call fails at once and opens no session`, async () => {
+      const stub = stubLanguageModel(() => Promise.resolve(state));
+      const local = [promptApi];
+      const availability = await probeBrowser({ local });
+      const r = aiRouter({ providers: { local }, pin: NANO }, { availability, prep: 'off' });
+
+      const err = await withinASecond(r.model.doGenerate(call)).catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(RouterError);
+      expect(stub.asked.create).toBe(0);
+    });
+  }
+
+  it('`downloadable`, a snapshot that says `promptApi: true`: the stream fails at once and opens no session', async () => {
+    const stub = stubLanguageModel(() => Promise.resolve('downloadable'));
+    const local = [promptApi];
+    const probed = await probeBrowser({ local });
+    const availability = { ...probed, promptApi: true };
+    const r = aiRouter({ providers: { local } }, { availability, prep: 'off' });
+
+    const err = await withinASecond(r.model.doStream(call)).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(RouterError);
+    expect(stub.asked.create).toBe(0);
+  });
+});
