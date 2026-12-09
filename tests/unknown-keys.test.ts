@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'bun:test';
+import * as v from 'valibot';
 import { NO_AVAILABILITY } from '../src/availability';
 import { resolveConfig, unknownKey } from '../src/config';
 import { InvalidProviderConfigError } from '../src/errors';
 import { aiRouter } from '../src/index';
 import { probeBrowser } from '../src/probes/browser';
 import { buildRegistry } from '../src/registry';
-import { CONFIG_KEYS, PROVIDER_API_KEYS } from '../src/schemas';
+import { CONFIG_KEYS, ConfigSchema, PROVIDER_API_KEYS, ProviderApiConfigSchema } from '../src/schemas';
 import { webllm } from './helpers/local-engines';
 import { offlineAnthropic } from './helpers/offline-provider';
 
@@ -40,6 +41,18 @@ describe('unknownKey', () => {
     const input: Record<string, unknown> = Object.create({ inherited: 1 });
     input.a = 1;
     expect(unknownKey(input, ['a'])).toBeUndefined();
+  });
+});
+
+describe('the strict schemas, parsed directly', () => {
+  it('ConfigSchema refuses an unknown key at the top level', () => {
+    expect(v.safeParse(ConfigSchema, { providers: anthropic, privcy: 'local' }).success).toBe(false);
+    expect(v.safeParse(ConfigSchema, { providers: anthropic, privacy: 'local' }).success).toBe(true);
+  });
+
+  it('ProviderApiConfigSchema refuses an unknown key', () => {
+    expect(v.safeParse(ProviderApiConfigSchema, { apiKey: 'sk-test', baseUrl: '/p' }).success).toBe(false);
+    expect(v.safeParse(ProviderApiConfigSchema, { apiKey: 'sk-test', baseURL: '/p' }).success).toBe(true);
   });
 });
 
