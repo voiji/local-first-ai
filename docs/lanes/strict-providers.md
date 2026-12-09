@@ -128,10 +128,9 @@ Two `v.object` schemas are not user configuration, and dropping a key there is c
 ## Left undone
 
 - The out-of-scope list above. A misspelled key is dropped with no error in five places: the top level of the configuration, a provider object, `with()` overrides, `AiRouterOptions` and the options of `probeBrowser`. A `quality` key that names no model is kept with no error. -> dismissed: owed under ## Board changes owed (docs/lanes/strict-providers.md)
-- A provider key written as `undefined` throws, and the brief expected it not to. -> dismissed: owed under ## Board changes owed (docs/lanes/strict-providers.md)
+- A provider key written as `undefined` throws, and the brief expected it not to. The owner decided on 2026-12-09 to keep the throw and fix the docs. -> fixed: 61ad4d2
 
 ## Board changes owed
 
 - Close row `ai-router-1f3` after the merge. An unknown key in `providers` throws `InvalidProviderConfigError`, and the message names the key.
 - New row: misspelled keys outside `providers` are dropped with no error (see "Out of scope" above). The worst cases are `privacy`, which sends calls to the cloud, and `baseURL`, which sends calls past the proxy. Default: the keys are dropped, as today. Cost: a misspelled `privacy` sends user text to a cloud provider, and a misspelled `baseURL` sends the key to the provider endpoint from the browser. Condition: `human`.
-- New row: a provider key written as `undefined` throws `InvalidProviderConfigError`, and `docs/DEPLOYMENT.md:44` shows that pattern with no warning. Default: the throw stays. Cost: an application with only some keys set fails at construction. Condition: `human`.
