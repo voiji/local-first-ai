@@ -35,8 +35,8 @@
     "typicalFirstTokenMs": 250,
     "sizeMB": 427,
     "vramMB": 1629,
-    "peakMemoryMB": 4126,
-    "peakMemoryConfidence": "extrapolated",
+    "peakMemoryMB": 2884,
+    "peakMemoryConfidence": "measured",
     "kvBytesPerCtxToken": 12288
   },
   {

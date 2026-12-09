@@ -19,13 +19,17 @@ import { ALL_ENGINES, RESOLVED_WEBLLM_PACKAGES, webllmAdapter } from './helpers/
 
 /**
  * Review finding F1 (row ai-router-05f). `pickCandidates` gates every
- * candidate of a call when the call begins, before any load. In an 8192 MB tab
- * with nothing loaded, Qwen3.5-2B (4324 MB) and Qwen3.5-0.8B (4126 MB) both
+ * candidate of a call when the call begins, before any load. In a 6144 MB tab
+ * with nothing loaded, Qwen3.5-2B (4324 MB) and Qwen3.5-0.8B (2884 MB) both
  * pass. 2B ranks first, loads, and then its generation fails. 2B stays in the
  * page. Without a second check the call went on to load 0.8B beside it, and
- * the page held 8450 MB. The router now asks the gate again before each
+ * the page held 7208 MB. The router now asks the gate again before each
  * candidate after the first, and refuses 0.8B as a refusal: no load, no health
  * mark, and the refusal is in the attempts of the exhausted error.
+ *
+ * The finding was seen at 8192 MB, when the 0.8B row held 4126 MB. With the
+ * measured 2884 MB, 0.8B fits beside 2B at 8192 MB. 6144 MB (a device that
+ * reports 12 GB) keeps the case where it does not.
  */
 
 const Q08 = 'Qwen3.5-0.8B-q4f16_1-MLC';
@@ -38,6 +42,8 @@ const webllmRow = (suffix: string): RegistryEntry => {
 };
 
 const MIB = 1024 * 1024;
+/** 6144 - 4324 = 1820 MB is left beside 2B, under the 2884 MB of 0.8B. */
+const TIGHT_MB = 6144;
 const call: LanguageModelV4CallOptions = { prompt: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }] };
 const okResult: LanguageModelV4GenerateResult = {
   content: [{ type: 'text', text: 'ok' }],
@@ -128,8 +134,8 @@ async function routerErrorOf(run: () => PromiseLike<unknown>): Promise<RouterErr
 
 for (const path of ['doGenerate', 'doStream'] as const) {
   describe(`${path}: failover asks the memory gate again before the next local candidate`, () => {
-    it('8192 MB: 2B loads and fails, and 0.8B is refused, not loaded and not marked', async () => {
-      const { router, loads, record, health } = setup(8192);
+    it('6144 MB: 2B loads and fails, and 0.8B is refused, not loaded and not marked', async () => {
+      const { router, loads, record, health } = setup(TIGHT_MB);
       const err = await routerErrorOf(() => router[path](call));
       expect(err.reason).toBe('all-exhausted');
       expect(err.attempts.map((a) => a.candidate)).toEqual([webllmRow(Q2).id, webllmRow(Q08).id]);
@@ -142,8 +148,8 @@ for (const path of ['doGenerate', 'doStream'] as const) {
       expect(health.isHealthy(webllmRow(Q2).id, 0)).toBe(false);
     });
 
-    it('16384 MB: 0.8B fits beside 2B (8450 MB), so it loads and answers', async () => {
-      const { router, loads } = setup(16384);
+    it('8192 MB: 0.8B fits beside 2B (7208 MB), so it loads and answers', async () => {
+      const { router, loads } = setup(8192);
       await router[path](call);
       expect(loads).toEqual([Q2, Q08]);
     });
@@ -151,15 +157,15 @@ for (const path of ['doGenerate', 'doStream'] as const) {
 }
 
 describe('the first candidate is not asked again', () => {
-  it('a pinned call has no gate: pinned 0.8B loads beside a loaded 2B at 8192 MB', async () => {
-    const { router, loads, record } = setup(8192, webllmRow(Q08).id);
+  it('a pinned call has no gate: pinned 0.8B loads beside a loaded 2B at 6144 MB', async () => {
+    const { router, loads, record } = setup(TIGHT_MB, webllmRow(Q08).id);
     record.started(webllmRow(Q2), false);
     await router.doGenerate(call);
     expect(loads).toEqual([Q08]);
   });
 });
 
-/** `setup(8192)` with an event emitter on the router: the attempt events it emits. */
+/** `setup(TIGHT_MB)` with an event emitter on the router: the attempt events it emits. */
 function setupObserved() {
   const loads: string[] = [];
   const record = createLoadedModelsRecord();
@@ -179,7 +185,7 @@ function setupObserved() {
     health: createHealth(),
     config: { privacy: 'any', costCeiling: 'standard', minLocalQuality: 0 },
     availability: {
-      device: { hasGPU: true, gpuMaxBuffer: 64_000 * MIB, memoryGB: 16, tabBudgetMB: 8192 },
+      device: { hasGPU: true, gpuMaxBuffer: 64_000 * MIB, memoryGB: TIGHT_MB / 512, tabBudgetMB: TIGHT_MB },
       cachedModels: new Set<ModelId>(entries.map((e) => e.id)),
       loadedModels: record.view,
     },
@@ -208,7 +214,7 @@ for (const path of ['doGenerate', 'doStream'] as const) {
       if (!(refusal instanceof LocalMemoryBudgetError)) throw new Error('the second attempt is not the refusal');
       expect(refusal.name).toBe('LocalMemoryBudgetError');
       expect(refusal.model).toBe(webllmRow(Q08).id);
-      expect(refusal.peakMemoryMB).toBe(4126);
+      expect(refusal.peakMemoryMB).toBe(2884);
       expect(refusal.message).toContain(`'${webllmRow(Q08).id}' was not tried`);
       expect(refusal.message).toContain('too little memory');
     });

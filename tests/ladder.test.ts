@@ -136,7 +136,8 @@ describe('the ladder: local rows', () => {
     expect(DEFAULT_MIN_LOCAL_QUALITY).toBe(0.5);
   });
 
-  it('a WebLLM row states the four memory numbers, extrapolated, and Qwen3.5-2B measured', async () => {
+  it('a WebLLM row states the four memory numbers, extrapolated, and Qwen3.5-0.8B and Qwen3.5-2B measured', async () => {
+    const measured = new Set(['webllm/Qwen3.5-0.8B-q4f16_1-MLC', 'webllm/Qwen3.5-2B-q4f16_1-MLC']);
     for (const row of await rowsOf('webllm')) {
       expect({
         id: row.id,
@@ -145,7 +146,7 @@ describe('the ladder: local rows', () => {
       }).toEqual({
         id: row.id,
         numbers: true,
-        confidence: row.id === 'webllm/Qwen3.5-2B-q4f16_1-MLC' ? 'measured' : 'extrapolated',
+        confidence: measured.has(row.id) ? 'measured' : 'extrapolated',
       });
     }
   });

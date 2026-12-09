@@ -28,7 +28,7 @@ import {
  * of the OTHER models that stay loaded.
  *
  * Peak memory of the rows used here (catalog `peakMemoryMB`):
- *   SmolLM2-360M 1256, Qwen3.5-0.8B 4126, Qwen3.5-2B 4324, Qwen3.5-4B 9534,
+ *   SmolLM2-360M 1256, Qwen3.5-0.8B 2884, Qwen3.5-2B 4324, Qwen3.5-4B 9534,
  *   transformers.js Qwen2.5-0.5B 1393 and Qwen2.5-1.5B 4529.
  */
 
@@ -49,6 +49,12 @@ const tjsRowWithPeak = (peak: number): RegistryEntry => {
 };
 
 const MIB = 1024 * 1024;
+/**
+ * A budget where 0.8B (2884) fits alone and not beside 2B (4324): a device
+ * that reports 12 GB. 6144 - 4324 = 1820 MB is left, which holds SmolLM2
+ * (1256). On 8192 MB, 0.8B fits beside 2B, because 3868 MB is left.
+ */
+const TIGHT_MB = 6144;
 /** A 16 GB Chrome: half of the memory is the budget of the tab. */
 const device = (tabBudgetMB: number): DeviceCapabilities => ({
   hasGPU: true,
@@ -186,12 +192,18 @@ describe('with Qwen3.5-2B loaded on an 8192 MB budget', () => {
     expect(callIds(av)).not.toContain(webllmRow(Q4).id);
   });
 
-  it('0.8B (4126) fits the budget alone, but not the 3868 MB that 2B leaves', async () => {
-    const alone = snapshot(8192);
+  it('0.8B (2884) fits the 3868 MB that 2B leaves', async () => {
+    const av = snapshot(8192, await webllmLoad([Q2]));
+    expect(prepIds(av)).toContain(webllmRow(Q08).id);
+    expect(callIds(av)).toContain(webllmRow(Q08).id);
+  });
+
+  it('6144 MB: 0.8B (2884) fits the budget alone, but not the 1820 MB that 2B leaves', async () => {
+    const alone = snapshot(TIGHT_MB);
     expect(prepIds(alone)).toContain(webllmRow(Q08).id);
     expect(callIds(alone)).toContain(webllmRow(Q08).id);
 
-    const beside2B = snapshot(8192, await webllmLoad([Q2]));
+    const beside2B = snapshot(TIGHT_MB, await webllmLoad([Q2]));
     expect(prepIds(beside2B)).not.toContain(webllmRow(Q08).id);
     expect(callIds(beside2B)).not.toContain(webllmRow(Q08).id);
   });
@@ -220,7 +232,7 @@ describe('4B beside a loaded 2B, at budgets where only the subtraction decides',
 
 describe('what stays loaded and counts', () => {
   it('2B on a Worker does not count against another WebLLM model: a load there would replace it', async () => {
-    const av = snapshot(8192, await webllmLoad([Q2], { worker: fakeWorker() }));
+    const av = snapshot(TIGHT_MB, await webllmLoad([Q2], { worker: fakeWorker() }));
     expect(prepIds(av)).toContain(webllmRow(Q08).id);
     expect(callIds(av)).toContain(webllmRow(Q08).id);
   });
@@ -248,7 +260,7 @@ describe('what stays loaded and counts', () => {
     const record = createLoadedModelsRecord();
     record.started(webllmRow(SMOL), false);
     record.started(webllmRow(Q08), false);
-    // 12288 - 1256 - 4126 = 6906: 2B fits, 4B does not.
+    // 12288 - 1256 - 2884 = 8148: 2B fits, 4B does not.
     const av = snapshot(12288, record.view);
     expect(canLoad(webllmRow(Q2), av, ALL_ENGINES)).toBe(true);
     expect(canLoad(webllmRow(Q4), av, ALL_ENGINES)).toBe(false);
@@ -258,16 +270,17 @@ describe('what stays loaded and counts', () => {
     // A load that started without asking the gate again (the start of a
     // preparation, for example) can leave 2B and 0.8B loaded together. Each is
     // over the budget that the other leaves, and refusing either frees nothing.
+    // At 6144 MB, 2B leaves 1820 (under 2884) and 0.8B leaves 3260 (under 4324).
     const record = createLoadedModelsRecord();
     record.started(webllmRow(Q2), false);
     record.started(webllmRow(Q08), false);
-    const av = snapshot(8192, record.view);
+    const av = snapshot(TIGHT_MB, record.view);
     expect(canLoad(webllmRow(Q2), av, ALL_ENGINES)).toBe(true);
     expect(canLoad(webllmRow(Q08), av, ALL_ENGINES)).toBe(true);
     const ids = callIds(av);
     expect(ids).toContain(webllmRow(Q2).id);
     expect(ids).toContain(webllmRow(Q08).id);
-    // A third model still meets both: 8192 - 4324 - 4126 is below zero.
+    // A third model still meets both: 6144 - 4324 - 2884 is below zero.
     expect(ids).not.toContain(webllmRow(SMOL).id);
   });
 
@@ -284,13 +297,13 @@ describe('the record is kept per load, not per catalog id', () => {
     const record = createLoadedModelsRecord();
     record.started(webllmRow(Q2), false);
     const second = record.started(webllmRow(Q2), false);
-    // Counted once: 8192 - 4324 = 3868 leaves room for SmolLM2 (1256), not for 0.8B (4126).
-    const av = snapshot(8192, record.view);
+    // Counted once: 6144 - 4324 = 1820 leaves room for SmolLM2 (1256), not for 0.8B (2884).
+    const av = snapshot(TIGHT_MB, record.view);
     expect(canLoad(webllmRow(SMOL), av, ALL_ENGINES)).toBe(true);
     expect(canLoad(webllmRow(Q08), av, ALL_ENGINES)).toBe(false);
     second?.failed();
     expect([...record.view.keys()]).toEqual([webllmRow(Q2).id]);
-    expect(canLoad(webllmRow(Q08), snapshot(8192, record.view), ALL_ENGINES)).toBe(false);
+    expect(canLoad(webllmRow(Q08), snapshot(TIGHT_MB, record.view), ALL_ENGINES)).toBe(false);
   });
 
   it('a model with a load off a Worker is not on a Worker, whatever its other loads are', () => {
@@ -331,7 +344,7 @@ describe('aiRouter hands the page record to the gate', () => {
       .map((c) => c.id);
 
   it('a model that the page loaded counts against the next router', () => {
-    const av = snapshot(8192);
+    const av = snapshot(TIGHT_MB);
     expect(availableIds(aiRouter(config, { availability: av, prep: 'off' }))).toContain(webllmRow(Q08).id);
     const load = PAGE_LOADED_MODELS.started(webllmRow(Q2), false);
     try {
@@ -346,7 +359,7 @@ describe('aiRouter hands the page record to the gate', () => {
   it('a snapshot that states its own loaded models is used as given', () => {
     const record = createLoadedModelsRecord();
     record.started(webllmRow(Q2), false);
-    const ids = availableIds(aiRouter(config, { availability: snapshot(8192, record.view), prep: 'off' }));
+    const ids = availableIds(aiRouter(config, { availability: snapshot(TIGHT_MB, record.view), prep: 'off' }));
     expect(ids).not.toContain(webllmRow(Q08).id);
   });
 });
@@ -354,11 +367,11 @@ describe('aiRouter hands the page record to the gate', () => {
 describe('the gate subtracts loaded models from the budget of a device with no tab budget', () => {
   it('half of the system memory, less the loaded models, is the budget', () => {
     // A snapshot made by hand with no `tabBudgetMB`: the budget is half of
-    // 16 GB, 8192 MB. With 2B loaded, 8192 - 4324 = 3868 MB is left.
+    // 12 GB, 6144 MB. With 2B loaded, 6144 - 4324 = 1820 MB is left.
     const record = createLoadedModelsRecord();
     record.started(webllmRow(Q2), false);
     const av: AvailabilitySnapshot = {
-      device: { hasGPU: true, gpuMaxBuffer: 64_000 * MIB, memoryGB: 16 },
+      device: { hasGPU: true, gpuMaxBuffer: 64_000 * MIB, memoryGB: 12 },
       cachedModels: new Set<ModelId>(webllmAdapter.catalog.map((e) => e.id)),
       loadedModels: record.view,
     };
@@ -383,6 +396,6 @@ describe('a handle whose load already failed', () => {
     record.started(webllmRow(Q2), false);
     first?.failed();
     expect([...record.view.keys()]).toEqual([webllmRow(Q2).id]);
-    expect(canLoad(webllmRow(Q08), snapshot(8192, record.view), ALL_ENGINES)).toBe(false);
+    expect(canLoad(webllmRow(Q08), snapshot(TIGHT_MB, record.view), ALL_ENGINES)).toBe(false);
   });
 });

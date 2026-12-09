@@ -86,8 +86,8 @@ async function firstCallThenPrep(tabBudgetMB: number) {
 }
 
 describe('the start of a preparation asks the memory gate with the loaded models', () => {
-  it('8192 MB: the target 0.8B (4126) does not fit the 3868 MB that 2B leaves, and is not loaded', async () => {
-    const { loads, deferred } = await firstCallThenPrep(8192);
+  it('6144 MB: the target 0.8B (2884) does not fit the 1820 MB that 2B leaves, and is not loaded', async () => {
+    const { loads, deferred } = await firstCallThenPrep(6144);
     expect(loads).toEqual([Q2]);
     expect(deferred).toEqual([{ target: id(Q08), reason: 'memory' }]);
   });

@@ -254,9 +254,10 @@ describe('webllmMemory reproduces the catalog', () => {
     }
   });
 
-  it('the one measured WebLLM row keeps the rule for GPU memory and cache bytes, and its peak is below the rule', () => {
+  it('the two measured WebLLM rows keep the rule for GPU memory and cache bytes, and their peak is below the rule', () => {
     const measured = webllmRows.filter((r) => r.peakMemoryConfidence !== 'extrapolated');
     expect(measured.map((r) => [r.id, r.peakMemoryConfidence])).toEqual([
+      ['webllm/Qwen3.5-0.8B-q4f16_1-MLC', 'measured'],
       ['webllm/Qwen3.5-2B-q4f16_1-MLC', 'measured'],
     ]);
     for (const row of measured) {
@@ -266,10 +267,10 @@ describe('webllmMemory reproduces the catalog', () => {
     }
   });
 
-  it('the peak memory of each WebLLM row: the rule, and 4324 measured in Chrome for Qwen3.5-2B', () => {
+  it('the peak memory of each WebLLM row: the rule, and measured in Chrome for Qwen3.5-0.8B (2884) and Qwen3.5-2B (4324)', () => {
     expect(webllmRows.map((row) => [modelOf(row.id), row.vramMB, row.peakMemoryMB, row.kvBytesPerCtxToken])).toEqual([
       ['SmolLM2-360M', 376, 1256, 40960],
-      ['Qwen3.5-0.8B', 1629, 4126, 12288],
+      ['Qwen3.5-0.8B', 1629, 2884, 12288],
       ['Qwen3.5-2B', 2245, 4324, 12288],
       ['Qwen3.5-4B', 3868, 9534, 32768],
       ['Phi-4-mini', 3438, 8894, 131072],
