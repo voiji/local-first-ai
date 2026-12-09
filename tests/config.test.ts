@@ -67,6 +67,18 @@ describe('resolveConfig', () => {
     expect(run).toThrow("invalid config for provider 'providers.anthropic': Invalid type");
   });
 
+  // The strict object gives `strict_object` for a value that is no object too,
+  // with `expected: 'Object'`. That is a wrong value, not an unknown key.
+  it('keeps the error of a providers value that is no object', () => {
+    const run = () => resolveConfig({ providers: 5 });
+    expect(run).toThrow(InvalidProviderConfigError);
+    expect(run).toThrow("invalid config for provider 'providers': Invalid type: Expected Object but received 5");
+  });
+
+  it('names <root> when the configuration itself is no object', () => {
+    expect(() => resolveConfig(null)).toThrow("invalid config for provider '<root>': Invalid type");
+  });
+
   it('refuses an unknown provider key through aiRouter(), whose snapshot would strip it', () => {
     const written = { providers: { anthropic: offlineAnthropic, anthropc: 'k' } };
     const run = () => aiRouter(written);
