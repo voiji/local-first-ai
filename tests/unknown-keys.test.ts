@@ -2,7 +2,7 @@ import { describe, expect, it } from 'bun:test';
 import * as v from 'valibot';
 import { NO_AVAILABILITY } from '../src/availability';
 import { resolveConfig, unknownKey } from '../src/config';
-import { InvalidProviderConfigError } from '../src/errors';
+import { InvalidConfigError, InvalidProviderConfigError } from '../src/errors';
 import { aiRouter } from '../src/index';
 import { probeBrowser } from '../src/probes/browser';
 import { buildRegistry } from '../src/registry';
@@ -59,36 +59,36 @@ describe('the strict schemas, parsed directly', () => {
 describe('the top level of the configuration', () => {
   it('refuses a misspelled privacy, which used to resolve with privacy any', () => {
     const run = () => resolveConfig({ providers: anthropic, privcy: 'local' });
-    expect(run).toThrow(InvalidProviderConfigError);
-    expect(run).toThrow("invalid config for provider 'privcy': unknown key 'privcy'");
+    expect(run).toThrow(InvalidConfigError);
+    expect(run).toThrow("invalid config at 'privcy': unknown key 'privcy'");
     expect(run).toThrow(`The accepted keys are ${CONFIG_KEYS.join(', ')}.`);
   });
 
   it('refuses it through aiRouter(), whose snapshot parse used to drop the key', () => {
     const cfg: unknown = { providers: anthropic, minLocalQualty: 0.3 };
     const run = () => aiRouter(JSON.parse(JSON.stringify(cfg)));
-    expect(run).toThrow(InvalidProviderConfigError);
-    expect(run).toThrow("unknown key 'minLocalQualty'");
+    expect(run).toThrow(InvalidConfigError);
+    expect(run).toThrow("invalid config at 'minLocalQualty': unknown key 'minLocalQualty'");
   });
 
   it('refuses constructor and __proto__ from JSON.parse', () => {
     for (const key of ['constructor', '__proto__']) {
       const run = () => aiRouter(JSON.parse(`{"providers":{"anthropic":"sk-test"},"${key}":1}`));
-      expect(run).toThrow(InvalidProviderConfigError);
-      expect(run).toThrow(`unknown key '${key}'`);
+      expect(run).toThrow(InvalidConfigError);
+      expect(run).toThrow(`invalid config at '${key}': unknown key '${key}'`);
     }
   });
 
   it('keeps the error of a known key written as undefined: the value is refused, not the key', () => {
     const run = () => resolveConfig({ providers: anthropic, privacy: undefined });
-    expect(run).toThrow(InvalidProviderConfigError);
-    expect(run).toThrow("invalid config for provider 'privacy': Invalid type");
+    expect(run).toThrow(InvalidConfigError);
+    expect(run).toThrow("invalid config at 'privacy': Invalid type");
   });
 
   it('keeps the error of a configuration with no providers object', () => {
     const run = () => resolveConfig({ privacy: 'local' });
-    expect(run).toThrow(InvalidProviderConfigError);
-    expect(run).toThrow("invalid config for provider 'providers': Invalid key");
+    expect(run).toThrow(InvalidConfigError);
+    expect(run).toThrow("invalid config at 'providers': Invalid key");
   });
 
   it('lists as accepted every key of Config', () => {
@@ -154,8 +154,8 @@ describe('with() overrides', () => {
 
   it('refuses a misspelled override, which used to be dropped', () => {
     const run = () => parent().with({ privcy: 'local' } as never);
-    expect(run).toThrow(InvalidProviderConfigError);
-    expect(run).toThrow("invalid config for provider 'privcy': unknown key 'privcy'");
+    expect(run).toThrow(InvalidConfigError);
+    expect(run).toThrow("invalid config at 'privcy': unknown key 'privcy'");
     expect(run).toThrow(`The accepted keys are ${CONFIG_KEYS.join(', ')}.`);
   });
 
@@ -175,16 +175,16 @@ describe('with() overrides', () => {
 
   it('refuses a quality key that names no model', () => {
     const run = () => parent().with({ quality: { 'anthropic/claude-nonexistent': 0.9 } });
-    expect(run).toThrow(InvalidProviderConfigError);
-    expect(run).toThrow("'quality.anthropic/claude-nonexistent'");
+    expect(run).toThrow(InvalidConfigError);
+    expect(run).toThrow("invalid config at 'quality.anthropic/claude-nonexistent'");
   });
 });
 
 describe('AiRouterOptions', () => {
   it('refuses a misspelled option, which used to run with NO_AVAILABILITY', () => {
     const run = () => aiRouter({ providers: anthropic }, { availabilty: NO_AVAILABILITY } as never);
-    expect(run).toThrow(InvalidProviderConfigError);
-    expect(run).toThrow("invalid config for provider 'availabilty': unknown key 'availabilty'");
+    expect(run).toThrow(InvalidConfigError);
+    expect(run).toThrow("invalid config at 'availabilty': unknown key 'availabilty'");
     expect(run).toThrow('The accepted keys are availability, loadEngine, crossTab, prep, localWorkers, internals.');
   });
 
@@ -202,9 +202,9 @@ describe('AiRouterOptions', () => {
 describe('probeBrowser options', () => {
   it('refuses a misspelled option, which used to probe every WebLLM model', async () => {
     const run = probeBrowser({ local: [webllm], webllmCandidate: [] } as never);
-    await expect(run).rejects.toThrow(InvalidProviderConfigError);
+    await expect(run).rejects.toThrow(InvalidConfigError);
     await expect(probeBrowser({ local: [webllm], webllmCandidate: [] } as never)).rejects.toThrow(
-      "invalid config for provider 'webllmCandidate': unknown key 'webllmCandidate'. The accepted keys are local, webllmCandidates, detectPromptApi, detectTransformersJs.",
+      "invalid config at 'webllmCandidate': unknown key 'webllmCandidate'. The accepted keys are local, webllmCandidates, detectPromptApi, detectTransformersJs.",
     );
   });
 
@@ -226,9 +226,9 @@ describe('the record form of quality', () => {
 
   it('refuses a key that names no model, and lists the models of its provider', () => {
     const run = () => resolveConfig({ providers: anthropic, quality: { 'anthropic/claude-nonexistent': 0.9 } });
-    expect(run).toThrow(InvalidProviderConfigError);
+    expect(run).toThrow(InvalidConfigError);
     expect(run).toThrow(
-      `invalid config for provider 'quality.anthropic/claude-nonexistent': unknown key 'anthropic/claude-nonexistent'. The accepted keys are ${anthropicIds.join(', ')}.`,
+      `invalid config at 'quality.anthropic/claude-nonexistent': unknown key 'anthropic/claude-nonexistent'. The accepted keys are ${anthropicIds.join(', ')}.`,
     );
   });
 

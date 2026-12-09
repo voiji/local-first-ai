@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import { type AvailabilitySnapshot, NO_AVAILABILITY } from '../src/availability';
 import { resolveConfig } from '../src/config';
-import { InvalidProviderConfigError } from '../src/errors';
+import { InvalidConfigError } from '../src/errors';
 import type { RequiredCapabilities } from '../src/pipeline/capability';
 import { rankByTier } from '../src/pipeline/ranking';
 import { normalizeQuality, type QualityFn, resolveScore } from '../src/quality';
@@ -165,7 +165,13 @@ describe('resolveConfig with quality', () => {
         providers: { anthropic: 'sk-test' },
         quality: { 'anthropic/claude-sonnet-5-5': 1.5 },
       }),
-    ).toThrow(InvalidProviderConfigError);
+    ).toThrow(InvalidConfigError);
+    expect(() =>
+      resolveConfig({
+        providers: { anthropic: 'sk-test' },
+        quality: { 'anthropic/claude-sonnet-5-5': 1.5 },
+      }),
+    ).toThrow("invalid config at 'quality.anthropic/claude-sonnet-5-5'");
   });
 
   it('rejects object form with negative scores', () => {
@@ -174,6 +180,12 @@ describe('resolveConfig with quality', () => {
         providers: { anthropic: 'sk-test' },
         quality: { 'anthropic/claude-sonnet-5-5': -0.1 },
       }),
-    ).toThrow(InvalidProviderConfigError);
+    ).toThrow(InvalidConfigError);
+    expect(() =>
+      resolveConfig({
+        providers: { anthropic: 'sk-test' },
+        quality: { 'anthropic/claude-sonnet-5-5': -0.1 },
+      }),
+    ).toThrow("invalid config at 'quality.anthropic/claude-sonnet-5-5'");
   });
 });

@@ -3,7 +3,7 @@ import * as fc from 'fast-check';
 import * as v from 'valibot';
 import type { LocalEngine, LocalEngineId } from '../src/adapters/types';
 import { resolveConfig } from '../src/config';
-import { InvalidProviderConfigError } from '../src/errors';
+import { InvalidConfigError, InvalidProviderConfigError } from '../src/errors';
 import { type Config, ConfigSchema } from '../src/schemas';
 import { ALL_LOCAL } from './helpers/local-engines';
 
@@ -134,12 +134,13 @@ describe('properties: resolveConfig placeholder keys and invalid input', () => {
     );
   });
 
-  it('a value that is not an object is refused as an InvalidProviderConfigError', () => {
+  it('a value that is not an object is refused as an InvalidConfigError at <root>', () => {
     fc.assert(
       fc.property(
         fc.oneof(fc.constant(null), fc.constant(undefined), fc.string(), fc.integer(), fc.boolean()),
         (bad) => {
-          expect(() => resolveConfig(bad)).toThrow(InvalidProviderConfigError);
+          expect(() => resolveConfig(bad)).toThrow(InvalidConfigError);
+          expect(() => resolveConfig(bad)).toThrow("invalid config at '<root>'");
         },
       ),
       { numRuns: 50 },

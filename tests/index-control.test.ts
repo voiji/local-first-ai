@@ -6,7 +6,7 @@ import {
   type Config,
   type ControlCurrent,
   EmptyCandidatePoolError,
-  InvalidProviderConfigError,
+  InvalidConfigError,
   MissingPinnedModelError,
   RouterError,
   type UpgradeEvent,
@@ -488,8 +488,10 @@ describe('control.with() refuses a configuration that aiRouter() refuses', () =>
     const bad: unknown = JSON.parse('{"privacy":"nowhere"}');
     const parsed = v.parse(v.looseObject({}), bad);
 
-    expect(() => aiRouter({ ...cloudOnly, ...parsed })).toThrow(InvalidProviderConfigError);
-    expect(() => r.control.with(parsed)).toThrow(InvalidProviderConfigError);
+    expect(() => aiRouter({ ...cloudOnly, ...parsed })).toThrow(InvalidConfigError);
+    expect(() => aiRouter({ ...cloudOnly, ...parsed })).toThrow("invalid config at 'privacy'");
+    expect(() => r.control.with(parsed)).toThrow(InvalidConfigError);
+    expect(() => r.control.with(parsed)).toThrow("invalid config at 'privacy'");
   });
 
   it('a pin that no configured provider serves still throws MissingPinnedModelError', () => {

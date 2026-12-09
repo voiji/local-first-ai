@@ -3,6 +3,7 @@ import { CLOUD_ADAPTERS } from '../src/adapters';
 import { parseConfig, resolveConfig } from '../src/config';
 import {
   EmptyCandidatePoolError,
+  InvalidConfigError,
   InvalidProviderConfigError,
   MissingPinnedModelError,
   NoProvidersError,
@@ -85,14 +86,14 @@ describe('resolveConfig', () => {
   // with `expected: 'Object'`. That is a wrong value, not an unknown key.
   it('keeps the error of a providers value that is no object', () => {
     const run = () => resolveConfig({ providers: 5 });
-    expect(run).toThrow(InvalidProviderConfigError);
-    expect(run).toThrow("invalid config for provider 'providers': Invalid type: Expected Object but received 5");
+    expect(run).toThrow(InvalidConfigError);
+    expect(run).toThrow("invalid config at 'providers': Invalid type: Expected Object but received 5");
   });
 
   it('names <root> when the configuration itself is no object', () => {
     const run = () => resolveConfig(null);
-    expect(run).toThrow(InvalidProviderConfigError);
-    expect(run).toThrow("invalid config for provider '<root>': Invalid type");
+    expect(run).toThrow(InvalidConfigError);
+    expect(run).toThrow("invalid config at '<root>': Invalid type");
   });
 
   it('refuses an unknown provider key through aiRouter(), whose snapshot would strip it', () => {
@@ -217,7 +218,13 @@ describe('resolveConfig', () => {
         providers: { anthropic: 'sk-test' },
         costCeiling: 'reckless' as never,
       }),
-    ).toThrow(InvalidProviderConfigError);
+    ).toThrow(InvalidConfigError);
+    expect(() =>
+      resolveConfig({
+        providers: { anthropic: 'sk-test' },
+        costCeiling: 'reckless' as never,
+      }),
+    ).toThrow("invalid config at 'costCeiling'");
   });
 
   it('built registry contains 8 entries when both cloud providers configured', () => {

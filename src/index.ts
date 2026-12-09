@@ -7,7 +7,7 @@ import { type AvailabilitySnapshot, canLoad, isAvailable, NO_AVAILABILITY } from
 import { parseConfig, type ResolvedConfig, refuseUnknownConfigKeys, refuseUnknownKey, resolveConfig } from './config';
 import { type CrossTab, withCrossTab } from './cross-tab';
 import { addConnectionChangeListener, getNavigatorConnection } from './dom-glue';
-import { InvalidProviderConfigError, isLocalRefusal, LocalEngineUnusableError } from './errors';
+import { InvalidConfigError, InvalidProviderConfigError, isLocalRefusal, LocalEngineUnusableError } from './errors';
 import {
   type AttemptAbortedEvent,
   type AttemptEvent,
@@ -327,14 +327,14 @@ export interface AiRouterOptions {
    * `WebWorkerMLCEngineHandler`); they are NOT interchangeable.
    * `'prompt-api'` takes no Worker: Chrome runs Gemini Nano in its own
    * process. The type has no `'prompt-api'` key, and from JavaScript one
-   * throws `InvalidProviderConfigError` at construction.
+   * throws `InvalidConfigError` at construction.
    *
    * A Worker runs one model per page. Once a Worker of an engine holds
    * a model, every other model of that engine is refused with
    * `LocalWorkerHeldError` until the page reloads.
    *
    * A Worker for an engine that is not in `providers.local` throws
-   * `InvalidProviderConfigError` at construction.
+   * `InvalidConfigError` at construction.
    */
   readonly localWorkers?: Readonly<Partial<Record<LocalAdapterId, Worker>>>;
 
@@ -509,13 +509,13 @@ function assertLocalWiring(local: LocalEngines, opts: AiRouterOptions): void {
     if (worker === undefined) continue;
     // Before the check of providers.local: passing the engine would not make its Worker usable.
     if (isLocalEngineId(id) && !takesWorker(id)) {
-      throw new InvalidProviderConfigError(
+      throw new InvalidConfigError(
         'localWorkers',
         `a Worker is given for the engine '${id}', which takes no Worker. Drop the Worker.`,
       );
     }
     if (!(isLocalEngineId(id) && local.has(id))) {
-      throw new InvalidProviderConfigError(
+      throw new InvalidConfigError(
         'localWorkers',
         `a Worker is given for the engine '${id}', which is not in providers.local. Pass the engine in providers.local, or drop the Worker.`,
       );
@@ -695,7 +695,8 @@ function buildModelAndControl(
  * so a child throws what a fresh router with the same configuration
  * throws: `EmptyCandidatePoolError` for `privacy: 'local'` with no local
  * engine, `MissingPinnedModelError` for an unknown pin,
- * `InvalidProviderConfigError` for a value the schema rejects.
+ * `InvalidConfigError` for a value the schema rejects (`InvalidProviderConfigError`
+ * inside `providers`).
  *
  * Only the routing fields of the resolved child are used. The registry,
  * the provider clients and the health records are built once per

@@ -3,6 +3,7 @@ import { CLOUD_ADAPTERS } from './adapters';
 import type { CloudProviderName, LocalEngine, LocalEngineId, LocalEngines } from './adapters/types';
 import {
   EmptyCandidatePoolError,
+  InvalidConfigError,
   InvalidProviderConfigError,
   MissingPinnedModelError,
   NoProvidersError,
@@ -121,12 +122,24 @@ function unknownKeyMessage(key: string, accepted: readonly string[]): string {
 }
 
 /**
- * Throws `InvalidProviderConfigError` for the first unknown own key of
- * `input`. The path of the error is `prefix` and the key.
+ * The error for a refused configuration value at `path`, a dotted path. A path
+ * inside `providers` (`providers.<key>` and deeper) gives
+ * `InvalidProviderConfigError`. Every other path gives `InvalidConfigError`:
+ * the top level, `providers` itself, `quality`, `<root>`, and the options.
+ */
+export function invalidConfig(path: string, message: string): InvalidConfigError {
+  return path.startsWith('providers.')
+    ? new InvalidProviderConfigError(path, message)
+    : new InvalidConfigError(path, message);
+}
+
+/**
+ * Throws for the first unknown own key of `input`. The path of the error is
+ * `prefix` and the key, and `invalidConfig` picks its class.
  */
 export function refuseUnknownKey(input: unknown, accepted: readonly string[], prefix = ''): void {
   const key = unknownKey(input, accepted);
-  if (key !== undefined) throw new InvalidProviderConfigError(`${prefix}${key}`, unknownKeyMessage(key, accepted));
+  if (key !== undefined) throw invalidConfig(`${prefix}${key}`, unknownKeyMessage(key, accepted));
 }
 
 /** Every model of every provider and local engine that this build knows. */
@@ -144,7 +157,7 @@ function refuseUnknownQualityId(quality: unknown): void {
   if (id === undefined) return;
   const sameProvider = CATALOG_IDS.filter((known) => known.startsWith(`${id.split('/')[0]}/`));
   const accepted = sameProvider.length > 0 ? sameProvider : CATALOG_IDS;
-  throw new InvalidProviderConfigError(`quality.${id}`, unknownKeyMessage(id, accepted));
+  throw new InvalidConfigError(`quality.${id}`, unknownKeyMessage(id, accepted));
 }
 
 /** Only the shape that `refuseUnknownConfigKeys` reads, with every key the caller wrote. */
@@ -256,7 +269,7 @@ export function resolveConfig(input: unknown): ResolvedConfig {
     const issue = parsed.issues[0];
     const path = issue?.path?.map((p) => p.key).join('.') ?? '<root>';
     const message = issue?.message ?? 'unknown validation error';
-    throw new InvalidProviderConfigError(path, message);
+    throw invalidConfig(path, message);
   }
 
   const cfg = parsed.output;

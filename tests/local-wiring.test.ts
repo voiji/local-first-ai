@@ -2,7 +2,7 @@ import { describe, expect, it } from 'bun:test';
 import type { LocalEngineId } from '../src/adapters/types';
 import type { AvailabilitySnapshot } from '../src/availability';
 import { resolveConfig } from '../src/config';
-import { InvalidProviderConfigError } from '../src/errors';
+import { InvalidConfigError, InvalidProviderConfigError } from '../src/errors';
 import { aiRouter } from '../src/index';
 import { ALL_LOCAL, promptApi, transformersJs, webllm } from './helpers/local-engines';
 
@@ -130,23 +130,23 @@ describe('aiRouter refuses a Worker for an engine it was not given', () => {
     const err = thrown(() =>
       aiRouter({ providers: { local: [webllm] } }, { localWorkers: { 'transformers-js': fakeWorker() } }),
     );
-    expect(err).toBeInstanceOf(InvalidProviderConfigError);
+    expect(err).toBeInstanceOf(InvalidConfigError);
     const message = err instanceof Error ? err.message : '';
-    expect(message).toContain('localWorkers');
+    expect(message).toContain("invalid config at 'localWorkers'");
     expect(message).toContain('transformers-js');
   });
 
   it('throws for a Worker on a cloud-only router', () => {
-    expect(() => aiRouter({ providers: { anthropic: 'sk-test' } }, { localWorkers: { webllm: fakeWorker() } })).toThrow(
-      InvalidProviderConfigError,
-    );
+    const run = () => aiRouter({ providers: { anthropic: 'sk-test' } }, { localWorkers: { webllm: fakeWorker() } });
+    expect(run).toThrow(InvalidConfigError);
+    expect(run).toThrow("invalid config at 'localWorkers'");
   });
 
   it('throws for a key that names no engine, from JavaScript', () => {
     const opts: unknown = { localWorkers: { 'transformer-js': fakeWorker() } };
-    expect(() => aiRouter({ providers: { local: ALL_LOCAL } }, Object.assign({}, opts))).toThrow(
-      InvalidProviderConfigError,
-    );
+    const run = () => aiRouter({ providers: { local: ALL_LOCAL } }, Object.assign({}, opts));
+    expect(run).toThrow(InvalidConfigError);
+    expect(run).toThrow("invalid config at 'localWorkers'");
   });
 
   it('throws for a Worker given to the Prompt API, which takes none, from JavaScript', () => {
@@ -155,17 +155,18 @@ describe('aiRouter refuses a Worker for an engine it was not given', () => {
 
     // The engine is passed: the refusal says that it takes no Worker.
     const passed = thrown(() => aiRouter({ providers: { local: [promptApi] } }, Object.assign({}, opts)));
-    expect(passed).toBeInstanceOf(InvalidProviderConfigError);
+    expect(passed).toBeInstanceOf(InvalidConfigError);
     const message = passed instanceof Error ? passed.message : '';
-    expect(message).toContain('localWorkers');
+    expect(message).toContain("invalid config at 'localWorkers'");
     expect(message).toContain("'prompt-api'");
     expect(message).toContain('takes no Worker');
 
     // The engine is not passed: the refusal still says that it takes no Worker, because
     // "pass the engine in providers.local" would only lead to the throw above.
     const absent = thrown(() => aiRouter({ providers: { local: [webllm] } }, Object.assign({}, opts)));
-    expect(absent).toBeInstanceOf(InvalidProviderConfigError);
+    expect(absent).toBeInstanceOf(InvalidConfigError);
     const absentMessage = absent instanceof Error ? absent.message : '';
+    expect(absentMessage).toContain("invalid config at 'localWorkers'");
     expect(absentMessage).toContain('takes no Worker');
     expect(absentMessage).not.toContain('not in providers.local');
   });
