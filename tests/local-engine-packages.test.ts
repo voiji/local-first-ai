@@ -374,9 +374,10 @@ for (const testCase of absentCases) {
   });
 }
 
-/** Runs `body` in a page that has the global of the Prompt API, and takes it away after. */
+/** Runs `body` in a page whose Prompt API global reports the model `available`, and takes it away after. */
 async function withPromptApiGlobal<T>(body: () => Promise<T>): Promise<T> {
-  Object.defineProperty(globalThis, 'LanguageModel', { configurable: true, value: {} });
+  const LanguageModel = { availability: () => Promise.resolve('available') };
+  Object.defineProperty(globalThis, 'LanguageModel', { configurable: true, value: LanguageModel });
   try {
     return await body();
   } finally {

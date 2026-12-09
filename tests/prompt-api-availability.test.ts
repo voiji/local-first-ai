@@ -1,0 +1,149 @@
+import { afterEach, describe, expect, it } from 'bun:test';
+import type { LanguageModelV4CallOptions } from '@ai-sdk/provider';
+import { aiRouter, probeBrowser, RouterError } from '../src';
+import { createPromptApiAdapter } from '../src/adapters/prompt-api';
+import { anthropicEndpoint } from './helpers/anthropic-endpoint';
+import { promptApi } from './helpers/local-engines';
+
+/**
+ * The built-in model counts only when Chrome reports it `available`
+ * (`LanguageModel.availability()`). The global alone says that the browser
+ * has the API, not that the model is on the device. `downloadable` and
+ * `downloading` mean that the first `LanguageModel.create()` waits for a
+ * download of about 4 GB, so the router does not offer the model then.
+ *
+ * Each case puts a stub `LanguageModel` on `globalThis`. bun has a
+ * `navigator`, so the probe reads it as it would in a page.
+ */
+
+const NANO = 'prompt-api/text';
+const SONNET = 'anthropic/claude-sonnet-5-5';
+
+/** What the stub was asked, so that a case can show that no session was opened. */
+interface Stub {
+  readonly asked: { availability: number; create: number };
+}
+
+function stubLanguageModel(answer: () => Promise<unknown>): Stub {
+  const asked = { availability: 0, create: 0 };
+  const LanguageModel = {
+    availability: () => {
+      asked.availability++;
+      return answer();
+    },
+    create: () => {
+      asked.create++;
+      return new Promise<never>(() => {
+        // A download of about 4 GB: it does not end within a test.
+      });
+    },
+  };
+  Object.defineProperty(globalThis, 'LanguageModel', { configurable: true, value: LanguageModel });
+  return { asked };
+}
+
+afterEach(() => {
+  Reflect.deleteProperty(globalThis, 'LanguageModel');
+});
+
+/** The package is never needed: the probe reads the global, and no case calls the model. */
+const neverImported = (): Promise<never> => Promise.reject(new Error('test setup: the package was imported'));
+
+const call: LanguageModelV4CallOptions = { prompt: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }] };
+
+describe('the Prompt API engine asks Chrome whether the model is on the device', () => {
+  it('`available`: supported', async () => {
+    const stub = stubLanguageModel(() => Promise.resolve('available'));
+    expect(await createPromptApiAdapter(neverImported).isSupported()).toBe(true);
+    expect(stub.asked).toEqual({ availability: 1, create: 0 });
+  });
+
+  for (const state of ['downloadable', 'downloading', 'unavailable']) {
+    it(`\`${state}\`: not supported, and no session is opened`, async () => {
+      const stub = stubLanguageModel(() => Promise.resolve(state));
+      expect(await createPromptApiAdapter(neverImported).isSupported()).toBe(false);
+      expect(stub.asked).toEqual({ availability: 1, create: 0 });
+    });
+  }
+
+  it('an answer that is no known state: not supported', async () => {
+    stubLanguageModel(() => Promise.resolve('available-after-download'));
+    expect(await createPromptApiAdapter(neverImported).isSupported()).toBe(false);
+  });
+
+  it('`availability()` rejects: not supported', async () => {
+    stubLanguageModel(() => Promise.reject(new Error('NotAllowedError')));
+    expect(await createPromptApiAdapter(neverImported).isSupported()).toBe(false);
+  });
+
+  it('a global with no `availability`: not supported', async () => {
+    Object.defineProperty(globalThis, 'LanguageModel', { configurable: true, value: {} });
+    expect(await createPromptApiAdapter(neverImported).isSupported()).toBe(false);
+  });
+
+  it('a global that is a function with an `availability`, as a class is in Chrome: read the same way', async () => {
+    const LanguageModel = Object.assign(() => undefined, { availability: () => Promise.resolve('available') });
+    Object.defineProperty(globalThis, 'LanguageModel', { configurable: true, value: LanguageModel });
+    expect(await createPromptApiAdapter(neverImported).isSupported()).toBe(true);
+  });
+});
+
+describe('probeBrowser reads the state into `promptApi`', () => {
+  for (const [state, expected] of [
+    ['available', true],
+    ['downloadable', false],
+    ['downloading', false],
+    ['unavailable', false],
+  ] as const) {
+    it(`\`${state}\` -> promptApi ${expected}`, async () => {
+      stubLanguageModel(() => Promise.resolve(state));
+      const snapshot = await probeBrowser({ local: [promptApi] });
+      expect(snapshot.promptApi).toBe(expected);
+    });
+  }
+});
+
+describe('a Chrome page whose model is `downloadable`, with a cloud key', () => {
+  it('the first call goes to the cloud and never waits for the download', async () => {
+    const stub = stubLanguageModel(() => Promise.resolve('downloadable'));
+    const endpoint = anthropicEndpoint();
+    const local = [promptApi];
+    const availability = await probeBrowser({ local });
+    const r = aiRouter(
+      { providers: { anthropic: { apiKey: 'sk-test', fetch: endpoint.fetch }, local } },
+      { availability, prep: 'off' },
+    );
+    const starts: string[] = [];
+    r.control.on('attempt-start', (e) => starts.push(e.id));
+
+    expect(r.control.current.get().id).toBe(SONNET);
+    await r.model.doGenerate(call);
+    expect(starts).toEqual([SONNET]);
+    expect(stub.asked.create).toBe(0);
+  });
+
+  it('with no cloud provider, the call fails at once and opens no session', async () => {
+    const stub = stubLanguageModel(() => Promise.resolve('downloadable'));
+    const local = [promptApi];
+    const availability = await probeBrowser({ local });
+    const r = aiRouter({ providers: { local } }, { availability, prep: 'off' });
+
+    await expect(r.model.doGenerate(call)).rejects.toThrow(RouterError);
+    expect(stub.asked.create).toBe(0);
+  });
+});
+
+describe('a Chrome page whose model is `available`, with a cloud key', () => {
+  it('the built-in model is the first candidate, as before', async () => {
+    stubLanguageModel(() => Promise.resolve('available'));
+    const endpoint = anthropicEndpoint();
+    const local = [promptApi];
+    const availability = await probeBrowser({ local });
+    const r = aiRouter(
+      { providers: { anthropic: { apiKey: 'sk-test', fetch: endpoint.fetch }, local } },
+      { availability, prep: 'off' },
+    );
+    expect(r.control.current.get().id).toBe(NANO);
+    expect(r.control.candidates.get()[0]?.id).toBe(NANO);
+  });
+});

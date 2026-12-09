@@ -101,11 +101,13 @@ describe("the same page with localPreference: 'quality'", () => {
   });
 });
 
-describe('Chrome has the LanguageModel global, and its model is unavailable', () => {
+describe('the snapshot says the model is available, and Chrome no longer has it', () => {
   /**
    * `@browser-ai/core` throws this error when it opens a session and
-   * `LanguageModel.availability()` answers `'unavailable'`. The probe reads
-   * only the global, so the router still offers the built-in model.
+   * `LanguageModel.availability()` answers `'unavailable'`. The probe asks the
+   * same question first (`tests/prompt-api-availability.test.ts`), so a router
+   * built from a probe offers the model only if it was `available` then. This
+   * case is the model that goes away after the probe.
    */
   const unavailable = (): LanguageModelV4 => ({
     specificationVersion: 'v4',
