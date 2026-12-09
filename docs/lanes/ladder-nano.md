@@ -263,7 +263,7 @@ The mutation run, filtered to the changed code (`bun run mutation --mutate` with
 - `src/prep-targets.ts` line 80 (the no-GPU return) and line 89 (`e.vramMB === null` to `false`, which gives the same answer because `null * 1024 * 1024` is 0): lines that this work did not change.
 - `src/probes/device.ts` lines 146 and 155: the GPU branch of `probeDevice`, not changed here. The filter range took them.
 - `src/adapters/prompt-api.ts` line 110 (2): no test had a refused package with a global that reports `available`. Killed by a new test.
-- `src/dom-glue/index.ts` lines 91, 95 and 97, and the tag of line 88 (5 of 7): no test read the reason of `getBuiltInModelState`. Killed by new tests, except line 88 (below).
+- `src/dom-glue/index.ts` lines 88, 91, 95 and 97 (7): no test read the reason of `getBuiltInModelState`. New tests kill the 4 on lines 91, 95 and 97. The 3 on line 88 remain (below).
 - `src/index.ts` line 418 (4): the early return of `forThisBrowser` was a shortcut with no visible effect. The return is gone.
 - `src/probes/device.ts` line 275: no test had `Edg/` at the start of the user agent. The pattern now uses `\b`, and a test has that case.
 
