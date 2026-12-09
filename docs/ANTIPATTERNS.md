@@ -109,7 +109,7 @@ engine of `providers.local` makes `aiRouter()` throw `InvalidProviderConfigError
 ### 5. Treating construction as infallible / deferring error handling to first call
 
 `aiRouter()` validates eagerly and throws at the construction line —
-`NoProvidersError`, `InvalidProviderConfigError`, `MissingPinnedModelError`,
+`NoProvidersError`, `InvalidConfigError`, `InvalidProviderConfigError`, `MissingPinnedModelError`,
 `EmptyCandidatePoolError`. This is a feature: you see the bug where you made it,
 not as a mysterious first-call failure three screens away.
 
