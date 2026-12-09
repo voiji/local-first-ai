@@ -72,6 +72,12 @@ describe('the top level of the configuration', () => {
     expect(run).toThrow("invalid config for provider 'privacy': Invalid type");
   });
 
+  it('keeps the error of a configuration with no providers object', () => {
+    const run = () => resolveConfig({ privacy: 'local' });
+    expect(run).toThrow(InvalidProviderConfigError);
+    expect(run).toThrow("invalid config for provider 'providers': Invalid key");
+  });
+
   it('lists as accepted every key of Config', () => {
     expect([...CONFIG_KEYS].sort()).toEqual(
       [

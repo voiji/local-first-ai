@@ -16,7 +16,6 @@ import {
   PROVIDER_API_KEYS,
   PROVIDER_KEYS,
   type ProviderApiConfig,
-  QualityFnSchema,
 } from './schemas';
 import { modelId } from './types/branded';
 
@@ -168,7 +167,8 @@ export function refuseUnknownConfigKeys(input: unknown): void {
   for (const name of CLOUD_PROVIDERS) {
     refuseUnknownKey(providers?.[name], PROVIDER_API_KEYS, `providers.${name}.`);
   }
-  if (!v.is(QualityFnSchema, quality)) refuseUnknownQualityId(quality);
+  // The function form is no object to `unknownKey`, so it passes.
+  refuseUnknownQualityId(quality);
 }
 
 /**
