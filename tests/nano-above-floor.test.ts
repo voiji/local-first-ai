@@ -1,9 +1,12 @@
 import { describe, expect, it } from 'bun:test';
+import { type LanguageModelV4, type LanguageModelV4CallOptions, LoadSettingError } from '@ai-sdk/provider';
 import { aiRouter } from '../src';
 import type { AvailabilitySnapshot } from '../src/availability';
 import type { UpgradeEvent } from '../src/index';
 import type { ModelId } from '../src/types/branded';
-import { promptApi, webllm } from './helpers/local-engines';
+import { anthropicEndpoint } from './helpers/anthropic-endpoint';
+import { createFakeClock } from './helpers/fake-clock';
+import { promptApi, webllm, withBuilder } from './helpers/local-engines';
 import { offlineAnthropic } from './helpers/offline-provider';
 
 /**
@@ -95,5 +98,50 @@ describe("the same page with localPreference: 'quality'", () => {
     expect(loaded).toEqual(['webllm/Qwen3.5-4B-q4f16_1-MLC']);
     expect(upgrades).toEqual([{ from: NANO, to: 'webllm/Qwen3.5-4B-q4f16_1-MLC' }]);
     expect(r.control.current.get().id).toBe('webllm/Qwen3.5-4B-q4f16_1-MLC');
+  });
+});
+
+describe('Chrome has the LanguageModel global, and its model is unavailable', () => {
+  /**
+   * `@browser-ai/core` throws this error when it opens a session and
+   * `LanguageModel.availability()` answers `'unavailable'`. The probe reads
+   * only the global, so the router still offers the built-in model.
+   */
+  const unavailable = (): LanguageModelV4 => ({
+    specificationVersion: 'v4',
+    provider: 'browser-ai',
+    modelId: 'text',
+    supportedUrls: {},
+    doGenerate: () => Promise.reject(new LoadSettingError({ message: 'Built-in model not available in this browser' })),
+    doStream: () => Promise.reject(new LoadSettingError({ message: 'Built-in model not available in this browser' })),
+  });
+  const call: LanguageModelV4CallOptions = { prompt: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }] };
+
+  it('the call fails on the built-in model, the cloud answers, and the built-in model is tried again after 30 s', async () => {
+    const endpoint = anthropicEndpoint();
+    const clock = createFakeClock(1_000_000);
+    const r = aiRouter(
+      {
+        providers: {
+          anthropic: { apiKey: 'sk-test', fetch: endpoint.fetch },
+          local: [webllm, withBuilder(promptApi, { languageModel: unavailable })],
+        },
+      },
+      { availability: chromeWithNano(8192), prep: 'off', internals: { clock } },
+    );
+    const starts: string[] = [];
+    r.control.on('attempt-start', (e) => starts.push(e.id));
+    const attemptsOf = async (): Promise<readonly string[]> => {
+      starts.length = 0;
+      await r.model.doGenerate(call);
+      return [...starts];
+    };
+
+    expect(await attemptsOf()).toEqual([NANO, 'anthropic/claude-sonnet-5-5']);
+    await clock.advance(29_999);
+    expect(await attemptsOf()).toEqual(['anthropic/claude-sonnet-5-5']);
+    // The cooldown ends after 30 000 ms, not at it.
+    await clock.advance(2);
+    expect(await attemptsOf()).toEqual([NANO, 'anthropic/claude-sonnet-5-5']);
   });
 });
