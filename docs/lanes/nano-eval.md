@@ -297,21 +297,22 @@ Phi-4-mini against Qwen3.5-2B, on the same questions: only Phi right 31, only Qw
 
 ### The hand audit of the parse
 
-Phi-4-mini rarely gives a bare letter. The answers have three shapes:
+Phi-4-mini rarely gives a bare letter. The answers have four shapes:
 
 - 206 answers give a letter and then the text of an option, for example "B. schizophrenia." The parse takes the letter. On 4 of them the letter and the text name different options. On one the letter is right and the text is wrong (2967). On one the text is right and the letter is wrong (8971). On two both are wrong (8011, 2604). Scored by the text, the total does not change.
 - 37 answers are a bare letter.
-- 27 answers begin to work the problem ("First, we need to calculate ...") and stop at the limit of 16 output tokens. 25 hold no letter. In 2, the parse took a letter from the work (353, 4335), and both are wrong. All 27 are calculation questions: engineering, chemistry, physics, math and business.
+- 10 answers have another shape. Seven give a letter, a line break and then an explanation. The parse takes the intended letter. One begins "A = [0, 1]" (8215): the parse took A, but the value `[0, 1]` is option B, which is correct. Two begin with the article "A" ("A standing wave ..." and "A capacitor ...", questions 10029 and 10329) and stop at the cap. The parse took the article, and both count as wrong. These two were not asked again. At most they add 2 to the audited score.
+- 27 answers begin to work the problem ("First, we need to calculate ...") and stop at the limit of 16 output tokens. 25 hold no letter. In 2, the parse took a letter from the work (353, 4335), and both are wrong. 25 of the 27 are calculation questions in engineering (7), business (6), chemistry (5), math (5) and physics (2). The other two are a computer science calculation and a truth table in philosophy.
 
 So the cap of 16 tokens costs Phi-4-mini, and it cost Qwen3.5-2B nothing, because Qwen always gave a bare letter. Nano had no cap.
 
 To measure the cost of the cap, the 27 questions were asked again with `maxOutputTokens: 1024` (`NANO_EVAL_IDS`, `NANO_EVAL_MAX_TOKENS=1024`, 680 s). I read the end of every answer:
 
 - 9 end with the correct letter: 348, 353, 521, 3694, 4229, 4289, 8100, 8478 and 10775.
-- 7 end with a wrong letter or a wrong value.
-- 11 never finish. At temperature 0 they repeat one phrase until the budget ends ("corrections and corrections and ...").
+- 8 end with a wrong letter or a wrong value.
+- 10 never finish. At temperature 0 they repeat one phrase until the budget ends ("corrections and corrections and ...").
 
-With the 9 counted, Phi-4-mini has 95/280 (33.9%). This audited score comes from a re-run with a different budget, so it is a sensitivity check. It does not replace the strict score in the fixed formula.
+With these 9 and question 8215 counted, Phi-4-mini has 96/280 (34.3%). With 10029 and 10329 also right, it would have 98, which is still in the upper band. This audited score comes from a re-run with a different budget, so it is a sensitivity check. It does not replace the strict score in the fixed formula.
 
 ### The two-model mapping
 
@@ -327,29 +328,29 @@ The formula is the one fixed in advance above. The scores are the strict scores:
 | N, Nano with both | 0.666 |
 | f, the share of Qwen's gap that Phi also shows | 0.861 |
 
-f is in the upper band (86 correct is fewer than 100), so the suggested number is N = 0.666. The bootstrap 95% interval of N is 0.559 to 0.795. N_q and N_p are inside it, so the range is 0.559 to 0.795. All 10000 resamples are at or above the floor 0.5. In the bootstrap, f is in the upper band in 98.2% of the resamples and in the middle band in 1.8%. With Nano run 2 (n = 0.361), N is 0.674.
+f is in the upper band (86 correct is fewer than 100), so the suggested number is N = 0.666. The bootstrap 95% interval of N is 0.559 to 0.795. N_q and N_p are inside it, so the range is 0.559 to 0.795. The share of resamples with N at or above the floor 0.5 is 100.0%, rounded. In the bootstrap, f is in the upper band in 98.2% of the resamples and in the middle band in 1.8%. With Nano run 2 (n = 0.361), N is 0.674.
 
 Sensitivity, outside the fixed rule:
 
 | Nano score | Phi-4-mini score | f | Band | N | Bootstrap 95% |
 |---|---|---:|---|---:|---|
 | strict, 100 | strict, 86 | 0.861 | upper | 0.666 | 0.559 to 0.795 |
-| strict, 100 | audited, 95 | 0.736 | upper | 0.616 | 0.520 to 0.728 |
-| audited, 104 | audited, 95 | 0.736 | upper | 0.646 | 0.544 to 0.763 |
+| strict, 100 | audited, 96 | 0.722 | upper | 0.611 | 0.515 to 0.722 |
+| audited, 104 | audited, 96 | 0.722 | upper | 0.640 | 0.541 to 0.756 |
 
-With the audited Phi-4-mini score, 24% of the bootstrap resamples fall in the middle band, where the rule would use N_p (0.561 at the point estimate). Each row stays above the floor.
+In each row, N and its interval stay above the floor. But with the audited Phi-4-mini score, 29% of the bootstrap resamples fall in the middle band, where the rule uses N_p. With Nano strict, N_p is 0.554, its bootstrap 95% interval is 0.466 to 0.667, and 87.8% of its resamples are at or above 0.5. So the floor holds for the suggested number, but not with a margin in every reading.
 
 ### What the run settles, and what it does not
 
 The run supports the upper reading of the earlier bracket. Phi-4-mini has no thinking mode, and it loses 22 points in this eval (strict) or 19 points (audited), against 26 points for Qwen3.5-2B. So most of Qwen's gap is not caused by thinking off. The lower reading (Nano near 0.36, below the floor) needed Phi-4-mini near 0.5. It scored 0.31 to 0.34.
 
-The suggested quality number for Nano is 0.67, with the range 0.56 to 0.80. The sensitivity rows move it down to 0.62, with a range from 0.52. Every row stays above the default floor of 0.5. 0.67 is a little below the cloud standard tier (0.70) and above Qwen3.5-2B (0.55) and Phi-4-mini (0.53).
+The suggested quality number for Nano is 0.67, with the range 0.56 to 0.80. The sensitivity rows move it down to 0.61, with a range from 0.52. N stays above the default floor of 0.5 in every row. N_p, which the rule would use if Phi-4-mini had scored 100 or more, reaches down to 0.47 in the audited bootstrap. 0.67 is a little below the cloud standard tier (0.70) and above Qwen3.5-2B (0.55) and Phi-4-mini (0.53).
 
 What the run does not settle:
 
 1. Both calibration models are 4-bit WebLLM builds, and both ran under the same zero-shot, letter-only protocol. The run shows that the gap is shared by the two, but it cannot say how much of it comes from the 4-bit weights and how much from the protocol. The mapping gives Nano the same loss. The precision of Nano's build is not public, so that part stays an assumption.
-2. The cap of 16 tokens affects Phi-4-mini and not Nano. The audited row measures this, and it lowers N by 0.05.
-3. At temperature 0, Phi-4-mini loops on 11 of the 27 long answers. A caller that gives the model room to reason gets these loops too. This eval does not measure how often that happens outside the 27 questions.
+2. The cap of 16 tokens affects Phi-4-mini and not Nano. The audited rows measure this, and they lower N by about 0.06.
+3. At temperature 0, Phi-4-mini loops on 10 of the 27 long answers. A caller that gives the model room to reason gets these loops too. This eval does not measure how often that happens outside the 27 questions.
 4. Two calibration points with vendor scores 0.025 apart cannot test the slope of the line. The mapping keeps the chance point as its anchor, as fixed in advance.
 
 ### How to run it again
