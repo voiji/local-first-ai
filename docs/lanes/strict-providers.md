@@ -100,12 +100,15 @@ Each case below was run with `resolveConfig` at `3b0e67c`, except where the line
 - `src/index.ts:364`, `childConfig` reads named fields of the `with()` overrides. A misspelled override such as `with({ privcy: 'local' })` is dropped. Read from the code. TypeScript refuses it in an object literal, and JavaScript does not.
 - `src/index.ts:247`, `AiRouterOptions` has no schema. `aiRouter(cfg, { availabilty: snap })` runs with `NO_AVAILABILITY`. Read from the code. TypeScript refuses it in an object literal.
 - `src/probes/browser.ts:123`, `probeBrowser` parses its options with `v.object({ local })`, and reads the other options from `opts`. A misspelled `webllmCandidates` is ignored, and the probe asks about every WebLLM model. Read from the code.
+- `src/schemas.ts:128`, the record form of `quality` takes any non-empty key. `quality: { 'anthropic/claude-nonexistent': 0.9 }` resolves with no error, and the score changes nothing. This is a key that names no model, not a dropped key.
+
+`with()` cannot bring in an unknown provider key. `childConfig` (`src/index.ts:364`) takes `providers` from the parent, which the root already parsed.
 
 Two `v.object` schemas are not user configuration, and dropping a key there is correct or harmless. `src/schemas.ts:299` reads fields off a thrown provider error, so an unknown field is expected. `src/adapters/catalog.ts:117` parses the hand-kept catalog files: a misspelled field in a catalog row is dropped, and a person edits those files.
 
 ## Needs a human
 
-- The brief says that `anthropic: process.env.ANTHROPIC_API_KEY` with the variable unset must not throw. It throws today, before this lane, and this lane kept that. The cause is `v.exactOptional`. `tests/local-engine-pins.test.ts:101` pins the throw on purpose, and that file is outside the allowlist. A change to let the case pass has three parts. The providers take `v.optional`. The `Config` type accepts `undefined`. That test changes. `docs/DEPLOYMENT.md:44` and `:45` show the pattern `anthropic: process.env.ANTHROPIC_API_KEY, openai: process.env.OPENAI_API_KEY`. If either variable is unset, that code throws. Default on silence: the throw stays. The cost if the default is wrong: an application that sets only some keys fails at construction. It must build its `providers` object without the unset keys.
+- The brief says that `anthropic: process.env.ANTHROPIC_API_KEY` with the variable unset must not throw. It throws today, before this lane, and this lane kept that. The cause is `v.exactOptional`. `tests/local-engine-pins.test.ts:101` pins the throw on purpose, and that file is outside the allowlist. A change to let the case pass has three parts. The providers take `v.optional`. The `Config` type accepts `undefined`. That test changes. `docs/DEPLOYMENT.md:44` and `:45` show the pattern `anthropic: process.env.ANTHROPIC_API_KEY, openai: process.env.OPENAI_API_KEY`. If either variable is unset, that code throws. Default on silence: the throw stays. Cost of a wrong default: an application that sets only some keys fails at construction. It must build its `providers` object without the unset keys.
 - Valibot reports only the first unknown key. A configuration with two unknown keys names one, and the second run names the other. The lane did not collect every unknown key, because that needs a second copy of the accepted set. Default on silence: one key per error.
 - `AGENTS.md` does not exist in the lane at `6acc1d4`. `CLAUDE.md` and the brief name it as the five code rules. The lane followed the rules as `CLAUDE.md` summarizes them.
 
@@ -116,7 +119,7 @@ Two `v.object` schemas are not user configuration, and dropping a key there is c
 
 ## Left undone
 
-- The out-of-scope list above: misspelled keys at the top level of the configuration, in a provider object, in `with()` overrides, in `AiRouterOptions` and in the options of `probeBrowser` are dropped with no error. -> dismissed: owed under ## Board changes owed (docs/lanes/strict-providers.md)
+- The out-of-scope list above. A misspelled key is dropped with no error in five places: the top level of the configuration, a provider object, `with()` overrides, `AiRouterOptions` and the options of `probeBrowser`. A `quality` key that names no model is kept with no error. -> dismissed: owed under ## Board changes owed (docs/lanes/strict-providers.md)
 - A provider key written as `undefined` throws, and the brief expected it not to. -> dismissed: owed under ## Board changes owed (docs/lanes/strict-providers.md)
 - `docs/ENGINES.md:20` describes `providers` as a `v.object` that drops keys. -> dismissed: owed under ## Board changes owed (docs/lanes/strict-providers.md)
 

@@ -53,7 +53,7 @@ describe('resolveConfig', () => {
     }
   });
 
-  it('lists as accepted exactly the keys the schema accepts', () => {
+  it('lists as accepted the cloud adapter ids and local, and the schema accepts each of them', () => {
     expect(PROVIDER_KEYS).toEqual([...CLOUD_ADAPTERS.map((a) => a.id), 'local']);
     for (const key of PROVIDER_KEYS) {
       const value = key === 'local' ? [webllm] : 'sk-test';
@@ -76,7 +76,9 @@ describe('resolveConfig', () => {
   });
 
   it('names <root> when the configuration itself is no object', () => {
-    expect(() => resolveConfig(null)).toThrow("invalid config for provider '<root>': Invalid type");
+    const run = () => resolveConfig(null);
+    expect(run).toThrow(InvalidProviderConfigError);
+    expect(run).toThrow("invalid config for provider '<root>': Invalid type");
   });
 
   it('refuses an unknown provider key through aiRouter(), whose snapshot would strip it', () => {
