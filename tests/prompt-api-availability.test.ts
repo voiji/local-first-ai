@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import type { LanguageModelV4CallOptions } from '@ai-sdk/provider';
 import { aiRouter, probeBrowser, RouterError } from '../src';
-import { createPromptApiAdapter } from '../src/adapters/prompt-api';
+import { BuiltInModelNotReadyError, createPromptApiAdapter } from '../src/adapters/prompt-api';
 import { getBuiltInModelState } from '../src/dom-glue';
 import { LocalEnginePackageError } from '../src/errors';
 import { anthropicEndpoint } from './helpers/anthropic-endpoint';
@@ -213,6 +213,14 @@ describe('a call that reaches the built-in model while Chrome reports it not `av
       const err = await withinASecond(r.model.doGenerate(call)).catch((e: unknown) => e);
       expect(err).toBeInstanceOf(RouterError);
       expect(stub.asked.create).toBe(0);
+      if (!(err instanceof RouterError)) return;
+      expect(err.cause).toBeInstanceOf(BuiltInModelNotReadyError);
+      expect(err.cause).toMatchObject({
+        state,
+        engine: 'prompt-api',
+        name: 'BuiltInModelNotReadyError',
+        message: expect.stringContaining(`'${state}'`),
+      });
     });
   }
 
@@ -226,5 +234,45 @@ describe('a call that reaches the built-in model while Chrome reports it not `av
     const err = await withinASecond(r.model.doStream(call)).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(RouterError);
     expect(stub.asked.create).toBe(0);
+    if (!(err instanceof RouterError)) return;
+    expect(err.cause).toMatchObject({ state: 'downloadable' });
+  });
+
+  it('no global at the call, a snapshot that says `promptApi: true`: the state is `unsupported`', async () => {
+    const r = aiRouter(
+      { providers: { local: [promptApi] }, pin: NANO },
+      { availability: await probeBrowser({ local: [promptApi] }), prep: 'off' },
+    );
+
+    const err = await withinASecond(r.model.doGenerate(call)).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(RouterError);
+    if (!(err instanceof RouterError)) return;
+    expect(err.cause).toBeInstanceOf(BuiltInModelNotReadyError);
+    expect(err.cause).toMatchObject({ state: 'unsupported' });
+  });
+
+  it('`available`, pinned: the call opens a session and serves its text', async () => {
+    const sessions: string[] = [];
+    const LanguageModel = {
+      availability: () => Promise.resolve('available'),
+      create: () => {
+        sessions.push('created');
+        return Promise.resolve({
+          prompt: () => Promise.resolve('from the built-in model'),
+          addEventListener: () => undefined,
+          destroy: () => undefined,
+        });
+      },
+    };
+    Object.defineProperty(globalThis, 'LanguageModel', { configurable: true, value: LanguageModel });
+    const local = [promptApi];
+    const r = aiRouter(
+      { providers: { local }, pin: NANO },
+      { availability: await probeBrowser({ local }), prep: 'off' },
+    );
+
+    const result = await withinASecond(r.model.doGenerate(call));
+    expect(result.content).toEqual([{ type: 'text', text: 'from the built-in model' }]);
+    expect(sessions).toEqual(['created']);
   });
 });
