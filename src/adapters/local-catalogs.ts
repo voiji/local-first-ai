@@ -43,11 +43,14 @@ const PROMPT_API_CATALOG: readonly RegistryEntry[] = [
     id: modelIdOrThrow('prompt-api/text'),
     provider: 'prompt-api',
     local: true,
-    quality: 0.4,
-    // No published score covers Gemini Nano; the number is written by hand.
-    // It sits below the default floor (`DEFAULT_MIN_LOCAL_QUALITY`) on purpose.
+    quality: 0.67,
+    // No published score covers Gemini Nano. The number maps an MMLU-Pro run
+    // of 280 questions onto the vendor scale through two calibration models
+    // (docs/lanes/nano-eval.md). It is above the default floor
+    // (`DEFAULT_MIN_LOCAL_QUALITY`), so the built-in model serves beside a
+    // cloud provider.
     qualitySource: 'estimated',
-    qualityRef: 'estimated: Gemini Nano in Chrome, no version, no published score',
+    qualityRef: 'estimated: MMLU-Pro, 280 questions, two calibration models, 2026-12-09, docs/lanes/nano-eval.md',
     // Browser-built-in engines aren't in OpenRouter either; capability
     // fields declared at adapter level rather than aggregator-sourced.
     capabilitySource: 'provider',

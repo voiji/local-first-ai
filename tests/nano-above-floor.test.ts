@@ -1,0 +1,99 @@
+import { describe, expect, it } from 'bun:test';
+import { aiRouter } from '../src';
+import type { AvailabilitySnapshot } from '../src/availability';
+import type { UpgradeEvent } from '../src/index';
+import type { ModelId } from '../src/types/branded';
+import { promptApi, webllm } from './helpers/local-engines';
+import { offlineAnthropic } from './helpers/offline-provider';
+
+/**
+ * Gemini Nano (`prompt-api/text`) holds quality 0.67, above the default floor
+ * of 0.5 (docs/lanes/nano-eval.md). These cases read the real catalogs, so
+ * they state what a Chrome page with the built-in model and a cloud key does
+ * with the defaults.
+ *
+ * The built-in model is tier 0 in `rankByTier`, above the cloud (tier 2). The
+ * default `localPreference` is `'latency'` (`resolveConfig`), so tier 0 also
+ * ranks above a cached WebLLM model (tier 1), whatever its quality. The
+ * preparation targets (`pickPrepTargets`) leave built-in rows out and do not
+ * compare a target with the built-in model. So the preparation downloads a
+ * model that then does not serve.
+ */
+
+const MIB = 1024 * 1024;
+const NANO = 'prompt-api/text';
+
+/** Chrome with the `LanguageModel` global, WebGPU with a largest buffer of 4096 MiB, nothing cached. */
+const chromeWithNano = (tabBudgetMB: number): AvailabilitySnapshot => ({
+  device: { hasGPU: true, gpuMaxBuffer: 4096 * MIB, memoryGB: tabBudgetMB / 512, tabBudgetMB },
+  cachedModels: new Set<ModelId>(),
+  promptApi: true,
+});
+
+const config = { providers: { anthropic: offlineAnthropic, local: [webllm, promptApi] } } as const;
+const qualityFirst = { ...config, localPreference: 'quality' } as const;
+
+/** Builds the router, starts the preparation, and reports the loads and the upgrades. */
+async function prepared(tabBudgetMB: number, cfg: typeof config | typeof qualityFirst = config) {
+  const loaded: string[] = [];
+  const upgrades: UpgradeEvent[] = [];
+  const r = aiRouter(cfg, {
+    availability: chromeWithNano(tabBudgetMB),
+    loadEngine: async (target) => {
+      loaded.push(target);
+    },
+  });
+  r.control.on('upgrade', (e) => upgrades.push(e));
+  r.control.warm();
+  // A loader that resolves at once is done within two microtasks.
+  await Promise.resolve();
+  await Promise.resolve();
+  return { r, loaded, upgrades };
+}
+
+describe('a Chrome page with Gemini Nano and a cloud key, default configuration', () => {
+  it('the first call goes to the built-in model, ahead of every cloud model', () => {
+    const r = aiRouter(config, { availability: chromeWithNano(8192), prep: 'off' });
+    const current = r.control.current.get();
+    expect([current.id, current.local, current.belowFloor]).toEqual([NANO, true, false]);
+    expect(r.control.candidates.get()[0]?.id).toBe(NANO);
+  });
+
+  it('8 GB (4096 MB): the built-in model answers, and no WebLLM model is downloaded', async () => {
+    const { r, loaded } = await prepared(4096);
+    expect(loaded).toEqual([]);
+    expect(r.control.current.get().id).toBe(NANO);
+  });
+
+  it('16 GB (8192 MB): Qwen3.5-2B (0.55) downloads in the background, and then does not serve', async () => {
+    const { r, loaded, upgrades } = await prepared(8192);
+    expect(loaded).toEqual(['webllm/Qwen3.5-2B-q4f16_1-MLC']);
+    expect(r.control.status.get()).toBe('ready');
+    expect(upgrades).toEqual([]);
+    expect(r.control.current.get().id).toBe(NANO);
+  });
+
+  it('32 GB (16384 MB): Qwen3.5-4B (0.79) downloads in the background, and then does not serve', async () => {
+    const { r, loaded, upgrades } = await prepared(16384);
+    expect(loaded).toEqual(['webllm/Qwen3.5-4B-q4f16_1-MLC']);
+    expect(r.control.status.get()).toBe('ready');
+    expect(upgrades).toEqual([]);
+    expect(r.control.current.get().id).toBe(NANO);
+  });
+});
+
+describe("the same page with localPreference: 'quality'", () => {
+  it('16 GB (8192 MB): Qwen3.5-2B (0.55) downloads and still does not serve, because Nano scores higher', async () => {
+    const { r, loaded, upgrades } = await prepared(8192, qualityFirst);
+    expect(loaded).toEqual(['webllm/Qwen3.5-2B-q4f16_1-MLC']);
+    expect(upgrades).toEqual([]);
+    expect(r.control.current.get().id).toBe(NANO);
+  });
+
+  it('32 GB (16384 MB): Qwen3.5-4B (0.79) downloads and then takes over from the built-in model', async () => {
+    const { r, loaded, upgrades } = await prepared(16384, qualityFirst);
+    expect(loaded).toEqual(['webllm/Qwen3.5-4B-q4f16_1-MLC']);
+    expect(upgrades).toEqual([{ from: NANO, to: 'webllm/Qwen3.5-4B-q4f16_1-MLC' }]);
+    expect(r.control.current.get().id).toBe('webllm/Qwen3.5-4B-q4f16_1-MLC');
+  });
+});

@@ -151,15 +151,17 @@ describe('the ladder: local rows', () => {
     }
   });
 
-  it('the built-in Prompt API entry is an estimate below the default floor', () => {
+  it('the built-in Prompt API entry is an estimate at or above the default floor', () => {
     const promptApi = ADAPTERS.find((a) => a.id === 'prompt-api');
     if (promptApi === undefined) throw new Error('prompt-api adapter not found');
     expect(promptApi.catalog.length).toBe(1);
     const [entry] = promptApi.catalog;
-    expect(entry?.quality).toBe(0.4);
+    expect(entry?.quality).toBe(0.67);
     expect(entry?.qualitySource).toBe('estimated');
-    expect(entry?.qualityRef).toBe('estimated: Gemini Nano in Chrome, no version, no published score');
-    expect(entry?.quality).toBeLessThan(DEFAULT_MIN_LOCAL_QUALITY);
+    expect(entry?.qualityRef).toBe(
+      'estimated: MMLU-Pro, 280 questions, two calibration models, 2026-12-09, docs/lanes/nano-eval.md',
+    );
+    expect(entry?.quality).toBeGreaterThanOrEqual(DEFAULT_MIN_LOCAL_QUALITY);
   });
 });
 

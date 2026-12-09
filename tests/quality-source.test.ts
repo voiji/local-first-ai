@@ -221,10 +221,12 @@ describe('local adapter entries', () => {
     expect(qwen.vramMB).toBeLessThan(phi.vramMB);
   });
 
-  it('prompt-api entry is estimated and says why (no published score covers Gemini Nano)', () => {
+  it('prompt-api entry is estimated and names the eval behind the number (no published score covers Gemini Nano)', () => {
     const promptApi = ADAPTERS.find((a) => a.id === 'prompt-api');
     if (!promptApi) throw new Error('prompt-api adapter not found');
     expect(promptApi.catalog[0]?.qualitySource).toBe('estimated');
-    expect(promptApi.catalog[0]?.qualityRef).toBe('estimated: Gemini Nano in Chrome, no version, no published score');
+    expect(promptApi.catalog[0]?.qualityRef).toBe(
+      'estimated: MMLU-Pro, 280 questions, two calibration models, 2026-12-09, docs/lanes/nano-eval.md',
+    );
   });
 });
