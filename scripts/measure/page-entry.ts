@@ -29,7 +29,7 @@ interface Measure {
   load(model: string, ctx: number): Promise<void>;
   generate(prompt: string, maxTokens: number): Promise<GenerateResult>;
   overflow(prompt: string): Promise<string>;
-  routerGenerate(model: string, prompt: string, maxTokens: number): Promise<string>;
+  routerGenerate(model: string, prompts: readonly string[], maxTokens: number): Promise<string[]>;
 }
 
 declare global {
@@ -94,7 +94,8 @@ window.__measure = {
     }
   },
 
-  async routerGenerate(model, prompt, maxTokens) {
+  /** One router, one call per prompt, in order. The first call loads the model. */
+  async routerGenerate(model, prompts, maxTokens) {
     const gpu = getGPU();
     const adapter = gpu.isOk() ? await gpu.value.requestAdapter() : null;
     const gpuMaxBuffer = adapter?.limits.maxBufferSize ?? 0;
@@ -111,14 +112,18 @@ window.__measure = {
       },
     );
     await mark('load-start');
-    const res = await router.model.doGenerate({
-      prompt: [{ role: 'user', content: [{ type: 'text', text: prompt }] }],
-      maxOutputTokens: maxTokens,
-      temperature: 0,
-    });
-    await mark('gen-end');
-    let text = '';
-    for (const part of res.content) if (part.type === 'text') text += part.text;
-    return JSON.stringify({ usage: res.usage, text: text.slice(0, 200) });
+    const out: string[] = [];
+    for (const prompt of prompts) {
+      const res = await router.model.doGenerate({
+        prompt: [{ role: 'user', content: [{ type: 'text', text: prompt }] }],
+        maxOutputTokens: maxTokens,
+        temperature: 0,
+      });
+      await mark('gen-end');
+      let text = '';
+      for (const part of res.content) if (part.type === 'text') text += part.text;
+      out.push(JSON.stringify({ usage: res.usage, text: text.slice(0, 200) }));
+    }
+    return out;
   },
 };
