@@ -353,15 +353,16 @@ export interface AiRouterOptions {
  * The keys that `aiRouter()` takes in its options, one entry per key of
  * `AiRouterOptions`. The mapped type makes the list name every key: a key added
  * to `AiRouterOptions` is a compile error here until it is listed, and a key
- * listed here that the interface lacks is one too.
+ * listed here that the interface lacks is one too. Only the keys are read, so
+ * each value is `null`: a value that means nothing gives a mutant nothing to flip.
  */
-const AI_ROUTER_OPTION_ENTRIES: { readonly [K in keyof AiRouterOptions]-?: true } = {
-  availability: true,
-  loadEngine: true,
-  crossTab: true,
-  prep: true,
-  localWorkers: true,
-  internals: true,
+const AI_ROUTER_OPTION_ENTRIES: { readonly [K in keyof AiRouterOptions]-?: null } = {
+  availability: null,
+  loadEngine: null,
+  crossTab: null,
+  prep: null,
+  localWorkers: null,
+  internals: null,
 };
 const AI_ROUTER_OPTION_KEYS: readonly string[] = Object.keys(AI_ROUTER_OPTION_ENTRIES);
 

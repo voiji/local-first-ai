@@ -63,11 +63,11 @@ export interface ProbeBrowserOpts {
  * `ProbeBrowserOpts`. The mapped type makes the list name every key, and
  * refuses a key that the interface lacks.
  */
-const PROBE_OPTION_ENTRIES: { readonly [K in keyof ProbeBrowserOpts]-?: true } = {
-  local: true,
-  webllmCandidates: true,
-  detectPromptApi: true,
-  detectTransformersJs: true,
+const PROBE_OPTION_ENTRIES: { readonly [K in keyof ProbeBrowserOpts]-?: null } = {
+  local: null,
+  webllmCandidates: null,
+  detectPromptApi: null,
+  detectTransformersJs: null,
 };
 const PROBE_OPTION_KEYS: readonly string[] = Object.keys(PROBE_OPTION_ENTRIES);
 
