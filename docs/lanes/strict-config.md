@@ -45,17 +45,31 @@ At `f9ee1c1`, `aiRouter({ providers: { anthropic: 'sk-test', constructor: 'x' } 
 
 ## Tests
 
-`tests/unknown-keys.test.ts` is new, with 35 tests:
+`tests/unknown-keys.test.ts` is new, with 37 tests:
 
 - The helper: the first unknown key, and a key written as `undefined`. A value that is no object, an inherited key, and `constructor` and `__proto__` from `JSON.parse`.
 - Each place with a misspelled key. Each asserts `toThrow(InvalidProviderConfigError)` and the key in the message. The places with a fixed list also assert the list.
 - `constructor` or `__proto__` through the public entry points. The tests cover the top level, `providers`, a provider object, `with()`, the options and `probeBrowser()`.
 - Today's behavior kept: a known key written as `undefined`, a configuration with no `providers`, and `probeBrowser(undefined)`. Also `with({ providers })`, `with({ pin: undefined })`, the function form of `quality`, and a `quality` id of a provider that is not configured.
 - `CONFIG_KEYS` and `PROVIDER_API_KEYS` equal the keys of `Config` and `ProviderApiConfig`.
+- A direct parse with `ConfigSchema` and with `ProviderApiConfigSchema` refuses an unknown key.
 
 One existing test file changed: `tests/quality-override.test.ts`. The two range tests (`rejects object form with out-of-range scores`, `rejects object form with negative scores`) used the id `anthropic/x`. The unknown-key check now runs first and throws the same class. So the tests can pass without a run of the range check. Their id is now `anthropic/claude-sonnet-5-5`, a catalog model, and their assertion is unchanged. No test pinned the old silent drop: the full suite passed with no other change.
 
 The property tests of `tests/arbitraries.ts` pass in the full suite. `arbitraryConfig` generates only known keys, so no arbitrary changed.
+
+### Red arms
+
+Each wiring call was removed once, and `tests/unknown-keys.test.ts` and `tests/config.test.ts` were run. Stryker made no mutant for these lines, so this is the check that the tests reach them.
+
+| Removed | Tests that fail |
+|---|---|
+| `refuseUnknownConfigKeys` in `snapshotConfig` | 3: `constructor` and `__proto__` through `aiRouter()` at the top level, in `providers` and in `quality` |
+| `refuseUnknownConfigKeys` in `resolveConfig` | 10: the top level, the provider object, `quality`, and the 5 `providers` tests of `tests/config.test.ts` |
+| `refuseUnknownKey` in `withOverrides` | 2: the misspelled override and `__proto__` |
+| `refuseUnknownKey` of the options in `aiRouter()` | 2: the misspelled option and `constructor` |
+| `refuseUnknownKey` in `enginesToProbe` | 2: the misspelled option and `__proto__` |
+| `v.strictObject` back to `v.object` in `src/schemas.ts` | 2: the direct parse tests |
 
 ## Mutation check
 
@@ -72,15 +86,15 @@ The second run, over `src/config.ts:139-172`, left 1 of 25 alive: the entries of
 
 ### `bun run ci`
 
-Exit 0 at `f976867`. Lint, `check-no-cast`, both typechecks and the build passed. `bun test tests/`: 1850 pass, 0 fail, across 92 files. The base had 1814 across 91.
+Exit 0 at the commit of this report. Lint, `check-no-cast`, both typechecks and the build passed. `bun test tests/`: 1852 pass, 0 fail, across 92 files. The base had 1815 pass across 91 files, measured at `f9ee1c1` in a temporary worktree.
 
 ### Browser sweep
 
-`bash scripts/e2e-full.sh` with `E2E_PORT=3204` ran on a clean tree at `f976867` and wrote the e2e stamp: 6 passed, 0 failed, 8 skipped. The 8 skipped tests download a model, and they skip as at the base. The smoke test `aiRouter() in the browser refuses the old local: true by name` passed with the strict top level. This report is the only later change, and `docs/lanes/` is not in `scripts/lib/browser-reach.mjs`.
+`bash scripts/e2e-full.sh` with `E2E_PORT=3204` ran on a clean tree at `f976867` and wrote the e2e stamp: 6 passed, 0 failed, 8 skipped. The 8 skipped tests download a model, and they skip as at the base. The smoke test `aiRouter() in the browser refuses the old local: true by name` passed with the strict top level. The later commits change this report and `tests/unknown-keys.test.ts`. `scripts/lib/browser-reach.mjs` names neither path, so the stamp stays fresh. The lane did not run the `e2e-freshness` row to confirm it.
 
 ### `bun run gates`
 
-Not run. The brief did not ask for it. `mutation-score` fails as in lane strict-providers. The changed source files differ from the mutation baseline, and a full run covers some 3700 mutants.
+Not run, because the brief did not ask for it. The lane did not measure its rows.
 
 ## Needs a human
 
