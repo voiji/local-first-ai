@@ -158,13 +158,13 @@ Nano quality (commit `6dea94a`):
 
 ## Left undone
 
-- The probe treats the `LanguageModel` global as an available model. -> dismissed: owed under ## Board changes owed (docs/lanes/ladder-nano.md)
-- The background download on a device where Nano answers does not serve. -> dismissed: owed under ## Board changes owed (docs/lanes/ladder-nano.md)
-- Prompts of 4000 to 8000 tokens go to Nano first. -> dismissed: owed under ## Board changes owed (docs/lanes/ladder-nano.md)
+- The probe treats the `LanguageModel` global as an available model. -> fixed: src/adapters/prompt-api.ts "state.value === 'available'"
+- The background download on a device where Nano answers does not serve. -> fixed: src/prep-targets.ts "outranksNow(e, answersNow, availability, config)"
+- Prompts of 4000 to 8000 tokens go to Nano first. -> fixed: src/router.ts "fitsContextWindow(e, promptTokens)"
 - The cast in `scripts/measure/nano-eval-calibrate.ts:166` fails `bun run ci`. -> dismissed: owed under ## Board changes owed (docs/lanes/ladder-nano.md)
 - The stale comment at `src/schemas.ts:175`. -> dismissed: owed under ## Board changes owed (docs/lanes/ladder-nano.md)
 - Whether the gate must cover the load spike of the 2B row. -> dismissed: owed under ## Board changes owed (docs/lanes/ladder-nano.md)
-- Edge serves Phi Silica with the number of Gemini Nano. -> dismissed: owed under ## Board changes owed (docs/lanes/ladder-nano.md)
+- Edge serves Phi Silica with the number of Gemini Nano. -> fixed: src/adapters/local-catalogs.ts "const PROMPT_API_EDGE_ROW: RegistryEntry"
 
 ## Board changes owed
 
@@ -187,3 +187,90 @@ This lane writes no board row.
 So no browser ran the new behavior. No Chrome with Gemini Nano `available` ran the default configuration with a cloud key in this lane. The answer about the first call rests on `tests/nano-above-floor.test.ts`. It runs the real catalogs and the real ranking under bun, with the `promptApi` flag set by hand.
 
 The commits after `e22536d` change `tests/nano-above-floor.test.ts` and the docs only. Neither is in `scripts/lib/browser-reach.mjs`, so the stamp stays valid.
+
+## Fixes before the merge
+
+The owner decided on 2026-12-10 to fix four side effects of this lane before the merge. The work was done on 2026-12-10, on branch `lane/ladder-nano`, from `e6b0fd5`. Each fix has a test commit and then a source commit.
+
+### What a first call does now
+
+| Page | First call | Background download |
+|---|---|---|
+| Chrome, Nano `available`, cloud key | Nano answers (0.67, tier 0). | None with the default `'latency'`. |
+| Chrome, Nano `downloadable` or `downloading`, cloud key | The cloud answers. No session opens, so nothing waits for the 4 GB download. | As on a page with no built-in model: WebLLM where the device fits it. |
+| Chrome, Nano `unavailable`, cloud key | The cloud answers. Nano is not tried. | As on a page with no built-in model. |
+| Edge, Phi Silica `available`, cloud key | The cloud answers. The row holds 0.4, below the floor. | As on a page with no built-in model. |
+
+### Seam-scan surprises
+
+- The adapter read the `LanguageModel` global only (`isSupported` in `src/adapters/prompt-api.ts`). `@browser-ai/core` calls `LanguageModel.availability()` itself, but only to throw on `unavailable`. On `downloadable` it calls `LanguageModel.create()` inside the call, and that waits for the download.
+- `aiRouter` copies `promptApi` once into its live snapshot (`src/index.ts`). Only `cachedModels` changes later. So a router never sees the state of the built-in model change.
+- The cause of fix 2 was neither candidate that the brief named. The Nano row has no `peakMemoryMB`, so `fitsMemoryBudgetAtCtx` returns `true` at its first line, before the `2 × BASELINE_CTX_TOKENS` rule. Every local row of the catalogs has a `kvBytesPerCtxToken`, so that rule fires for no shipped row. Nothing compared the prompt with `capabilities.contextWindow`. Only `longContext` (more than 32 000 characters, a window below 8000) dropped a row by context.
+- The same defect applied to every local row. A cached `webllm/Qwen3.5-0.8B-q4f16_1-MLC` (window 4096) took a prompt of 5000 tokens. The fix is the same line for every local row, so it covers them all. No existing test moved when the rule applied to every local row.
+- Each call builds a new model of `@browser-ai/core` (`lazyText` in `src/adapters/prompt-api.ts` calls `provider.languageModel('text')`, and the package makes a new model, with its own session manager, each time). So each call opens its own Prompt API session, and the history of one call does not fill the window of the next. Nothing in the router calls `destroy()` on such a session. Not measured here.
+- The registry is built in `src/config.ts` (`resolveConfig`), with no snapshot. That file and `src/registry/` are outside the file list. So the row of Edge goes into the registry in `aiRouter` (`forThisBrowser` in `src/index.ts`). Each `with()` child shares `ctx.resolved.registry`, so it reads the same row.
+- `classifyBrowserEngine` gives `chromium` for both Chrome and Edge. A brand classifier was needed (`classifyBrowserBrand` in `src/probes/device.ts`).
+- Chrome's documentation says that in `downloadable` and `downloading`, `LanguageModel.create()` needs user activation on the page. A router that is built at page load cannot meet that.
+
+### The choice: the router does not start the Nano download
+
+The router leaves the download to the page. The reasons:
+
+- Chrome starts the download only from `LanguageModel.create()`, and only after the user interacts with the page. The router has no user gesture. A background `create()` would be refused.
+- The download is about 4 GB and is a product decision of the page. The WebLLM preparation is the library's own download, sized to the device. This one is Chrome's.
+- A router reads the state once. Even if the download ran, the router would not see it end. After the download, the page probes again and builds a new router, for example on the next page load.
+
+### The fixes
+
+1. `LanguageModel.availability()`. The engine's `isSupported` asks Chrome through a new dom-glue accessor (`getBuiltInModelState` in `src/dom-glue/index.ts`), and answers `true` only for `available`. `probeBrowser` reads it into `promptApi`. In every other state, and on an answer the router does not know, `isEntryAvailable` and `canLoadEntry` both read `false`, so the loadable fallback cannot reach `create()` either. A local-only router fails the call at once with `RouterError`. Commits `afa6e1f`, `4b924c0`.
+2. The window. `pickCandidates` skips a local row when the prompt is above its `contextWindow` (`fitsContextWindow` in `src/router.ts`). It counts the prompt alone, at four characters per token (`estimatePromptTokens`, which the memory estimate now reads too). It does not add the output budget: with the default 1024, the edge of Nano would move to about 2976 tokens, and a long answer is cut at the window anyway. Cloud rows are not checked. Commits `2fc5f2d`, `963226b`.
+3. The Edge row. `DeviceCapabilities.browserBrand` is `'edge'` when the user agent names Edge (`Edg/`, `EdgA/`, `EdgiOS/`). `promptApiRowFor` gives the row of Edge (0.4) or of Chrome (0.67). A snapshot with no brand gets the row of Chrome, so the snapshots built by hand in the tests keep 0.67. The `qualityRef` of each row names its browser. Commits `4dd1a27`, `46f05f9`.
+4. The download that cannot win. `pickPrepTargets` keeps a target only if `rankByTier`, with the target added to the cached models, puts it above the model that answers now. The ranking uses the root `localPreference`, `quality` and `costPreference`. The whole list is filtered, so the rotation after a failure (`src/index.ts`) never starts a target that cannot win. Commits `9e8ea9e`, `47ca810`.
+
+The Playwright spec `playwright/tests/prompt-api-states.pwtest.ts` (commit `79cb61a`) puts a stub `LanguageModel` into the page and runs the browser bundle: the probe, the router, and a call to an Anthropic endpoint in the page. It covers `available`, `downloadable`, `downloading` and `unavailable` in Chrome, and `available` in Edge with and without a cloud key. With the old rule put back in the source for one run, the three cases that must not count Nano failed, and the other three passed.
+
+### Changed test assertions
+
+Fix 1:
+
+- `tests/local-engine-packages.test.ts`: `withPromptApiGlobal` put `{}` on `globalThis`. It now puts a `LanguageModel` whose `availability()` answers `available`. The assertions are unchanged. With `{}` the engine now answers `false`, so the old fixture no longer described a page with the API.
+- `tests/nano-above-floor.test.ts`: the describe "Chrome has the LanguageModel global, and its model is unavailable" is now "the snapshot says the model is available, and Chrome no longer has it". Its comment said that the probe reads only the global. The case and its assertions are unchanged.
+
+Fix 4:
+
+- `tests/ladder.test.ts` and `tests/quality-source.test.ts`: the expected `qualityRef` of the Chrome row is the new text, which names Gemini Nano in Chrome and says that Edge keeps 0.4.
+
+Fix 3:
+
+- `tests/nano-above-floor.test.ts`, default configuration: "16 GB: Qwen3.5-2B downloads ... and then does not serve" is now "no WebLLM model downloads". `loaded` was `['webllm/Qwen3.5-2B-q4f16_1-MLC']` and is `[]`. The other three assertions are unchanged.
+- The same file, "32 GB: Qwen3.5-4B downloads ... and then does not serve" is now "no WebLLM model downloads". `loaded` was `['webllm/Qwen3.5-4B-q4f16_1-MLC']` and is `[]`.
+- The same file, `'quality'` at 16 GB: `loaded` was `['webllm/Qwen3.5-2B-q4f16_1-MLC']` and is `[]`. The `'quality'` case at 32 GB is unchanged: 4B downloads and takes over.
+- `tests/properties-routing.test.ts`, "keeps only local, non-built-in, uncached entries ...": the cached entry had quality 0.97, and now has 0.3. The assertion is unchanged (`[good]`). At 0.97, `good` (0.4) would rank below the cached model, so the new rule, not the device gates, would leave it out. The cached entry is still left out for being cached: without that filter, it would rank first against itself. A new property covers the new rule: a target is kept if and only if its quality is above that of the cached model.
+- `tests/progressive.test.ts`, "picks transformers-js entry as prep target when all webllm entries are cached": the router now has a `quality` function that ranks every transformers.js row above every WebLLM row, and keeps the catalog order among them. The assertion is unchanged. Without it, a cached Qwen3.5-2B (0.55) answers, and no transformers.js row (0.32 at most) can rank above it.
+- `tests/memory-prep-start.test.ts`, "6144 MB: the target 0.8B (2884) does not fit ...": this case changed its expectation. `deferred` was `[{ target: 0.8B, reason: 'memory' }]` and is `[]`. 0.8B (0.30) ranks below the cached 2B (0.55), so it is no target, and no row that ranks above 2B fits 6144 MB. The start gate is still tested by the cases at 12288, 13857 and 13858 MB, which are unchanged.
+
+New files: `tests/prompt-api-availability.test.ts`, `tests/context-window.test.ts`, `tests/edge-built-in.test.ts`, `playwright/tests/prompt-api-states.pwtest.ts`. New cases in `tests/device-probe-env.test.ts`, and two progressive-path cases in `tests/nano-above-floor.test.ts` (Chrome with no built-in model, and Edge, at 16 GB: the cloud answers, 2B downloads and takes over). Those two passed before the fix of fix 3 and after it.
+
+### Needs a human
+
+- On a device where Nano answers, no local model downloads now. Before, with 16 GB or more, a WebLLM model downloaded and served when Nano failed or was in a cooldown of 30 s. Now the cloud answers then. Default on silence: as now. Cost: a page with a cloud key that loses Nano for a while uses the cloud, and a page with no cloud provider has no local model to fall back to.
+- Every Chromium browser other than Edge reads as Chrome and gets 0.67, for example Opera, Brave or Vivaldi, whose user agents carry `Chrome/`. Nobody knows which built-in model, if any, they serve. Default on silence: 0.67. Cost: if such a browser serves a weaker model, its users with a cloud key get weaker answers than the cloud gives.
+- A router never sees the built-in model become available. Default on silence: the page probes again and builds a new router. Cost: a page that triggers the download with a user gesture uses the cloud until it builds a new router.
+- `src/schemas.ts` says "A cached Phi-4-mini (quality ~0.5) wins over Nano (quality 0.4)". In Edge that is true again. In Chrome it is still wrong. The file is outside the list of this work.
+
+### Left undone
+
+- A built router never sees the built-in model become available. -> dismissed: owed under ## Board changes owed (docs/lanes/ladder-nano.md)
+- A row that the window check skips is not in the `capability-mismatch` diagnosis, so a local-only call that no row can take fails as `no-eligible-candidates` with no reason. -> dismissed: owed under ## Board changes owed (docs/lanes/ladder-nano.md)
+- The window check counts four characters as one token, which is loose for Chinese, Japanese and Korean text. -> dismissed: owed under ## Board changes owed (docs/lanes/ladder-nano.md)
+- Chromium browsers other than Edge get the number of Chrome. -> dismissed: owed under ## Board changes owed (docs/lanes/ladder-nano.md)
+
+### Board changes owed
+
+No board row was written.
+
+- The four rows that the first round of this report owed for the probe, the background download, the window and Edge are no longer owed. The fixes above close them.
+- New row: a built router never sees the built-in model become available. Default: probe again and build a new router. Condition: `human` (the owner decides whether the router re-asks `LanguageModel.availability()`).
+- New row: the window check is not in the diagnosis. Default: `no-eligible-candidates` with no reason. Condition: a test in which a local-only call above every window emits `capability-mismatch` with a reason for each row.
+- New row: the token estimate of the window check is loose for Chinese, Japanese and Korean. Default: four characters per token. Condition: a test in which a Japanese prompt of 3000 characters skips the Nano row.
+- New row: Chromium browsers other than Edge get 0.67. Default: 0.67. Condition: `human`.
