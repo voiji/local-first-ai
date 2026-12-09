@@ -6,8 +6,9 @@ A structural routing layer for LLM calls. Reads each call's shape and picks a ca
 
 Text generation is the focus of this release. The design is this: the cloud answers the first call, a local model downloads in the background, and later answers come from the device. With a cloud provider configured, the default floor of 0.5 and the catalogs of today, this happens:
 
-- Chrome with its built-in model (Gemini Nano, quality 0.67) answers every call with that model, the first call included.
-- Chrome with WebGPU and no built-in model, on a device that reports 16 GB or more, follows the design. The cloud answers first, and then `webllm/Qwen3.5-2B-q4f16_1-MLC` (16 GB) or `webllm/Qwen3.5-4B-q4f16_1-MLC` (32 GB) answers on the device.
+- Chrome with its built-in model (Gemini Nano, quality 0.67) on the device answers every call with that model, the first call included. No WebLLM model downloads there.
+- Chrome whose built-in model must still download, and Edge with its built-in model (Phi Silica, quality 0.4), stay on the cloud for the built-in model.
+- Chrome or Edge with WebGPU and no built-in model that serves, on a device that reports 16 GB or more, follows the design. The cloud answers first, and then `webllm/Qwen3.5-2B-q4f16_1-MLC` (16 GB) or `webllm/Qwen3.5-4B-q4f16_1-MLC` (32 GB) answers on the device.
 - Every other browser and device stays on the cloud.
 
 The README says what happens today, under "What happens today". `examples/quickstart.ts` sets `minLocalQuality: 0` and shows the local path on more devices, with a small model. Vision and tool-calling routing exist, but they are not the focus.
@@ -198,16 +199,23 @@ Changes to the cloud rows after `bun run verify-catalogs` ran with provider keys
 Changes to the local rows on 2026-12-09:
 
 - `prompt-api/text` (Gemini Nano) has quality 0.67, before 0.4. It stays `'estimated'`. The number maps an MMLU-Pro run of 280 questions in Chrome 158 onto the vendor scale through two calibration models, Qwen3.5-2B and Phi-4-mini. The range is 0.56 to 0.80. `docs/lanes/nano-eval.md` holds the run. The number is above the default floor, so the built-in model now serves beside a cloud provider.
+- `prompt-api/text` keeps quality 0.4 in Edge. Edge serves Phi Silica through the same API, and nobody measured it. The device probe sets `browserBrand: 'edge'` from the user agent, and `aiRouter` then gives the row 0.4. The `qualityRef` of each row names its browser.
 - `webllm/Qwen3.5-0.8B-q4f16_1-MLC` has `peakMemoryMB` 2884, measured in Chrome 158. Before, it held 4126, extrapolated. `docs/lanes/measure-peak.md` holds the measurement. The row is below the default floor, so this changes nothing with a cloud key. With no cloud provider, a device that reports 8 GB now downloads this row in place of `webllm/SmolLM2-360M-Instruct-q4f16_1-MLC` (quality 0.11).
+
+Changes to the built-in model and the background download on 2026-12-10:
+
+- The Prompt API engine asks `LanguageModel.availability()`. `probeBrowser` sets `promptApi: true` only for `available`. In the states `downloadable`, `downloading` and `unavailable`, the router does not offer the built-in model, and no call waits for the download of about 4 GB. The router does not start that download. A router reads the state once, so after the download ends, probe again and build a new router.
+- A prompt above the context window of a local row skips that row. Before, only a prompt of more than 8000 tokens dropped a row by context. So a prompt of 5000 tokens went to the built-in model (4000), and one of 5000 tokens went to a cached `webllm/Qwen3.5-0.8B-q4f16_1-MLC` (4096). The router counts the prompt only, at four characters per token.
+- The router downloads a local model in the background only if that model, once in the cache, ranks above the model that answers now. On a device where the built-in model answers, the default `localPreference: 'latency'` downloads nothing. Before, it downloaded `webllm/Qwen3.5-2B-q4f16_1-MLC` (16 GB) or `webllm/Qwen3.5-4B-q4f16_1-MLC` (32 GB), and that model did not serve. With `'quality'`, only a model above 0.67 downloads. A model that ranks below a cached model that answers is not downloaded either. Where the cloud answers, the background download is unchanged.
 
 **Known limits**
 
 The README lists them under "Known limits". The main ones:
 
 - A device that reports 8 GB of memory, a browser that reports no memory, and Safari download no local model with the defaults. `webllm/Qwen3.5-2B-q4f16_1-MLC` is the smallest WebLLM model above the default floor, and it needs 4324 MB (measured in Chrome 158 on one machine). Chrome with its built-in model answers with that model on any device.
-- On a Chrome device with the built-in model, WebGPU and 16 GB or more, the router still downloads a WebLLM model in the background. With the default `localPreference: 'latency'`, that model does not serve.
-- If the page has the `LanguageModel` global, the router reads the built-in model as present. Chrome can have that global, and its model can still be absent from the device. The first call then fails on the built-in model, and the cloud answers.
-- The built-in model states a context of 4000 tokens. The router drops it only for a call of 8000 tokens or more.
+- The router does not start the download of the built-in model, and a router never sees that download end. Probe again and build a new router to use the model.
+- The router counts four characters of a prompt as one token. A prompt in Chinese, Japanese or Korean can pass the context window of a local row and still be too long for it.
+- On a device where the built-in model answers, no WebLLM model downloads with the defaults. If the built-in model fails, the cloud answers, not a local model.
 - transformers.js is experimental in this release.
 - A browser bundle of an application fails to build if a local engine package is absent. Install the package, or mark it as external.
 - A background download has no time limit. A download that never ends leaves `control.status` at `'preparing'` for the life of the page. The `'prep-slow'` event is the one signal, and the cloud keeps answering.
