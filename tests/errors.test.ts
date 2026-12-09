@@ -5,6 +5,7 @@ import {
   classifyError,
   EmptyCandidatePoolError,
   failedFinishError,
+  InvalidConfigError,
   InvalidProviderConfigError,
   isAbort,
   isFailedFinish,
@@ -266,8 +267,21 @@ describe('error classes', () => {
   it('InvalidProviderConfigError formats provider + message', () => {
     const e = new InvalidProviderConfigError('anthropic', 'expected boolean');
     expect(e.name).toBe('InvalidProviderConfigError');
-    expect(e.message).toContain('anthropic');
-    expect(e.message).toContain('expected boolean');
+    expect(e.message).toBe("ai-router: invalid config for provider 'anthropic': expected boolean");
+  });
+
+  it('InvalidConfigError formats the path + message', () => {
+    const e = new InvalidConfigError('minLocalQuality', 'Invalid value');
+    expect(e.name).toBe('InvalidConfigError');
+    expect(e.message).toBe("ai-router: invalid config at 'minLocalQuality': Invalid value");
+    expect(e).toBeInstanceOf(Error);
+    expect(e).not.toBeInstanceOf(InvalidProviderConfigError);
+  });
+
+  it('InvalidProviderConfigError is an InvalidConfigError, so one catch takes both', () => {
+    const e = new InvalidProviderConfigError('providers.anthropic', 'Invalid type');
+    expect(e).toBeInstanceOf(InvalidConfigError);
+    expect(e.message.startsWith("ai-router: invalid config for provider 'providers.anthropic'")).toBe(true);
   });
 
   it('MissingPinnedModelError exposes id', () => {

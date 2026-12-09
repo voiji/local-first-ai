@@ -55,6 +55,7 @@ export {
   type ErrorClass,
   FailedFinishError,
   type FloorHold,
+  InvalidConfigError,
   InvalidProviderConfigError,
   type LocalCallPhase,
   LocalCallSlowError,

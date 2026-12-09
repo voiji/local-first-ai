@@ -113,9 +113,34 @@ export class NoProvidersError extends Error {
   }
 }
 
-export class InvalidProviderConfigError extends Error {
+/**
+ * A configuration value that the router refuses at construction. `path` is the
+ * dotted path of the value, for example `minLocalQuality`, `quality.<id>` or an
+ * unknown key, and `<root>` for a configuration that is no object. The options
+ * of `aiRouter()` and of `probeBrowser()`, and the overrides of `with()`, throw
+ * it too.
+ *
+ * An error inside `providers` (a provider key, a provider object, the engines of
+ * `local`) is its subclass `InvalidProviderConfigError`. So one `catch` with
+ * `instanceof InvalidConfigError` takes both.
+ */
+export class InvalidConfigError extends Error {
+  constructor(path: string, message: string) {
+    super(`ai-router: invalid config at '${path}': ${message}`);
+    this.name = 'InvalidConfigError';
+  }
+}
+
+/**
+ * A value inside `providers` that the router refuses at construction: a key that
+ * names no provider, a provider value or object, a placeholder API key, or the
+ * engines of `local`. `provider` is the path of the value, for example
+ * `providers.anthropic.baseUrl`. It is an `InvalidConfigError`, with its own message.
+ */
+export class InvalidProviderConfigError extends InvalidConfigError {
   constructor(provider: string, message: string) {
-    super(`ai-router: invalid config for provider '${provider}': ${message}`);
+    super(provider, message);
+    this.message = `ai-router: invalid config for provider '${provider}': ${message}`;
     this.name = 'InvalidProviderConfigError';
   }
 }
