@@ -328,7 +328,7 @@ A pinned call has one candidate. If the pinned model fails, the call fails with 
 Construction-time errors are caught at `aiRouter(...)` time, not deferred to first call:
 
 - `NoProvidersError` — `providers` is empty or no candidates can be derived.
-- `InvalidProviderConfigError` — a `providers` entry has the wrong shape (e.g., `{ anthropic: true }` when the cloud provider needs an API key).
+- `InvalidProviderConfigError` — a `providers` entry has the wrong shape (e.g., `{ anthropic: true }` when the cloud provider needs an API key). A key of `providers` that the schema does not name throws it too. The message names the key and lists the accepted keys. Before this, the schema dropped such a key with no error.
 - `MissingPinnedModelError` — `pin` references a canonical id that no configured provider serves.
 - `EmptyCandidatePoolError`: two cases. The first is `privacy: 'local'` with no local provider enabled. The second is a set of providers with no row in the catalogs. Today that is `hyperbolic` or `sambanova` alone.
 
