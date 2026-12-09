@@ -176,6 +176,13 @@ describe('InvalidProviderConfigError: every path inside providers, with its old 
     );
   });
 
+  it('a path of three parts from the schema keeps every part', () => {
+    expectProvider(
+      thrown(() => resolveConfig({ providers: { local: [5] } })),
+      'providers.local.0',
+    );
+  });
+
   it('a placeholder API key', () => {
     expectProvider(
       thrown(() => resolveConfig({ providers: { anthropic: 'placeholder' } })),
