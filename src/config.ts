@@ -122,24 +122,31 @@ function unknownKeyMessage(key: string, accepted: readonly string[]): string {
 }
 
 /**
- * The error for a refused configuration value at `path`, a dotted path. A path
- * inside `providers` (`providers.<key>` and deeper) gives
- * `InvalidProviderConfigError`. Every other path gives `InvalidConfigError`:
+ * The error for a refused configuration value. Its path is `parent` and `key`.
+ * `parent` is the path of the object that holds the key, with a trailing dot,
+ * as the code or the schema wrote it: `''` for the top level and for the
+ * options, `providers.` for a provider key, `providers.anthropic.` for a key of
+ * a provider object. A `parent` inside `providers` gives
+ * `InvalidProviderConfigError`. Every other `parent` gives `InvalidConfigError`:
  * the top level, `providers` itself, `quality`, `<root>`, and the options.
+ *
+ * The class comes from `parent`, never from `key`: a caller's key spelled
+ * `providers.anthropic` at the top level is not inside `providers`.
  */
-export function invalidConfig(path: string, message: string): InvalidConfigError {
-  return path.startsWith('providers.')
+export function invalidConfig(parent: string, key: string, message: string): InvalidConfigError {
+  const path = `${parent}${key}`;
+  return parent.startsWith('providers.')
     ? new InvalidProviderConfigError(path, message)
     : new InvalidConfigError(path, message);
 }
 
 /**
  * Throws for the first unknown own key of `input`. The path of the error is
- * `prefix` and the key, and `invalidConfig` picks its class.
+ * `prefix` and the key, and `invalidConfig` picks its class from `prefix`.
  */
 export function refuseUnknownKey(input: unknown, accepted: readonly string[], prefix = ''): void {
   const key = unknownKey(input, accepted);
-  if (key !== undefined) throw invalidConfig(`${prefix}${key}`, unknownKeyMessage(key, accepted));
+  if (key !== undefined) throw invalidConfig(prefix, key, unknownKeyMessage(key, accepted));
 }
 
 /** Every model of every provider and local engine that this build knows. */
@@ -267,9 +274,13 @@ export function resolveConfig(input: unknown): ResolvedConfig {
   const parsed = parseConfig(input);
   if (!parsed.success) {
     const issue = parsed.issues[0];
-    const path = issue?.path?.map((p) => p.key).join('.') ?? '<root>';
+    const keys = issue?.path?.map((p) => String(p.key)) ?? [];
+    const parent = keys
+      .slice(0, -1)
+      .map((key) => `${key}.`)
+      .join('');
     const message = issue?.message ?? 'unknown validation error';
-    throw invalidConfig(path, message);
+    throw invalidConfig(parent, keys.at(-1) ?? '<root>', message);
   }
 
   const cfg = parsed.output;

@@ -132,8 +132,25 @@ describe('InvalidConfigError: every path outside providers', () => {
     );
   });
 
+  it('a caller key that is spelled like a path inside providers: the class comes from where the key is', () => {
+    expectOther(
+      thrown(() => resolveConfig({ providers: anthropic, 'providers.anthropic': 'k' })),
+      'providers.anthropic',
+    );
+    const { control } = aiRouter({ providers: anthropic });
+    expectOther(
+      thrown(() => control.with({ 'providers.x': 1 } as never)),
+      'providers.x',
+    );
+    expectOther(
+      thrown(() => aiRouter({ providers: anthropic }, { 'providers.x': 1 } as never)),
+      'providers.x',
+    );
+  });
+
   it('an unknown option of probeBrowser()', async () => {
     expectOther(await rejected(probeBrowser({ local: [webllm], webllmCandidate: [] } as never)), 'webllmCandidate');
+    expectOther(await rejected(probeBrowser({ local: [webllm], 'providers.x': 1 } as never)), 'providers.x');
   });
 });
 
