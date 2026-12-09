@@ -229,3 +229,36 @@ bun scripts/measure/nano-eval-score.ts scripts/measure/nano-eval-ids.json <dir>/
 ```
 
 The modes `sampling` and `adapter` of `nano-eval.ts` repeat the sampling and adapter checks above.
+
+## The second calibration model: Phi-4-mini
+
+This section answers item 1 of "What was not checked". The model is `webllm/Phi-4-mini-instruct-q4f16_1-MLC`, with the vendor score 0.528 and no thinking mode. It ran on the same 280 questions, with the same prompt, the same parse and the same machine. The runner asks it as it asks Qwen3.5-2B: through the router, pinned, `temperature: 0`, `maxOutputTokens: 16` (`NANO_EVAL_MODEL=phi`).
+
+### The mapping, fixed in advance
+
+The formula below and its code (`scripts/measure/nano-eval-calibrate.ts`) were committed before the Phi-4-mini run started. The Nano and Qwen scores were known then. The Phi-4-mini score was not.
+
+The symbols: n is the Nano score (run 1, strict). q and p are the scores of Qwen3.5-2B and Phi-4-mini on the subset. V_q is 0.553 and V_p is 0.528. c_s and c_f are chance on the subset and on the full split, as above.
+
+The mapping assumes one slope k on the chance-corrected line for every small model: V − c_f = k × (e − c_s), where e is the score in this eval.
+
+| Value | Formula |
+|---|---|
+| k_q, Qwen alone | (V_q − c_f) / (q − c_s) |
+| k_p, Phi alone | (V_p − c_f) / (p − c_s) |
+| k, both (least squares through the chance point) | [(V_q − c_f)(q − c_s) + (V_p − c_f)(p − c_s)] / [(q − c_s)² + (p − c_s)²] |
+| N_q, N_p, N | c_f + k_q, k_p or k × (n − c_s) |
+
+The share of Qwen's gap that Phi-4-mini also shows decides the reading of the earlier bracket: f = (V_p − p) / (V_q − q). With q = 83/280, the bands are these Phi-4-mini counts:
+
+| Band | f | Phi-4-mini correct | Reading | Suggested number |
+|---|---|---|---|---|
+| upper | f ≥ 2/3 | 99 or fewer | the gap is shared | N |
+| middle | between | 100 to 123 | partly shared | N_p |
+| lower | f ≤ 1/3 | 124 or more | the gap is Qwen's own | N_p |
+
+The reason for N_p outside the upper band: if the two models disagree, one slope does not fit both, and N averages two calibrations that cannot both hold. Phi-4-mini is the one to keep, because, like Nano, it has no thinking mode, so its vendor score comes from the mode that this eval uses.
+
+The range of the suggested number is its stratified paired bootstrap 95% interval (10000 resamples, the same questions for the three models, seed 20261209). In the upper band, the range also includes N_q and N_p. The formula uses the strict scores. A hand audit of the parse is reported beside them and does not change the formula.
+
+Before the run, the rule was tried on made-up Phi-4-mini counts: 84 gives 0.68, 112 gives 0.47 and 140 gives 0.37. The rule has a step at the edge of the upper band: 99 gives 0.60 and 100 gives 0.53. The range covers both sides of the step.

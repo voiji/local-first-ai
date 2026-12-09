@@ -20,7 +20,7 @@
  *             accepted and gives one answer.
  *   adapter   Two calls through the router's Prompt API adapter, to see whether
  *             the second call sees the first (the adapter keeps one session).
- *   run       The eval. NANO_EVAL_MODEL=nano|qwen, NANO_EVAL_SUBSET=<subset.json>
+ *   run       The eval. NANO_EVAL_MODEL=nano|qwen|phi, NANO_EVAL_SUBSET=<subset.json>
  *             (written by `nano-eval-subset.py`), NANO_EVAL_OUT=<results.jsonl>.
  *             A result file that exists is resumed: an id it holds is not asked again.
  *             A call that fails (an error, not an answer) goes to <out>.errors.jsonl and
@@ -54,8 +54,8 @@ import { DEFAULT_PORT } from '../app-identity.mjs';
 
 declare global {
   interface Window {
-    /** The router pinned to the WebLLM model, made by the first question of a page. */
-    __evalQwen?: Promise<LanguageModelV4>;
+    /** The router pinned to the WebLLM model of the run, made by the first question of a page. */
+    __evalWebllm?: Promise<LanguageModelV4>;
   }
 }
 
@@ -67,8 +67,10 @@ const HEADED = process.env.NANO_EVAL_HEADED === '1';
 const EXTRA_ARGS = (process.env.NANO_EVAL_ARGS ?? '').split(' ').filter((arg) => arg !== '');
 const NANO_OPTIONS_TEXT = process.env.NANO_EVAL_NANO_OPTIONS ?? '{}';
 const QWEN_PIN = 'webllm/Qwen3.5-2B-q4f16_1-MLC';
+/** The second calibration model: no thinking mode, vendor MMLU-Pro 0.528. */
+const PHI_PIN = 'webllm/Phi-4-mini-instruct-q4f16_1-MLC';
 const NANO_PIN = 'prompt-api/text';
-/** Output budget of the WebLLM model. A letter is one token; the rest is slack. */
+/** Output budget of the WebLLM models. A letter is one token; the rest is slack. */
 const QWEN_MAX_OUTPUT_TOKENS = 16;
 /** Per-question limit, so one stuck answer does not stall the run. */
 const QUESTION_TIMEOUT_MS = 120_000;
@@ -423,20 +425,21 @@ async function sampling(): Promise<void> {
   }
 }
 
-async function askQwen(page: Page, prompt: string): Promise<Answer> {
+/** One question to a WebLLM model, through the router pinned to `pin`, as the library loads it. */
+async function askWebllm(page: Page, pin: string, prompt: string): Promise<Answer> {
   const answer = await page.evaluate(
     async ({ pin, prompt, maxOutputTokens, timeoutMs }) => {
       const mod = window.aiRouter;
       if (!mod) throw new Error('ai-router bundle is not loaded');
       const t0 = performance.now();
       try {
-        window.__evalQwen ??= mod
+        window.__evalWebllm ??= mod
           .probeBrowser({ local: [mod.webllm] })
           .then(
             (snapshot) =>
               mod.aiRouter({ providers: { local: [mod.webllm] }, pin }, { availability: snapshot, prep: 'off' }).model,
           );
-        const model = await window.__evalQwen;
+        const model = await window.__evalWebllm;
         const res = await model.doGenerate({
           prompt: [{ role: 'user', content: [{ type: 'text', text: prompt }] }],
           maxOutputTokens,
@@ -449,7 +452,7 @@ async function askQwen(page: Page, prompt: string): Promise<Answer> {
         return { text: null, error: String(e).slice(0, 500), ms: Math.round(performance.now() - t0) };
       }
     },
-    { pin: QWEN_PIN, prompt, maxOutputTokens: QWEN_MAX_OUTPUT_TOKENS, timeoutMs: QUESTION_TIMEOUT_MS * 10 },
+    { pin, prompt, maxOutputTokens: QWEN_MAX_OUTPUT_TOKENS, timeoutMs: QUESTION_TIMEOUT_MS * 10 },
   );
   return v.parse(Answer, answer);
 }
@@ -474,7 +477,9 @@ function readSubset(): v.InferOutput<typeof Subset> {
 
 async function run(): Promise<void> {
   const model = process.env.NANO_EVAL_MODEL;
-  if (model !== 'nano' && model !== 'qwen') throw new Error('NANO_EVAL_MODEL must be nano or qwen');
+  if (model !== 'nano' && model !== 'qwen' && model !== 'phi')
+    throw new Error('NANO_EVAL_MODEL must be nano, qwen or phi');
+  const webllmPin = model === 'phi' ? PHI_PIN : QWEN_PIN;
   const out = process.env.NANO_EVAL_OUT;
   if (out === undefined) throw new Error('NANO_EVAL_OUT is required');
   const subset = readSubset();
@@ -483,20 +488,22 @@ async function run(): Promise<void> {
   const done = doneIds(out);
   const todo = subset.questions.slice(0, limit).filter((q) => !done.has(q.question_id));
   log({ step: 'run', model, questions: subset.questions.length, limit, done: done.size, todo: todo.length });
-  if (model === 'qwen') buildBundle();
+  if (model !== 'nano') buildBundle();
 
   const context = await launch();
   try {
     const page = await openPage(context);
-    if (model === 'qwen') await waitForBundle(page);
+    if (model !== 'nano') await waitForBundle(page);
     const chrome = context.browser()?.version() ?? null;
     let n = 0;
     for (const q of todo) {
       const answer =
-        model === 'nano' ? await askNano(page, promptFor(q), nanoOptions) : await askQwen(page, promptFor(q));
+        model === 'nano'
+          ? await askNano(page, promptFor(q), nanoOptions)
+          : await askWebllm(page, webllmPin, promptFor(q));
       const parsed = answer.text === null ? null : parseLetter(answer.text, q.options.length);
       const row = {
-        model: model === 'nano' ? NANO_PIN : QWEN_PIN,
+        model: model === 'nano' ? NANO_PIN : webllmPin,
         chrome,
         sampling: model === 'nano' ? nanoOptions : `temperature 0, maxOutputTokens ${QWEN_MAX_OUTPUT_TOKENS}`,
         question_id: q.question_id,
