@@ -2,6 +2,8 @@ import { afterEach, describe, expect, it } from 'bun:test';
 import type { LanguageModelV4CallOptions } from '@ai-sdk/provider';
 import { aiRouter, probeBrowser, RouterError } from '../src';
 import { createPromptApiAdapter } from '../src/adapters/prompt-api';
+import { getBuiltInModelState } from '../src/dom-glue';
+import { LocalEnginePackageError } from '../src/errors';
 import { anthropicEndpoint } from './helpers/anthropic-endpoint';
 import { promptApi } from './helpers/local-engines';
 
@@ -85,6 +87,48 @@ describe('the Prompt API engine asks Chrome whether the model is on the device',
     const LanguageModel = Object.assign(() => undefined, { availability: () => Promise.resolve('available') });
     Object.defineProperty(globalThis, 'LanguageModel', { configurable: true, value: LanguageModel });
     expect(await createPromptApiAdapter(neverImported).isSupported()).toBe(true);
+  });
+});
+
+describe('getBuiltInModelState names why it has no state', () => {
+  it('no global: unsupported', async () => {
+    const state = await getBuiltInModelState();
+    expect(state.isErr() && state.error).toBe('unsupported');
+  });
+
+  it('a global with no `availability`: unsupported', async () => {
+    Object.defineProperty(globalThis, 'LanguageModel', { configurable: true, value: {} });
+    const state = await getBuiltInModelState();
+    expect(state.isErr() && state.error).toBe('unsupported');
+  });
+
+  it('a rejection: unknown', async () => {
+    stubLanguageModel(() => Promise.reject(new Error('NotAllowedError')));
+    const state = await getBuiltInModelState();
+    expect(state.isErr() && state.error).toBe('unknown');
+  });
+
+  it('an answer that is no known state: unknown', async () => {
+    stubLanguageModel(() => Promise.resolve('readily'));
+    const state = await getBuiltInModelState();
+    expect(state.isErr() && state.error).toBe('unknown');
+  });
+
+  it('a known state: that state', async () => {
+    stubLanguageModel(() => Promise.resolve('downloading'));
+    const state = await getBuiltInModelState();
+    expect(state.isOk() && state.value).toBe('downloading');
+  });
+});
+
+describe('an engine whose package failed to import', () => {
+  it('is not supported, though Chrome reports the model `available`', async () => {
+    stubLanguageModel(() => Promise.resolve('available'));
+    const adapter = createPromptApiAdapter(neverImported);
+    expect(await adapter.isSupported()).toBe(true);
+    const model = adapter.createProvider().languageModel('text', { hasGPU: false });
+    await expect(model.doGenerate(call)).rejects.toThrow(LocalEnginePackageError);
+    expect(await adapter.isSupported()).toBe(false);
   });
 });
 

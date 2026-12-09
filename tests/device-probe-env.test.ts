@@ -218,6 +218,7 @@ describe('classifyBrowserBrand: Edge is told apart from Chrome', () => {
     expect(classifyBrowserBrand(edge)).toBe('edge');
     expect(classifyBrowserBrand(androidEdge)).toBe('edge');
     expect(classifyBrowserBrand(iosEdge)).toBe('edge');
+    expect(classifyBrowserBrand('Edg/120.0.0.0')).toBe('edge');
   });
 
   it('reads nothing from Chrome, Firefox, Safari or an unknown user agent', () => {
