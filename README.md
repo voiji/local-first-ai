@@ -246,7 +246,7 @@ The `examples/` directory has one file for each pattern.
 `aiRouter()` throws at once on a wrong configuration:
 
 - `NoProvidersError`: no provider is configured.
-- `InvalidProviderConfigError`: a value has the wrong shape, a key is empty, or a key is a placeholder. A key of `providers` that the router does not know throws it too, for example a misspelled `anthropc` or the removed `github`. The message names the key and lists the accepted keys. Four cases are about the local engines:
+- `InvalidProviderConfigError`: a value has the wrong shape, a key is empty, or a key is a placeholder. A key that the router does not know throws it too, for example a misspelled `privcy`, `anthropc` or `baseUrl`, or the removed `github`. The check covers `config`, `providers`, a provider object, the overrides of `with()`, the options of `aiRouter()` and the options of `probeBrowser()`. A key of the `quality` map that names no model in the catalogs throws it too. The message names the key and lists the accepted keys. Four cases are about the local engines:
   - `providers.local` is not a list of engines, for example `true`, an object of flags, or an `undefined` entry from a misspelled import. The message names the subpath import.
   - The snapshot came from `probeBrowser` and did not ask an engine of `providers.local`. The message names the engine. Pass the same list to `probeBrowser({ local })`.
   - `localWorkers` gives a Worker to an engine that is not in `providers.local`. The message names the engine.

@@ -27,6 +27,16 @@ This change came before the release. It breaks code written against the earlier 
 
 - A key of `providers` that the router does not know throws `InvalidProviderConfigError` at construction. Examples are a misspelled `anthropc` and the removed `github`. The message names the key and lists the accepted keys. Before, the schema dropped such a key with no error. The router then answered from the other providers, or threw `NoProvidersError`, which did not name the key.
 
+### Breaking: an unknown key anywhere in the configuration throws
+
+This change came before the release. It breaks code written against the earlier builds of 1.0.0.
+
+- A key that the router does not know throws `InvalidProviderConfigError` at construction, in every object that you pass. These objects are the top level of `config`, a provider object such as `{ apiKey, baseURL }`, the overrides of `control.with()`, the options of `aiRouter()` and the options of `probeBrowser()`. `probeBrowser()` rejects its promise with the error.
+- The message names the key with its path, for example `providers.anthropic.baseUrl`, and lists the accepted keys.
+- Before, each of these objects dropped such a key with no error. A misspelled `privacy` gave `privacy: 'any'`, so user text went to a cloud provider. A misspelled `baseURL` sent calls to the endpoint of the provider, past the proxy.
+- A key of the `quality` map that names no model in the catalogs throws `InvalidProviderConfigError`, and the message lists the models of the provider that the key names. A model of a provider that your configuration does not enable is accepted.
+- A key is a key whatever its value: an unknown key written as `undefined` throws too. Inherited names such as `constructor`, and `__proto__` from `JSON.parse`, throw as well. Before, `aiRouter()` dropped them from `providers` too.
+
 ### What's in 1.0.0
 
 **Cloud providers** (10 keys, 8 with models). First-party AI SDK adapters; the library does not bundle them. The catalogs of `hyperbolic` and `sambanova` are empty in this release. Their keys are accepted and add no model. With one of them as the only provider, `aiRouter()` throws `EmptyCandidatePoolError`.
