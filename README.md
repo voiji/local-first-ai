@@ -4,7 +4,7 @@ One model for text generation that runs in the cloud first and on the device lat
 
 `ai-router` gives you a Vercel AI SDK `LanguageModelV4`. You pass it to `streamText` or `generateText` from `ai`. For each call, the router picks the best model that is available now. It picks from your cloud providers and from local browser models: WebLLM, transformers.js and the Chrome Prompt API.
 
-With a cloud provider configured and the defaults of today, a typical browser stays on the cloud for every call. See [What happens today](#what-happens-today).
+With a cloud provider configured and the defaults of today, Chrome with its built-in model (Gemini Nano) answers on the device from the first call. Chrome with WebGPU on a device that reports 16 GB or more answers on the device after a background download. Other browsers stay on the cloud. See [What happens today](#what-happens-today).
 
 It needs `ai@^7` and Node 22 or later.
 
@@ -52,12 +52,23 @@ for await (const chunk of result.textStream) write(chunk);
 
 ### What happens today
 
-With this configuration, the cloud answers first. In a Chrome browser with WebGPU on a device that reports 16 GB of memory or more, the router then downloads a local model in the background, and later calls are answered on the device. On a device that reports 16 GB the model is `webllm/Qwen3.5-2B-q4f16_1-MLC` (1032 MB). On a device that reports 32 GB it is `webllm/Qwen3.5-4B-q4f16_1-MLC` (2280 MB). On other devices the cloud answers every call. The conditions:
+With this configuration, the result depends on the browser and the device:
+
+- Chrome with its built-in model (Gemini Nano, the Chrome Prompt API): the built-in model answers every call, the first call included. Its quality number is 0.67, above the default floor of 0.5. The cloud answers a call that the built-in model cannot serve, for example a call with tools or with an image.
+- Chrome with WebGPU and no built-in model, on a device that reports 16 GB of memory or more: the cloud answers first. The router then downloads a local model in the background, and later calls are answered on the device. On a device that reports 16 GB the model is `webllm/Qwen3.5-2B-q4f16_1-MLC` (1032 MB). On a device that reports 32 GB it is `webllm/Qwen3.5-4B-q4f16_1-MLC` (2280 MB).
+- Every other browser and device: the cloud answers every call.
+
+The conditions:
 
 - To replace the cloud, a local model needs a quality number that passes the quality floor, `minLocalQuality`. The default floor is 0.5.
-- Four local models pass the default floor today. `webllm/Qwen3.5-2B-q4f16_1-MLC` needs the least memory: 4324 MB, measured in Chrome 158 on one machine.
+- Five local models pass the default floor today: the built-in model and four WebLLM models. Of the WebLLM models, `webllm/Qwen3.5-2B-q4f16_1-MLC` needs the least memory: 4324 MB, measured in Chrome 158 on one machine.
 - The router gives a page half of the device memory that the browser reports. A device that reports 16 GB gets 8192 MB, and the model fits. A device that reports 8 GB gets 4096 MB, and so does a desktop browser that reports no memory. The model does not fit there. Safari on a Mac gets 1500 MB at most.
-- Every transformers.js model and the Chrome Prompt API model are below the default floor. With a cloud key, they do not serve.
+- The router does not count memory for the built-in model. Chrome decides on which device it runs.
+- Every transformers.js model is below the default floor. With a cloud key, it does not serve.
+
+On a device with the built-in model and WebGPU that reports 16 GB or more, the router still downloads a WebLLM model in the background. With the default `localPreference: 'latency'`, the built-in model ranks above that model, so the downloaded model does not serve, and no `upgrade` event fires. With `localPreference: 'quality'`, a downloaded model with a quality number above 0.67 serves. On a device that reports 32 GB, `webllm/Qwen3.5-4B-q4f16_1-MLC` (0.79) does.
+
+If the page has the `LanguageModel` global, the router reads the built-in model as present. Chrome can have that global, and its model can still be absent from the device. A call then fails on the built-in model, and the router calls the cloud. The router tries the built-in model again after 30 seconds.
 
 On a server there is no browser, so the cloud answers every call there too.
 
@@ -85,7 +96,7 @@ A background download has no time limit, and a first download can take minutes. 
 
 Two cases differ:
 
-- If Chrome has its built-in model and the floor is 0.4 or lower, that model answers every call, the first call included. The router still downloads the other model, and no `upgrade` event fires.
+- If Chrome has its built-in model, that model answers every call, the first call included. That is true with the default floor too, because its quality number is 0.67. The router still downloads the other model, and no `upgrade` event fires.
 - A device without WebGPU downloads no model in the background. The cloud answers every call.
 
 ### Keys
@@ -143,7 +154,7 @@ Inside one group, the model with the higher quality number comes first. If two m
 
 A local model that is not downloaded ranks last, so the cloud serves while the download runs. When the model is in the cache, it ranks above the cloud, and later calls go to the device. One stream stays on one model: the router does not change the model in the middle of an answer.
 
-The router downloads a download target only: a local model that fits the device and that passes the floor. With a cloud provider configured and the defaults of today, a typical browser has none. See [What happens today](#what-happens-today).
+The router downloads a download target only: a local model that fits the device and that passes the floor. With a cloud provider configured and the defaults of today, a device that reports less than 16 GB has none. See [What happens today](#what-happens-today).
 
 By default, the first call ends and then the download starts. `prep: 'concurrent'` starts it with the first call. `control.warm()` starts it at once.
 
@@ -376,7 +387,10 @@ A failed model goes into a cooldown and is skipped for a short time. An abort fr
 
 - Firefox's WebGPU adapter can report limits below what WebLLM needs, such as 9 storage buffers for each shader stage where WebLLM needs 10. The router then does not offer WebLLM models, and the error of a failed call names the limit. A pinned WebLLM model is still tried, and the engine's own error reports the limit. An adapter that reports no `shader-f16` feature is not offered WebLLM models either, because every WebLLM row is a q4f16 build. If the browser does not state its features, nothing is blocked.
 - The transformers.js row `Qwen2.5-1.5B-Instruct` is slow on every browser that was measured, and it is a last resort. On an Apple M1 Pro it ran at 1.35 tokens per second on WebGPU in Chrome 158 and at 0.39 on WebAssembly. In Zen 1.25.1b (Gecko 161) it ran at 0.075 on WebGPU and at 0.25 on WebAssembly. The router reads the browser engine from the user agent. If the engine is Gecko, this row loads on WebAssembly. With the default memory budget a Gecko browser does not load this row at all, because Gecko reports no device memory. If the engine is unknown, it loads on WebGPU. With no Worker, WebAssembly blocks the page during generation. See `docs/lanes/tjs-firefox-device.md` for the measurements.
-- A device that reports 8 GB of memory, a browser that reports no memory, and Safari download no local model with the defaults. The cloud answers every call there. See [What happens today](#what-happens-today).
+- A device that reports 8 GB of memory, a browser that reports no memory, and Safari download no local model with the defaults. If Chrome has its built-in model there, that model answers. Otherwise the cloud answers every call. See [What happens today](#what-happens-today).
+- Take a Chrome device with the built-in model, WebGPU and 16 GB or more. With the default `localPreference: 'latency'`, the router downloads a WebLLM model there that does not serve.
+- If the page has the `LanguageModel` global, the router reads the built-in model as present, also with no model on the device. The first call then fails on the built-in model, and the cloud answers.
+- The built-in model states a context of 4000 tokens. The router drops it only for a call of 8000 tokens or more. A call between the two goes to the built-in model first.
 - A browser bundle of your application fails to build if it imports an engine subpath and the packages of that engine are absent, because the bundler cannot resolve the dynamic import. Install the packages, or do not import the subpath. The core entries (`ai-router`, `ai-router/registry`, `ai-router/svelte`) import no engine package.
 - esbuild cannot bundle `ai-router/webllm` for the browser, because `@mlc-ai/web-llm` 0.2.83 imports the Node module `url`. Pass `--external:url` to esbuild. Nobody checked that the page then runs. Bun and the other two engines bundle with no error.
 - An engine package stays out of the first download of the page only if your bundler splits code. Without code splitting, `bun build` puts the dynamic import of an engine package into the entry file (6.68 MB for WebLLM in one measurement).

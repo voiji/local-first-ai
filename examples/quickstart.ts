@@ -45,10 +45,12 @@ for await (const chunk of result.textStream) write(chunk);
 
 // What happens with a cloud key and the default floor of 0.5:
 //
-// The cloud answers first. In Chrome with WebGPU, on a device with enough
-// memory, the router then downloads a local model in the background, and
-// later calls are answered on the device. "What happens today" in README.md
-// names the model for each device size.
+// In Chrome with its built-in model (Gemini Nano, quality 0.67), that model
+// answers every call, the first call included. Otherwise the cloud answers
+// first. In Chrome with WebGPU, on a device with enough memory, the router
+// then downloads a local model in the background, and later calls are
+// answered on the device. "What happens today" in README.md names the model
+// for each device size.
 //
 // What happens in a browser with WebGPU and the floor at 0, in order:
 //

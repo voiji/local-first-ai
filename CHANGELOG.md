@@ -4,7 +4,13 @@
 
 A structural routing layer for LLM calls. Reads each call's shape and picks a capable, healthy model from configured cloud providers + local browser inference, respecting privacy and cost preferences. Returns a Vercel AI SDK `LanguageModelV4` that drops into `generateText` / `streamText` (including structured `output`) unchanged. Built on `ai@^7` / `@ai-sdk/provider@^4`. Requires Node 22 or later, which `ai@7` requires.
 
-Text generation is the focus of this release. The design is this: the cloud answers the first call, a local model downloads in the background, and later answers come from the device. With a cloud provider configured, the default floor and the catalogs of today, a typical browser does not get there. No local model that passes the floor of 0.5 fits the memory budget of a page. So nothing is downloaded, and the cloud answers every call. `minLocalQuality: 0` shows the local path, and a small model then answers. The README says what happens today, under "What happens today". `examples/quickstart.ts` sets `minLocalQuality: 0` and shows the path. Vision and tool-calling routing exist, but they are not the focus.
+Text generation is the focus of this release. The design is this: the cloud answers the first call, a local model downloads in the background, and later answers come from the device. With a cloud provider configured, the default floor of 0.5 and the catalogs of today, this happens:
+
+- Chrome with its built-in model (Gemini Nano, quality 0.67) answers every call with that model, the first call included.
+- Chrome with WebGPU and no built-in model, on a device that reports 16 GB or more, follows the design. The cloud answers first, and then `webllm/Qwen3.5-2B-q4f16_1-MLC` (16 GB) or `webllm/Qwen3.5-4B-q4f16_1-MLC` (32 GB) answers on the device.
+- Every other browser and device stays on the cloud.
+
+The README says what happens today, under "What happens today". `examples/quickstart.ts` sets `minLocalQuality: 0` and shows the local path on more devices, with a small model. Vision and tool-calling routing exist, but they are not the focus.
 
 ### Breaking: the local engines are subpath imports
 
@@ -176,7 +182,7 @@ Types:
 
 **Quality data**
 
-Library defaults come from catalogs that are kept by hand. Every catalog `quality` states its source in `qualitySource`: `'published'` (a published score), `'estimated'` (no published score backs the number) or `'tier'` (the value of the entry's price step). A `published` or `estimated` entry says where its number comes from in `qualityRef`. In this release every cloud entry is `'estimated'`, with the number of the retired benchmark data, and no entry is `'tier'`.
+Library defaults come from catalogs that are kept by hand. Every catalog `quality` states its source in `qualitySource`: `'published'` (a published score), `'estimated'` (no published score backs the number) or `'tier'` (the value of the entry's price step). A `published` or `estimated` entry says where its number comes from in `qualityRef`. In this release every local WebLLM and transformers.js entry is `'published'`, every cloud entry is `'tier'`, and the built-in Prompt API entry is `'estimated'`.
 
 Consumers correct the defaults via `Config.quality` — strictly optional, fully overrideable.
 
@@ -189,11 +195,19 @@ Changes to the cloud rows after `bun run verify-catalogs` ran with provider keys
 - `mistral/ministral-8b-latest` now states `vision: true`, as the Mistral model listing does.
 - `mistral/mistral-large-4-0` is removed. The key that ran the check cannot see it. The `mistral` catalog has no best row now.
 
+Changes to the local rows on 2026-12-09:
+
+- `prompt-api/text` (Gemini Nano) has quality 0.67, before 0.4. It stays `'estimated'`. The number maps an MMLU-Pro run of 280 questions in Chrome 158 onto the vendor scale through two calibration models, Qwen3.5-2B and Phi-4-mini. The range is 0.56 to 0.80. `docs/lanes/nano-eval.md` holds the run. The number is above the default floor, so the built-in model now serves beside a cloud provider.
+- `webllm/Qwen3.5-0.8B-q4f16_1-MLC` has `peakMemoryMB` 2884, measured in Chrome 158. Before, it held 4126, extrapolated. `docs/lanes/measure-peak.md` holds the measurement. The row is below the default floor, so this changes nothing with a cloud key.
+
 **Known limits**
 
 The README lists them under "Known limits". The main ones:
 
-- A device that reports 8 GB of memory, a browser that reports no memory, and Safari download no local model with the defaults. `webllm/Qwen3.5-2B-q4f16_1-MLC` is the smallest model above the default floor, and it needs 4324 MB (measured in Chrome 158 on one machine).
+- A device that reports 8 GB of memory, a browser that reports no memory, and Safari download no local model with the defaults. `webllm/Qwen3.5-2B-q4f16_1-MLC` is the smallest WebLLM model above the default floor, and it needs 4324 MB (measured in Chrome 158 on one machine). Chrome with its built-in model answers with that model on any device.
+- On a Chrome device with the built-in model, WebGPU and 16 GB or more, the router still downloads a WebLLM model in the background. With the default `localPreference: 'latency'`, that model does not serve.
+- If the page has the `LanguageModel` global, the router reads the built-in model as present. Chrome can have that global, and its model can still be absent from the device. The first call then fails on the built-in model, and the cloud answers.
+- The built-in model states a context of 4000 tokens. The router drops it only for a call of 8000 tokens or more.
 - transformers.js is experimental in this release.
 - A browser bundle of an application fails to build if a local engine package is absent. Install the package, or mark it as external.
 - A background download has no time limit. A download that never ends leaves `control.status` at `'preparing'` for the life of the page. The `'prep-slow'` event is the one signal, and the cloud keeps answering.
