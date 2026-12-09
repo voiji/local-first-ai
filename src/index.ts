@@ -410,12 +410,10 @@ function snapshotConfig(input: Config): Config {
  * two browsers serve different built-in models. Every reader of the router
  * (policy and its floor, the ranking, the preparation targets, `control` and
  * each `with()` child, which shares `ctx.resolved`) then reads one row with
- * one number. A registry with no Prompt API row is returned as it is.
+ * one number. A registry with no Prompt API row keeps its rows.
  */
 function forThisBrowser(resolved: ResolvedConfig, availability: AvailabilitySnapshot): ResolvedConfig {
   const row = promptApiRowFor(availability.device.browserBrand);
-  const held = resolved.registry.byId.get(row.id);
-  if (held === undefined || held === row) return resolved;
   const swap = (e: RegistryEntry): RegistryEntry => (e.id === row.id ? row : e);
   const registry: Registry = {
     byId: new Map([...resolved.registry.byId].map(([id, e]) => [id, swap(e)])),

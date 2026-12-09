@@ -272,7 +272,7 @@ function readBrowserBrand(): BrowserBrand | undefined {
  * browsers have no brand here. Pure for testability.
  */
 export function classifyBrowserBrand(userAgent: string): BrowserBrand | undefined {
-  return /(?:^|[\s(])Edg(?:A|iOS)?\//.test(userAgent) ? 'edge' : undefined;
+  return /\bEdg(?:A|iOS)?\//.test(userAgent) ? 'edge' : undefined;
 }
 
 function readTabBudgetMB(memoryGB: number | undefined): number | undefined {
