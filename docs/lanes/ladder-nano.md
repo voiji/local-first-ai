@@ -251,6 +251,27 @@ Fix 3:
 
 New files: `tests/prompt-api-availability.test.ts`, `tests/context-window.test.ts`, `tests/edge-built-in.test.ts`, `playwright/tests/prompt-api-states.pwtest.ts`. New cases in `tests/device-probe-env.test.ts`, and two progressive-path cases in `tests/nano-above-floor.test.ts` (Chrome with no built-in model, and Edge, at 16 GB: the cloud answers, 2B downloads and takes over). Those two passed before the fix of fix 3 and after it.
 
+### Verification
+
+- `bun run ci` at `021c47a`: exit 0. Lint checked 257 files with no error. Both typechecks exit 0. Tests: 1865 pass, 0 fail, 1865 tests across 95 files. The build succeeded. At `e6b0fd5` it was 1823 pass, 0 fail.
+- `bash scripts/e2e-full.sh` once on the clean tree at `021c47a`: 12 passed, 0 failed, 8 skipped. The stamp names `021c47a`. The 12 are the 6 smoke specs and the 6 cases of `prompt-api-states.pwtest.ts`. The 8 skipped specs download a model and run only on request. The commit after it changes this report only, which is not in `scripts/lib/browser-reach.mjs`.
+- No real Chrome with Gemini Nano, and no real Edge, ran in this work. The browser cases use a stub `LanguageModel`. That Chrome needs a user gesture for `create()` in `downloadable` comes from Chrome's documentation (developer.chrome.com, "Get started with built-in AI"), not from a run.
+
+The mutation run, filtered to the changed code (`bun run mutation --mutate` with the changed files and line ranges): 283 mutants, 258 killed, 25 survived. The survivors:
+
+- `src/adapters/prompt-api.ts` lines 50, 51, 72, 76 and 142 (5): lines that this work did not change. The filter took the whole file.
+- `src/prep-targets.ts` line 80 (the no-GPU return) and line 89 (`e.vramMB === null` to `false`, which gives the same answer because `null * 1024 * 1024` is 0): lines that this work did not change.
+- `src/probes/device.ts` lines 146 and 155: the GPU branch of `probeDevice`, not changed here. The filter range took them.
+- `src/adapters/prompt-api.ts` line 110 (2): no test had a refused package with a global that reports `available`. Killed by a new test.
+- `src/dom-glue/index.ts` lines 91, 95 and 97, and the tag of line 88 (5 of 7): no test read the reason of `getBuiltInModelState`. Killed by new tests, except line 88 (below).
+- `src/index.ts` line 418 (4): the early return of `forThisBrowser` was a shortcut with no visible effect. The return is gone.
+- `src/probes/device.ts` line 275: no test had `Edg/` at the start of the user agent. The pattern now uses `\b`, and a test has that case.
+
+A second filtered run on the lines touched after the first (`prompt-api.ts` 109 to 113, `dom-glue/index.ts` 87 to 99, `index.ts` 415 to 423, `device.ts` 274 to 276): 41 mutants, 36 killed, 5 survived. The 5:
+
+- `src/dom-glue/index.ts` line 88 (3): the `typeof navigator === 'undefined'` check. bun always has a `navigator`, so no test reaches the branch. Without a `navigator` the page has no `LanguageModel` either, so the next check answers `unsupported` too. The check stays because the dom-glue rules ask every accessor for it.
+- `src/index.ts` line 420 (2): the rebuilt `byProvider` emptied. No router code reads `byProvider` of its registry. Only `allWebllmSuffixes` reads one, from a registry of its own. The map stays so that the registry is complete.
+
 ### Needs a human
 
 - On a device where Nano answers, no local model downloads now. Before, with 16 GB or more, a WebLLM model downloaded and served when Nano failed or was in a cooldown of 30 s. Now the cloud answers then. Default on silence: as now. Cost: a page with a cloud key that loses Nano for a while uses the cloud, and a page with no cloud provider has no local model to fall back to.
