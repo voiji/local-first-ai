@@ -225,8 +225,8 @@ A health check runs after the ranking. A candidate in a cooldown is skipped. If 
 Default within-tier score is the catalog entry's `quality` field. The catalogs are kept by hand. No benchmark pipeline writes them. The list is short and curated, and every entry states where its number comes from (`docs/LADDER.md` has the full rules):
 
 - `qualitySource: 'published'`: the number follows a published score. `qualityRef` names the score and its source.
-- `qualitySource: 'estimated'`: no published score backs the number. `qualityRef` says where the number comes from. Every cloud entry is one today: its number is carried over from the retired benchmark data. `prompt-api/text` is another (Chrome Built-in / Gemini Nano is closed-weight and has no published score).
-- `qualitySource: 'tier'`: the number is the value of the entry's price step. No entry uses it today. A test refuses the mark on an entry whose number is not a step value.
+- `qualitySource: 'estimated'`: no published score backs the number. `qualityRef` says where the number comes from. `prompt-api/text` is the one such entry today. Gemini Nano is closed-weight and has no published score. Its number (0.67) maps an MMLU-Pro run of 280 questions onto the vendor scale through two calibration models (`docs/lanes/nano-eval.md`).
+- `qualitySource: 'tier'`: the number is the value of the entry's price step. Every cloud entry uses it today. A test refuses the mark on an entry whose number is not a step value.
 
 **Other catalog fields are written by hand too:**
 

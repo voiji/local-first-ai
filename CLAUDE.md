@@ -22,7 +22,10 @@ The owner approved the ladder and the default floor. Both were applied on 2026-1
 
 - `bun run verify-catalogs` ran with provider keys on 2026-12-08. Every cloud id is verified. The tools and vision of most cloud rows are not verified. `docs/LADDER.md` says what the check covered.
 - The Qwen3.5 scores are vendor numbers.
-- `webllm/Qwen3.5-2B-q4f16_1-MLC` is the smallest local model at or above the floor. Its peak memory (4324 MB) is measured in Chrome 158 on one machine. It loads on a device that reports 16 GB or more. A device that reports 8 GB stays on the cloud (board row `ai-router-8gu`).
+- The built-in Prompt API row (Gemini Nano) has quality 0.67 since 2026-12-09. The number maps an MMLU-Pro run of 280 questions through two calibration models (`docs/lanes/nano-eval.md`). It stays `'estimated'`. It is above the floor. So Chrome with the built-in model answers every call with it, the first call included, also with a cloud key.
+- Take such a device with WebGPU and 16 GB or more. With the default `localPreference: 'latency'`, the router still downloads a WebLLM model there that does not serve. The router also reads the built-in model as present from the `LanguageModel` global alone. `docs/lanes/ladder-nano.md` has both.
+- `webllm/Qwen3.5-2B-q4f16_1-MLC` is the smallest WebLLM model at or above the floor. Its peak memory (4324 MB) is measured in Chrome 158 on one machine. It loads on a device that reports 16 GB or more. A device that reports 8 GB stays on the cloud for 1.0 (the owner's decision of 2026-12-09). Chrome with its built-in model is the exception.
+- `webllm/Qwen3.5-0.8B-q4f16_1-MLC` has a measured peak of 2884 MB (`docs/lanes/measure-peak.md`). Its quality (0.3) is below the floor.
 - The Qwen3.5 builds think by default. The WebLLM adapter turns thinking off for them (`src/adapters/webllm-thinking.ts`).
 
 The catalogs of `hyperbolic` and `sambanova` are empty. `bun run verify-local-catalogs` exits with code 1 today. `docs/LADDER.md` gives the reason.

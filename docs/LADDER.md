@@ -4,7 +4,7 @@ The ladder is the short list of models that the router chooses from. This page s
 
 ## The catalogs are kept by hand
 
-Each provider has one catalog file, `src/adapters/<provider>-catalog.json`. The built-in browser model is a literal in `src/adapters/prompt-api.ts`. A person edits these files. No script writes them.
+Each provider has one catalog file, `src/adapters/<provider>-catalog.json`. The built-in browser model is a literal in `src/adapters/local-catalogs.ts`. A person edits these files. No script writes them.
 
 A benchmark pipeline wrote the catalogs before. Its two sources stopped in 2026, and the pipeline was removed. `docs/specs/2026-12-04-curated-ladder-design.md` gives the reasons.
 
@@ -50,7 +50,14 @@ What these numbers are and are not:
 - The Qwen3.5 rows need `@mlc-ai/web-llm` 0.2.83 or later. Older versions do not hold these builds.
 - No transformers.js row reaches the 2B step. A device without WebGPU stays on the cloud by default.
 
-The built-in row is `prompt-api/text`, with quality 0.4 and `qualitySource: 'estimated'`. Gemini Nano in Chrome has no version and no published score. The number sits below the default floor on purpose. If you want the built-in model to serve beside a cloud provider, set `minLocalQuality: 0.4`.
+The built-in row is `prompt-api/text`, with quality 0.67 and `qualitySource: 'estimated'`. Gemini Nano in Chrome has no version and no published score. The owner set the number on 2026-12-09 from an eval (`docs/lanes/nano-eval.md`):
+
+- The eval asked 280 MMLU-Pro questions, 20 from each category, in Chrome 158 on one Mac. Nano answered 100 (35.7%).
+- Two calibration models answered the same questions as the router serves them: Qwen3.5-2B 83 (29.6%) and Phi-4-mini 86 (30.7%). Their published scores are 0.553 and 0.528.
+- A mapping fixed before the Phi-4-mini run puts Nano at 0.67 on the vendor scale. The bootstrap range is 0.56 to 0.80.
+- The mapping assumes that Nano loses as much to this protocol as the two 4-bit calibration models. The eval cannot test that.
+
+The number is above the default floor. So the built-in model serves beside a cloud provider, and it ranks above Qwen3.5-2B (0.55) and Phi-4-mini (0.53). Chrome chooses the Nano build from the device and can update it without notice. The eval holds for `v3Nano` 2025.06.30.1229 only.
 
 ### Cloud rows
 
@@ -119,18 +126,25 @@ The rule of the floor:
 
 So a quality number near the floor decides more than a rank. It decides whether a device with a cloud provider uses that model at all.
 
-With the default floor, four local rows pass:
+With the default floor, five local rows pass:
 
 | Row | Quality | `sizeMB` | `vramMB` | `peakMemoryMB` | `contextWindow` |
 |---|---|---|---|---|---|
+| `prompt-api/text` | 0.67 (estimated) | 0 | 0 | none | 4000 |
 | `webllm/Qwen3.5-2B-q4f16_1-MLC` | 0.55 | 1032 | 2245 | 4324 (measured) | 8192 |
 | `webllm/Phi-4-mini-instruct-q4f16_1-MLC` | 0.53 | 2079 | 3438 | 8894 | 16384 |
 | `webllm/Qwen3.5-4B-q4f16_1-MLC` | 0.79 | 2280 | 3868 | 9534 | 16384 |
 | `webllm/Qwen3.5-9B-q4f16_1-MLC` | 0.83 | 4827 | 6433 | 15638 | 16384 |
 
-Every other local row is below the floor: the two other WebLLM rows, both transformers.js rows and the built-in row.
+Every other local row is below the floor: the two other WebLLM rows and both transformers.js rows.
 
 ### Which device gets a local model above the floor
+
+Chrome with its built-in model answers every call with that model, the first call included, on any device. The built-in row is tier 0 in the ranking, above the cloud. It has no `peakMemoryMB`, so the memory gate passes it. Chrome decides on which device Gemini Nano runs.
+
+If the page has the `LanguageModel` global, the router reads the built-in model as present (`isSupported` in `src/adapters/prompt-api.ts`). It does not ask `LanguageModel.availability()`. In the nano-eval lane, Chrome 158 had the global with the states `unavailable` and `downloadable`. With `unavailable`, a call fails on the built-in model, the router calls the cloud, and the built-in model is skipped for 30 seconds.
+
+The rest of this section is about the WebLLM rows.
 
 The memory gate (`src/memory-budget.ts`) gives a page half of the device memory that the probe reports. Chrome 158 on a Mac with 32 GB reported 32 GB, so the page there got 16384 MB. A desktop browser that reports no memory is taken as 8 GB and gets 4096 MB. Safari on a Mac gets 1500 MB at most.
 
@@ -138,7 +152,9 @@ The memory gate (`src/memory-budget.ts`) gives a page half of the device memory 
 
 - A device that reports 16 GB (a budget of 8192 MB) downloads this model in the background and then answers on the device. Seen in Chrome 158 with the device set to 16 GB.
 - A device that reports 32 GB downloads `webllm/Qwen3.5-4B-q4f16_1-MLC` (2280 MB), the best model that passes the gates there. Seen in Chrome 158 on a Mac with 32 GB: `upgrade` after 51 s, and the next answer came from the 4B model with no thinking text.
-- A device that reports 8 GB, a browser that reports no memory, and Safari stay on the cloud. Board row `ai-router-8gu` records this.
+- A device that reports 8 GB, a browser that reports no memory, and Safari stay on the cloud. Chrome with its built-in model is the exception. The owner decided on 2026-12-09 that this stays so for 1.0 and that the page keeps half of the device memory.
+
+On a Chrome device with the built-in model, the background download still runs: `webllm/Qwen3.5-2B-q4f16_1-MLC` on 16 GB, `webllm/Qwen3.5-4B-q4f16_1-MLC` on 32 GB. The choice of the download (`pickPrepTargets` in `src/prep-targets.ts`) leaves the built-in row out and does not compare a target with it. With the default `localPreference: 'latency'`, the built-in model ranks above a cached WebLLM model, so the downloaded model does not serve. With `localPreference: 'quality'`, the 4B model (0.79) serves after its download, and the 2B model (0.55) does not. `tests/nano-above-floor.test.ts` states each case.
 
 The measurement, on 2026-12-05:
 
@@ -150,9 +166,20 @@ The measurement, on 2026-12-05:
 
 The measurement is from one machine. A GPU of another vendor can need a different amount. The memory grows with the length of the prompt by more than the key-value cache (the memory that holds the context) explains: about 310 MB for 3200 more tokens.
 
+A second measurement, on 2026-12-09 (`docs/lanes/measure-peak.md`), used the same machine and method, with a sample every 500 ms and 31 runs:
+
+- `webllm/Qwen3.5-2B-q4f16_1-MLC` at a prompt of 4096 tokens: 4083 to 4201 MB in the prompt phase, median 4084 MB. The row keeps 4324 MB, the value at 6037 tokens. That is above the prompt phase at 4096 tokens.
+- `webllm/Qwen3.5-0.8B-q4f16_1-MLC` at 3983 tokens and a window of 4096: the highest sample was 2884 MB. The row holds that number now, as `measured`. The value after the answer, extrapolated to 4096 tokens, is about 2822 MB. The sum of the lifetime peaks of every process was at most 3917 MB.
+- The memory grows by about 102 MB per 1000 prompt tokens. `kvBytesPerCtxToken` (12288 bytes) gives 12 MB per 1000 tokens. So the gate adds too little for a long prompt.
+
+Two findings are not in any row:
+
+- The load spike. While the 2B model loads, the page process holds 2.7 to 4.1 GB for a few seconds, before the prompt. A lower bound for the top of that spike was above 4096 MB in 18 of 23 loads. It was above 4324 MB in 14 of them, up to 5035 MB. The samples miss the top of the spike, so its true size is not known. The spike of the 0.8B model stays under its prompt phase.
+- The growth across calls. In one load of the 2B model, each call of 4096 tokens left about 375 MB more, with no end in eight calls. After eight calls the browser held 6726 MB. The router showed the same growth as MLC called directly. The gate counts one call. Board row `ai-router-6u7` records this.
+
 The Qwen3.5 models are hybrids. Only every fourth layer keeps a key-value cache, as `layer_types` in the `config.json` of each model says. The memory rule counts those layers only. That gives 12288 bytes per token for the 0.8B and 2B rows and 32768 for the 4B and 9B rows.
 
-The extrapolated numbers err on the high side. The rule gives 5593 MB for the 2B row. One run loaded a second model beside the 2B model at a window of 16384, and that added about 6700 MB. By the target rule that model was `webllm/Qwen3.5-4B-q4f16_1-MLC`, for which the rule gives 9534 MB. The rows of Phi-4-mini, Qwen3.5-4B and Qwen3.5-9B keep the extrapolated numbers until a person measures them. With those numbers, the two 4B rows need a device that reports 32 GB. The 9B row is no download target in Chrome: it needs a GPU buffer of 6433 MiB, and Chrome 158 states a largest buffer of 4096 MiB.
+The extrapolated numbers err on the high side. The rule gives 5593 MB for the 2B row and 4126 MB for the 0.8B row. One run loaded a second model beside the 2B model at a window of 16384, and that added about 6700 MB. By the target rule that model was `webllm/Qwen3.5-4B-q4f16_1-MLC`, for which the rule gives 9534 MB. The rows of Phi-4-mini, Qwen3.5-4B and Qwen3.5-9B keep the extrapolated numbers until a person measures them. With those numbers, the two 4B rows need a device that reports 32 GB. The 9B row is no download target in Chrome: it needs a GPU buffer of 6433 MiB, and Chrome 158 states a largest buffer of 4096 MiB.
 
 ### Thinking text
 
@@ -198,7 +225,7 @@ The memory rule is in one file, `scripts/local-memory-rule.ts`. It computes the 
 
 Do not compute the numbers by hand. Run `bun run verify-local-catalogs`. It prints the numbers that the rule expects beside the numbers of the catalog, and flags a difference above 2%. Copy the expected numbers into the row.
 
-One field of a WebLLM row is an exception: `sizeMB`. It holds the size of the weights repository on Hugging Face, which is the download a user pays for. The rule expects 85% of the GPU memory instead, which is far more for every row of today. `vramMB`, `peakMemoryMB` and `kvBytesPerCtxToken` of a WebLLM row follow the rule.
+One field of a WebLLM row is an exception: `sizeMB`. It holds the size of the weights repository on Hugging Face, which is the download a user pays for. The rule expects 85% of the GPU memory instead, which is far more for every row of today. `vramMB`, `peakMemoryMB` and `kvBytesPerCtxToken` of a WebLLM row follow the rule. The exception is `peakMemoryMB` of a row whose `peakMemoryConfidence` is `measured`: it holds the number that a person measured in a browser.
 
 If a transformers.js row has two builds, write the memory numbers of the larger build.
 
@@ -216,7 +243,7 @@ Both scripts print what they find and write no file.
 
 The memory check needs the `config.json` of the base model. A gated repository answers 401 or 403 without a token, and the row then counts as not checked. The last line of the output states how many rows the memory check ran for. With an unchecked row and no failed check, the script exits with code 3. `bun run verify-local-catalogs --allow-unchecked` accepts unchecked rows. No row is unchecked today.
 
-The script exits with code 1 today. It flags `sizeMB` of all six WebLLM rows, for the reason given in the section on the memory numbers. Every other check passes. The flag stays until the size constant of the rule is corrected.
+The script exits with code 1 today, with 8 failed checks. It flags `sizeMB` of all six WebLLM rows, for the reason given in the section on the memory numbers. The flag stays until the size constant of the rule is corrected. It also flags `peakMemoryMB` of the two measured rows, `webllm/Qwen3.5-0.8B-q4f16_1-MLC` and `webllm/Qwen3.5-2B-q4f16_1-MLC`. A measured number is not the number of the rule. Every other check passes.
 
 `verify-catalogs` needs the provider keys in the environment, so it is a manual step before a release.
 
