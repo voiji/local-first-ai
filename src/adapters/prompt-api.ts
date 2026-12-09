@@ -1,6 +1,7 @@
 import type { LanguageModelV4 } from '@ai-sdk/provider';
 import type { BrowserAIProvider } from '@browser-ai/core';
 import { getBuiltInModelState } from '../dom-glue';
+import { LocalEngineUnusableError } from '../errors';
 import type { RegistryEntry } from '../registry';
 import { LOCAL_CATALOGS } from './local-catalogs';
 import { createEnginePackage } from './serial-model';
@@ -10,6 +11,39 @@ import type { LanguageModelBuilder, LocalAdapter } from './types';
 const catalog: readonly RegistryEntry[] = LOCAL_CATALOGS['prompt-api'];
 
 const ENGINE = 'prompt-api';
+
+/**
+ * A call to the built-in model while Chrome does not report it `available`.
+ * The router does not offer the model then, but two calls still reach it: a
+ * call pinned to `prompt-api/text`, and a call of a router whose snapshot was
+ * built by hand with `promptApi: true`. Without this refusal, such a call
+ * waits in `LanguageModel.create()` for a download of about 4 GB.
+ *
+ * `state` is what `LanguageModel.availability()` reported, or `unsupported`
+ * and `unknown` when it reported nothing the adapter reads (see
+ * `getBuiltInModelState`). It is a `LocalEngineUnusableError`, so
+ * `isLocalRefusal` holds, the router marks no health for it, and failover
+ * moves to the next candidate at once. Unlike its parent, a reload is not what
+ * clears it: the next call asks Chrome again.
+ */
+export class BuiltInModelNotReadyError extends LocalEngineUnusableError {
+  constructor(public readonly state: string) {
+    super(ENGINE, undefined);
+    this.message = `ai-router: Chrome reports the built-in model '${state}', not 'available', so the call does not wait for it`;
+    this.name = 'BuiltInModelNotReadyError';
+  }
+}
+
+/**
+ * Rejects unless Chrome reports the built-in model `available` now. A call
+ * asks this after the package loads, so an absent package is named first:
+ * building the provider model opens no session, and only its call does.
+ */
+async function assertOnDevice(): Promise<void> {
+  const state = await getBuiltInModelState();
+  if (state.isErr()) throw new BuiltInModelNotReadyError(state.error);
+  if (state.value !== 'available') throw new BuiltInModelNotReadyError(state.value);
+}
 
 /** What the adapter reads from `@browser-ai/core`, the provider package. */
 export type PromptApiPackage = Pick<typeof import('@browser-ai/core'), 'createBrowserAI'>;
@@ -70,11 +104,15 @@ export function createPromptApiAdapter(importer: () => Promise<PromptApiPackage>
       supportedUrls: SUPPORTED_URLS,
       doGenerate: async (options) => {
         enginePackage.assertImported();
-        return (await model()).doGenerate(options);
+        const provided = await model();
+        await assertOnDevice();
+        return provided.doGenerate(options);
       },
       doStream: async (options) => {
         enginePackage.assertImported();
-        return (await model()).doStream(options);
+        const provided = await model();
+        await assertOnDevice();
+        return provided.doStream(options);
       },
     };
   };
