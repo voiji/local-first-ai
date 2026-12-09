@@ -6,7 +6,7 @@ import {
   type CapabilityMismatchEvent,
   type Config,
   type ControlCurrent,
-  InvalidProviderConfigError,
+  InvalidConfigError,
   DEFAULT_MIN_LOCAL_QUALITY as PUBLIC_DEFAULT_MIN_LOCAL_QUALITY,
   RouterError,
   type UpgradeEvent,
@@ -885,8 +885,10 @@ describe('the floor through aiRouter()', () => {
     it('rejects an override outside 0 to 1', () => {
       const r = aiRouter({ providers: withCloudAndWebllm }, opts);
 
-      expect(() => r.control.with({ minLocalQuality: 1.01 })).toThrow(InvalidProviderConfigError);
-      expect(() => r.control.with({ minLocalQuality: -0.01 })).toThrow(InvalidProviderConfigError);
+      expect(() => r.control.with({ minLocalQuality: 1.01 })).toThrow(InvalidConfigError);
+      expect(() => r.control.with({ minLocalQuality: 1.01 })).toThrow("invalid config at 'minLocalQuality'");
+      expect(() => r.control.with({ minLocalQuality: -0.01 })).toThrow(InvalidConfigError);
+      expect(() => r.control.with({ minLocalQuality: -0.01 })).toThrow("invalid config at 'minLocalQuality'");
     });
   });
 
@@ -894,10 +896,10 @@ describe('the floor through aiRouter()', () => {
     const build = (minLocalQuality: number | string) => () =>
       resolveConfig({ providers: { anthropic: 'sk-test' }, minLocalQuality });
 
-    expect(build(1.01)).toThrow(InvalidProviderConfigError);
-    expect(build(-0.01)).toThrow(InvalidProviderConfigError);
-    expect(build(Number.NaN)).toThrow(InvalidProviderConfigError);
-    expect(build('0.5')).toThrow(InvalidProviderConfigError);
+    for (const bad of [1.01, -0.01, Number.NaN, '0.5']) {
+      expect(build(bad)).toThrow(InvalidConfigError);
+      expect(build(bad)).toThrow("invalid config at 'minLocalQuality'");
+    }
     expect(build(0)).not.toThrow();
     expect(build(1)).not.toThrow();
   });

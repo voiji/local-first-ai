@@ -4,10 +4,10 @@ import { buildContextOf } from './adapters/build-context';
 import { isLocalEngineId, takesWorker } from './adapters/local-catalogs';
 import type { BuildContext, LanguageModelBuilder, LocalAdapterId, LocalEngines } from './adapters/types';
 import { type AvailabilitySnapshot, canLoad, isAvailable, NO_AVAILABILITY } from './availability';
-import { parseConfig, type ResolvedConfig, resolveConfig } from './config';
+import { parseConfig, type ResolvedConfig, refuseUnknownConfigKeys, refuseUnknownKey, resolveConfig } from './config';
 import { type CrossTab, withCrossTab } from './cross-tab';
 import { addConnectionChangeListener, getNavigatorConnection } from './dom-glue';
-import { InvalidProviderConfigError, isLocalRefusal, LocalEngineUnusableError } from './errors';
+import { InvalidConfigError, InvalidProviderConfigError, isLocalRefusal, LocalEngineUnusableError } from './errors';
 import {
   type AttemptAbortedEvent,
   type AttemptEvent,
@@ -33,7 +33,7 @@ import { createPrepare, type Prepare, type PrepareDeps, type PrepareStatus } fro
 import { type RankContext, resolveScore } from './quality';
 import type { RegistryEntry } from './registry';
 import { createRouter, DEFAULT_LOCAL_STALL_MS, type RouterConfig, type RouterDeps } from './router';
-import type { Config } from './schemas';
+import { CONFIG_KEYS, type Config } from './schemas';
 import { createSignal, type Signal } from './signal';
 import { type ModelId, modelId } from './types/branded';
 
@@ -55,6 +55,7 @@ export {
   type ErrorClass,
   FailedFinishError,
   type FloorHold,
+  InvalidConfigError,
   InvalidProviderConfigError,
   type LocalCallPhase,
   LocalCallSlowError,
@@ -326,14 +327,14 @@ export interface AiRouterOptions {
    * `WebWorkerMLCEngineHandler`); they are NOT interchangeable.
    * `'prompt-api'` takes no Worker: Chrome runs Gemini Nano in its own
    * process. The type has no `'prompt-api'` key, and from JavaScript one
-   * throws `InvalidProviderConfigError` at construction.
+   * throws `InvalidConfigError` at construction.
    *
    * A Worker runs one model per page. Once a Worker of an engine holds
    * a model, every other model of that engine is refused with
    * `LocalWorkerHeldError` until the page reloads.
    *
    * A Worker for an engine that is not in `providers.local` throws
-   * `InvalidProviderConfigError` at construction.
+   * `InvalidConfigError` at construction.
    */
   readonly localWorkers?: Readonly<Partial<Record<LocalAdapterId, Worker>>>;
 
@@ -347,6 +348,22 @@ export interface AiRouterOptions {
     readonly clock?: Pick<RouterDeps, 'now' | 'setTimer'>;
   };
 }
+
+/**
+ * The keys that `aiRouter()` takes in its options, one entry per key of
+ * `AiRouterOptions`. The mapped type makes the list name every key: a key added
+ * to `AiRouterOptions` is a compile error here until it is listed, and a key
+ * listed here that the interface lacks is one too.
+ */
+const AI_ROUTER_OPTION_ENTRIES: { readonly [K in keyof AiRouterOptions]-?: true } = {
+  availability: true,
+  loadEngine: true,
+  crossTab: true,
+  prep: true,
+  localWorkers: true,
+  internals: true,
+};
+const AI_ROUTER_OPTION_KEYS: readonly string[] = Object.keys(AI_ROUTER_OPTION_ENTRIES);
 
 /**
  * Every `Config` field a child may override, each one present. The mapped
@@ -399,6 +416,8 @@ function childConfig(parent: Config, overrides: Partial<Config>): Config {
  * refuses it with the public error class.
  */
 function snapshotConfig(input: Config): Config {
+  // Before the parse, which would drop an unknown key with no error.
+  refuseUnknownConfigKeys(input);
   const parsed = parseConfig(input);
   return parsed.success ? parsed.output : input;
 }
@@ -490,13 +509,13 @@ function assertLocalWiring(local: LocalEngines, opts: AiRouterOptions): void {
     if (worker === undefined) continue;
     // Before the check of providers.local: passing the engine would not make its Worker usable.
     if (isLocalEngineId(id) && !takesWorker(id)) {
-      throw new InvalidProviderConfigError(
+      throw new InvalidConfigError(
         'localWorkers',
         `a Worker is given for the engine '${id}', which takes no Worker. Drop the Worker.`,
       );
     }
     if (!(isLocalEngineId(id) && local.has(id))) {
-      throw new InvalidProviderConfigError(
+      throw new InvalidConfigError(
         'localWorkers',
         `a Worker is given for the engine '${id}', which is not in providers.local. Pass the engine in providers.local, or drop the Worker.`,
       );
@@ -507,6 +526,7 @@ function assertLocalWiring(local: LocalEngines, opts: AiRouterOptions): void {
 export function aiRouter(input: Config, opts: AiRouterOptions = {}): { model: LanguageModelV4; control: Control } {
   const written = snapshotConfig(input);
   const resolved = resolveConfig(written);
+  refuseUnknownKey(opts, AI_ROUTER_OPTION_KEYS);
   assertLocalWiring(resolved.localEngines, opts);
   const initial = opts.availability ?? NO_AVAILABILITY;
   // Live snapshot — cachedModels is mutated when prep completes so the
@@ -675,7 +695,8 @@ function buildModelAndControl(
  * so a child throws what a fresh router with the same configuration
  * throws: `EmptyCandidatePoolError` for `privacy: 'local'` with no local
  * engine, `MissingPinnedModelError` for an unknown pin,
- * `InvalidProviderConfigError` for a value the schema rejects.
+ * `InvalidConfigError` for a value the schema rejects (`InvalidProviderConfigError`
+ * inside `providers`).
  *
  * Only the routing fields of the resolved child are used. The registry,
  * the provider clients and the health records are built once per
@@ -686,6 +707,10 @@ function withOverrides(
   parent: Config,
   overrides: Partial<Config>,
 ): { model: LanguageModelV4; control: Control } {
+  // `childConfig` reads the known fields only, so an unknown key is refused
+  // here, on the caller's own object. `providers` is a known key: a child keeps
+  // the parent's, and saying so is board row ai-router-any.
+  refuseUnknownKey(overrides, CONFIG_KEYS);
   // Copied like the root's configuration: the caller's override object (a
   // `quality` record, say) is read now and never again.
   const raw = snapshotConfig(childConfig(parent, overrides));

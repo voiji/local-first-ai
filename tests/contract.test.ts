@@ -15,6 +15,7 @@ import {
   classifyError,
   EmptyCandidatePoolError,
   type ErrorClass,
+  InvalidConfigError,
   InvalidProviderConfigError,
   MissingPinnedModelError,
   NoProvidersError,
@@ -106,9 +107,10 @@ describe('DESIGN.md§51 — candidates entry shape', () => {
 });
 
 describe('DESIGN.md§148-156 — error classes', () => {
-  it('exports the four construction-time error classes', () => {
+  it('exports the five construction-time error classes', () => {
     // Sanity: the classes are reachable.
     expect(NoProvidersError).toBeDefined();
+    expect(InvalidConfigError).toBeDefined();
     expect(InvalidProviderConfigError).toBeDefined();
     expect(MissingPinnedModelError).toBeDefined();
     expect(EmptyCandidatePoolError).toBeDefined();

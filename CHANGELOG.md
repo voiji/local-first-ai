@@ -12,7 +12,7 @@ This change came before the release. It breaks code written against the earlier 
 
 - `providers.local` takes the engines, not flags: `local: [webllm, transformersJs, promptApi]`, with `webllm` from `ai-router/webllm`, `transformersJs` from `ai-router/transformers-js` and `promptApi` from `ai-router/prompt-api`. `local: true`, an object of flags, and any other value throw `InvalidProviderConfigError`, and the message names the subpath import. The type `LocalProviderConfig` is removed. The new public types are `LocalEngine` (its members are internal) and `LocalEngineId`.
 - The core entries (`ai-router`, `ai-router/registry`, `ai-router/svelte`) import no engine package. Before, a browser bundle of an application with no engine package failed to build, with `Could not resolve` for each of the four engine packages. Now a bundle holds only the engines it imports.
-- `probeBrowser({ local })` takes the same list of engines and asks only those. The snapshot names them in `probedEngines`. `aiRouter()` throws `InvalidProviderConfigError` when that snapshot did not ask an engine of `providers.local`, when `localWorkers` gives a Worker to an engine that is not in `providers.local`, and when it gives one to `prompt-api`, which takes no Worker.
+- `probeBrowser({ local })` takes the same list of engines and asks only those. The snapshot names them in `probedEngines`. `aiRouter()` throws `InvalidProviderConfigError` when that snapshot did not ask an engine of `providers.local`. It throws `InvalidConfigError` when `localWorkers` gives a Worker to an engine that is not in `providers.local`, and when it gives one to `prompt-api`, which takes no Worker.
 - `createCacheProbe`, `CacheProbe` and `CacheProbeOpts` are removed. `probeBrowser({ local, webllmCandidates })` asks about a shorter list of WebLLM models.
 
 ### Breaking: the `github` provider key is removed
@@ -26,6 +26,24 @@ This change came before the release. It breaks code written against the earlier 
 This change came before the release. It breaks code written against the earlier builds of 1.0.0.
 
 - A key of `providers` that the router does not know throws `InvalidProviderConfigError` at construction. Examples are a misspelled `anthropc` and the removed `github`. The message names the key and lists the accepted keys. Before, the schema dropped such a key with no error. The router then answered from the other providers, or threw `NoProvidersError`, which did not name the key.
+
+### Breaking: an unknown key anywhere in the configuration throws
+
+This change came before the release. It breaks code written against the earlier builds of 1.0.0.
+
+- A key that the router does not know throws at construction, in every object that you pass. In a provider object such as `{ apiKey, baseURL }`, the error is `InvalidProviderConfigError`. At the top level of `config`, in the overrides of `control.with()`, in the options of `aiRouter()` and in the options of `probeBrowser()`, the error is `InvalidConfigError`. `probeBrowser()` rejects its promise with the error.
+- The message names the key with its path, for example `providers.anthropic.baseUrl`, and lists the accepted keys.
+- Before, each of these objects dropped such a key with no error. A misspelled `privacy` gave `privacy: 'any'`, so user text went to a cloud provider. A misspelled `baseURL` sent calls to the endpoint of the provider, past the proxy.
+- A key of the `quality` map that names no model in the catalogs throws `InvalidConfigError`, and the message lists the models of the provider that the key names. A model of a provider that your configuration does not enable is accepted.
+- A key is a key whatever its value: an unknown key written as `undefined` throws too. Inherited names such as `constructor`, and `__proto__` from `JSON.parse`, throw as well. Before, `aiRouter()` dropped them from `providers` too.
+
+### Breaking: an error outside `providers` is `InvalidConfigError`
+
+This change came before the release. It breaks code written against the earlier builds of 1.0.0.
+
+- A configuration error whose path is outside `providers` throws the new class `InvalidConfigError`. Its message is `ai-router: invalid config at '<path>': <message>`. Examples are a misspelled `privcy`, a `minLocalQuality` out of range, a key or a value of the `quality` map, a configuration with no `providers` object, an unknown option of `aiRouter()` or `probeBrowser()`, and a wrong `localWorkers`. Before, these threw `InvalidProviderConfigError` with the message `invalid config for provider '<path>'`, also for a path that is no provider.
+- An error inside `providers` still throws `InvalidProviderConfigError`, with the same message. That is a provider key, a provider value or object, a placeholder API key and `providers.local`. The two checks of `local` outside the configuration throw it too: a snapshot that did not ask an engine of `providers.local`, and the `local` option of `probeBrowser()`.
+- `InvalidProviderConfigError` extends `InvalidConfigError`. If your code catches `InvalidProviderConfigError` for a value outside `providers`, for example `minLocalQuality`, catch `InvalidConfigError`. One `catch` of `InvalidConfigError` takes both classes.
 
 ### What's in 1.0.0
 
@@ -156,7 +174,7 @@ Values:
 
 - The entry: `aiRouter`.
 - Probes: `probeBrowser`, `probeDevice`, `allWebllmSuffixes`, `NO_AVAILABILITY`, `NO_DEVICE`.
-- Errors: `RouterError`, `NoProvidersError`, `InvalidProviderConfigError`, `MissingPinnedModelError`, `EmptyCandidatePoolError`, `LocalEngineUnusableError`, `LocalWorkerHeldError`, `LocalMemoryBudgetError`, `LocalCallStalledError`, `LocalEngineHeldError`, `LocalCallSlowError`, `FailedFinishError`, and the function `classifyError`.
+- Errors: `RouterError`, `NoProvidersError`, `InvalidConfigError`, `InvalidProviderConfigError`, `MissingPinnedModelError`, `EmptyCandidatePoolError`, `LocalEngineUnusableError`, `LocalWorkerHeldError`, `LocalMemoryBudgetError`, `LocalCallStalledError`, `LocalEngineHeldError`, `LocalCallSlowError`, `FailedFinishError`, and the function `classifyError`.
 - Defaults: `DEFAULT_MIN_LOCAL_QUALITY`, `DEFAULT_LOCAL_STALL_MS`, `DEFAULT_MIN_LOCAL_TOKENS_PER_SECOND`.
 - Coordination between tabs: `createBrowserCrossTab`, `createMemoryCrossTabHub`, `withCrossTab`, `NO_CROSS_TAB`.
 - Model ids: `modelId`, `modelIdOrThrow`.

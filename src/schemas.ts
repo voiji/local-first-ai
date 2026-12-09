@@ -47,7 +47,9 @@ export interface ProviderApiConfig {
  */
 export const AnyNumberSchema = v.union([v.number(), v.nan()]);
 
-const ProviderApiConfigSchemaImpl = v.object({
+// Strict: a key it does not name fails the parse. `resolveConfig` names the
+// key before the parse runs (`refuseUnknownConfigKeys` in src/config.ts).
+const ProviderApiConfigSchemaImpl = v.strictObject({
   apiKey: v.pipe(v.string(), v.minLength(1)),
   // Accept absolute URLs (server-side, full origin) AND relative paths
   // (browser-side proxy pattern: `/api/anthropic-proxy`). See
@@ -64,6 +66,8 @@ const ProviderApiConfigSchemaImpl = v.object({
   ),
 });
 export const ProviderApiConfigSchema: v.GenericSchema<ProviderApiConfig> = ProviderApiConfigSchemaImpl;
+/** The keys that a provider object accepts, read from its schema. */
+export const PROVIDER_API_KEYS: readonly string[] = Object.keys(ProviderApiConfigSchemaImpl.entries);
 const _checkProviderApiConfig: IsEqual<v.InferOutput<typeof ProviderApiConfigSchemaImpl>, ProviderApiConfig> = true;
 
 const CloudProviderSchema = v.union([v.pipe(v.string(), v.minLength(1)), ProviderApiConfigSchema]);
@@ -278,10 +282,13 @@ const ProvidersEntries = {
 /** The keys that `providers` accepts, in the order the schema names them. */
 export const PROVIDER_KEYS: readonly string[] = Object.keys(ProvidersEntries);
 
-const ConfigSchemaImpl = v.object({
-  // Strict: a key it does not name fails the parse. `v.object` drops such a
-  // key in silence, so a misspelled provider served nothing and said nothing.
-  // `resolveConfig` names the key before the parse runs (`unknownProviderKey`).
+// Strict at both levels: a key it does not name fails the parse. `v.object`
+// drops such a key in silence, so a misspelled `privacy` sent text to the cloud
+// and a misspelled provider served nothing. Valibot treats a key as known when
+// `key in entries` is true, so an inherited name such as `constructor` passes a
+// strict object. `refuseUnknownConfigKeys` in src/config.ts reads the caller's
+// own keys before the parse, refuses those names too, and names the key.
+const ConfigSchemaImpl = v.strictObject({
   providers: v.strictObject(ProvidersEntries),
   privacy: v.exactOptional(v.picklist(['local', 'any'])),
   costCeiling: v.exactOptional(v.picklist(['standard', 'high'])),
@@ -294,6 +301,8 @@ const ConfigSchemaImpl = v.object({
   minLocalTokensPerSecond: v.exactOptional(v.pipe(v.number(), v.finite(), v.minValue(0))),
 });
 export const ConfigSchema: v.GenericSchema<Config> = ConfigSchemaImpl;
+/** The keys that the top level of the configuration accepts, read from its schema. */
+export const CONFIG_KEYS: readonly string[] = Object.keys(ConfigSchemaImpl.entries);
 const _checkConfig: IsEqual<v.InferOutput<typeof ConfigSchemaImpl>, Config> = true;
 
 /**

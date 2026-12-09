@@ -7,7 +7,7 @@ import type { AvailabilitySnapshot } from '../src/availability';
 import { resolveConfig } from '../src/config';
 import {
   FailedFinishError,
-  InvalidProviderConfigError,
+  InvalidConfigError,
   LocalCallSlowError,
   LocalCallStalledError,
   LocalEngineHeldError,
@@ -665,15 +665,16 @@ describe('step B: the configuration key and the public names', () => {
   });
 
   it('localStallMs below 0, or not finite, is refused', () => {
-    expect(() => resolveConfig({ ...CLOUD_ONLY, localStallMs: -1 })).toThrow(InvalidProviderConfigError);
-    expect(() => resolveConfig({ ...CLOUD_ONLY, localStallMs: Number.POSITIVE_INFINITY })).toThrow(
-      InvalidProviderConfigError,
-    );
+    for (const bad of [-1, Number.POSITIVE_INFINITY]) {
+      expect(() => resolveConfig({ ...CLOUD_ONLY, localStallMs: bad })).toThrow(InvalidConfigError);
+      expect(() => resolveConfig({ ...CLOUD_ONLY, localStallMs: bad })).toThrow("invalid config at 'localStallMs'");
+    }
   });
 
   it('a with() child takes the key, and the package exports the error class', () => {
     const { control } = publicApi.aiRouter({ ...CLOUD_ONLY, localStallMs: 5_000 });
-    expect(() => control.with({ localStallMs: -5 })).toThrow(InvalidProviderConfigError);
+    expect(() => control.with({ localStallMs: -5 })).toThrow(InvalidConfigError);
+    expect(() => control.with({ localStallMs: -5 })).toThrow("invalid config at 'localStallMs'");
     expect(() => control.with({ localStallMs: 1_000 })).not.toThrow();
     expect(publicApi.LocalCallStalledError).toBe(LocalCallStalledError);
   });
@@ -868,12 +869,16 @@ describe('step C: the speed floor', () => {
   it('the configuration key, the default and the public names', () => {
     const cloudOnly = { providers: { anthropic: 'sk-ant-test' } };
     expect(resolveConfig({ ...cloudOnly, minLocalTokensPerSecond: 3 }).minLocalTokensPerSecond).toBe(3);
-    expect(() => resolveConfig({ ...cloudOnly, minLocalTokensPerSecond: -1 })).toThrow(InvalidProviderConfigError);
+    expect(() => resolveConfig({ ...cloudOnly, minLocalTokensPerSecond: -1 })).toThrow(InvalidConfigError);
+    expect(() => resolveConfig({ ...cloudOnly, minLocalTokensPerSecond: -1 })).toThrow(
+      "invalid config at 'minLocalTokensPerSecond'",
+    );
     expect(publicApi.DEFAULT_MIN_LOCAL_TOKENS_PER_SECOND).toBe(1);
     expect(publicApi.LocalCallSlowError).toBe(LocalCallSlowError);
     const { control } = publicApi.aiRouter({ ...cloudOnly, minLocalTokensPerSecond: 3 });
     expect(control.slow.get()).toEqual([]);
-    expect(() => control.with({ minLocalTokensPerSecond: -2 })).toThrow(InvalidProviderConfigError);
+    expect(() => control.with({ minLocalTokensPerSecond: -2 })).toThrow(InvalidConfigError);
+    expect(() => control.with({ minLocalTokensPerSecond: -2 })).toThrow("invalid config at 'minLocalTokensPerSecond'");
   });
 });
 

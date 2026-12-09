@@ -246,11 +246,12 @@ The `examples/` directory has one file for each pattern.
 `aiRouter()` throws at once on a wrong configuration:
 
 - `NoProvidersError`: no provider is configured.
-- `InvalidProviderConfigError`: a value has the wrong shape, a key is empty, or a key is a placeholder. A key of `providers` that the router does not know throws it too, for example a misspelled `anthropc` or the removed `github`. The message names the key and lists the accepted keys. Four cases are about the local engines:
-  - `providers.local` is not a list of engines, for example `true`, an object of flags, or an `undefined` entry from a misspelled import. The message names the subpath import.
-  - The snapshot came from `probeBrowser` and did not ask an engine of `providers.local`. The message names the engine. Pass the same list to `probeBrowser({ local })`.
+- `InvalidConfigError`: a value outside `providers` has the wrong shape or range, or a key is unknown. Examples are a misspelled `privcy`, a `minLocalQuality` above 1, and a configuration with no `providers` object. The check covers the top level of `config`, the overrides of `with()`, the options of `aiRouter()` and the options of `probeBrowser()`. A key of the `quality` map that names no model in the catalogs throws it too. The message starts with `ai-router: invalid config at '<path>'`. For an unknown key, it names the key and lists the accepted keys. Two cases are about the local engines:
   - `localWorkers` gives a Worker to an engine that is not in `providers.local`. The message names the engine.
   - `localWorkers` gives a Worker to `prompt-api`, which takes no Worker. The message names the engine.
+- `InvalidProviderConfigError`: a value inside `providers` has the wrong shape, a key is empty, or a key is a placeholder. A key that the router does not know in `providers` or in a provider object throws it too, for example a misspelled `anthropc` or `baseUrl`, or the removed `github`. The message starts with `ai-router: invalid config for provider '<path>'`. It extends `InvalidConfigError`, so a `catch` of `InvalidConfigError` takes both. Two cases are about the local engines:
+  - `providers.local` is not a list of engines, for example `true`, an object of flags, or an `undefined` entry from a misspelled import. The message names the subpath import.
+  - The snapshot came from `probeBrowser` and did not ask an engine of `providers.local`. The message names the engine. Pass the same list to `probeBrowser({ local })`.
 - `MissingPinnedModelError`: no configured provider serves the pinned id.
 - `EmptyCandidatePoolError`: two cases. The first is `privacy: 'local'` with no local engine turned on. The second is a configuration whose providers have no model in the catalogs. Today that is `hyperbolic` or `sambanova` alone.
 

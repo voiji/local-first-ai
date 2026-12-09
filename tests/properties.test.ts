@@ -2,7 +2,7 @@ import { describe, expect, it } from 'bun:test';
 import * as fc from 'fast-check';
 import { canLoad, isAvailable, NO_AVAILABILITY } from '../src/availability';
 import { resolveConfig } from '../src/config';
-import { EmptyCandidatePoolError, InvalidProviderConfigError, NoProvidersError } from '../src/errors';
+import { EmptyCandidatePoolError, InvalidConfigError, NoProvidersError } from '../src/errors';
 import { filterEligible } from '../src/pipeline/policy';
 import { rankByTier } from '../src/pipeline/ranking';
 import { resolveScore } from '../src/quality';
@@ -209,7 +209,7 @@ describe('properties: resolveConfig totality', () => {
           // arbitrary produced an input the schema didn't anticipate.
           if (
             !(err instanceof NoProvidersError) &&
-            !(err instanceof InvalidProviderConfigError) &&
+            !(err instanceof InvalidConfigError) &&
             !(err instanceof EmptyCandidatePoolError)
           ) {
             throw err;
