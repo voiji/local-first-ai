@@ -1,5 +1,6 @@
 import type { LanguageModelV4 } from '@ai-sdk/provider';
 import type { BrowserAIProvider } from '@browser-ai/core';
+import { getBuiltInModelState } from '../dom-glue';
 import type { RegistryEntry } from '../registry';
 import { LOCAL_CATALOGS } from './local-catalogs';
 import { createEnginePackage } from './serial-model';
@@ -86,15 +87,29 @@ export function createPromptApiAdapter(importer: () => Promise<PromptApiPackage>
     catalog,
     builtIn: true,
     /**
-     * The browser has the Prompt API when it has the `LanguageModel` global.
-     * That is the whole test of the provider package too, so it is read here
-     * with no package. An absent package is then not mistaken for a browser
-     * without the API: the entry stays a candidate, and its first call
-     * reports the package by name (`createEnginePackage`).
+     * True only when Chrome reports the built-in model `available`
+     * (`LanguageModel.availability()`). The global alone says that the
+     * browser has the API, not that the model is on the device. In the states
+     * `downloadable` and `downloading`, `LanguageModel.create()` waits for a
+     * download of about 4 GB, and a call must never wait for that. So the
+     * probe reads those states, `unavailable`, an answer it does not know and
+     * a rejection as "not supported", and the router does not offer the model.
+     *
+     * The global is read with no package, as the provider package reads it.
+     * An absent package is then not mistaken for a browser without the API:
+     * the entry stays a candidate, and its first call reports the package by
+     * name (`createEnginePackage`).
+     *
+     * The router does not start the download. Chrome starts it only from
+     * `LanguageModel.create()`, and from a page that has had a user gesture.
+     * The page can do that. A router reads the state once, from the snapshot
+     * it is built with: after the download ends, a new probe and a new router
+     * see the model.
      */
-    isSupported(): boolean {
+    async isSupported(): Promise<boolean> {
       if (enginePackage.refused()) return false;
-      return typeof navigator !== 'undefined' && 'LanguageModel' in globalThis;
+      const state = await getBuiltInModelState();
+      return state.isOk() && state.value === 'available';
     },
     /**
      * Built-in engines have no per-model cache concept — Chrome ships the

@@ -67,6 +67,37 @@ export function getNavigatorConcurrency(): Result<number, 'unavailable'> {
   return v.is(AnyNumberSchema, n) && n > 0 ? Result.ok(n) : Result.err('unavailable');
 }
 
+const BuiltInModelStateSchema = v.picklist(['available', 'downloadable', 'downloading', 'unavailable']);
+
+/**
+ * The states of `LanguageModel.availability()` in Chrome. Only `available`
+ * means that a session opens with no download.
+ */
+export type BuiltInModelState = v.InferOutput<typeof BuiltInModelStateSchema>;
+
+/**
+ * What Chrome says about the built-in model of the Prompt API. It calls the
+ * static `availability()` of the `LanguageModel` global with no options.
+ * Chrome makes the global a class, so it is a function, not an object.
+ *
+ * `'unsupported'`: the page has no `LanguageModel` global with an
+ * `availability()`. `'unknown'`: the call rejects, or its answer is no known
+ * state.
+ */
+export async function getBuiltInModelState(): Promise<Result<BuiltInModelState, 'unsupported' | 'unknown'>> {
+  if (typeof navigator === 'undefined') return Result.err('unsupported');
+  const lm = (globalThis as { LanguageModel?: { availability?: unknown } | null }).LanguageModel;
+  const availability = lm?.availability;
+  if (!v.is(v.function(), availability)) return Result.err('unsupported');
+  try {
+    // Called on the global: a host method throws when it runs with no receiver.
+    const parsed = v.safeParse(BuiltInModelStateSchema, await availability.call(lm));
+    return parsed.success ? Result.ok(parsed.output) : Result.err('unknown');
+  } catch {
+    return Result.err('unknown');
+  }
+}
+
 interface MinimalStorage {
   getItem(key: string): string | null;
   setItem(key: string, value: string): void;

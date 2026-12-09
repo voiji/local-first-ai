@@ -12,7 +12,13 @@ export interface AvailabilitySnapshot {
   readonly device: DeviceCapabilities;
   /** Canonical model IDs known to be cached locally. */
   readonly cachedModels: ReadonlySet<ModelId>;
-  /** Browser exposes the Chrome Built-in Prompt API. Default false. */
+  /**
+   * The built-in model of the Prompt API serves now: Chrome reports it
+   * `available` (`LanguageModel.availability()`). False while it must still
+   * download (`downloadable`, `downloading`), when it is `unavailable`, and
+   * when the page has no API. Default false. A router reads it once, when it
+   * is built.
+   */
   readonly promptApi?: boolean;
   /** Browser supports transformers.js (WebGPU OR WASM). Default false. */
   readonly transformersJs?: boolean;
