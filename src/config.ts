@@ -9,7 +9,15 @@ import {
 } from './errors';
 import { normalizeQuality, type QualityFn } from './quality';
 import { buildRegistry, type Registry } from './registry';
-import { type Config, ConfigSchema, PROVIDER_KEYS, type ProviderApiConfig } from './schemas';
+import {
+  CONFIG_KEYS,
+  type Config,
+  ConfigSchema,
+  PROVIDER_API_KEYS,
+  PROVIDER_KEYS,
+  type ProviderApiConfig,
+  QualityFnSchema,
+} from './schemas';
 import { modelId } from './types/branded';
 
 /** The order of the local engines in the registry, after the cloud providers. */
@@ -90,21 +98,77 @@ export interface ResolvedConfig {
  */
 const CLOUD_PROVIDERS: readonly CloudProviderName[] = CLOUD_ADAPTERS.map((a) => a.id);
 
-/**
- * Only the shape that `unknownProviderKey` reads. Both objects are loose, so
- * the narrowed value is the caller's own object with every key it wrote.
- */
-const RawProvidersSchema = v.looseObject({ providers: v.looseObject({}) });
+/** Any object, read as the caller wrote it: a loose object keeps every own key. */
+const AnyObjectSchema = v.looseObject({});
 
 /**
- * The first key of `providers` that the schema does not accept, read from the
- * caller's input before the parse. The strict object alone is not enough:
- * Valibot treats a key as known when `key in entries` is true, so inherited
- * names such as `constructor` or `__proto__` passed it and were dropped.
+ * The first own key of `input` that `accepted` does not hold. `undefined` when
+ * every key is accepted, and when `input` is no object: the schema then gives
+ * its own error.
+ *
+ * It reads `Object.keys` of the caller's object. A Valibot strict object is not
+ * enough: it treats a key as known when `key in entries` is true, so inherited
+ * names such as `constructor`, and `__proto__` from `JSON.parse`, pass it and
+ * are dropped. A key whose value is `undefined` is still a key.
  */
-function unknownProviderKey(input: unknown): string | undefined {
-  if (!v.is(RawProvidersSchema, input)) return undefined;
-  return Object.keys(input.providers).find((key) => !PROVIDER_KEYS.includes(key));
+export function unknownKey(input: unknown, accepted: readonly string[]): string | undefined {
+  if (!v.is(AnyObjectSchema, input)) return undefined;
+  return Object.keys(input).find((key) => !accepted.includes(key));
+}
+
+/** The message of the error for an unknown key, the same in every place that checks one. */
+function unknownKeyMessage(key: string, accepted: readonly string[]): string {
+  return `unknown key '${key}'. The accepted keys are ${accepted.join(', ')}.`;
+}
+
+/**
+ * Throws `InvalidProviderConfigError` for the first unknown own key of
+ * `input`. The path of the error is `prefix` and the key.
+ */
+export function refuseUnknownKey(input: unknown, accepted: readonly string[], prefix = ''): void {
+  const key = unknownKey(input, accepted);
+  if (key !== undefined) throw new InvalidProviderConfigError(`${prefix}${key}`, unknownKeyMessage(key, accepted));
+}
+
+/** Every model of every provider and local engine that this build knows. */
+const CATALOG_IDS: readonly string[] = [...buildRegistry([...CLOUD_PROVIDERS, ...LOCAL_ENGINE_ORDER]).byId.keys()];
+
+/**
+ * Throws for a key of the record form of `quality` that names no model in the
+ * catalogs. A model of a provider that this configuration does not enable is
+ * accepted: an application that builds `providers` from the keys it has can
+ * keep one `quality` map. The message lists the models of the provider that
+ * the key names, or every model when the key names no provider.
+ */
+function refuseUnknownQualityId(quality: unknown): void {
+  const id = unknownKey(quality, CATALOG_IDS);
+  if (id === undefined) return;
+  const sameProvider = CATALOG_IDS.filter((known) => known.startsWith(`${id.split('/')[0]}/`));
+  const accepted = sameProvider.length > 0 ? sameProvider : CATALOG_IDS;
+  throw new InvalidProviderConfigError(`quality.${id}`, unknownKeyMessage(id, accepted));
+}
+
+/** Only the shape that `refuseUnknownConfigKeys` reads, with every key the caller wrote. */
+const RawConfigSchema = v.looseObject({
+  providers: v.exactOptional(AnyObjectSchema),
+  quality: v.exactOptional(v.unknown()),
+});
+
+/**
+ * Refuses an unknown key anywhere in a configuration, read from the caller's
+ * own object before the parse: the top level, `providers`, a provider object
+ * and the record form of `quality`. `resolveConfig` calls it, and so does the
+ * snapshot of `aiRouter()` and `with()`, whose parse would drop the key first.
+ */
+export function refuseUnknownConfigKeys(input: unknown): void {
+  refuseUnknownKey(input, CONFIG_KEYS);
+  if (!v.is(RawConfigSchema, input)) return;
+  const { providers, quality } = input;
+  refuseUnknownKey(providers, PROVIDER_KEYS, 'providers.');
+  for (const name of CLOUD_PROVIDERS) {
+    refuseUnknownKey(providers?.[name], PROVIDER_API_KEYS, `providers.${name}.`);
+  }
+  if (!v.is(QualityFnSchema, quality)) refuseUnknownQualityId(quality);
 }
 
 /**
@@ -186,13 +250,7 @@ export function parseConfig(input: unknown): v.SafeParseResult<typeof ConfigSche
  * share a tier, so their order decides nothing.
  */
 export function resolveConfig(input: unknown): ResolvedConfig {
-  const unknownKey = unknownProviderKey(input);
-  if (unknownKey !== undefined) {
-    throw new InvalidProviderConfigError(
-      `providers.${unknownKey}`,
-      `unknown key '${unknownKey}'. The accepted keys are ${PROVIDER_KEYS.join(', ')}.`,
-    );
-  }
+  refuseUnknownConfigKeys(input);
   const parsed = parseConfig(input);
   if (!parsed.success) {
     const issue = parsed.issues[0];

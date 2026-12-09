@@ -1,6 +1,7 @@
 import * as v from 'valibot';
 import type { LocalEngine, LocalEngineId } from '../adapters/types';
 import { type AvailabilitySnapshot, NO_AVAILABILITY } from '../availability';
+import { refuseUnknownKey } from '../config';
 import { InvalidProviderConfigError } from '../errors';
 import { buildRegistry } from '../registry';
 import { LocalEnginesSchema } from '../schemas';
@@ -58,6 +59,19 @@ export interface ProbeBrowserOpts {
 }
 
 /**
+ * The keys that `probeBrowser()` takes, one entry per key of
+ * `ProbeBrowserOpts`. The mapped type makes the list name every key, and
+ * refuses a key that the interface lacks.
+ */
+const PROBE_OPTION_ENTRIES: { readonly [K in keyof ProbeBrowserOpts]-?: true } = {
+  local: true,
+  webllmCandidates: true,
+  detectPromptApi: true,
+  detectTransformersJs: true,
+};
+const PROBE_OPTION_KEYS: readonly string[] = Object.keys(PROBE_OPTION_ENTRIES);
+
+/**
  * Whether the browser can run the engine with this id, as the engine itself
  * answers. This file imports no engine package: the engine holds the one
  * import of its package for the page, and this question goes through it. An
@@ -112,7 +126,8 @@ async function isCachedBy(engine: LocalEngine, id: ModelId): Promise<boolean> {
 /**
  * The engines of `opts.local`, each object once. A value that is not a list
  * of engines is refused with the error and the message of the configuration's
- * `providers.local`. A probe and a router differ on one list: two different
+ * `providers.local`. An option that `ProbeBrowserOpts` does not name is
+ * refused with `InvalidProviderConfigError`, and the message names it. A probe and a router differ on one list: two different
  * objects with one id. The probe keeps both and asks each about the cache of
  * its catalog. For transformers.js and the Prompt API it asks the first whether
  * the browser supports it. The router
@@ -120,6 +135,7 @@ async function isCachedBy(engine: LocalEngine, id: ModelId): Promise<boolean> {
  * application hears of it there.
  */
 function enginesToProbe(opts: ProbeBrowserOpts): readonly LocalEngine[] {
+  refuseUnknownKey(opts, PROBE_OPTION_KEYS);
   const parsed = v.safeParse(v.object({ local: LocalEnginesSchema }), opts);
   if (!parsed.success) {
     throw new InvalidProviderConfigError('local', parsed.issues[0]?.message ?? 'local must be a list of engines');

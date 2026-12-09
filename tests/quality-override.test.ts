@@ -163,7 +163,7 @@ describe('resolveConfig with quality', () => {
     expect(() =>
       resolveConfig({
         providers: { anthropic: 'sk-test' },
-        quality: { 'anthropic/x': 1.5 },
+        quality: { 'anthropic/claude-sonnet-5-5': 1.5 },
       }),
     ).toThrow(InvalidProviderConfigError);
   });
@@ -172,7 +172,7 @@ describe('resolveConfig with quality', () => {
     expect(() =>
       resolveConfig({
         providers: { anthropic: 'sk-test' },
-        quality: { 'anthropic/x': -0.1 },
+        quality: { 'anthropic/claude-sonnet-5-5': -0.1 },
       }),
     ).toThrow(InvalidProviderConfigError);
   });
