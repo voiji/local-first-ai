@@ -10,7 +10,7 @@ The task: refuse an unknown key in `providers`. Before this lane, `ConfigSchemaI
 - `src/config.ts`: `PROVIDER_KEYS` is the list of accepted keys: the ids of `CLOUD_ADAPTERS`, then `local`. `resolveConfig` turns the issue of an unknown key into `InvalidProviderConfigError`. The message is, for example: `ai-router: invalid config for provider 'providers.anthropc': unknown key 'anthropc'. The accepted keys are anthropic, openai, google, openrouter, groq, cerebras, nvidia, sambanova, hyperbolic, mistral, local.`
 - `src/errors.ts` did not change. The constructor `(provider, message)` carries the path and the message. The class and its prefix are as before.
 - `github` has no special case. It gets the error of any unknown key.
-- Docs: the `github` line of `CHANGELOG.md` says the key now throws `InvalidProviderConfigError`. A new breaking entry in `CHANGELOG.md` describes the unknown-key error. The error list of `README.md` and the construction errors of `docs/DESIGN.md` name the case. `README.md` said "Three cases are about the local engines" and listed four. The edited sentence now says four.
+- Docs: the `github` line of `CHANGELOG.md` says the key now throws `InvalidProviderConfigError`. A new breaking entry in `CHANGELOG.md` describes the unknown-key error. The error list of `README.md` and the construction errors of `docs/DESIGN.md` name the case. `README.md` said "Three cases are about the local engines" and listed four. The edited sentence now says four. `docs/ENGINES.md` item 5 says that `providers` is strict and that the top level still drops unknown keys.
 
 ### Tests
 
@@ -32,6 +32,15 @@ New tests, all in `tests/config.test.ts`:
 - An unknown key through `aiRouter()` throws. This is the path where `snapshotConfig` parses first, and the parse used to return the configuration with the key already removed.
 
 With `src/schemas.ts` back on `v.object`, the five tests of the refusal fail (measured: 26 pass, 5 fail). The tests that guard old behavior pass with and without the change. The property tests of `tests/arbitraries.ts` pass in the full suite.
+
+## After the review
+
+The parent applied the findings of the review (`pr-review-toolkit:code-reviewer`) in one commit:
+
+- `PROVIDER_KEYS` moved to `src/schemas.ts`. It is `Object.keys` of the entries that the strict object takes, so the error cannot list a key that the schema refuses, and it cannot leave out a key that the schema takes. The test compares it, as a set, with the ids of `CLOUD_ADAPTERS` and `local`.
+- Valibot 1.4.0 treats a key as known when `key in entries` is true. Inherited names such as `constructor`, `toString` and `__proto__` (from `JSON.parse`) passed the strict object and were dropped. `resolveConfig` now reads the caller's own keys of `providers` before the parse (`unknownProviderKey`) and throws the unknown-key error for any key outside `PROVIDER_KEYS`. A test covers those names.
+- The branch that read the `strict_object` issue is removed. The check before the parse covers every unknown key, so the branch no longer depends on `providers` being the one strict object. An unknown key now wins over a bad value of a known key. Both inputs throw `InvalidProviderConfigError`.
+- The sections below describe the branch as the lane first wrote it. Lines 28, 30, 39 and 47 refer to the removed `strict_object` check.
 
 ## Seam-scan answers
 
@@ -114,18 +123,15 @@ Two `v.object` schemas are not user configuration, and dropping a key there is c
 
 ## Deviations from the brief
 
-- `docs/ENGINES.md:20` says "`ConfigSchema` uses `v.object`, which removes unknown keys without an error". After this lane, that is true of the top level and false of `providers`. The file is outside the allowlist, so the lane did not edit it.
 - `tests/config.test.ts` also gained two tests that the brief did not list (`providers: 5` and `<root>`). The scoped mutation run showed that the new branch needed the first. The second covers an existing fallback.
 
 ## Left undone
 
 - The out-of-scope list above. A misspelled key is dropped with no error in five places: the top level of the configuration, a provider object, `with()` overrides, `AiRouterOptions` and the options of `probeBrowser`. A `quality` key that names no model is kept with no error. -> dismissed: owed under ## Board changes owed (docs/lanes/strict-providers.md)
 - A provider key written as `undefined` throws, and the brief expected it not to. -> dismissed: owed under ## Board changes owed (docs/lanes/strict-providers.md)
-- `docs/ENGINES.md:20` describes `providers` as a `v.object` that drops keys. -> dismissed: owed under ## Board changes owed (docs/lanes/strict-providers.md)
 
 ## Board changes owed
 
 - Close row `ai-router-1f3` after the merge. An unknown key in `providers` throws `InvalidProviderConfigError`, and the message names the key.
 - New row: misspelled keys outside `providers` are dropped with no error (see "Out of scope" above). The worst cases are `privacy`, which sends calls to the cloud, and `baseURL`, which sends calls past the proxy. Default: the keys are dropped, as today. Cost: a misspelled `privacy` sends user text to a cloud provider, and a misspelled `baseURL` sends the key to the provider endpoint from the browser. Condition: `human`.
 - New row: a provider key written as `undefined` throws `InvalidProviderConfigError`, and `docs/DEPLOYMENT.md:44` shows that pattern with no warning. Default: the throw stays. Cost: an application with only some keys set fails at construction. Condition: `human`.
-- New row, or a fix on main: `docs/ENGINES.md:20` still says `providers` drops unknown keys. Default: the sentence stays. Cost: a reader believes the old behavior. Condition: `human`.

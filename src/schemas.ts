@@ -256,23 +256,33 @@ export interface Config {
   minLocalTokensPerSecond?: number;
 }
 
+/**
+ * The entries of `providers`. Their keys are the keys that `providers`
+ * accepts, and `PROVIDER_KEYS` reads them from here, so the error for an
+ * unknown key cannot list a key the schema refuses or leave out one it takes.
+ */
+const ProvidersEntries = {
+  anthropic: v.exactOptional(CloudProviderSchema),
+  openai: v.exactOptional(CloudProviderSchema),
+  google: v.exactOptional(CloudProviderSchema),
+  openrouter: v.exactOptional(CloudProviderSchema),
+  groq: v.exactOptional(CloudProviderSchema),
+  cerebras: v.exactOptional(CloudProviderSchema),
+  nvidia: v.exactOptional(CloudProviderSchema),
+  sambanova: v.exactOptional(CloudProviderSchema),
+  hyperbolic: v.exactOptional(CloudProviderSchema),
+  mistral: v.exactOptional(CloudProviderSchema),
+  local: v.exactOptional(LocalEnginesSchema),
+};
+
+/** The keys that `providers` accepts, in the order the schema names them. */
+export const PROVIDER_KEYS: readonly string[] = Object.keys(ProvidersEntries);
+
 const ConfigSchemaImpl = v.object({
   // Strict: a key it does not name fails the parse. `v.object` drops such a
   // key in silence, so a misspelled provider served nothing and said nothing.
-  // `resolveConfig` turns the failure into an error that names the key.
-  providers: v.strictObject({
-    anthropic: v.exactOptional(CloudProviderSchema),
-    openai: v.exactOptional(CloudProviderSchema),
-    google: v.exactOptional(CloudProviderSchema),
-    openrouter: v.exactOptional(CloudProviderSchema),
-    groq: v.exactOptional(CloudProviderSchema),
-    cerebras: v.exactOptional(CloudProviderSchema),
-    nvidia: v.exactOptional(CloudProviderSchema),
-    sambanova: v.exactOptional(CloudProviderSchema),
-    hyperbolic: v.exactOptional(CloudProviderSchema),
-    mistral: v.exactOptional(CloudProviderSchema),
-    local: v.exactOptional(LocalEnginesSchema),
-  }),
+  // `resolveConfig` names the key before the parse runs (`unknownProviderKey`).
+  providers: v.strictObject(ProvidersEntries),
   privacy: v.exactOptional(v.picklist(['local', 'any'])),
   costCeiling: v.exactOptional(v.picklist(['standard', 'high'])),
   localPreference: v.exactOptional(v.picklist(['latency', 'quality'])),

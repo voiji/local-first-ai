@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import { CLOUD_ADAPTERS } from '../src/adapters';
-import { PROVIDER_KEYS, parseConfig, resolveConfig } from '../src/config';
+import { parseConfig, resolveConfig } from '../src/config';
 import {
   EmptyCandidatePoolError,
   InvalidProviderConfigError,
@@ -8,6 +8,7 @@ import {
   NoProvidersError,
 } from '../src/errors';
 import { aiRouter } from '../src/index';
+import { PROVIDER_KEYS } from '../src/schemas';
 import { ALL_LOCAL, transformersJs, webllm } from './helpers/local-engines';
 import { offlineAnthropic } from './helpers/offline-provider';
 
@@ -54,11 +55,24 @@ describe('resolveConfig', () => {
   });
 
   it('lists as accepted the cloud adapter ids and local, and the schema accepts each of them', () => {
-    expect(PROVIDER_KEYS).toEqual([...CLOUD_ADAPTERS.map((a) => a.id), 'local']);
+    expect([...PROVIDER_KEYS].sort()).toEqual([...CLOUD_ADAPTERS.map((a) => a.id), 'local'].sort());
     for (const key of PROVIDER_KEYS) {
       const value = key === 'local' ? [webllm] : 'sk-test';
       expect(parseConfig({ providers: { [key]: value } }).success).toBe(true);
     }
+  });
+
+  // Valibot's strict object checks `key in entries`, which an inherited name passes.
+  it('refuses an unknown key named like an Object.prototype member', () => {
+    for (const key of ['constructor', 'toString', 'hasOwnProperty']) {
+      const run = () => resolveConfig({ providers: { anthropic: 'sk-test', [key]: 'k' } });
+      expect(run).toThrow(InvalidProviderConfigError);
+      expect(run).toThrow(`unknown key '${key}'`);
+    }
+    const parsedJson: unknown = JSON.parse('{"providers":{"anthropic":"sk-test","__proto__":"k"}}');
+    const run = () => resolveConfig(parsedJson);
+    expect(run).toThrow(InvalidProviderConfigError);
+    expect(run).toThrow("unknown key '__proto__'");
   });
 
   it('keeps the error of a known key written as undefined: the value is refused, not the key', () => {
