@@ -86,11 +86,11 @@ The second run, over `src/config.ts:139-172`, left 1 of 25 alive: the entries of
 
 ### `bun run ci`
 
-Exit 0 at the commit of this report. Lint, `check-no-cast`, both typechecks and the build passed. `bun test tests/`: 1852 pass, 0 fail, across 92 files. The base had 1815 pass across 91 files, measured at `f9ee1c1` in a temporary worktree.
+Exit 0 at `4bb8065`. The later commit changes this report only. Lint, `check-no-cast`, both typechecks and the build passed. `bun test tests/`: 1852 pass, 0 fail, across 92 files. The base had 1815 pass across 91 files, measured at `f9ee1c1` in a temporary worktree.
 
 ### Browser sweep
 
-`bash scripts/e2e-full.sh` with `E2E_PORT=3204` ran on a clean tree at `f976867` and wrote the e2e stamp: 6 passed, 0 failed, 8 skipped. The 8 skipped tests download a model, and they skip as at the base. The smoke test `aiRouter() in the browser refuses the old local: true by name` passed with the strict top level. The later commits change this report and `tests/unknown-keys.test.ts`. `scripts/lib/browser-reach.mjs` names neither path, so the stamp stays fresh. The lane did not run the `e2e-freshness` row to confirm it.
+`bash scripts/e2e-full.sh` with `E2E_PORT=3204` ran on a clean tree at `f976867` and wrote the e2e stamp: 6 passed, 0 failed, 8 skipped. The 8 skipped tests download a model, and they skip as at the base. The smoke test `aiRouter() in the browser refuses the old local: true by name` passed with the strict top level. The later commits change this report and `tests/unknown-keys.test.ts`. `scripts/lib/browser-reach.mjs` names neither path, so the stamp stays fresh. `node scripts/check-e2e-freshness.mjs` at `4bb8065` printed: `e2e freshness OK: 6 passed, 0 failed, 8 skipped at f97686735948`, and nothing the browser can reach changed since.
 
 ### `bun run gates`
 
