@@ -72,6 +72,14 @@ export type WebllmGpuBlock = WebllmGpuLimitBlock | WebllmGpuFeatureBlock;
  */
 export type BrowserEngine = 'chromium' | 'gecko' | 'webkit';
 
+/**
+ * The browser brand, where the router needs it. Chrome and Edge both run
+ * Chromium and both have the Prompt API, but each serves its own built-in
+ * model: Gemini Nano in Chrome, Phi Silica in Edge. Only `'edge'` is told
+ * apart. Every other browser has no brand.
+ */
+export type BrowserBrand = 'edge';
+
 export interface DeviceCapabilities {
   readonly hasGPU: boolean;
   readonly gpuMaxBuffer: number;
@@ -103,6 +111,12 @@ export interface DeviceCapabilities {
    * behaves as if the engine were unknown.
    */
   readonly browserEngine?: BrowserEngine;
+  /**
+   * `'edge'` when the user agent names Microsoft Edge. Absent for every other
+   * browser, and when the user agent cannot be read. The router reads it to
+   * pick the row of the built-in model (`promptApiRowFor`).
+   */
+  readonly browserBrand?: BrowserBrand;
 }
 
 export const NO_DEVICE: DeviceCapabilities = { hasGPU: false, gpuMaxBuffer: 0 };
@@ -118,7 +132,15 @@ export async function probeDevice(opts: ProbeOpts = {}): Promise<DeviceCapabilit
   const memoryGB = readNavigatorMemory();
   const tabBudgetMB = readTabBudgetMB(memoryGB);
   const browserEngine = readBrowserEngine();
-  const memOnly = makeCapabilities({ hasGPU: false, gpuMaxBuffer: 0, memoryGB, tabBudgetMB, browserEngine });
+  const browserBrand = readBrowserBrand();
+  const memOnly = makeCapabilities({
+    hasGPU: false,
+    gpuMaxBuffer: 0,
+    memoryGB,
+    tabBudgetMB,
+    browserEngine,
+    browserBrand,
+  });
 
   const gpu = opts.gpu ?? readGlobalGPU();
   if (!gpu) return memOnly;
@@ -142,7 +164,15 @@ export async function probeDevice(opts: ProbeOpts = {}): Promise<DeviceCapabilit
     /* limits getter unimplemented — return hasGPU but no buffer info */
   }
   const webllmGpuBlocked = findWebllmGpuBlock(adapter);
-  return makeCapabilities({ hasGPU: true, gpuMaxBuffer, memoryGB, tabBudgetMB, webllmGpuBlocked, browserEngine });
+  return makeCapabilities({
+    hasGPU: true,
+    gpuMaxBuffer,
+    memoryGB,
+    tabBudgetMB,
+    webllmGpuBlocked,
+    browserEngine,
+    browserBrand,
+  });
 }
 
 /**
@@ -199,6 +229,7 @@ function makeCapabilities(parts: {
   tabBudgetMB: number | undefined;
   webllmGpuBlocked?: WebllmGpuBlock | undefined;
   browserEngine?: BrowserEngine | undefined;
+  browserBrand?: BrowserBrand | undefined;
 }): DeviceCapabilities {
   return {
     hasGPU: parts.hasGPU,
@@ -207,6 +238,7 @@ function makeCapabilities(parts: {
     ...(parts.tabBudgetMB !== undefined && { tabBudgetMB: parts.tabBudgetMB }),
     ...(parts.webllmGpuBlocked !== undefined && { webllmGpuBlocked: parts.webllmGpuBlocked }),
     ...(parts.browserEngine !== undefined && { browserEngine: parts.browserEngine }),
+    ...(parts.browserBrand !== undefined && { browserBrand: parts.browserBrand }),
   };
 }
 
@@ -226,6 +258,21 @@ export function classifyBrowserEngine(userAgent: string): BrowserEngine | undefi
   if (ua.includes('Chrome/') || ua.includes('Chromium/') || ua.includes('Edg/')) return 'chromium';
   if (isSafari(ua)) return 'webkit';
   return undefined;
+}
+
+function readBrowserBrand(): BrowserBrand | undefined {
+  const ua = getNavigatorUserAgent();
+  return ua.isOk() ? classifyBrowserBrand(ua.value) : undefined;
+}
+
+/**
+ * `'edge'` when a user agent names Microsoft Edge: `Edg/` on the desktop,
+ * `EdgA/` on Android, `EdgiOS/` on iOS, each as a token of its own. Undefined
+ * for every other user agent. Chrome, Opera, Brave and the other Chromium
+ * browsers have no brand here. Pure for testability.
+ */
+export function classifyBrowserBrand(userAgent: string): BrowserBrand | undefined {
+  return /(?:^|[\s(])Edg(?:A|iOS)?\//.test(userAgent) ? 'edge' : undefined;
 }
 
 function readTabBudgetMB(memoryGB: number | undefined): number | undefined {

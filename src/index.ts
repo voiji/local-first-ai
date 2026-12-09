@@ -1,7 +1,7 @@
 import { type LanguageModelV4, LoadSettingError } from '@ai-sdk/provider';
 import { CLOUD_ADAPTERS } from './adapters';
 import { buildContextOf } from './adapters/build-context';
-import { isLocalEngineId, takesWorker } from './adapters/local-catalogs';
+import { isLocalEngineId, promptApiRowFor, takesWorker } from './adapters/local-catalogs';
 import type { BuildContext, LanguageModelBuilder, LocalAdapterId, LocalEngines } from './adapters/types';
 import { type AvailabilitySnapshot, canLoad, isAvailable, NO_AVAILABILITY } from './availability';
 import { parseConfig, type ResolvedConfig, resolveConfig } from './config';
@@ -31,7 +31,7 @@ import { pickPrepTargets } from './prep-targets';
 import { warmUpLoader, wrapWithPrepTrigger } from './prep-trigger';
 import { createPrepare, type Prepare, type PrepareDeps, type PrepareStatus } from './prepare';
 import { type RankContext, resolveScore } from './quality';
-import type { RegistryEntry } from './registry';
+import type { Registry, RegistryEntry } from './registry';
 import { createRouter, DEFAULT_LOCAL_STALL_MS, type RouterConfig, type RouterDeps } from './router';
 import type { Config } from './schemas';
 import { createSignal, type Signal } from './signal';
@@ -403,6 +403,27 @@ function snapshotConfig(input: Config): Config {
   return parsed.success ? parsed.output : input;
 }
 
+/**
+ * `resolved` with the row of the Prompt API that fits the browser of the
+ * snapshot (`promptApiRowFor`): the row of Edge when the device probe read
+ * Edge, else the row of Chrome. The catalog holds one row for both, and the
+ * two browsers serve different built-in models. Every reader of the router
+ * (policy and its floor, the ranking, the preparation targets, `control` and
+ * each `with()` child, which shares `ctx.resolved`) then reads one row with
+ * one number. A registry with no Prompt API row is returned as it is.
+ */
+function forThisBrowser(resolved: ResolvedConfig, availability: AvailabilitySnapshot): ResolvedConfig {
+  const row = promptApiRowFor(availability.device.browserBrand);
+  const held = resolved.registry.byId.get(row.id);
+  if (held === undefined || held === row) return resolved;
+  const swap = (e: RegistryEntry): RegistryEntry => (e.id === row.id ? row : e);
+  const registry: Registry = {
+    byId: new Map([...resolved.registry.byId].map(([id, e]) => [id, swap(e)])),
+    byProvider: new Map([...resolved.registry.byProvider].map(([p, rows]) => [p, rows.map(swap)])),
+  };
+  return { ...resolved, registry };
+}
+
 interface RouterCtx {
   readonly resolved: ResolvedConfig;
   readonly health: Health;
@@ -506,9 +527,9 @@ function assertLocalWiring(local: LocalEngines, opts: AiRouterOptions): void {
 
 export function aiRouter(input: Config, opts: AiRouterOptions = {}): { model: LanguageModelV4; control: Control } {
   const written = snapshotConfig(input);
-  const resolved = resolveConfig(written);
-  assertLocalWiring(resolved.localEngines, opts);
   const initial = opts.availability ?? NO_AVAILABILITY;
+  const resolved = forThisBrowser(resolveConfig(written), initial);
+  assertLocalWiring(resolved.localEngines, opts);
   // Live snapshot — cachedModels is mutated when prep completes so the
   // router's next call routes to the freshly-cached entry. Shared by
   // every with() child of this router. Forward every flag from the input

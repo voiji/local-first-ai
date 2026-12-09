@@ -1,4 +1,5 @@
 import * as v from 'valibot';
+import type { BrowserBrand } from '../probes/device';
 import type { RegistryEntry } from '../registry';
 import { modelIdOrThrow } from '../types/branded';
 import { type CatalogJsonEntry, CatalogJsonSchema, toRegistryEntry } from './catalog';
@@ -37,32 +38,62 @@ export const TRANSFORMERS_JS_CATALOG_JSON: readonly CatalogJsonEntry[] = v.parse
   transformersJsCatalogJson,
 );
 
-/** The one row of the Prompt API. Gemini Nano has no JSON catalog. */
-const PROMPT_API_CATALOG: readonly RegistryEntry[] = [
-  {
-    id: modelIdOrThrow('prompt-api/text'),
-    provider: 'prompt-api',
-    local: true,
-    quality: 0.67,
-    // No published score covers Gemini Nano. The number maps an MMLU-Pro run
-    // of 280 questions onto the vendor scale through two calibration models
-    // (docs/lanes/nano-eval.md). It is above the default floor
-    // (`DEFAULT_MIN_LOCAL_QUALITY`), so the built-in model serves beside a
-    // cloud provider.
-    qualitySource: 'estimated',
-    qualityRef: 'estimated: MMLU-Pro, 280 questions, two calibration models, 2026-12-09, docs/lanes/nano-eval.md',
-    // Browser-built-in engines aren't in OpenRouter either; capability
-    // fields declared at adapter level rather than aggregator-sourced.
-    capabilitySource: 'provider',
-    capabilities: { tools: false, vision: false, audio: false, json: false, contextWindow: 4_000 },
-    costTier: 'free',
-    frontier: false,
-    typicalFirstTokenMs: 100,
-    sizeMB: 0,
-    vramMB: 0,
-    builtIn: true,
-  },
-];
+/**
+ * The one row of the Prompt API. The built-in models have no JSON catalog.
+ * This is the row of Chrome, whose built-in model is Gemini Nano. Edge serves
+ * Phi Silica through the same API, under the same id, with the number of
+ * `PROMPT_API_EDGE_ROW`. `promptApiRowFor` picks one of the two.
+ */
+const PROMPT_API_ROW: RegistryEntry = {
+  id: modelIdOrThrow('prompt-api/text'),
+  provider: 'prompt-api',
+  local: true,
+  quality: 0.67,
+  // No published score covers Gemini Nano. The number maps an MMLU-Pro run
+  // of 280 questions onto the vendor scale through two calibration models
+  // (docs/lanes/nano-eval.md). It is above the default floor
+  // (`DEFAULT_MIN_LOCAL_QUALITY`), so the built-in model serves beside a
+  // cloud provider. The run measured Gemini Nano in Chrome only.
+  qualitySource: 'estimated',
+  qualityRef:
+    'estimated: Gemini Nano in Chrome, MMLU-Pro, 280 questions, two calibration models, 2026-12-09, docs/lanes/nano-eval.md. Edge (Phi Silica) is not measured and keeps 0.4',
+  // Browser-built-in engines aren't in OpenRouter either; capability
+  // fields declared at adapter level rather than aggregator-sourced.
+  capabilitySource: 'provider',
+  capabilities: { tools: false, vision: false, audio: false, json: false, contextWindow: 4_000 },
+  costTier: 'free',
+  frontier: false,
+  typicalFirstTokenMs: 100,
+  sizeMB: 0,
+  vramMB: 0,
+  builtIn: true,
+};
+
+/**
+ * The row of the Prompt API in Edge. Edge serves its own built-in model, Phi
+ * Silica, which nobody measured. It keeps the number that the row held
+ * before the run of docs/lanes/nano-eval.md, 0.4, below the default floor:
+ * with a cloud provider, the cloud answers. Every other field is the row of
+ * Chrome.
+ */
+const PROMPT_API_EDGE_ROW: RegistryEntry = {
+  ...PROMPT_API_ROW,
+  quality: 0.4,
+  qualityRef:
+    'estimated: Phi Silica in Edge, not measured; the number of the built-in row before docs/lanes/nano-eval.md',
+};
+
+const PROMPT_API_CATALOG: readonly RegistryEntry[] = [PROMPT_API_ROW];
+
+/**
+ * The row of the Prompt API for a browser brand (`DeviceCapabilities.browserBrand`):
+ * the row of Edge for `'edge'`, else the row of Chrome. A snapshot with no brand
+ * (a browser that is not Edge, or a snapshot built by hand) gets the row of
+ * Chrome. `aiRouter` puts it into the registry of each router.
+ */
+export function promptApiRowFor(brand: BrowserBrand | undefined): RegistryEntry {
+  return brand === 'edge' ? PROMPT_API_EDGE_ROW : PROMPT_API_ROW;
+}
 
 /** The registry rows of each local engine. An engine's `catalog` is the same array. */
 export const LOCAL_CATALOGS: Readonly<Record<LocalEngineId, readonly RegistryEntry[]>> = {
