@@ -91,6 +91,13 @@ export interface ResolvedConfig {
 const CLOUD_PROVIDERS: readonly CloudProviderName[] = CLOUD_ADAPTERS.map((a) => a.id);
 
 /**
+ * The keys that `providers` accepts: the cloud providers, then `local`. The
+ * error for an unknown key lists them. `tests/config.test.ts` checks that the
+ * schema accepts each of them.
+ */
+export const PROVIDER_KEYS: readonly string[] = [...CLOUD_PROVIDERS, 'local'];
+
+/**
  * Strings that look like API keys but aren't. The router would happily
  * pass these to the provider, which would 401 on every call and mark
  * the candidate permanently unhealthy — invisible to the consumer
@@ -173,6 +180,16 @@ export function resolveConfig(input: unknown): ResolvedConfig {
   if (!parsed.success) {
     const issue = parsed.issues[0];
     const path = issue?.path?.map((p) => p.key).join('.') ?? '<root>';
+    // `providers` is the one strict object of the schema, and `expected:
+    // 'never'` is its issue for a key it does not name. Valibot reports the
+    // first such key only.
+    if (issue?.type === 'strict_object' && issue.expected === 'never') {
+      const key = String(issue.path?.at(-1)?.key);
+      throw new InvalidProviderConfigError(
+        path,
+        `unknown key '${key}'. The accepted keys are ${PROVIDER_KEYS.join(', ')}.`,
+      );
+    }
     const message = issue?.message ?? 'unknown validation error';
     throw new InvalidProviderConfigError(path, message);
   }

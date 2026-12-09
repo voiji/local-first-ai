@@ -257,7 +257,10 @@ export interface Config {
 }
 
 const ConfigSchemaImpl = v.object({
-  providers: v.object({
+  // Strict: a key it does not name fails the parse. `v.object` drops such a
+  // key in silence, so a misspelled provider served nothing and said nothing.
+  // `resolveConfig` turns the failure into an error that names the key.
+  providers: v.strictObject({
     anthropic: v.exactOptional(CloudProviderSchema),
     openai: v.exactOptional(CloudProviderSchema),
     google: v.exactOptional(CloudProviderSchema),
