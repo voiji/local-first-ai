@@ -1,12 +1,16 @@
 import { describe, expect, it } from 'bun:test';
-import { resolveConfig } from '../src/config';
+import { CLOUD_ADAPTERS } from '../src/adapters';
+import { parseConfig, resolveConfig } from '../src/config';
 import {
   EmptyCandidatePoolError,
   InvalidProviderConfigError,
   MissingPinnedModelError,
   NoProvidersError,
 } from '../src/errors';
+import { aiRouter } from '../src/index';
+import { PROVIDER_KEYS } from '../src/schemas';
 import { ALL_LOCAL, transformersJs, webllm } from './helpers/local-engines';
+import { offlineAnthropic } from './helpers/offline-provider';
 
 describe('resolveConfig', () => {
   it('throws NoProvidersError when providers is empty', () => {
@@ -21,17 +25,81 @@ describe('resolveConfig', () => {
     expect(() => resolveConfig({ providers: { local: 'sk-test' as never } })).toThrow(InvalidProviderConfigError);
   });
 
-  // `github` was a provider key until GitHub retired GitHub Models on 2026-07-30.
-  // It is now an unknown key, and the schema drops an unknown key like any other.
-  it('drops an unknown provider key: alone it leaves no provider', () => {
-    expect(() => resolveConfig({ providers: { github: 'k' } })).toThrow(NoProvidersError);
+  it('refuses an unknown provider key alone, and names it and the accepted keys', () => {
+    const run = () => resolveConfig({ providers: { anthropc: 'k' } });
+    expect(run).toThrow(InvalidProviderConfigError);
+    expect(run).toThrow("invalid config for provider 'providers.anthropc'");
+    expect(run).toThrow(`The accepted keys are ${PROVIDER_KEYS.join(', ')}.`);
   });
 
-  it('drops an unknown provider key: beside a known one it adds nothing', () => {
-    const r = resolveConfig({ providers: { github: 'k', anthropic: 'sk-test' } });
-    expect(Object.keys(r.providers)).toEqual(['anthropic']);
-    const providers = new Set([...r.registry.byId.values()].map((e) => e.provider));
-    expect([...providers]).toEqual(['anthropic']);
+  it('refuses an unknown provider key beside a known one, which used to resolve without it', () => {
+    const run = () => resolveConfig({ providers: { anthropic: 'sk-test', anthropc: 'k' } });
+    expect(run).toThrow(InvalidProviderConfigError);
+    expect(run).toThrow("unknown key 'anthropc'");
+  });
+
+  it('refuses an unknown provider key whose value is undefined', () => {
+    const run = () => resolveConfig({ providers: { anthropic: 'sk-test', anthropc: undefined } });
+    expect(run).toThrow(InvalidProviderConfigError);
+    expect(run).toThrow("unknown key 'anthropc'");
+  });
+
+  // `github` was a provider key until GitHub retired GitHub Models on 2026-07-30.
+  // It is now an unknown key and gets the error of any unknown key.
+  it('refuses github like any unknown key', () => {
+    for (const providers of [{ github: 'k' }, { github: 'k', anthropic: 'sk-test' }]) {
+      const run = () => resolveConfig({ providers });
+      expect(run).toThrow(InvalidProviderConfigError);
+      expect(run).toThrow("unknown key 'github'");
+    }
+  });
+
+  it('lists as accepted the cloud adapter ids and local, and the schema accepts each of them', () => {
+    expect([...PROVIDER_KEYS].sort()).toEqual([...CLOUD_ADAPTERS.map((a) => a.id), 'local'].sort());
+    for (const key of PROVIDER_KEYS) {
+      const value = key === 'local' ? [webllm] : 'sk-test';
+      expect(parseConfig({ providers: { [key]: value } }).success).toBe(true);
+    }
+  });
+
+  // Valibot's strict object checks `key in entries`, which an inherited name passes.
+  it('refuses an unknown key named like an Object.prototype member', () => {
+    for (const key of ['constructor', 'toString', 'hasOwnProperty']) {
+      const run = () => resolveConfig({ providers: { anthropic: 'sk-test', [key]: 'k' } });
+      expect(run).toThrow(InvalidProviderConfigError);
+      expect(run).toThrow(`unknown key '${key}'`);
+    }
+    const parsedJson: unknown = JSON.parse('{"providers":{"anthropic":"sk-test","__proto__":"k"}}');
+    const run = () => resolveConfig(parsedJson);
+    expect(run).toThrow(InvalidProviderConfigError);
+    expect(run).toThrow("unknown key '__proto__'");
+  });
+
+  it('keeps the error of a known key written as undefined: the value is refused, not the key', () => {
+    const run = () => resolveConfig({ providers: { anthropic: undefined, openai: 'sk-test' } });
+    expect(run).toThrow(InvalidProviderConfigError);
+    expect(run).toThrow("invalid config for provider 'providers.anthropic': Invalid type");
+  });
+
+  // The strict object gives `strict_object` for a value that is no object too,
+  // with `expected: 'Object'`. That is a wrong value, not an unknown key.
+  it('keeps the error of a providers value that is no object', () => {
+    const run = () => resolveConfig({ providers: 5 });
+    expect(run).toThrow(InvalidProviderConfigError);
+    expect(run).toThrow("invalid config for provider 'providers': Invalid type: Expected Object but received 5");
+  });
+
+  it('names <root> when the configuration itself is no object', () => {
+    const run = () => resolveConfig(null);
+    expect(run).toThrow(InvalidProviderConfigError);
+    expect(run).toThrow("invalid config for provider '<root>': Invalid type");
+  });
+
+  it('refuses an unknown provider key through aiRouter(), whose snapshot would strip it', () => {
+    const written = { providers: { anthropic: offlineAnthropic, anthropc: 'k' } };
+    const run = () => aiRouter(written);
+    expect(run).toThrow(InvalidProviderConfigError);
+    expect(run).toThrow("unknown key 'anthropc'");
   });
 
   it('accepts string shorthand for cloud provider', () => {

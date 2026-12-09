@@ -19,7 +19,13 @@ This change came before the release. It breaks code written against the earlier 
 
 This change came before the release. It breaks code written against the earlier builds of 1.0.0.
 
-- GitHub retired GitHub Models on July 30, 2026, with its catalog and its inference API, so the key `github` is removed from `providers`. A configuration that still passes it gets what any unknown key gets: the schema drops the key. Alone, it throws `NoProvidersError`.
+- GitHub retired GitHub Models on July 30, 2026, with its catalog and its inference API, so the key `github` is removed from `providers`. A configuration that still passes it gets what any unknown key gets: `aiRouter()` throws `InvalidProviderConfigError`, and the message names `github`.
+
+### Breaking: an unknown key in `providers` throws
+
+This change came before the release. It breaks code written against the earlier builds of 1.0.0.
+
+- A key of `providers` that the router does not know throws `InvalidProviderConfigError` at construction. Examples are a misspelled `anthropc` and the removed `github`. The message names the key and lists the accepted keys. Before, the schema dropped such a key with no error. The router then answered from the other providers, or threw `NoProvidersError`, which did not name the key.
 
 ### What's in 1.0.0
 

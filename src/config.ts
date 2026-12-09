@@ -9,7 +9,7 @@ import {
 } from './errors';
 import { normalizeQuality, type QualityFn } from './quality';
 import { buildRegistry, type Registry } from './registry';
-import { type Config, ConfigSchema, type ProviderApiConfig } from './schemas';
+import { type Config, ConfigSchema, PROVIDER_KEYS, type ProviderApiConfig } from './schemas';
 import { modelId } from './types/branded';
 
 /** The order of the local engines in the registry, after the cloud providers. */
@@ -91,6 +91,23 @@ export interface ResolvedConfig {
 const CLOUD_PROVIDERS: readonly CloudProviderName[] = CLOUD_ADAPTERS.map((a) => a.id);
 
 /**
+ * Only the shape that `unknownProviderKey` reads. Both objects are loose, so
+ * the narrowed value is the caller's own object with every key it wrote.
+ */
+const RawProvidersSchema = v.looseObject({ providers: v.looseObject({}) });
+
+/**
+ * The first key of `providers` that the schema does not accept, read from the
+ * caller's input before the parse. The strict object alone is not enough:
+ * Valibot treats a key as known when `key in entries` is true, so inherited
+ * names such as `constructor` or `__proto__` passed it and were dropped.
+ */
+function unknownProviderKey(input: unknown): string | undefined {
+  if (!v.is(RawProvidersSchema, input)) return undefined;
+  return Object.keys(input.providers).find((key) => !PROVIDER_KEYS.includes(key));
+}
+
+/**
  * Strings that look like API keys but aren't. The router would happily
  * pass these to the provider, which would 401 on every call and mark
  * the candidate permanently unhealthy — invisible to the consumer
@@ -169,6 +186,13 @@ export function parseConfig(input: unknown): v.SafeParseResult<typeof ConfigSche
  * share a tier, so their order decides nothing.
  */
 export function resolveConfig(input: unknown): ResolvedConfig {
+  const unknownKey = unknownProviderKey(input);
+  if (unknownKey !== undefined) {
+    throw new InvalidProviderConfigError(
+      `providers.${unknownKey}`,
+      `unknown key '${unknownKey}'. The accepted keys are ${PROVIDER_KEYS.join(', ')}.`,
+    );
+  }
   const parsed = parseConfig(input);
   if (!parsed.success) {
     const issue = parsed.issues[0];

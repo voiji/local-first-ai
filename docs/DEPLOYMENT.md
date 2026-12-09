@@ -37,18 +37,22 @@ The default. ai-router runs entirely server-side; the client speaks to your own 
 import { aiRouter } from 'ai-router';
 import { streamText } from 'ai';
 
+const { ANTHROPIC_API_KEY, OPENAI_API_KEY } = process.env;
+
 export async function POST(req: Request) {
   const { messages } = await req.json();
   const { model } = aiRouter({
     providers: {
-      anthropic: process.env.ANTHROPIC_API_KEY,
-      openai: process.env.OPENAI_API_KEY,
+      ...(ANTHROPIC_API_KEY !== undefined && { anthropic: ANTHROPIC_API_KEY }),
+      ...(OPENAI_API_KEY !== undefined && { openai: OPENAI_API_KEY }),
     },
   });
   const result = streamText({ model, messages });
   return result.toTextStreamResponse();
 }
 ```
+
+A provider key with the value `undefined` throws `InvalidProviderConfigError`. So `anthropic: process.env.ANTHROPIC_API_KEY` throws when the variable is not set. The example above writes a key only when its variable is set. If no variable is set, the router throws `NoProvidersError`.
 
 ### Client
 
