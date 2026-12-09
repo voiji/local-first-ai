@@ -9,6 +9,7 @@ The task: measure Gemini Nano (the Chrome Prompt API, row `prompt-api/text`) on 
 - Gemini Nano answered 100 of 280 questions (35.7%). A second run answered 101 (36.1%).
 - Qwen3.5-2B, loaded as the WebLLM adapter loads it (thinking off), answered 83 of 280 (29.6%).
 - On the same questions, Nano scored 6.1 points above Qwen3.5-2B. The 95% bootstrap interval of that gap is +0.4 to +11.8 points. So Nano is probably at or above Qwen3.5-2B as the router serves it. The data does not show that it is clearly above.
+- Update after a second calibration model: Phi-4-mini, which has no thinking mode, scored 86/280 (30.7%). That supports the upper reading of the bracket below. The suggested number is now 0.67, with the range 0.56 to 0.80, all above the floor. See "The second calibration model: Phi-4-mini" at the end. The rest of this list is the first result.
 - The suggested number on the vendor scale is 0.70. The rule for this number was fixed before the scores were seen. 0.70 is the top of the bracket in "How sure the number is", and it depends on one assumption that this eval cannot test. With the opposite assumption, the number is about 0.36, below the floor. Read that section before you use the number.
 
 ## The machine and the browser
@@ -197,7 +198,7 @@ So in practice, the adapter does not carry history from one call to the next. Th
 
 ## What was not checked
 
-1. A second calibration point. A model with no thinking mode and a published score shows whether the 26-point gap is shared. `webllm/Phi-4-mini-instruct-q4f16_1-MLC` has 0.528. If it also scores near 0.30 here, the gap is shared and 0.6 to 0.7 stands. If it scores near 0.5, the gap belongs to Qwen, and Nano is near 0.36 to 0.40. The runner supports it with one constant changed (`QWEN_PIN`), and the run takes about 5 minutes after a 2 GB download. It was not run because it is outside the brief.
+1. A second calibration point (done later: see "The second calibration model: Phi-4-mini"). A model with no thinking mode and a published score shows whether the 26-point gap is shared. `webllm/Phi-4-mini-instruct-q4f16_1-MLC` has 0.528. If it also scores near 0.30 here, the gap is shared and 0.6 to 0.7 stands. If it scores near 0.5, the gap belongs to Qwen, and Nano is near 0.36 to 0.40. The runner supports it with one constant changed (`QWEN_PIN`), and the run takes about 5 minutes after a 2 GB download. It was not run because it is outside the brief.
 2. Qwen3.5-2B with thinking on, and with a few-shot reasoning prompt. Both are closer to how vendors measure. The router does not serve the model that way.
 3. Other devices. Chrome chooses a Nano build from the device's performance class (the manifest lists performance hints 2 and 1). A weaker device can get another build, or none.
 4. Headed Chrome without Playwright's switches. Headless worked, so headed was not tried again.
@@ -262,3 +263,104 @@ The reason for N_p outside the upper band: if the two models disagree, one slope
 The range of the suggested number is its stratified paired bootstrap 95% interval (10000 resamples, the same questions for the three models, seed 20261209). In the upper band, the range also includes N_q and N_p. The formula uses the strict scores. A hand audit of the parse is reported beside them and does not change the formula.
 
 Before the run, the rule was tried on made-up Phi-4-mini counts: 84 gives 0.68, 112 gives 0.47 and 140 gives 0.37. The rule has a step at the edge of the upper band: 99 gives 0.60 and 100 gives 0.53. The range covers both sides of the step.
+
+### The Phi-4-mini run
+
+The run took 435 s for 280 questions on the same Mac and Chrome 158.0.8127.108, in a new profile. The router accepted the pin. It did not refuse the model for memory. A 3-question smoke run came first and downloaded the weights. Its answers are not part of the score.
+
+| Category | Phi-4-mini | Qwen3.5-2B | Nano, run 1 |
+|---|---:|---:|---:|
+| biology | 14/20 | 12/20 | 15/20 |
+| business | 4/20 | 2/20 | 1/20 |
+| chemistry | 4/20 | 4/20 | 5/20 |
+| computer science | 8/20 | 10/20 | 8/20 |
+| economics | 9/20 | 7/20 | 11/20 |
+| engineering | 0/20 | 2/20 | 2/20 |
+| health | 6/20 | 5/20 | 5/20 |
+| history | 8/20 | 7/20 | 9/20 |
+| law | 0/20 | 2/20 | 4/20 |
+| math | 3/20 | 2/20 | 3/20 |
+| other | 6/20 | 8/20 | 9/20 |
+| philosophy | 8/20 | 6/20 | 9/20 |
+| physics | 2/20 | 5/20 | 5/20 |
+| psychology | 14/20 | 11/20 | 14/20 |
+| overall | 86/280 = 30.7% | 83/280 = 29.6% | 100/280 = 35.7% |
+
+| | Phi-4-mini |
+|---|---:|
+| Unparsed answers (no letter) | 25 |
+| Answers that are not a bare letter | 243 |
+| Median time per question | 1440 ms |
+| Longest question (the first, which loads the model) | 7934 ms |
+
+Phi-4-mini against Qwen3.5-2B, on the same questions: only Phi right 31, only Qwen right 28 (sign test p = 0.80). Nano run 1 against Phi-4-mini: only Nano right 34, only Phi right 20 (p = 0.076).
+
+### The hand audit of the parse
+
+Phi-4-mini rarely gives a bare letter. The answers have three shapes:
+
+- 206 answers give a letter and then the text of an option, for example "B. schizophrenia." The parse takes the letter. On 4 of them the letter and the text name different options. On one the letter is right and the text is wrong (2967). On one the text is right and the letter is wrong (8971). On two both are wrong (8011, 2604). Scored by the text, the total does not change.
+- 37 answers are a bare letter.
+- 27 answers begin to work the problem ("First, we need to calculate ...") and stop at the limit of 16 output tokens. 25 hold no letter. In 2, the parse took a letter from the work (353, 4335), and both are wrong. All 27 are calculation questions: engineering, chemistry, physics, math and business.
+
+So the cap of 16 tokens costs Phi-4-mini, and it cost Qwen3.5-2B nothing, because Qwen always gave a bare letter. Nano had no cap.
+
+To measure the cost of the cap, the 27 questions were asked again with `maxOutputTokens: 1024` (`NANO_EVAL_IDS`, `NANO_EVAL_MAX_TOKENS=1024`, 680 s). I read the end of every answer:
+
+- 9 end with the correct letter: 348, 353, 521, 3694, 4229, 4289, 8100, 8478 and 10775.
+- 7 end with a wrong letter or a wrong value.
+- 11 never finish. At temperature 0 they repeat one phrase until the budget ends ("corrections and corrections and ...").
+
+With the 9 counted, Phi-4-mini has 95/280 (33.9%). This audited score comes from a re-run with a different budget, so it is a sensitivity check. It does not replace the strict score in the fixed formula.
+
+### The two-model mapping
+
+The formula is the one fixed in advance above. The scores are the strict scores: n = 0.357, q = 0.296, p = 0.307.
+
+| Value | Result |
+|---|---:|
+| k_q, Qwen alone | 2.425 |
+| k_p, Phi alone | 2.161 |
+| k, both | 2.285 |
+| N_q, Nano with Qwen alone | 0.700 |
+| N_p, Nano with Phi alone | 0.636 |
+| N, Nano with both | 0.666 |
+| f, the share of Qwen's gap that Phi also shows | 0.861 |
+
+f is in the upper band (86 correct is fewer than 100), so the suggested number is N = 0.666. The bootstrap 95% interval of N is 0.559 to 0.795. N_q and N_p are inside it, so the range is 0.559 to 0.795. All 10000 resamples are at or above the floor 0.5. In the bootstrap, f is in the upper band in 98.2% of the resamples and in the middle band in 1.8%. With Nano run 2 (n = 0.361), N is 0.674.
+
+Sensitivity, outside the fixed rule:
+
+| Nano score | Phi-4-mini score | f | Band | N | Bootstrap 95% |
+|---|---|---:|---|---:|---|
+| strict, 100 | strict, 86 | 0.861 | upper | 0.666 | 0.559 to 0.795 |
+| strict, 100 | audited, 95 | 0.736 | upper | 0.616 | 0.520 to 0.728 |
+| audited, 104 | audited, 95 | 0.736 | upper | 0.646 | 0.544 to 0.763 |
+
+With the audited Phi-4-mini score, 24% of the bootstrap resamples fall in the middle band, where the rule would use N_p (0.561 at the point estimate). Each row stays above the floor.
+
+### What the run settles, and what it does not
+
+The run supports the upper reading of the earlier bracket. Phi-4-mini has no thinking mode, and it loses 22 points in this eval (strict) or 19 points (audited), against 26 points for Qwen3.5-2B. So most of Qwen's gap is not caused by thinking off. The lower reading (Nano near 0.36, below the floor) needed Phi-4-mini near 0.5. It scored 0.31 to 0.34.
+
+The suggested quality number for Nano is 0.67, with the range 0.56 to 0.80. The sensitivity rows move it down to 0.62, with a range from 0.52. Every row stays above the default floor of 0.5. 0.67 is a little below the cloud standard tier (0.70) and above Qwen3.5-2B (0.55) and Phi-4-mini (0.53).
+
+What the run does not settle:
+
+1. Both calibration models are 4-bit WebLLM builds, and both ran under the same zero-shot, letter-only protocol. The run shows that the gap is shared by the two, but it cannot say how much of it comes from the 4-bit weights and how much from the protocol. The mapping gives Nano the same loss. The precision of Nano's build is not public, so that part stays an assumption.
+2. The cap of 16 tokens affects Phi-4-mini and not Nano. The audited row measures this, and it lowers N by 0.05.
+3. At temperature 0, Phi-4-mini loops on 11 of the 27 long answers. A caller that gives the model room to reason gets these loops too. This eval does not measure how often that happens outside the 27 questions.
+4. Two calibration points with vendor scores 0.025 apart cannot test the slope of the line. The mapping keeps the chance point as its anchor, as fixed in advance.
+
+### How to run it again
+
+As in "How to run it again" above, with the WebLLM step for Phi-4-mini and the scoring step below:
+
+```sh
+bash scripts/e2e-lease.sh with nano-eval -- env NANO_EVAL_PROFILE=<dir>/profile NANO_EVAL_SUBSET=<dir>/subset.json \
+  NANO_EVAL_MODEL=phi NANO_EVAL_OUT=<dir>/phi.jsonl bun scripts/measure/nano-eval.ts run
+# The sensitivity re-run of the questions whose answer was cut off:
+bash scripts/e2e-lease.sh with nano-eval -- env NANO_EVAL_PROFILE=<dir>/profile NANO_EVAL_SUBSET=<dir>/subset.json \
+  NANO_EVAL_MODEL=phi NANO_EVAL_MAX_TOKENS=1024 NANO_EVAL_IDS=<id,id,...> NANO_EVAL_OUT=<dir>/phi-1024.jsonl bun scripts/measure/nano-eval.ts run
+bun scripts/measure/nano-eval-calibrate.ts scripts/measure/nano-eval-ids.json <dir>/nano-1.jsonl <dir>/qwen.jsonl <dir>/phi.jsonl [<dir>/nano-2.jsonl]
+```

@@ -35,6 +35,9 @@
  *   NANO_EVAL_NANO_OPTIONS=<json>  the options of `LanguageModel.create()` for each
  *                            Nano question (default `{}`: the browser's sampling).
  *   NANO_EVAL_INTERNALS=1    probe mode: also print the text of chrome://on-device-internals.
+ *   NANO_EVAL_IDS=<a,b,...>  run mode: ask only these question ids (a sensitivity re-run).
+ *   NANO_EVAL_MAX_TOKENS=<n> run mode: the output budget of the WebLLM models (default 16).
+ *                            Only for a sensitivity re-run: the eval itself uses 16.
  *
  * The page is served by `page.route` from this checkout, so no server starts.
  * The origin is http://localhost:$E2E_PORT, a secure context.
@@ -71,7 +74,7 @@ const QWEN_PIN = 'webllm/Qwen3.5-2B-q4f16_1-MLC';
 const PHI_PIN = 'webllm/Phi-4-mini-instruct-q4f16_1-MLC';
 const NANO_PIN = 'prompt-api/text';
 /** Output budget of the WebLLM models. A letter is one token; the rest is slack. */
-const QWEN_MAX_OUTPUT_TOKENS = 16;
+const QWEN_MAX_OUTPUT_TOKENS = Number(process.env.NANO_EVAL_MAX_TOKENS ?? 16);
 /** Per-question limit, so one stuck answer does not stall the run. */
 const QUESTION_TIMEOUT_MS = 120_000;
 
@@ -486,7 +489,11 @@ async function run(): Promise<void> {
   const nanoOptions = nanoOptionsJson(NANO_OPTIONS_TEXT);
   const limit = Number(process.env.NANO_EVAL_LIMIT ?? subset.questions.length);
   const done = doneIds(out);
-  const todo = subset.questions.slice(0, limit).filter((q) => !done.has(q.question_id));
+  const only =
+    process.env.NANO_EVAL_IDS === undefined ? null : new Set(process.env.NANO_EVAL_IDS.split(',').map(Number));
+  const todo = subset.questions
+    .slice(0, limit)
+    .filter((q) => !done.has(q.question_id) && (only === null || only.has(q.question_id)));
   log({ step: 'run', model, questions: subset.questions.length, limit, done: done.size, todo: todo.length });
   if (model !== 'nano') buildBundle();
 
