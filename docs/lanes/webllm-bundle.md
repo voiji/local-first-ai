@@ -182,12 +182,14 @@ A Playwright spec that only loads the bundle and builds the router can run in th
 
 - `bun run ci` at `3522fb7`: exit 0. `biome` checked 263 files. Unit tests: 1973 pass, 0 fail, of 1973, in 99 files. `check-bundlers`: 7 of 7 lines `ok`.
 - `bash scripts/e2e-full.sh` at `3522fb7`, port 3210: 14 passed, 0 failed, 8 skipped, of 22. The stamp names `3522fb7`. The 8 skipped specs download a model and run only on request. None of the 14 loads the new example: the browser runs in "The pages in Chrome" are the evidence for the page.
+- `bun run gates` at `859d26a`: exit 1, at the row `mutation-score`. Of 24 rows, 15 ok, 4 skip, 1 fail, and 4 not reached (`type-check`, `test`, `build`, `bundlers`). The fail is `STALE 10 file(s) in the mutation scope changed since 717cc4b`. `node scripts/check-mutation.mjs` on main at `0c3598f` fails with the same 10 files, and this lane changed no `src/` file. `bun run ci` above ran the commands of the 4 rows that were not reached. No gate stamp was written.
 - This report is a docs-only commit after the stamp. `docs/` is not in `scripts/lib/browser-reach.mjs`, so the stamp stays valid.
 
 ## Needs a human
 
 - Raise the floor of `@mlc-ai/web-llm` to 0.2.84: the peer range in package.json, the dev dependency, and `bun.lock`. Then the README item and the `--external:url` branch of the check can go. Default on silence: the peer range stays `^0.2.83`, and a user who holds 0.2.83 needs the flag that README.md names. Cost of a wrong default: low. A new install gets 0.2.89 and needs no flag. A user on 0.2.83 who uses esbuild reads the README item.
 - `docs/ENGINES.md` surprise 7 says "That the page then runs was not checked." It is now checked. The file is outside this lane's list. Default on silence: the sentence stays and is wrong. Cost: a reader thinks the workaround is unchecked.
+- The gate `mutation-score` fails on main at `0c3598f` (see "Verification"), so no branch from main can write a gate stamp. Default on silence: it stays red until someone runs `bun run mutation` and writes the baseline. Cost: each `git push` from main or a lane is refused, or needs `--no-verify`.
 - The README has 17 hits of the simple-English lint in older text. This lane added none and fixed none.
 
 ## Deviations from the brief
