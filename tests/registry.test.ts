@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'bun:test';
+import { CLOUD_ADAPTERS } from '../src/adapters';
+import { LOCAL_CATALOGS } from '../src/adapters/local-catalogs';
 import { buildRegistry, type RegistryEntry } from '../src/registry';
 import { modelIdOrThrow } from '../src/types/branded';
 
@@ -30,6 +32,17 @@ describe('buildRegistry', () => {
     if (!fromProvider) return;
     const fromId = r.byId.get(fromProvider.id);
     expect(fromId).toBe(fromProvider);
+  });
+
+  it('byId holds the rows of byProvider, in the same order, for every provider', () => {
+    // The router swaps the Prompt API row in `byProvider` and builds `byId`
+    // from it (`forThisBrowser` in src/index.ts). The ranking is a stable
+    // sort, so that order is part of what the router serves.
+    const all = [...CLOUD_ADAPTERS.map((a) => a.id), ...Object.keys(LOCAL_CATALOGS)];
+    const r = buildRegistry(all);
+    expect(r.byId.size).toBeGreaterThan(0);
+    expect([...r.byId.values()]).toEqual([...r.byProvider.values()].flat());
+    expect([...r.byId.keys()]).toEqual([...r.byProvider.values()].flat().map((e) => e.id));
   });
 
   it('every entry has the required fields', () => {

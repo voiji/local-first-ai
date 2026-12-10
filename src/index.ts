@@ -433,14 +433,17 @@ function snapshotConfig(input: Config): Config {
  * (policy and its floor, the ranking, the preparation targets, `control` and
  * each `with()` child, which shares `ctx.resolved`) then reads one row with
  * one number. A registry with no Prompt API row keeps its rows.
+ *
+ * `byId` is built from the swapped `byProvider`, so the two maps hold the
+ * same rows. `buildRegistry` puts the rows of `byId` in the order of
+ * `byProvider`, and the ranking is a stable sort, so that order stays.
  */
 function forThisBrowser(resolved: ResolvedConfig, availability: AvailabilitySnapshot): ResolvedConfig {
   const row = promptApiRowFor(availability.device.browserBrand);
   const swap = (e: RegistryEntry): RegistryEntry => (e.id === row.id ? row : e);
-  const registry: Registry = {
-    byId: new Map([...resolved.registry.byId].map(([id, e]) => [id, swap(e)])),
-    byProvider: new Map([...resolved.registry.byProvider].map(([p, rows]) => [p, rows.map(swap)])),
-  };
+  const byProvider = new Map([...resolved.registry.byProvider].map(([p, rows]) => [p, rows.map(swap)]));
+  const byId = new Map([...byProvider.values()].flat().map((e) => [e.id, e]));
+  const registry: Registry = { byId, byProvider };
   return { ...resolved, registry };
 }
 
@@ -722,26 +725,22 @@ function buildModelAndControl(
  *
  * The cost: no question while the model is ready (the engine asks at the call
  * itself), one per call while it is away, none when the snapshot says
- * `false`. A rejected question leaves the engine as it reads, so the call
- * routes without the model.
+ * `false`. A question that rejects or throws leaves the engine as it reads,
+ * so the call routes without the model.
  */
 function askBuiltInsBeforeEachCall(model: LanguageModelV4, ctx: RouterCtx): LanguageModelV4 {
   const av = ctx.availability;
   const rows = [...ctx.resolved.registry.byId.values()];
   const askAgain = async (): Promise<void> => {
     if (av.promptApi !== true) return;
-    const asks: Promise<unknown>[] = [];
-    for (const engine of ctx.resolved.localEngines.values()) {
-      if (!engine.builtIn) continue;
-      const away = rows.some((e) => e.provider === engine.id && !engine.isEntryAvailable(e, av));
-      if (away)
-        asks.push(
-          Promise.resolve()
-            .then(() => engine.isSupported())
-            .catch(() => false),
-        );
-    }
-    await Promise.all(asks);
+    const away = [...ctx.resolved.localEngines.values()].filter(
+      (engine) => engine.builtIn && rows.some((e) => e.provider === engine.id && !engine.isEntryAvailable(e, av)),
+    );
+    // The answer is not read: an engine keeps what it learns. `allSettled`
+    // waits for every question and rejects for none, and the `async`
+    // function turns an `isSupported` that throws instead of returning a
+    // promise into a rejection.
+    await Promise.allSettled(away.map(async (engine) => engine.isSupported()));
   };
   return {
     ...model,
@@ -1006,7 +1005,13 @@ function buildControl(deps: BuildControlDeps): Control {
   // included. One call for `recompute` and for `outranksCurrent`.
   const eligibleNow = (): readonly RegistryEntry[] => filterEligible(NO_CAPS, config, allEntries, score);
 
-  const recompute = (): { candidates: readonly ControlCandidate[]; current: ControlCurrent } => {
+  // `entry` is the entry that `current` describes, one of `allEntries`, so a
+  // caller needs no lookup by id.
+  const recompute = (): {
+    candidates: readonly ControlCandidate[];
+    current: ControlCurrent;
+    entry: RegistryEntry;
+  } => {
     const eligible = eligibleNow();
     const ranked = slowLast(
       rankByTier(eligible, availability, NO_CAPS, config.quality, config.localPreference, config.costPreference),
@@ -1042,7 +1047,7 @@ function buildControl(deps: BuildControlDeps): Control {
         'ai-router: no eligible entries for the configured registry (resolveConfig should have caught this)',
       );
     }
-    return { candidates: cs, current: describe(choice, now) };
+    return { candidates: cs, current: describe(choice, now), entry: choice };
   };
 
   const initial = recompute();
@@ -1112,8 +1117,7 @@ function buildControl(deps: BuildControlDeps): Control {
       current.set(next.current);
       return;
     }
-    const nextEntry = allEntries.find((e) => e.id === next.current.id);
-    const move = nextEntry === undefined ? 'stay' : moveToward(nextEntry);
+    const move = moveToward(next.entry);
     if (move !== 'stay') {
       current.set(next.current);
       // `upgrade` says that a better model is ready. A move that only a slow
