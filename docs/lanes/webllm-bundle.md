@@ -144,7 +144,7 @@ No `src/` file changed. `bun.lock` did not change.
 
 `scripts/check-bundlers.mjs` bundles the example in memory, after `bun run build`. It takes about 2.5 s. It holds these facts:
 
-1. Plain esbuild fails on `url` while the installed web-llm holds `require('u' + 'rl')`, and passes while it does not. When the lockfile moves to 0.2.84 or later, the check turns red until the README and the check say so.
+1. Plain esbuild fails on `url` while the installed web-llm holds `require('u' + 'rl')`, and passes while it does not. Both branches print `ok`, because the README item is scoped to 0.2.83. So a move of the lockfile to 0.2.84 or later keeps the check green, and the check does not say that the README item can go.
 2. esbuild with `--external:url`, with and without `--splitting`, passes, and no output file has a static `import` of `url`.
 3. `vite build` passes with no configuration file.
 4. Each build takes `ai-router` from `dist/` and no file from `src/`. The esbuild runs pass an empty tsconfig, so the paths map of `examples/tsconfig.json` does not apply.
@@ -190,6 +190,7 @@ A Playwright spec that only loads the bundle and builds the router can run in th
 - Raise the floor of `@mlc-ai/web-llm` to 0.2.84: the peer range in package.json, the dev dependency, and `bun.lock`. Then the README item and the `--external:url` branch of the check can go. Default on silence: the peer range stays `^0.2.83`, and a user who holds 0.2.83 needs the flag that README.md names. Cost of a wrong default: low. A new install gets 0.2.89 and needs no flag. A user on 0.2.83 who uses esbuild reads the README item.
 - `docs/ENGINES.md` surprise 7 says "That the page then runs was not checked." It is now checked. The file is outside this lane's list. Default on silence: the sentence stays and is wrong. Cost: a reader thinks the workaround is unchecked.
 - The gate `mutation-score` fails on main at `0c3598f` (see "Verification"), so no branch from main can write a gate stamp. Default on silence: it stays red until someone runs `bun run mutation` and writes the baseline. Cost: each `git push` from main or a lane is refused, or needs `--no-verify`.
+- `CLAUDE.md` line 39 describes `bun run ci` as "lint + tsc + tsc of examples/ + tests + build". The ci script now also runs `check:bundlers`. The file is outside this lane's list, and no other file holds that description. Default on silence: the line stays incomplete. Cost: a reader does not know that ci bundles the example.
 - The README has 17 hits of the simple-English lint in older text. This lane added none and fixed none.
 
 ## Deviations from the brief
@@ -202,6 +203,8 @@ A Playwright spec that only loads the bundle and builds the router can run in th
 
 - The peer range of `@mlc-ai/web-llm` still admits 0.2.83. -> dismissed: owed under ## Board changes owed (docs/lanes/webllm-bundle.md)
 - `docs/ENGINES.md` surprise 7 says the page was not checked. -> dismissed: owed under ## Board changes owed (docs/lanes/webllm-bundle.md)
+- `mutation-score` is red on main. -> dismissed: owed under ## Board changes owed (docs/lanes/webllm-bundle.md)
+- `CLAUDE.md` describes `bun run ci` without the new check. -> dismissed: owed under ## Board changes owed (docs/lanes/webllm-bundle.md)
 - No Playwright spec loads the example. -> dismissed: a call needs a model download, a load with no call adds little to check-bundlers, and the manual check is in this report
 
 ## Board changes owed
@@ -209,5 +212,7 @@ A Playwright spec that only loads the bundle and builds the router can run in th
 This lane writes no board row.
 
 - Close `ai-router-rkj` at the merge. The page runs: the esbuild workaround gives a page that answers in Chrome with no console error, the README gives the command, and `check:bundlers` holds the build facts.
-- New row: the peer range of `@mlc-ai/web-llm` admits 0.2.83, which needs `--external:url` with esbuild. Default: `^0.2.83` stays. Cost: low (see "Needs a human"). Condition: `grep -c "require('u' + 'rl')" node_modules/@mlc-ai/web-llm/lib/index.js` prints 0. When it does, `check:bundlers` turns red on purpose, and the README item and the check change in the same commit.
-- New row, or a small fix at the merge: `docs/ENGINES.md` surprise 7. Condition: `grep -c "That the page then runs was not checked" docs/ENGINES.md` prints 0.
+- New row: the peer range of `@mlc-ai/web-llm` admits 0.2.83, which needs `--external:url` with esbuild. Default: `^0.2.83` stays. Cost: low (see "Needs a human"). Condition: `gone:package.json|"@mlc-ai/web-llm": "\^0\.2\.83"` (lines 72 and 116 match today). When it is met, the README item and the `--external:url` runs of `check:bundlers` can go in the same commit. The check itself stays green after the move.
+- New row, or a small fix at the merge: `docs/ENGINES.md` surprise 7. Condition: `gone:docs/ENGINES.md|That the page then runs was not checked`.
+- New row, or a fix at the merge: the gate `mutation-score` is red on main (see "Needs a human"). `docs/board.jsonl` holds no row that names mutation. Condition: `gone:scripts/mutation-baseline.json|717cc4b`.
+- A fix at the merge: `CLAUDE.md` line 39 names the parts of `bun run ci` and leaves out `check:bundlers`. Condition: `gone:CLAUDE.md|tsc of examples/ \+ tests \+ build$`.
