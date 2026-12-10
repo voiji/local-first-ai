@@ -161,7 +161,7 @@ No case failed, so the lane made no change in `src/`.
 - The cold first call of the built-in model. In two runs, the first call after Chrome started waited 21.3 s and 15.9 s for its first text. The cloud answered in 0.3 s. With the defaults, Chrome with Nano gives call 1 to Nano. The docs promise that Nano answers the first call, and it does. They did not say how long it takes. Whether the router keeps call 1 on Nano is a product decision, so it is a board row below.
 - `examples/local-first.ts:39` and `examples/prep-policies.ts:28` say that a typical browser has no download target with a cloud key. That is the claim that this lane corrected in `docs/DEPLOYMENT.md`. The two files are outside the files that this lane can change.
 - `docs/lanes/ladder-nano.md:360` says that headless Chrome does not read as Chrome. That holds for the user-agent fallback only. Headless Chrome 158 names `Google Chrome` in its brand list, and the probe reads the list first.
-- `AGENTS.md` is not in the repository, though `CLAUDE.md` names it first. `scripts/lane.sh list` shows this lane as `(main)` with no port. The lane used port 3242, from the dispatch.
+- `AGENTS.md` is not in the lane worktree, though `CLAUDE.md` names it first. It is gitignored on purpose (commit `ee744aa`), and the main checkout holds it. `scripts/lane.sh list` shows this lane as `(main)` with no port. The lane used port 3242, from the dispatch.
 
 ## Left undone
 
