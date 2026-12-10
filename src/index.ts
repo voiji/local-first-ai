@@ -725,26 +725,21 @@ function buildModelAndControl(
  *
  * The cost: no question while the model is ready (the engine asks at the call
  * itself), one per call while it is away, none when the snapshot says
- * `false`. A rejected question leaves the engine as it reads, so the call
- * routes without the model.
+ * `false`. A question that rejects or throws leaves the engine as it reads,
+ * so the call routes without the model.
  */
 function askBuiltInsBeforeEachCall(model: LanguageModelV4, ctx: RouterCtx): LanguageModelV4 {
   const av = ctx.availability;
   const rows = [...ctx.resolved.registry.byId.values()];
   const askAgain = async (): Promise<void> => {
     if (av.promptApi !== true) return;
-    const asks: Promise<unknown>[] = [];
-    for (const engine of ctx.resolved.localEngines.values()) {
-      if (!engine.builtIn) continue;
-      const away = rows.some((e) => e.provider === engine.id && !engine.isEntryAvailable(e, av));
-      if (away)
-        asks.push(
-          Promise.resolve()
-            .then(() => engine.isSupported())
-            .catch(() => false),
-        );
-    }
-    await Promise.all(asks);
+    const away = [...ctx.resolved.localEngines.values()].filter(
+      (engine) => engine.builtIn && rows.some((e) => e.provider === engine.id && !engine.isEntryAvailable(e, av)),
+    );
+    // The answer is not read: an engine keeps what it learns. `allSettled`
+    // waits for every question and rejects for none, and the `async`
+    // function turns an answer that throws with no promise into a rejection.
+    await Promise.allSettled(away.map(async (engine) => engine.isSupported()));
   };
   return {
     ...model,
