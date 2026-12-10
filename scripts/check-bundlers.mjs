@@ -6,20 +6,17 @@
  *
  * `examples/bundlers/webllm/main.ts` imports `ai-router` and `ai-router/webllm`.
  * The check bundles it in memory, with the esbuild and the Vite that are in
- * node_modules, and holds three facts of the README:
+ * node_modules, and holds two facts of the README:
  *
- *   1. Plain esbuild (`--bundle --platform=browser --format=esm`) fails on the
- *      Node module `url` when the installed `@mlc-ai/web-llm` holds the call
- *      `require('u' + 'rl')` (0.2.83 holds it, 0.2.84 and later do not), and
- *      passes when it does not. Both branches print `ok`, because the README
- *      item is scoped to 0.2.83. So a move of the lockfile to 0.2.84 or later
- *      keeps this check green: it does not tell anyone that the README item
- *      and the `--external:url` runs can go.
- *   2. esbuild with `--external:url`, with and without `--splitting`, passes,
- *      and the output imports `url` with no static `import`. The call that
- *      stays is `__require("url")`, behind `typeof document === 'undefined' &&
- *      typeof location === 'undefined'`, so a page never reaches it.
- *   3. `vite build` passes with no configuration.
+ *   1. Plain esbuild (`--bundle --platform=browser --format=esm`) passes, with
+ *      and without `--splitting`. No flag is needed. `@mlc-ai/web-llm` 0.2.83
+ *      called the Node module `url`, and esbuild stopped on it with
+ *      `Could not resolve "url"`. Version 0.2.84 and later do not hold that
+ *      call, and package.json asks for `^0.2.89`. If the installed web-llm
+ *      holds the call again, this check fails and says so. The `--splitting`
+ *      run stays because README.md tells a user to split code to keep the
+ *      engine out of the first download, and that build can fail by itself.
+ *   2. `vite build` passes with no configuration.
  *
  * Each build must take `ai-router` from dist/, through the self-reference of
  * the package, and never from src/. `examples/tsconfig.json` maps `ai-router`
@@ -48,8 +45,7 @@ const fail = (msg) => {
 const pass = (msg) => console.log(`ok   ${msg}`);
 
 const webllmVersion = JSON.parse(readFileSync(join(WEBLLM, 'package.json'), 'utf8')).version;
-const holdsUrlRequire = readFileSync(join(WEBLLM, 'lib/index.js'), 'utf8').includes("require('u' + 'rl')");
-console.log(`@mlc-ai/web-llm ${webllmVersion}: ${holdsUrlRequire ? 'holds' : 'does not hold'} require('u' + 'rl')`);
+console.log(`@mlc-ai/web-llm ${webllmVersion}`);
 
 /** One esbuild run in memory. Returns the error texts, or the output and the inputs. */
 async function bundle(extra) {
@@ -82,39 +78,24 @@ function checkInputs(label, inputs) {
   else pass(`${label}: ai-router came from dist/ (${fromDist.length} files)`);
 }
 
-const STATIC_URL_IMPORT = /\bimport\s*(?:[\w*{}\s,]+from\s*)?["']url["']|\bimport\(\s*["']url["']\s*\)/;
-
-// 1. Plain esbuild.
-const plain = await bundle({});
-if (holdsUrlRequire) {
-  if (plain.ok) fail('plain esbuild passed, but web-llm holds the url require: the README says it fails');
-  else if (!plain.errors.some((t) => t.includes('"url"')))
-    fail(`plain esbuild failed for another reason: ${plain.errors.join(' | ')}`);
-  else pass(`plain esbuild fails on url, as README.md says: ${plain.errors[0]}`);
-} else if (!plain.ok) {
-  fail(`plain esbuild failed with web-llm ${webllmVersion}: ${plain.errors.join(' | ')}`);
-} else {
-  pass(`plain esbuild passes with web-llm ${webllmVersion}`);
-  checkInputs('plain esbuild', plain.inputs);
-}
-
-// 2. The README workaround, with and without code splitting.
+// 1. Plain esbuild, with and without code splitting.
 for (const [label, extra] of [
-  ['esbuild --external:url', { external: ['url'] }],
-  ['esbuild --external:url --splitting', { external: ['url'], splitting: true }],
+  ['plain esbuild', {}],
+  ['plain esbuild --splitting', { splitting: true }],
 ]) {
   const r = await bundle(extra);
   if (!r.ok) {
-    fail(`${label} failed: ${r.errors.join(' | ')}`);
+    const url = r.errors.some((t) => t.includes('"url"'))
+      ? ` (web-llm ${webllmVersion} calls the Node module url; 0.2.84 and later do not, and package.json asks for ^0.2.89)`
+      : '';
+    fail(`${label} failed with web-llm ${webllmVersion}: ${r.errors.join(' | ')}${url}`);
     continue;
   }
-  const withImport = r.files.filter((f) => STATIC_URL_IMPORT.test(f.text));
-  if (withImport.length > 0) fail(`${label}: ${withImport[0].path} imports "url" statically; a page would not load`);
-  else pass(`${label} passes; ${r.files.length} file(s), no static import of "url"`);
+  pass(`${label} passes with web-llm ${webllmVersion}; ${r.files.length} file(s)`);
   checkInputs(label, r.inputs);
 }
 
-// 3. vite build, no configuration file.
+// 2. vite build, no configuration file.
 try {
   const out = await viteBuild({
     root: APP,
