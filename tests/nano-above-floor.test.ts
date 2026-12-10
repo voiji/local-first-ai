@@ -70,10 +70,17 @@ async function prepared(
 
 describe('a Chrome page with Gemini Nano and a cloud key, default configuration', () => {
   it('the cloud answers while the built-in model warms up; then the built-in model is current, ahead of every cloud model', async () => {
-    const r = aiRouter(config, { availability: chromeWithNano(8192), prep: 'off' });
+    const r = aiRouter(config, { availability: chromeWithNano(8192) });
     expect(r.control.current.get().id).toBe(SONNET);
     expect(r.control.candidates.get()[0]).toMatchObject({ id: NANO, available: false });
     await afterWarmUp();
+    const current = r.control.current.get();
+    expect([current.id, current.local, current.belowFloor]).toEqual([NANO, true, false]);
+    expect(r.control.candidates.get()[0]).toMatchObject({ id: NANO, available: true });
+  });
+
+  it("with prep: 'off', no warm-up: the first call goes to the built-in model, ahead of every cloud model", () => {
+    const r = aiRouter(config, { availability: chromeWithNano(8192), prep: 'off' });
     const current = r.control.current.get();
     expect([current.id, current.local, current.belowFloor]).toEqual([NANO, true, false]);
     expect(r.control.candidates.get()[0]).toMatchObject({ id: NANO, available: true });
@@ -154,7 +161,7 @@ describe('the snapshot says the model is available, and Chrome no longer has it'
   });
   const call: LanguageModelV4CallOptions = { prompt: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }] };
 
-  it('the warm-up fails on the built-in model, the cloud answers, and the built-in model is tried again after 30 s', async () => {
+  it("with prep: 'off', the call fails on the built-in model, the cloud answers, and the built-in model is tried again after 30 s", async () => {
     const endpoint = anthropicEndpoint();
     const clock = createFakeClock(1_000_000);
     const r = aiRouter(
@@ -174,12 +181,9 @@ describe('the snapshot says the model is available, and Chrome no longer has it'
       return [...starts];
     };
 
-    // The warm-up of the built-in model is the first attempt on it now
-    // (docs/lanes/nano-warm.md, round 4). It fails with the same error, and a
-    // failure that is not a refusal marks the model for the cooldown, as a
-    // failed preparation does. So the oracle moves by one call: call 1 goes to
-    // the cloud, and the first call after 30 s tries the built-in model.
-    expect(await attemptsOf()).toEqual(['anthropic/claude-sonnet-5-5']);
+    // `prep: 'off'` turns the warm-up off, so call 1 is the first attempt on
+    // the built-in model. A failed warm-up is in tests/nano-warm.test.ts.
+    expect(await attemptsOf()).toEqual([NANO, 'anthropic/claude-sonnet-5-5']);
     await clock.advance(29_999);
     expect(await attemptsOf()).toEqual(['anthropic/claude-sonnet-5-5']);
     // The cooldown ends after 30 000 ms, not at it.
