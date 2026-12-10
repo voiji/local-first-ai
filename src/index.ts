@@ -738,7 +738,8 @@ function askBuiltInsBeforeEachCall(model: LanguageModelV4, ctx: RouterCtx): Lang
     );
     // The answer is not read: an engine keeps what it learns. `allSettled`
     // waits for every question and rejects for none, and the `async`
-    // function turns an answer that throws with no promise into a rejection.
+    // function turns an `isSupported` that throws instead of returning a
+    // promise into a rejection.
     await Promise.allSettled(away.map(async (engine) => engine.isSupported()));
   };
   return {

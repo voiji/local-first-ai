@@ -36,10 +36,10 @@ Line numbers are those at `0c3598f`.
    Before the change, I added a test for that case ("a question before the call that throws ..."). It passed on the base code and passes after the change. A test for a question that rejects was already in the file.
 5. Line 977, OptionalChaining (`resolved.localEngines.get(e.provider)?.isOff` without `?.`) in `isOff`. Left.
    `resolveConfig` builds the registry from the keys of `localEngines` (`src/config.ts`, lines 306 and 307). So every local row has its engine, and the `undefined` branch cannot be reached. A `with()` child shares `ctx.resolved`.
-   An in-file rewrite that loops over `localEngines.values()` and matches `engine.id` removes this mutant but makes others. Two of them (`some` to `every`, and `engine.id === e.provider` to `true`) then need new tests. Those tests put a cloud model in a cooldown while the built-in engine is off. That is more surface for one equivalent mutant. The clean fix is outside the allowlist of this lane (see "Board changes owed").
+   An in-file rewrite that loops over `localEngines.values()` and matches `engine.id` removes this mutant but makes others. Two of them (`some` to `every`, and `engine.id === e.provider` to `true`) then need new tests. Those tests put a cloud model in a cooldown while the built-in engine is off. That is more surface for one equivalent mutant. The clean fix is outside the allowlist of this lane (see "Left undone").
 6. Line 1135, ConditionalExpression (`if (keptEntry === undefined) return;` replaced by `false`) in `refresh`. Left.
    `current` names an entry of `allEntries` at every `set`. `recompute` picks from `ranked`, which comes from `allEntries`. The prepare path (line 1220 at the base) sets `to` from `byId.get(s.target)`, after a check for `undefined`. So `keptEntry` is never `undefined`, and the mutant is equivalent.
-   Every form that handles the `undefined` type keeps an equivalent mutant. A loop over `allEntries.filter((e) => e.id === prev.id)` has no such branch, but it reads as a loop over one item to avoid a branch that cannot run. The same pattern survives at lines 1081 and 1116 from before this lane. The clean fix is a larger change (see "Board changes owed").
+   Every form that handles the `undefined` type keeps an equivalent mutant. A loop over `allEntries.filter((e) => e.id === prev.id)` has no such branch, but it reads as a loop over one item to avoid a branch that cannot run. The same pattern survived at lines 1081 and 1116 from before this lane. Commit `993bf56` makes `recompute` return the entry it chose, so `refresh` needs no lookup by id, and the guard at line 1116 is gone. The guards at lines 1081 (`fromEntry` in `moveToward`) and 1135 (`keptEntry` in `refresh`) stay. See "Left undone".
 
 No Stryker disable comment was added. No test was weakened.
 
@@ -48,19 +48,26 @@ No Stryker disable comment was added. No test was weakened.
 - `f5856f4`: `tests: the built-in engine is not asked while ready; a throwing question; byId follows byProvider`
 - `5152da9`: index: forThisBrowser builds byId from the swapped byProvider
 - `3e78289`: index: askAgain asks with filter, map and Promise.allSettled
+- `993bf56`: index: recompute returns the entry it chose, so refresh needs no lookup
+- `41adbba`: lanes: mutation-index final count 48 at 993bf56; no board row owed
+- The review fixes: a count of the `isSupported` call in the test that throws, and this report.
 
 ## Files
 
-- `src/index.ts`: `forThisBrowser` and `askBuiltInsBeforeEachCall`, with their doc comments.
-- `tests/built-in-goes-away.test.ts`: two tests.
+- `src/index.ts`: `forThisBrowser`, `askBuiltInsBeforeEachCall`, and `recompute` and `refresh` in `buildControl`, with their doc comments.
+- `tests/built-in-goes-away.test.ts`: two tests. The test that throws also asserts that the router asked `isSupported` once.
 - `tests/registry.test.ts`: one test.
 - `docs/lanes/mutation-index.md`: this report.
 
 No other file changed. `reports/` and `scripts/mutation-baseline.json` are not committed.
 
+## Left undone
+
+Line numbers are those at `993bf56`.
+
+- Survivor 5 (line 975, `localEngines.get(e.provider)?.isOff`). A refactor would move `isOff` to `src/availability.ts` beside `canLoad` and `isAvailable`, where `engineOf` reaches a missing engine. -> dismissed: equivalent mutant. Every local row has its engine (`resolveConfig` in `src/config.ts` builds the registry from the keys of `localEngines`), so the branch cannot run, and the ratchet counts it.
+- Survivor 6 (line 1138, `keptEntry === undefined`) and the guard at line 1085 (`fromEntry === undefined`). A refactor would let `current` carry its registry entry, so that `refresh` and `moveToward` need no lookup by id. -> dismissed: equivalent mutants. `current` names an entry of `allEntries` at every `set`, so neither guard can run, and the ratchet counts them.
+
 ## Board changes owed
 
-None. The final count (48) is under the baseline (49), so the ratchet holds. Survivors 5 and 6 are equivalent mutants with no effect on behavior, so they are no board row. Two refactors would remove them, and a person can make either one when the code there changes for another reason:
-
-- Survivor 5 (line 975): move `isOff` to `src/availability.ts` beside `canLoad` and `isAvailable`, so that it uses `engineOf`.
-- Survivor 6 (line 1138) and the guard at line 1085: let `current` carry its registry entry, so that `refresh` and `moveToward` need no lookup by id.
+None. The final count (48) is under the baseline (49), so the ratchet holds.

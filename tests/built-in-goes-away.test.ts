@@ -341,9 +341,11 @@ describe('what the engine remembers', () => {
     await attempts(r);
 
     // `isSupported` may answer with no promise, so it may also throw with none.
+    let asked = 0;
     const throwing: LocalEngine = {
       ...engine,
       isSupported: () => {
+        asked++;
         throw new Error('test: the question failed');
       },
     };
@@ -355,6 +357,7 @@ describe('what the engine remembers', () => {
     );
     stub.state = 'available';
     expect(await attempts(other)).toEqual([SONNET]);
+    expect(asked).toBe(1);
   });
 
   it('while its model is ready, the built-in engine is not asked before the call, whatever it reads of rows not its own', async () => {
