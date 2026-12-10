@@ -680,11 +680,12 @@ export function aiRouter(input: Config, opts: AiRouterOptions = {}): { model: La
   }
 
   // `prep: 'off'` turns every background task off, the warm-up included. The
-  // mode is the resolved one, so a constrained connection turns it off too.
+  // mode is the declared one: a constrained connection turns the download off,
+  // not the warm-up, which downloads nothing.
   // The root makes the warm-up, and `with()` takes no `prep`: a child shares
   // the root's warm-up, or its absence, through `ctx`.
   const warmUp =
-    prepMode === 'off'
+    declaredPrepMode === 'off'
       ? undefined
       : startWarmUp(
           resolved,
@@ -800,9 +801,9 @@ function askBuiltInsBeforeEachCall(model: LanguageModelV4, ctx: RouterCtx): Lang
  * cloud model there is nothing better to answer meanwhile, so no warm-up
  * starts and a call waits for the model, as before. Nor does one start for a
  * router pinned to another model: it never calls this one. Nor does one start
- * when the resolved prep mode is `'off'`, given or set by a constrained
- * connection: the first call then goes to the model and waits for its first
- * session, as before.
+ * when the page passes `prep: 'off'`: the first call then goes to the model
+ * and waits for its first session, as before. A constrained connection turns
+ * the download off, not the warm-up, which downloads nothing.
  *
  * A warm-up that fails fires `prep-error` (`final: true`, it is not tried
  * again), and the model is no longer cold. The failure follows the rule of a

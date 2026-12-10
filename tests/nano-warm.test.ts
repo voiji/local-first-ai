@@ -672,7 +672,7 @@ describe("prep: 'off' turns the warm-up off", () => {
     });
   }
 
-  it('a connection that the router reads as constrained resolves prep to off, and so starts no warm-up', async () => {
+  it('a connection that the router reads as constrained turns the download off, not the warm-up, which downloads nothing', async () => {
     const stub = slowFirstSession();
     Object.defineProperty(globalThis.navigator, 'connection', {
       configurable: true,
@@ -680,7 +680,7 @@ describe("prep: 'off' turns the warm-up off", () => {
     });
     await chromePage();
     await settle();
-    expect(stub.asked.create).toBe(0);
+    expect(stub.asked.create).toBe(1);
   });
 
   it('the same connection with respectsConnection: false keeps the warm-up', async () => {
