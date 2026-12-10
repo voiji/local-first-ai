@@ -277,6 +277,7 @@ Neither answer holds thinking text. The streamed call ended 58.5 s after the fir
 
 - `bun run ci` at `7b733ad`: exit 0. `biome` checked 263 files. Unit tests: 1973 pass, 0 fail, of 1973, in 99 files. `check-bundlers`: 6 of 6 lines `ok`.
 - `bash scripts/e2e-full.sh` at `7b733ad`, port 3210, first run: 14 passed, 0 failed, 8 skipped, of 22. It wrote no stamp, because this report was being edited during the run and the tree was dirty.
+- `bash scripts/e2e-full.sh` at `6ca0b5f`, port 3210, on a clean tree: exit 0, 14 passed, 0 failed, 8 skipped, of 22. The stamp names `6ca0b5f`. The 8 skipped specs download a model and run only on request. None of the 14 loads the example or a Qwen3.5 model: "The pages in Chrome" of round 2 is the evidence for those.
 
 ## Needs a human
 
