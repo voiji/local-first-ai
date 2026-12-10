@@ -22,7 +22,7 @@ Configure a cloud provider. Then the router starts Nano in the background as soo
 - A call pinned to the built-in model waits for the warm-up, then goes to the model. It never goes to the cloud.
 - With no eligible cloud model, the router starts no warm-up and nothing changes: Nano answers call 1, and the call waits for Chrome.
 - A warm-up that fails fires `prep-error` with the id of the built-in row and `final: true`. The warm-up is not tried again. Round 3 changed the rest: the model is then no longer cold, and the router counts it as it does with no warm-up. See "Round 3".
-- `prep` does not turn the warm-up off. `prep` governs downloads, and the warm-up downloads nothing.
+- Since round 6, the router starts no warm-up when its resolved prep mode is `'off'`: `prep: 'off'`, or a connection that the router reads as constrained. Then Nano answers call 1, and the call waits for Chrome, as before this lane. The owner decided this on 2026-12-10. See "Round 6".
 - The router keeps the model of the warm-up for its life, so the session of the warm-up stays open. The reason is in "What makes the first call slow".
 
 ## Seam scan
@@ -133,7 +133,6 @@ In three runs, call 1 took 431 ms to 861 ms. The handover runs (the report of th
 ## Needs a human
 
 - A failed warm-up is not tried again. Round 3 made the model serve again after a failure (defect 2), so the router no longer stays on the cloud for its life. Since round 4, a failure that is not a refusal puts the model in a health cooldown of 30 s first. The warm-up itself still runs once.
-- `prep: 'off'` does not turn the warm-up off. The brief of round 3 keeps that, and the owner decides.
 - The probe's first `LanguageModel.availability()` took 2 s to 28 s in a Chrome that had just started. A page awaits `probeBrowser` before it builds the router, so call 1 waits for the probe, before any cloud call. This lane did not change the probe.
 - The session of the warm-up keeps Gemini Nano loaded for the life of the router. The page can stop calling, and the model stays loaded. Its memory belongs to Chrome, and the router does not count it.
 
@@ -184,7 +183,7 @@ The cost: after a failure that is not a refusal, with a cloud key, the next call
 
 To narrow it to the brief's fix: in `startWarmUp`, the failure handler calls `end()`, which clears `cold`. Clear `cold` there only when `isLocalRefusal(err)` is true. Then two cases flip: the 30 s case of `tests/nano-above-floor.test.ts`, and the failed-warm-up case of `tests/nano-warm.test.ts`. Commit `1739169` holds four of the six fixes, so this decision cannot be reverted alone. The board row below names it.
 
-Not changed: `prep: 'off'` does not turn the warm-up off. The owner decides. See "Needs a human".
+Not changed: `prep: 'off'` does not turn the warm-up off. The owner decides. See "Needs a human". (Round 6 changed this after the owner's decision.)
 
 Probe F of the review (a `quality` override that puts a cloud model above the built-in model) is not a case. The probe printed the built-in model first in the ranking, so it did not reach the case it was named for, and it found no defect.
 
@@ -341,7 +340,7 @@ A third review found no Critical or Important defect. The brief of round 5 named
 This lane writes no board row.
 
 - (Round 1 owed a row for "a failed warm-up is not tried again, and the cloud answers until the page reloads". Round 3 fixed the cost of that row: after a failure the router counts the built-in model as it does with no warm-up. The row is no longer owed.)
-- New row: `prep: 'off'` does not turn the warm-up of the built-in model off. Default: as today, the warm-up runs with any `prep`. Cost: a page that turned background work off still opens a Chrome session and keeps it for the life of the router. Condition: `human` (the owner decides whether `prep: 'off'` or a new option turns the warm-up off).
+- (Round 3 owed a row for "`prep: 'off'` does not turn the warm-up of the built-in model off". The owner decided on 2026-12-10 that it does, and round 6 made that change. The row is no longer owed.)
 - (Round 3 owed a row for "after a warm-up that fails with an error that is not a refusal, the router counts the built-in model at once". Round 4 took option B: such a failure marks the health of the model, and no `upgrade` fires. The row is no longer owed.)
 - New row: the mutation baseline (`scripts/mutation-baseline.json`) is stale since `717cc4b`, and `bun run gates` fails at `mutation-score`. Default: the merge to main runs `bun run mutation` and writes the baseline. Cost: no gate holds the mutation counts of 12 files. Condition: `bun run gates` passes the row `mutation-score`.
 - (Round 3 owed a row for the warm-up time of `examples/quickstart.ts` with no conditions. Round 4 gave it the conditions of README.md:7. The row is no longer owed.)

@@ -71,7 +71,7 @@ The conditions:
 
 The router downloads a local model in the background only if that model, once in the cache, ranks above the model that answers now. With the default `localPreference: 'latency'`, the built-in model ranks above every WebLLM model, so on a device where it answers, nothing downloads. With `localPreference: 'quality'`, a model with a quality number above 0.67 downloads and then serves. On a device that reports 32 GB, `webllm/Qwen3.5-4B-q4f16_1-MLC` (0.79) does.
 
-The first session of the built-in model after Chrome starts is slow to open: 13 s to 22 s in Chrome 158 on one Mac. Later sessions open in milliseconds. So with a cloud provider configured, the router warms the built-in model up when it is made, and calls do not wait for it. Until the warm-up ends, the cloud answers, and `control.current` names the cloud model. Then `control.current` moves to the built-in model, and `upgrade` fires. In four real runs with Groq on one Mac with Chrome 158, the first call took 0.4 s to 0.9 s. The warm-up ended 24 s to 33 s after the router was made.
+The first session of the built-in model after Chrome starts is slow to open: 13 s to 22 s in Chrome 158 on one Mac. Later sessions open in milliseconds. So with a cloud provider configured, the router warms the built-in model up when it is made, and calls do not wait for it. With `prep: 'off'`, or on a connection that turns the preparation off, the router starts no warm-up: the first call goes to the built-in model and waits for its first session. Until the warm-up ends, the cloud answers, and `control.current` names the cloud model. Then `control.current` moves to the built-in model, and `upgrade` fires. In four real runs with Groq on one Mac with Chrome 158, the first call took 0.4 s to 0.9 s. The warm-up ended 24 s to 33 s after the router was made.
 
 The sessions that the router holds: the warm-up opens one session, and the router keeps it open for its life. Chrome unloads the model about a minute after its last session closes, and the kept session prevents that. Each call opens a session of its own too, which takes milliseconds once the model is warm. A call cannot use the session of the warm-up, because a session keeps the system prompt of its first prompt and every turn after it. Two routers on one page each warm the model up, and each keeps a session.
 
@@ -171,7 +171,7 @@ The router downloads a download target only: a local model that fits the device 
 
 By default, the first call ends and then the download starts. `prep: 'concurrent'` starts it with the first call. `control.warm()` starts it at once.
 
-`prep: 'off'` turns off the background download. It does not stop every download. If no model is ready at the start of a call, the router can still load a local model that is not in the cache. The call then waits for that download. With `prep: 'off'`, `control.warm()` does nothing.
+`prep: 'off'` turns off the background download and the warm-up of the built-in model. It does not stop every download. If no model is ready at the start of a call, the router can still load a local model that is not in the cache. The call then waits for that download. With `prep: 'off'`, `control.warm()` does nothing, and a call that goes to the built-in model waits for its first session.
 
 ### The quality floor
 
@@ -239,7 +239,7 @@ aiRouter({ providers, pin: 'anthropic/claude-sonnet-5-5' });
 | Field | What it does |
 |---|---|
 | `availability` | The device snapshot from `probeBrowser({ local })`. Without it, the router uses no local model. |
-| `prep` | When the background download runs: `'sequential'` (default) or `'concurrent'`. `'off'` turns the background download off. The object form `{ mode, budgetMs, respectsConnection }` also sets the time after which a download that still runs fires `prep-slow`. |
+| `prep` | When the background download runs: `'sequential'` (default) or `'concurrent'`. `'off'` turns the background download and the warm-up of the built-in model off. The object form `{ mode, budgetMs, respectsConnection }` also sets the time after which a download that still runs fires `prep-slow`. |
 | `localWorkers` | A Web Worker for WebLLM, for transformers.js, or for both, so that a model runs off the main thread. The engine must be in `providers.local`. |
 | `crossTab` | `createBrowserCrossTab()` lets one tab download a model while the other tabs wait for it. |
 | `loadEngine` | Your own function to download and load a model, for example to report download progress. |
@@ -410,7 +410,7 @@ A failed model goes into a cooldown and is skipped for a short time. An abort fr
 - An engine package stays out of the first download of the page only if your bundler splits code. Without code splitting, `bun build` puts the dynamic import of an engine package into the entry file (6.68 MB for WebLLM in one measurement).
 - The cloud model ids in the catalogs are not checked against the providers with a key. `bun run verify-catalogs` does that check.
 - A background download has no time limit (see [See the local path now](#see-the-local-path-now)). A download that never ends leaves `control.status` at `'preparing'` for the life of the page, and the cloud keeps answering.
-- `prep: 'off'` turns off the background download only. If no model is ready at the start of a call, that call can still load a local model that is not in the cache.
+- `prep: 'off'` turns off the background download and the warm-up of the built-in model. If no model is ready at the start of a call, that call can still load a local model that is not in the cache. In Chrome with the built-in model, the first call goes to that model and waits for its first session (16 s to 21 s after Chrome starts, in one measurement).
 - The keys `hyperbolic` and `sambanova` add no model, because their catalogs are empty in this release.
 - `control.progress` only rises, and that hides the download of a transformers.js model. That engine counts a file from the moment the file starts. Its small files arrive first, so `control.progress` is near 1 after about a second and stays there until the model is ready. With WebLLM the fraction follows the download.
 - An abort does not stop a model download that is running. The call rejects at once, the download goes on, and the next call uses the model.
