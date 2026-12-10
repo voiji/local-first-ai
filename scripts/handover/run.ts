@@ -6,7 +6,8 @@
  *
  * It is not part of `bun run ci` or of the sweep (`*.pwtest.ts`), and it skips
  * unless `HANDOVER_E2E=1` is set and the env file holds the key of the provider.
- * A run downloads gigabytes and makes paid or rate-limited cloud calls.
+ * The `probe` case reads no key: with `HANDOVER_E2E=1` it starts Chrome without
+ * an env file. A run downloads gigabytes and makes paid or rate-limited cloud calls.
  *
  *   HANDOVER_E2E=1 E2E_PORT=<port> HANDOVER_PROFILE=<new dir> HANDOVER_ENV_FILE=<path of .env> \
  *     E2E_LEASE_WATCHDOG_S=3600 bash scripts/e2e-lease.sh with handover -- bun scripts/handover/run.ts <case>
@@ -62,17 +63,17 @@ const PROVIDERS: Record<string, { readonly envName: string; readonly upstream: s
   openrouter: { envName: 'OPENROUTER_API_KEY', upstream: 'https://openrouter.ai/api/v1' },
 };
 
-const caseArg = process.argv[2];
-const isCase = (s: string | undefined): s is Case => CASES.some((c) => c === s);
-if (!isCase(caseArg)) throw new Error(`usage: bun scripts/handover/run.ts <${CASES.join('|')}>`);
-const CASE: Case = caseArg;
-
 function skip(reason: string): never {
   console.log(`handover: skipped: ${reason}`);
   process.exit(0);
 }
 
+// Before the argument check: without `HANDOVER_E2E=1` the script exits 0, with or without a case.
 if (process.env.HANDOVER_E2E !== '1') skip('HANDOVER_E2E=1 is not set');
+const caseArg = process.argv[2];
+const isCase = (s: string | undefined): s is Case => CASES.some((c) => c === s);
+if (!isCase(caseArg)) throw new Error(`usage: bun scripts/handover/run.ts <${CASES.join('|')}>`);
+const CASE: Case = caseArg;
 const providerName = process.env.HANDOVER_PROVIDER ?? 'groq';
 const provider = PROVIDERS[providerName];
 if (provider === undefined) throw new Error(`HANDOVER_PROVIDER: one of ${Object.keys(PROVIDERS).join(', ')}`);

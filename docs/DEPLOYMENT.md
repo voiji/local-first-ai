@@ -277,7 +277,7 @@ If you start with A and add B/C/D later, the migration is purely additive — yo
 
 The script uses pattern C. Its own server serves the page and a proxy route. The server reads the provider key from an env file at run time and puts it into the upstream request. The page holds a session token only. The script never prints the key.
 
-The script is not part of `bun run ci` or of the sweep. It skips and exits 0 unless `HANDOVER_E2E=1` is set and the env file holds the key. A run makes two cloud calls and downloads about 2.3 GB.
+The script is not part of `bun run ci` or of the sweep. It skips and exits 0 unless `HANDOVER_E2E=1` is set and the env file holds the key. The case `probe` reads no key: with `HANDOVER_E2E=1` it starts Chrome without an env file. A run makes two cloud calls and downloads about 2.3 GB.
 
 To run the case `cloud-first`:
 

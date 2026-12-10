@@ -143,7 +143,7 @@ No case failed, so the lane made no change in `src/`.
 
 ## What changed
 
-- `scripts/handover/run.ts` and `scripts/handover/page.ts`: the repeatable check. It skips unless `HANDOVER_E2E=1` and the key are set. It is not a `*.pwtest.ts` file, so the sweep does not run it, and no `package.json` script runs it.
+- `scripts/handover/run.ts` and `scripts/handover/page.ts`: the repeatable check. It skips unless `HANDOVER_E2E=1` and the key are set. The case `probe` needs no key. It is not a `*.pwtest.ts` file, so the sweep does not run it, and no `package.json` script runs it.
 - `docs/DEPLOYMENT.md`: two lines said that a typical browser downloads no local model with a cloud key. The runs show a download on a device that reports 32 GB. The lines now name the devices that download. A new line gives the disk use of a download. A new section says how to run the check.
 - `README.md`: the times of the first call of Nano and of the `upgrade`, from these runs.
 
