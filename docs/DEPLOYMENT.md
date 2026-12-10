@@ -116,7 +116,7 @@ Three more facts for a page with local engines:
 
 - Pass `availability: await probeBrowser({ local })`, with the same list of engines as `providers.local`. Without it, the router uses no local model.
 - The defaults of today with a cloud provider: Chrome or Edge with WebGPU downloads a local model in the background on a device that reports 16 GB or more. A device that reports 8 GB, a browser that reports no memory, and Safari download none. Where Google Chrome has its built-in model ready, that model answers and nothing downloads. The README gives the model for each case, under "What happens today".
-- A download needs free disk for a time. In Chrome 158 the 4B model (2277 MB) took 4.8 GB of the profile during its load. The quota of the origin was 10 GB at the start.
+- A download takes disk beside the model. In Chrome 158, near the end of the load of the 4B model (2277 MB), the profile held 4.8 GB. The quota of the origin was 10 GB at the start.
 - A background download has no time limit. A large model on a slow connection takes minutes, and the cloud answers in that time. Show `control.progress` to the user. If the download still runs after 60 seconds, the `prep-slow` event fires once. `prep: { budgetMs }` sets another time for that event.
 - With a Worker from `localWorkers`, an engine serves one model per page. A page cannot change from a small model to a larger one of the same engine without a reload.
 

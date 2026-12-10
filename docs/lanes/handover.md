@@ -52,7 +52,7 @@ The memory of a device with more than 8 GB: the router reads `navigator.deviceMe
 
 ## What each run showed
 
-All runs: Chrome 158.0.8127.108, headless, port 3242, each under `scripts/e2e-lease.sh`. The times come from the page (`performance.now()` from `setup`). "First text" is the time from the call to its first chunk of text. The model of a call is the `id` of its `attempt` event with `ok: true`. The full reports are one JSON line per run, in the scratch file of the lane.
+All runs: Chrome 158.0.8127.108, headless, port 3242, each under `scripts/e2e-lease.sh`. The times come from the page (`performance.now()` from `setup`). "First text" is the time from the call to its first chunk of text. The model of a call is the `id` of its `attempt` event with `ok: true`. The full reports are one JSON line per run, in `scripts/handover/runs-2026-12-10.jsonl`: the two probes and the four cases, in the order of the runs. The file holds no key.
 
 Every run printed the same two lines on the console at the start:
 
@@ -89,7 +89,7 @@ Verdict: as expected. 5 of 5 checks passed.
 
 The download: 2277 MB by `storage.estimate()` (usage 0 before, 2387129088 bytes after), in 54.9 s from the end of call 1 to `upgrade`. The fetch of the weights took about 40 s. The last 15 s, from progress 0.91 to 1, were the load on the GPU and the warm-up generation. `prep-slow` did not fire, because the download ended before 60 s. The proxy saw one request (200): the WebLLM call does not go to the cloud.
 
-During the load, the profile held 4.8 GB: 2.2 GB in `Service Worker` (the Cache Storage of WebLLM), 1.9 GB in `blob_storage`, and 0.7 GB in the HTTP cache. So the download needs about twice its size in free disk for a time. The quota of the origin rose from 10240 MB to 12517 MB.
+About two seconds before `upgrade`, the profile held 4.8 GB: 2.2 GB in `Service Worker` (the Cache Storage of WebLLM), 1.9 GB in `blob_storage`, and 0.7 GB in the HTTP cache. The lane did not measure the profile after the load, so it does not know whether `blob_storage` is freed. The quota of the origin rose from 10240 MB to 12517 MB.
 
 Call 2 answered: `Running a model on the device reduces latency and improves data privacy by eliminating the need to send sensitive data to the cloud for inference.` It has no thinking text.
 
@@ -159,6 +159,7 @@ No case failed, so the lane made no change in `src/`.
 This lane writes no board row.
 
 - New row: the first call of the built-in model waits 16 to 21 s in a newly started Chrome, while the cloud answers in 0.3 s. Default: as today, Nano answers call 1. Cost: a user of Chrome with Nano waits about 20 s for the first answer on each start of Chrome. Condition: `human` (the owner decides whether call 1 goes to the cloud while the session of the built-in model is cold).
-- New row: the router asks `LanguageModel.availability()` with no `expectedOutputs`, and Chrome 158 warns about it on the console. Default: as today. Cost: one console warning per page, and an answer that does not cover the output language. Condition: a page that calls `probeBrowser({ local: [promptApi] })` in Chrome 158 prints no `No output language was specified` warning.
+- New row: Chrome 158 warns `No output language was specified` on each page of the runs. The router asks `LanguageModel.availability()` with `{}`. The probe of the driver page asked with no options too. So the run cannot tell which call Chrome warned for. Default: as today. Cost: if the router causes it, one console warning per page. Condition: a page that calls only `probeBrowser({ local: [promptApi] })` in Chrome 158 prints no `No output language was specified` warning.
 - New row: `examples/local-first.ts:39` and `examples/prep-policies.ts:28` say that a typical browser has no download target with a cloud key. Default: as today. Condition: `grep -n "typical browser has no" examples/` prints nothing.
-- New row: a background download needs about twice the model size in free disk while it loads, and the router does not check the quota. Default: as today, a failed download fires `prep-error`. Cost: on a full disk the download fails after it fetched gigabytes. Condition: `human` (the owner decides whether the target gate reads `navigator.storage.estimate()`).
+- New row: during the load of the 4B model (2277 MB), the profile held 4.8 GB. The router does not read the free disk or the quota before a download. Default: as today. A download that fails fires `prep-error`, but no run here filled a disk, so that path was not seen. Cost: on a nearly full disk a download can fail after it fetched gigabytes. Condition: `human` (the owner decides whether the target gate reads `navigator.storage.estimate()`).
+- New row: the `mutation-score` gate fails on main. Its baseline is from `717cc4b`, and 16 files in `src/` changed between `717cc4b` and `0c3598f`. This lane changed none of them. Default: the gate stays red, and `bun run gates` writes no stamp, so a push needs `--no-verify`. Condition: `node scripts/check-mutation.mjs` exits 0 on main.
