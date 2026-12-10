@@ -302,8 +302,8 @@ In the files of run 3, 4 survivors remain in `prompt-api.ts` (the baseline allow
 - The window check counts four characters as one token, which is loose for Chinese, Japanese and Korean text. -> dismissed: owed under ## Board changes owed (docs/lanes/ladder-nano.md)
 - Chromium browsers other than Edge get the number of Chrome. -> dismissed: owed under ## Board changes owed (docs/lanes/ladder-nano.md)
 - On a device where Nano answers, a call with tools or a prompt above 4000 tokens has no local model to go to. -> dismissed: owed under ## Board changes owed (docs/lanes/ladder-nano.md)
-- `BuiltInModelNotReadyError` is not in `src/errors.ts` and is not exported. -> dismissed: owed under ## Board changes owed (docs/lanes/ladder-nano.md)
-- The comment in `examples/quickstart.ts` about the built-in model. -> dismissed: owed under ## Board changes owed (docs/lanes/ladder-nano.md)
+- `BuiltInModelNotReadyError` is not in `src/errors.ts` and is not exported. The parent moved and exported it. -> fixed: 63c2acb
+- The comment in `examples/quickstart.ts` about the built-in model. The parent rewrote it. -> fixed: 63c2acb
 
 ### Board changes owed
 
@@ -315,5 +315,3 @@ No board row was written.
 - New row: the token estimate of the window check is loose for Chinese, Japanese and Korean. Default: four characters per token. Condition: a test in which a Japanese prompt of 3000 characters skips the Nano row.
 - New row: Chromium browsers other than Edge get 0.67. Default: 0.67. Condition: `human`.
 - New row: on a device where Nano answers, calls that Nano cannot take (tools, a prompt above 4000 tokens) have no local model. Default: the cloud takes them. Condition: `human` (the owner decides whether the preparation ranks with the capabilities of recent calls, or keeps the rule of fix 3).
-- New row: `BuiltInModelNotReadyError` moves to `src/errors.ts` and is exported from `src/index.ts`. Default: a caller reads `name`. Condition: `grep -n "class BuiltInModelNotReadyError" src/errors.ts` prints one line.
-- New row: the comment in `examples/quickstart.ts` says that the built-in model answers every call. Default: the comment stays. Condition: `grep -n "answers every call" examples/quickstart.ts` prints nothing.
