@@ -4,6 +4,7 @@ import { aiRouter, probeBrowser } from '../src';
 import { createPromptApiAdapter } from '../src/adapters/prompt-api';
 import type { LocalEngine } from '../src/adapters/types';
 import type { PrepErrorEvent, PrepSlowEvent } from '../src/events';
+import type { QualityFn } from '../src/quality';
 import { anthropicEndpoint } from './helpers/anthropic-endpoint';
 import { createFakeClock, type FakeClock } from './helpers/fake-clock';
 import { recordReported } from './helpers/reported';
@@ -95,7 +96,7 @@ async function settle(): Promise<void> {
 }
 
 /** A Chrome page whose model is `available` at the probe, with a cloud key unless `cloud` is false. */
-async function chromePage(opts: { cloud?: boolean; pin?: string; clock?: FakeClock } = {}) {
+async function chromePage(opts: { cloud?: boolean; pin?: string; clock?: FakeClock; quality?: QualityFn } = {}) {
   asGoogleChrome();
   const local = [freshEngine()];
   const availability = await probeBrowser({ local });
@@ -104,7 +105,7 @@ async function chromePage(opts: { cloud?: boolean; pin?: string; clock?: FakeClo
   const providers =
     opts.cloud === false ? { local } : { anthropic: { apiKey: 'sk-test', fetch: endpoint.fetch }, local };
   const r = aiRouter(
-    { providers, ...(opts.pin !== undefined && { pin: opts.pin }) },
+    { providers, ...(opts.pin !== undefined && { pin: opts.pin }), ...(opts.quality && { quality: opts.quality }) },
     { availability, prep: 'off', ...(opts.clock !== undefined && { internals: { clock: opts.clock } }) },
   );
   const upgrades: string[] = [];
@@ -496,6 +497,38 @@ describe('a subscriber that throws', () => {
       await settle();
       expect(child.control.current.get().id).toBe(NANO);
       expect((await answer).content).toEqual([{ type: 'text', text: 'from the built-in model' }]);
+      expect(reported.errors).toEqual([bug]);
+    } finally {
+      reported.restore();
+    }
+  });
+});
+
+describe('a control whose ranking throws when the warm-up ends', () => {
+  it('stops no other control, and its error is reported, not left as an unhandled rejection', async () => {
+    const bug = new Error('a bug in a quality function');
+    let broken = false;
+    // The quality function of the root router throws while `broken` is true,
+    // so the `refresh` of the root control throws. A `with()` child with its
+    // own quality function reads the ranking with no error.
+    const quality: QualityFn = () => {
+      if (broken) throw bug;
+      return null;
+    };
+    const reported = recordReported();
+    try {
+      const stub = slowFirstSession();
+      const page = await chromePage({ quality });
+      await settle();
+      const child = page.r.control.with({ quality: () => null });
+      expect(child.control.current.get().id).toBe(SONNET);
+      broken = true;
+      stub.release();
+      await settle();
+      broken = false;
+      // The root control comes first in the list, and its error stops no
+      // later control.
+      expect(child.control.current.get().id).toBe(NANO);
       expect(reported.errors).toEqual([bug]);
     } finally {
       reported.restore();

@@ -40,7 +40,7 @@ import { type RankContext, resolveScore } from './quality';
 import type { Registry, RegistryEntry } from './registry';
 import { createRouter, DEFAULT_LOCAL_STALL_MS, type RouterConfig, type RouterDeps } from './router';
 import { CONFIG_KEYS, type Config } from './schemas';
-import { createSignal, type Signal } from './signal';
+import { createSignal, reportListenerError, type Signal } from './signal';
 import { timerOf } from './streaming';
 import { type ModelId, modelId } from './types/branded';
 
@@ -868,8 +868,16 @@ function startWarmUp(
       cancelLimit();
       release();
       // `refresh` of each control. A subscriber that throws in it is caught
-      // by its signal (`createSignal`), so one control stops no other.
-      for (const listener of listeners) listener();
+      // by its signal (`createSignal`). A `refresh` that throws for another
+      // reason, for example a `quality` function, is caught here and
+      // reported. So one control stops no other, and `end` never throws.
+      for (const listener of listeners) {
+        try {
+          listener();
+        } catch (err) {
+          reportListenerError(err);
+        }
+      }
     };
     void load(entry.id, new AbortController().signal, () => undefined).then(end, (err: unknown) => {
       const classified = classifyError(err);
