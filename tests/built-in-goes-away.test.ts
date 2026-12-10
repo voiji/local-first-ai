@@ -29,17 +29,26 @@ const call: LanguageModelV4CallOptions = { prompt: [{ role: 'user', content: [{ 
 interface Stub {
   state: string;
   imageState: string | undefined;
+  /** The answer to a question that sets `topK`, when it differs from `state`. */
+  topKState: string | undefined;
   readonly asked: { availability: number; create: number };
 }
 
 /** A `LanguageModel` whose state a case moves, and that serves a session when asked. */
 function stubLanguageModel(initial: string): Stub {
-  const stub: Stub = { state: initial, imageState: undefined, asked: { availability: 0, create: 0 } };
+  const stub: Stub = {
+    state: initial,
+    imageState: undefined,
+    topKState: undefined,
+    asked: { availability: 0, create: 0 },
+  };
   const LanguageModel = {
-    availability: (options?: { expectedInputs?: readonly { type: string }[] }) => {
+    availability: (options?: { expectedInputs?: readonly { type: string }[]; topK?: number }) => {
       stub.asked.availability++;
       const image = options?.expectedInputs?.some((i) => i.type === 'image') === true;
-      return Promise.resolve(image && stub.imageState !== undefined ? stub.imageState : stub.state);
+      if (image && stub.imageState !== undefined) return Promise.resolve(stub.imageState);
+      if (options?.topK !== undefined && stub.topKState !== undefined) return Promise.resolve(stub.topKState);
+      return Promise.resolve(stub.state);
     },
     create: () => {
       stub.asked.create++;
@@ -190,7 +199,10 @@ describe('the built-in model comes back', () => {
     await attempts(r);
 
     stub.state = 'available';
+    const before = stub.asked.availability;
     expect(await attempts(r)).toEqual([NANO]);
+    // Three questions on that call: before it routes, at the call, and in the package.
+    expect(stub.asked.availability - before).toBe(3);
     expect(r.control.current.get().id).toBe(NANO);
     expect(upgrades).toEqual([`${SONNET} -> ${NANO}`]);
     expect(stub.asked.create).toBe(1);
@@ -280,6 +292,42 @@ describe('what the engine remembers', () => {
     asked = 0;
     expect(await attempts(r)).toEqual([NANO]);
     expect(asked).toBe(0);
+  });
+
+  it('a call with sampling settings that Chrome refuses does not keep plain text calls from the model', async () => {
+    const stub = stubLanguageModel('available');
+    // Chrome answers per question: these settings are `unavailable`, plain text is `available`.
+    stub.topKState = 'unavailable';
+    const { r } = await chromePage();
+    const pinned = r.control.with({ pin: NANO });
+
+    const err = await Promise.resolve(pinned.model.doGenerate({ ...call, topK: 900 })).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(RouterError);
+    expect(r.control.current.get().id).toBe(NANO);
+    const before = stub.asked.availability;
+    expect(await attempts(r)).toEqual([NANO]);
+    expect(stub.asked.availability - before).toBe(2);
+  });
+
+  it('a question before the call that rejects leaves the model away, and the call routes without it', async () => {
+    const stub = stubLanguageModel('available');
+    const engine = freshEngine();
+    const { r } = await chromePage(engine);
+    stub.state = 'downloadable';
+    await attempts(r);
+
+    const rejecting: LocalEngine = {
+      ...engine,
+      isSupported: () => Promise.reject(new Error('test: the question failed')),
+    };
+    asGoogleChrome();
+    const endpoint = anthropicEndpoint();
+    const other = aiRouter(
+      { providers: { anthropic: { apiKey: 'sk-test', fetch: endpoint.fetch }, local: [rejecting] } },
+      { availability: { ...(await probeBrowser({ local: [engine] })), promptApi: true }, prep: 'off' },
+    );
+    stub.state = 'available';
+    expect(await attempts(other)).toEqual([SONNET]);
   });
 
   it('a pinned control keeps naming its pin while the model is away', async () => {
