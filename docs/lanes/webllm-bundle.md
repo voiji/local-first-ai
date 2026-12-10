@@ -158,7 +158,7 @@ Red arms, each run once and then deleted:
 
 The gate set runs `bun run build`, not `bun run ci`, and the hosted CI runs the gate set. So the check is also the gate row `bundlers`. `check-ci-skips` requires a gate row for each `scripts/check-*` file: "every scripts/check-* reached by a gate row".
 
-The check uses the esbuild (0.27.7, from tsup) and the Vite (8.4.1, from vitest) that are already in `node_modules`. They are not direct dev dependencies. A direct dev dependency changes `bun.lock`, and the brief does not list that file. If either goes away from the tree, the check fails at its import.
+The check uses esbuild 0.27.7 and Vite 8.4.1. In round 1 they came only through tsup and vitest. Since the review fixes, both are direct dev dependencies with a fixed version (see "Review fixes").
 
 ## The manual check
 
@@ -299,10 +299,10 @@ Both runs exited 0 with no console error, and each also logged its `router`, two
 
 A review of the branch at `94b2e10` found five items. Each one has its own commit.
 
-1. The Vite half of `scripts/check-bundlers.mjs` could not fail (`9549398`). It read the `sources` of the sourcemaps, which are relative to the map in `dist/assets/`, not to the app. So the paths were wrong and never matched `src/`. The check now reads `moduleIds` from each chunk and makes them relative to the repository root, and the Vite build makes no sourcemap. The red run: an alias of `ai-router` and `ai-router/webllm` to `src/` in the Vite configuration, for one run, gave exit 1 and `FAIL vite build: bundled 56 file(s) from src/, for example src/adapters/anthropic-catalog.json`. The old check with the same alias printed `ok   vite build: ai-router came from dist/ (12 files)` and `check-bundlers: all checks pass`. The alias is removed again.
+1. The Vite half of `scripts/check-bundlers.mjs` was not able to fail (`9549398`). It read the `sources` of the sourcemaps, which are relative to the map in `dist/assets/`, not to the app. So the paths were wrong and never matched `src/`. The check now reads `moduleIds` from each chunk and makes them relative to the repository root, and the Vite build makes no sourcemap. The red run: an alias of `ai-router` and `ai-router/webllm` to `src/` in the Vite configuration, for one run, gave exit 1 and `FAIL vite build: bundled 56 file(s) from src/, for example src/adapters/anthropic-catalog.json`. The old check with the same alias printed `ok   vite build: ai-router came from dist/ (12 files)` and `check-bundlers: all checks pass`. The alias is removed again.
 2. `esbuild` 0.27.7 and `vite` 8.4.1 are direct dev dependencies, pinned to the versions that `bun.lock` resolved before (`50f41ee`). The lock moved only where `fsevents` is hoisted. Playwright keeps 2.3.2, and Vite and Rollup keep 2.3.3.
-3. `docs/LADDER.md` and `CLAUDE.md` say, where each measured peak is stated, that 4324 MB and 2884 MB come from web-llm 0.2.83 and its `v0_2_83` model libraries (`c2aba61`). Each place names the owed row from "Board changes owed": measure the peaks again with web-llm 0.2.89. `docs/lanes/measure-peak.md` line 20 names 0.2.83 as the engine of the second measurement. The lockfile held 0.2.83 at the first measurement too.
-4. `docs/ENGINES.md` section 3 and the esbuild risk of section 11, and the 0.2.83 line of `docs/LADDER.md`, are true for the floor of `^0.2.89` (`606eee5`). `src/probes/device.ts` names 0.2.83 for its WebGPU limits only and tells no user to pass a flag, so it is unchanged.
+3. Where `docs/LADDER.md` and `CLAUDE.md` state a measured peak, they now name its engine (`c2aba61`). The engine of 4324 MB and 2884 MB is web-llm 0.2.83 with its `v0_2_83` model libraries. Each place names the owed row from "Board changes owed": measure the peaks again with web-llm 0.2.89. `docs/lanes/measure-peak.md` line 20 names 0.2.83 as the engine of the second measurement. The lockfile held 0.2.83 at the first measurement too.
+4. Three older lines are now true for the floor of `^0.2.89` (`606eee5`): `docs/ENGINES.md` section 3, the esbuild risk of its section 11, and the 0.2.83 line of `docs/LADDER.md`. `src/probes/device.ts` names 0.2.83 for its WebGPU limits only and tells no user to pass a flag, so it is unchanged.
 5. `CLAUDE.md` describes `bun run ci` with `check:bundlers` (`a60444a`).
 
 Outside the list of files: `README.md` line 66 states the 4324 MB peak with no web-llm version. This round did not change it.
@@ -317,7 +317,7 @@ Outside the list of files: `README.md` line 66 states the 4324 MB peak with no w
 
 - The gate `mutation-score` fails on main at `0c3598f` (see "Verification"), so no branch from main can write a gate stamp. Default on silence: it stays red until someone runs `bun run mutation` and writes the baseline. Cost: each `git push` from main or a lane is refused, or needs `--no-verify`.
 - The measured peaks of Qwen3.5 0.8B and 2B are from the model libraries of web-llm 0.2.83. Version 0.2.89 loads the libraries of 0.2.87 (see "The local catalog check"). Default on silence: the catalog keeps 2884 MB and 4324 MB. Cost of a wrong default: medium-low. The 2B peak decides which device loads the row. If the peak grew by a lot, a 16 GB device can run out of memory. If the peak fell, a device stays on the cloud for no reason.
-- The README has 17 hits of the simple-English lint in older text, and `docs/ENGINES.md` has 14. This lane added none and fixed none.
+- The README has 17 hits of the simple-English lint in older text, and `docs/ENGINES.md` has 13 (14 before the review fixes, which split one long sentence). This lane added none.
 
 ## Deviations from the brief
 

@@ -47,7 +47,7 @@ What these numbers are and are not:
 - Every score describes the full-precision base model. Nobody measured the 4-bit browser builds.
 - `Qwen2.5-1.5B` has 1.54B parameters and carries the 1B tag. Its score (0.32) is far below the 2B score.
 - Phi-4-mini is a second choice on the 4B step. Qwen3.5-2B scores higher and needs less memory, so the router prefers it.
-- The Qwen3.5 rows need `@mlc-ai/web-llm` 0.2.83 or later, because older versions do not hold these builds. ai-router asks for `^0.2.89`, so every supported install holds them.
+- The Qwen3.5 rows need `@mlc-ai/web-llm` 0.2.83 or later, because older versions do not hold these builds. ai-router asks for `^0.2.89`, which meets that.
 - No transformers.js row reaches the 2B step. A device without WebGPU stays on the cloud by default.
 
 The built-in row is `prompt-api/text`, with `qualitySource: 'estimated'`. In Google Chrome its quality is 0.67, and in every other browser it is 0.4 (see the rule below). Gemini Nano in Chrome has no version and no published score. The owner set the number on 2026-12-09 from an eval (`docs/lanes/nano-eval.md`):
@@ -147,7 +147,7 @@ With the default floor, five local rows pass:
 | `webllm/Qwen3.5-4B-q4f16_1-MLC` | 0.79 | 2280 | 3868 | 9534 | 16384 |
 | `webllm/Qwen3.5-9B-q4f16_1-MLC` | 0.83 | 4827 | 6433 | 15638 | 16384 |
 
-The measured peak of the 2B row was measured with web-llm 0.2.83 and its `v0_2_83` model libraries. The lockfile now holds 0.2.89, which loads `v0_2_87`, and the peak was not measured again. The open work is the board row that `docs/lanes/webllm-bundle.md` owes: measure the peaks of Qwen3.5 0.8B and 2B again with web-llm 0.2.89.
+The measured peak of the 2B row was measured with web-llm 0.2.83 and its `v0_2_83` model libraries. The lockfile now holds 0.2.89, which loads `v0_2_87`, and the peak was not measured again. `docs/lanes/webllm-bundle.md` owes a board row: measure the peaks of Qwen3.5 0.8B and 2B again with web-llm 0.2.89.
 
 Every other local row is below the floor: the two other WebLLM rows, both transformers.js rows, and the built-in row in every browser that is not Google Chrome (0.4).
 
@@ -185,7 +185,7 @@ The rest of this section is about the WebLLM rows.
 
 The memory gate (`src/memory-budget.ts`) gives a page half of the device memory that the probe reports. Chrome 158 on a Mac with 32 GB reported 32 GB, so the page there got 16384 MB. A desktop browser that reports no memory is taken as 8 GB and gets 4096 MB. Safari on a Mac gets 1500 MB at most.
 
-`webllm/Qwen3.5-2B-q4f16_1-MLC` is the smallest row at or above the floor. Its `peakMemoryMB` is 4324, and it is measured, with web-llm 0.2.83 and its `v0_2_83` model libraries, not with the 0.2.89 of the lockfile (see the measurement below). So:
+`webllm/Qwen3.5-2B-q4f16_1-MLC` is the smallest row at or above the floor. Its `peakMemoryMB` is 4324, and it is measured. The measurement used web-llm 0.2.83 and its `v0_2_83` model libraries, not the 0.2.89 of the lockfile (see below). So:
 
 - A device that reports 16 GB (a budget of 8192 MB) downloads this model in the background and then answers on the device. Seen in Chrome 158 with the device set to 16 GB.
 - A device that reports 32 GB downloads `webllm/Qwen3.5-4B-q4f16_1-MLC` (2280 MB), the best model that passes the gates there. Seen in Chrome 158 on a Mac with 32 GB: `upgrade` after 51 s, and the next answer came from the 4B model with no thinking text.
@@ -204,13 +204,13 @@ The measurement, on 2026-12-05:
 
 The measurement is from one machine. A GPU of another vendor can need a different amount. The memory grows with the length of the prompt by more than the key-value cache (the memory that holds the context) explains: about 310 MB for 3200 more tokens.
 
-A second measurement, on 2026-12-09 (`docs/lanes/measure-peak.md`), used the same machine, method and engine (web-llm 0.2.83 and its `v0_2_83` model libraries), with a sample every 500 ms and 31 runs:
+A second measurement, on 2026-12-09 (`docs/lanes/measure-peak.md`), used the same machine, method and engine, with a sample every 500 ms and 31 runs:
 
 - `webllm/Qwen3.5-2B-q4f16_1-MLC` at a prompt of 4096 tokens: 4083 to 4201 MB in the prompt phase, median 4084 MB. The row keeps 4324 MB, the value at 6037 tokens. That is above the prompt phase at 4096 tokens.
 - `webllm/Qwen3.5-0.8B-q4f16_1-MLC` at 3983 tokens and a window of 4096: the highest sample was 2884 MB. The row holds that number now, as `measured`. The value after the answer, extrapolated to 4096 tokens, is about 2822 MB. The sum of the lifetime peaks of every process was at most 3917 MB.
 - The memory grows by about 102 MB per 1000 prompt tokens. `kvBytesPerCtxToken` (12288 bytes) gives 12 MB per 1000 tokens. So the gate adds too little for a long prompt.
 
-Both peaks (4324 MB and 2884 MB) are from web-llm 0.2.83 and its `v0_2_83` model libraries. The lockfile now holds 0.2.89, which loads `v0_2_87`, and nobody measured the peaks again. The open work is the board row that `docs/lanes/webllm-bundle.md` owes: measure the peaks of Qwen3.5 0.8B and 2B again with web-llm 0.2.89.
+Both peaks (4324 MB and 2884 MB) are from web-llm 0.2.83 and its `v0_2_83` model libraries. The lockfile now holds 0.2.89, which loads `v0_2_87`, and nobody measured the peaks again. `docs/lanes/webllm-bundle.md` owes a board row: measure the peaks of Qwen3.5 0.8B and 2B again with web-llm 0.2.89.
 
 Two findings are not in any row:
 
