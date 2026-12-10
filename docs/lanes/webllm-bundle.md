@@ -319,7 +319,7 @@ Outside the list of files: `README.md` line 66 states the 4324 MB peak with no w
 
 - The gate `mutation-score` fails on main at `0c3598f` (see "Verification"), so no branch from main can write a gate stamp. Default on silence: it stays red until someone runs `bun run mutation` and writes the baseline. Cost: each `git push` from main or a lane is refused, or needs `--no-verify`.
 - The measured peaks of Qwen3.5 0.8B and 2B are from the model libraries of web-llm 0.2.83. Version 0.2.89 loads the libraries of 0.2.87 (see "The local catalog check"). Default on silence: the catalog keeps 2884 MB and 4324 MB. Cost of a wrong default: medium-low. The 2B peak decides which device loads the row. If the peak grew by a lot, a 16 GB device can run out of memory. If the peak fell, a device stays on the cloud for no reason.
-- The README has 17 hits of the simple-English lint in older text, and `docs/ENGINES.md` has 13 (14 before the review fixes, which split one long sentence). This lane added none.
+- The README has 17 hits of the simple-English lint in older text, and `docs/ENGINES.md` has 13. The review fixes split one long sentence of `docs/ENGINES.md`, which had 14 before. This lane added none.
 
 ## Deviations from the brief
 
