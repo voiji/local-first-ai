@@ -115,7 +115,8 @@ If the page has a strict content security policy, or has no access to `cdn.jsdel
 Three more facts for a page with local engines:
 
 - Pass `availability: await probeBrowser({ local })`, with the same list of engines as `providers.local`. Without it, the router uses no local model.
-- With the default floor of 0.5 and the catalogs of today, a typical browser downloads no local model while a cloud provider is configured. The README says why, under "What happens today".
+- The defaults of today with a cloud provider: Chrome or Edge with WebGPU downloads a local model in the background on a device that reports 16 GB or more. A device that reports 8 GB, a browser that reports no memory, and Safari download none. Where Google Chrome has its built-in model ready, that model answers and nothing downloads. The README gives the model for each case, under "What happens today".
+- A download takes disk beside the model. In Chrome 158, near the end of the load of the 4B model (2277 MB), the profile held 4.8 GB. The quota of the origin was 10 GB at the start.
 - A background download has no time limit. A large model on a slow connection takes minutes, and the cloud answers in that time. Show `control.progress` to the user. If the download still runs after 60 seconds, the `prep-slow` event fires once. `prep: { budgetMs }` sets another time for that event.
 - With a Worker from `localWorkers`, an engine serves one model per page. A page cannot change from a small model to a larger one of the same engine without a reload.
 
@@ -217,7 +218,7 @@ const r = aiRouter(
 
 The cloud answers the first call through the proxy. With a cloud provider configured, the quality floor applies: a local model below `minLocalQuality` does not serve and is not downloaded.
 
-With the default floor of 0.5 and the catalogs of today, a typical browser has no download target. No local model passes the floor and also fits the memory budget of the page. So nothing is downloaded there, and the proxy answers every call. If you lower the floor, a small local model downloads in the background, and later answers come from the device. `minLocalQuality: 0` turns the floor off. The cost: the answers of a small model can be poor. The README says what happens today.
+With the default floor of 0.5 and the catalogs of today, a device that reports less than 16 GB has no download target. No local model passes the floor and also fits the memory budget of its page, so the proxy answers every call there. On a device that reports 16 GB or more, a WebLLM model downloads in the background, and later answers come from the device. If you lower the floor, a small local model downloads on smaller devices too. `minLocalQuality: 0` turns the floor off. The cost: the answers of a small model can be poor. The README says what happens today.
 
 The floor reads policy and not health. If the proxy is down, a local model below the floor still does not serve, and the call fails.
 
@@ -269,6 +270,30 @@ Vercel Edge / Cloudflare Workers don't expose `navigator` either. ai-router's `p
 | Demo-only or research? | Whichever ships fastest |
 
 If you start with A and add B/C/D later, the migration is purely additive — your existing server endpoint keeps working unchanged. Going the other way (started client-only, want to add server fallback) is also additive — add an endpoint, wrap the call.
+
+## Check the main case in a real browser
+
+`scripts/handover/run.ts` runs the main case in Google Chrome with a real cloud provider and a real model download. The cloud answers call 1, a local model downloads in the background, and call 2 is answered on the device. The unit tests and the browser sweep use fakes for the cloud and the engines, so they do not show this. `docs/lanes/handover.md` holds the runs of 2026-12-10.
+
+The script uses pattern C. Its own server serves the page and a proxy route. The server reads the provider key from an env file at run time and puts it into the upstream request. The page holds a session token only. The script never prints the key.
+
+The script is not part of `bun run ci` or of the sweep. It skips and exits 0 unless `HANDOVER_E2E=1` is set and the env file holds the key. The case `probe` reads no key: with `HANDOVER_E2E=1` it starts Chrome without an env file. The case `cloud-first` makes one cloud call and downloads about 2.3 GB. The case `small-device` makes two cloud calls and downloads nothing.
+
+To run the case `cloud-first`:
+
+1. Install Google Chrome. The script launches it with the Playwright channel `chrome`.
+2. Make sure that the env file holds `GROQ_API_KEY`. `HANDOVER_PROVIDER` selects `cerebras` or `openrouter` instead.
+3. Pick a directory that does not exist yet. The script makes a new Chrome profile there, so no model is in the cache at the start.
+4. Run the script under the e2e lease, with a watchdog longer than the download:
+
+```sh
+HANDOVER_E2E=1 E2E_PORT=<port> HANDOVER_PROFILE=<new dir> HANDOVER_ENV_FILE=<path of .env> \
+  E2E_LEASE_WATCHDOG_S=3600 bash scripts/e2e-lease.sh with handover -- bun scripts/handover/run.ts cloud-first
+```
+
+The script prints a JSON report and one `PASS` or `FAIL` line for each expectation. If one expectation fails, it exits 1. Other cases are `probe`, `nano`, `nano-quality` and `small-device`. The header of `scripts/handover/run.ts` describes each case and switch. The `nano` cases need a profile that holds Gemini Nano: pass it as `HANDOVER_PROFILE_FROM`, and the script makes an APFS clone of it.
+
+Delete the profile directory after the run. It holds the downloaded model.
 
 ## What ai-router will not do for you
 
