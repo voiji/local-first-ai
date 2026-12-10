@@ -78,8 +78,10 @@ describe('getPageReportError', () => {
 
   it("is 'unavailable' without a document, and without a reportError function", () => {
     const { document: _document, ...noDocument } = browserPageScope();
-    expect(getPageReportError(noDocument).isErr()).toBe(true);
-    expect(getPageReportError({ document: {}, reportError: 'not a function' }).isErr()).toBe(true);
+    for (const scope of [noDocument, { document: {}, reportError: 'not a function' }]) {
+      const r = getPageReportError(scope);
+      expect(r.isErr() && r.error).toBe('unavailable');
+    }
   });
 
   it("is 'unavailable' with each sign of a server runtime, read on its own", () => {
