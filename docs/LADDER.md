@@ -104,7 +104,7 @@ The catalogs of `hyperbolic` and `sambanova` are empty. Nobody verified a model 
 
 `bun run verify-catalogs` ran with provider keys on 2026-12-08. What it verified depends on what the listing of each provider states:
 
-- `anthropic`, `openai`, `cerebras` and `nvidia`: the id only. These listings state no capabilities, so the context, tools and vision of these rows are not verified, with one exception. On 2026-12-08, one paid call per `nvidia` row returned a tool call, so `tools` of both `nvidia` rows is verified. Their context is not.
+- `anthropic`, `openai`, `cerebras` and `nvidia`: the id only. These listings state no capabilities, so the context, tools and vision of these rows are not verified, with one exception. On 2026-12-08, one paid call per `nvidia` row returned a tool call, so `tools` of both `nvidia` rows is verified. On 2026-12-10, `scripts/probe-cloud-flags.ts nvidia-ctx` verified the context of both `nvidia` rows. Each row accepted a prompt of 300017 tokens. A prompt of 2000017 tokens answered 400, and the error stated the limit: 1048576 tokens for `nemotron-3-ultra-550b-a55b` and 1000000 for `nemotron-3.5-lightning-30b-a3b`. The catalog holds these numbers. The `openrouter` row of the same ultra model keeps 262144, because the OpenRouter listing states that number for its host.
 - `groq` and `google`: the id and the context. The `google` rows were checked with a new key on 2026-12-08.
 - `openrouter` and `mistral`: the id, the context, tools and vision. For `mistral`, that is `mistral-small-latest` and `ministral-8b-latest`.
 
