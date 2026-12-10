@@ -157,6 +157,7 @@ This section adds its own lines to the `docs/lanes/` count, because it names the
 - `E2E_PORT=3247 bash scripts/e2e-full.sh` at `2bfa633`: 15 passed, 0 failed, 8 skipped. The baseline allows 0 failed. The passed cases include "createRouter() constructs in browser with every local engine passed" and "createRouter() in the browser refuses the old local: true by name". Every passed case waits on `window.createRouter` or `window.__routerError`. The 8 skipped cases are the same as in part 1: 7 need `LOCAL_MODEL=1` and 1 needs `DOGFOOD=1`.
 - Not run: the renamed reads of `window.createRouter` in the 7 skipped cases, and the scripts `scripts/measure/nano-eval.ts`, `scripts/measure/page-entry.ts` and `scripts/handover/page.ts`. `tsgo` checked their types (they are in `tsconfig.json` `include`), and no run used them.
 - I did not run the full mutation run, as the brief says.
+- `E2E_PORT=3247 bun run gates` at `9cb1706` exited 1 after 17 s. It ran 20 of 24 rows: 15 ok, 4 skip (red-arms, breakpoints, mirrors and test-clones) and 1 FAIL. The rows that passed include e2e-freshness, board-sync, review-undone and lane-pending. The FAIL is mutation-score, as in part 1: 17 files in the mutation scope changed since its baseline at `a22aa49`, 3 more than in part 1. No stamp was written, so a push from the lane is refused until mutation-score passes.
 
 ## Left undone
 
