@@ -245,3 +245,136 @@ describe('an engine that can never serve again moves control.current, with no up
     expect(seen.upgrades).toEqual([]);
   });
 });
+
+const SMALL = modelIdOrThrow('webllm/Qwen3.5-2B-q4f16_1-MLC');
+const TJS_SMALL = modelIdOrThrow('transformers-js/onnx-community/SmolLM2-360M-Instruct-ONNX');
+/** A Worker that the test models never talk to: the adapters only pass it on and hold it. */
+const fakeWorker = (): Worker => ({ postMessage: () => {}, terminate: () => {} }) as unknown as Worker;
+
+/** Test models that are not loaded: `answerAll` ends every load and answers every call. */
+function loader() {
+  const engines: FakeEngine[] = [];
+  const answered = new Set<FakeCall>();
+  return {
+    model(opts: { generateOn?: 'provider' } = {}): LoadableModel {
+      const e = createFakeEngine({ loaded: false, ...opts });
+      engines.push(e);
+      return e.inner;
+    },
+    answerAll(): void {
+      for (const e of engines) e.finishLoad();
+      for (const c of engines.flatMap((e) => e.calls)) {
+        if (answered.has(c)) continue;
+        answered.add(c);
+        c.token('t');
+        c.finish();
+      }
+    },
+    loads: (): number => engines.reduce((n, e) => n + e.loads(), 0),
+  };
+}
+
+/** Moves the clock until `done` is true, or fails the test. */
+async function until(clock: FakeClock, done: () => boolean): Promise<void> {
+  for (let i = 0; i < 20 && !done(); i++) await clock.advance(10);
+  expect(done()).toBe(true);
+}
+
+/** A page whose only engine is `engine`, with a Worker for it. */
+function workerRouter(engine: LocalEngine, av: AvailabilitySnapshot, clock: FakeClock): Router {
+  return aiRouter(
+    { providers: { local: [engine] }, minLocalQuality: 0 },
+    { availability: av, prep: 'off', localWorkers: { [engine.id]: fakeWorker() }, internals: { clock } },
+  );
+}
+
+/**
+ * The first model whose load starts on a Worker holds it, and only a page
+ * reload ends a hold whose load succeeded (`createWorkerOwners`). Every other
+ * model of the engine is then refused for the page, so `current` leaves it.
+ * While the holder still loads, its load can fail and give the Worker back,
+ * so the other model is not off yet.
+ */
+describe('a Worker held by a model whose load succeeded moves control.current to the holder, with no upgrade', () => {
+  it('WebLLM: a child pinned to 2B loads it on the Worker, and root current moves from 4B to 2B', async () => {
+    const clock = createFakeClock(1_000);
+    const models = loader();
+    const webllm = createWebllmAdapter(() => models.model({ generateOn: 'provider' }), RESOLVED_WEBLLM_PACKAGES);
+    const av: AvailabilitySnapshot = { device, cachedModels: new Set([BIG, SMALL]), transformersJs: false };
+    const r = workerRouter(webllm, av, clock);
+    const seen = watch(r);
+    expect(r.control.current.get().id).toBe(BIG);
+
+    const child = r.control.with({ pin: SMALL });
+    const done = Promise.resolve(child.model.doStream(call())).then((s) => readAll(s.stream));
+    await until(clock, () => models.loads() === 1);
+    // The load of 2B runs on the Worker. It can still fail and give the Worker back.
+    expect(webllm.canLoadEntry(entryOf(webllm, BIG), av)).toBe(false);
+    expect(webllm.isOff(entryOf(webllm, BIG), av)).toBe(false);
+
+    expect(await settleCall(clock, done, models.answerAll)).toBe('ok');
+    expect(r.control.current.get()).toMatchObject({ id: SMALL, degraded: false });
+    expect(webllm.isOff(entryOf(webllm, BIG), av)).toBe(true);
+    expect(webllm.isOff(entryOf(webllm, SMALL), av)).toBe(false);
+
+    await clock.advance(10 * 60_000);
+    for (let k = 0; k < 3; k++) expect(await stream(r, clock, models.answerAll)).toBe('ok');
+    expect(seen.starts).toEqual([SMALL, SMALL, SMALL, SMALL]);
+    expect(r.control.current.get()).toMatchObject({ id: SMALL, degraded: false });
+    expect(seen.upgrades).toEqual([]);
+  });
+
+  it('transformers.js: a child pinned to SmolLM2 loads it on the Worker, and root current moves to SmolLM2', async () => {
+    const clock = createFakeClock(1_000);
+    const models = loader();
+    const tjs = createTransformersJsAdapter(() => models.model(), RESOLVED_TRANSFORMERS_PACKAGE);
+    const av = snapshot([TJS, TJS_SMALL]);
+    const r = workerRouter(tjs, av, clock);
+    const seen = watch(r);
+    expect(r.control.current.get().id).toBe(TJS);
+
+    const child = r.control.with({ pin: TJS_SMALL });
+    const done = Promise.resolve(child.model.doStream(call())).then((s) => readAll(s.stream));
+    await until(clock, () => models.loads() === 1);
+    expect(tjs.canLoadEntry(entryOf(tjs, TJS), av)).toBe(false);
+    expect(tjs.isOff(entryOf(tjs, TJS), av)).toBe(false);
+
+    expect(await settleCall(clock, done, models.answerAll)).toBe('ok');
+    expect(r.control.current.get()).toMatchObject({ id: TJS_SMALL, degraded: false });
+    expect(tjs.isOff(entryOf(tjs, TJS), av)).toBe(true);
+    expect(tjs.isOff(entryOf(tjs, TJS_SMALL), av)).toBe(false);
+
+    await clock.advance(10 * 60_000);
+    for (let k = 0; k < 3; k++) expect(await stream(r, clock, models.answerAll)).toBe('ok');
+    expect(seen.starts).toEqual([TJS_SMALL, TJS_SMALL, TJS_SMALL, TJS_SMALL]);
+    expect(r.control.current.get()).toMatchObject({ id: TJS_SMALL, degraded: false });
+    expect(seen.upgrades).toEqual([]);
+  });
+});
+
+describe('a stall whose call never ends', () => {
+  // Pins the behavior as it is: the stalled model stays `current`, marked
+  // `degraded`, for the page. Nothing in the page tells a call that ends late
+  // from a call that never ends (README, "a stall whose call never ends").
+  it('WebLLM: the stalled model stays current and degraded while later calls go to the next model', async () => {
+    const clock = createFakeClock(1_000);
+    const big = createFakeEngine({ loaded: true, generateOn: 'provider' });
+    const webllm = createWebllmAdapter(() => big.inner, RESOLVED_WEBLLM_PACKAGES);
+    const fallback = answerer();
+    const tjs = createTransformersJsAdapter(() => fallback.model(), RESOLVED_TRANSFORMERS_PACKAGE);
+    const r = localRouter([webllm, tjs], clock, [BIG]);
+    const seen = watch(r);
+    expect(r.control.current.get().id).toBe(BIG);
+
+    expect(await stream(r, clock, fallback.answerAll)).toBe('ok');
+    await clock.advance(10 * 60_000);
+    for (let k = 0; k < 3; k++) expect(await stream(r, clock, fallback.answerAll)).toBe('ok');
+
+    expect(big.calls.length).toBe(1);
+    expect(seen.starts.filter((id) => id === BIG)).toEqual([BIG]);
+    expect(seen.starts.filter((id) => id.startsWith('transformers-js/')).length).toBe(4);
+    expect(webllm.isOff(entryOf(webllm, BIG), snapshot([BIG]))).toBe(false);
+    expect(r.control.current.get()).toMatchObject({ id: BIG, degraded: true });
+    expect(seen.upgrades).toEqual([]);
+  });
+});

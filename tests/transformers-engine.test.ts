@@ -678,8 +678,10 @@ describe('transformers-js: a Worker from the caller runs one model', () => {
 
         const other = await outcome(model(NEXT, false, worker).doGenerate(callOptions()));
         expect([name, adapter.canLoadEntry(entryOf(NEXT), usable)]).toEqual([name, other.ok]);
-        // A held Worker is given back when its model goes, so the engine is not off.
-        expect([name, adapter.isOff()]).toEqual([name, false]);
+        // The load of the holder succeeded, so only a page reload ends the hold.
+        // The other model is off for the page. The holder is not.
+        expect([name, adapter.isOff(entryOf(NEXT), usable)]).toEqual([name, true]);
+        expect([name, adapter.isOff(entryOf(SMALL), usable)]).toEqual([name, false]);
         expect([name, other.ok === false && other.reason instanceof LocalWorkerHeldError]).toEqual([name, true]);
         expect(second.counts).toEqual({ loads: 0, generates: 0, streams: 0 });
 
