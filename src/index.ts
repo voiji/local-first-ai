@@ -49,6 +49,7 @@ export {
 } from './cross-tab';
 export {
   type AttemptRecord,
+  BuiltInModelNotReadyError,
   type ClassifiedError,
   classifyError,
   EmptyCandidatePoolError,

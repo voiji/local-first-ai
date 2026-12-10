@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import type { LanguageModelV4CallOptions } from '@ai-sdk/provider';
 import { aiRouter, probeBrowser, RouterError } from '../src';
-import { BuiltInModelNotReadyError, createPromptApiAdapter } from '../src/adapters/prompt-api';
+import { createPromptApiAdapter } from '../src/adapters/prompt-api';
 import { getBuiltInModelState } from '../src/dom-glue';
-import { LocalEnginePackageError } from '../src/errors';
+import { BuiltInModelNotReadyError, LocalEnginePackageError } from '../src/errors';
 import { anthropicEndpoint } from './helpers/anthropic-endpoint';
 import { promptApi } from './helpers/local-engines';
 
