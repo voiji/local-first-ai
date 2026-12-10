@@ -215,6 +215,7 @@ describe('a Chrome page with Gemini Nano and a cloud key: the warm-up', () => {
     // The model is no longer cold: the router counts it as it did before the
     // warm-up existed, and `current` says that the next call goes to it.
     expect(page.r.control.current.get()).toMatchObject({ id: NANO, degraded: false });
+    expect(page.upgrades).toEqual([`${SONNET} -> ${NANO}`]);
     const next = await generate(page);
     expect(next.tried).toEqual([NANO]);
     expect(next.text).toBe('from the built-in model');
