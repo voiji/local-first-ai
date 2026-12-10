@@ -19,7 +19,7 @@ If you're not sure, default to **A**. Add **B** when you want local privacy / of
 
 ```ts
 'use client';
-const r = aiRouter({
+const r = createRouter({
   providers: { anthropic: process.env.NEXT_PUBLIC_ANTHROPIC_KEY },
 });
 ```
@@ -34,14 +34,14 @@ The default. local-first-ai runs entirely server-side; the client speaks to your
 
 ```ts
 // app/api/chat/route.ts
-import { aiRouter } from 'local-first-ai';
+import { createRouter } from 'local-first-ai';
 import { streamText } from 'ai';
 
 const { ANTHROPIC_API_KEY, OPENAI_API_KEY } = process.env;
 
 export async function POST(req: Request) {
   const { messages } = await req.json();
-  const { model } = aiRouter({
+  const { model } = createRouter({
     providers: {
       ...(ANTHROPIC_API_KEY !== undefined && { anthropic: ANTHROPIC_API_KEY }),
       ...(OPENAI_API_KEY !== undefined && { openai: OPENAI_API_KEY }),
@@ -75,7 +75,7 @@ When you want a privacy-preserving or offline-capable app. No cloud, no keys, no
 ```ts
 'use client';
 import { useEffect, useState } from 'react';
-import { aiRouter, probeBrowser, type AvailabilitySnapshot } from 'local-first-ai';
+import { createRouter, probeBrowser, type AvailabilitySnapshot } from 'local-first-ai';
 import { promptApi } from 'local-first-ai/prompt-api';
 import { transformersJs } from 'local-first-ai/transformers-js';
 import { webllm } from 'local-first-ai/webllm';
@@ -90,7 +90,7 @@ export function useSmartLLM() {
 
   if (!availability) return null;
 
-  return aiRouter(
+  return createRouter(
     { providers: { local } },
     { availability },
   );
@@ -152,7 +152,7 @@ export async function POST(req: Request) {
 ### Client: hand local-first-ai the session token, not the real key
 
 ```ts
-const r = aiRouter({
+const r = createRouter({
   providers: {
     anthropic: {
       apiKey: getSessionToken(),  // your auth system's token, not the API key
@@ -182,7 +182,7 @@ You want local engines client-side for fast/private inference, but cloud fallbac
 
 ```ts
 'use client';
-const r = aiRouter({ providers: { local } }, { availability });
+const r = createRouter({ providers: { local } }, { availability });
 
 async function generate(messages) {
   try {
@@ -205,7 +205,7 @@ This is **two separate routing pipelines** stitched together at the app layer. Y
 If you want one router for the cloud and for local models, combine pattern B with pattern C. Configure the client with the local engines (`local`) and with a cloud provider that goes through your proxy. `examples/quickstart.ts` is not this setup. For a local trial, it passes a provider key from the environment and no `baseURL`. `examples/client-proxy.ts` shows the configuration of the proxy.
 
 ```ts
-const r = aiRouter(
+const r = createRouter(
   {
     providers: {
       anthropic: { apiKey: sessionToken, baseURL: '/api/anthropic-proxy' },
@@ -234,7 +234,7 @@ It checks `typeof navigator` first and returns `NO_AVAILABILITY`, with the engin
 
 ### Don't serialize the router
 
-`aiRouter()` returns model + control objects holding builder closures, signal subscriptions, and provider client instances. Not JSON-serializable. Don't attempt to pass them across the wire from server to client. Construct fresh on each side.
+`createRouter()` returns model + control objects holding builder closures, signal subscriptions, and provider client instances. Not JSON-serializable. Don't attempt to pass them across the wire from server to client. Construct fresh on each side.
 
 ### Hydration mismatch
 

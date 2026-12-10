@@ -32,13 +32,13 @@ Make the router, call `streamText`, and print the stream:
 
 ```ts
 import { streamText } from 'ai';
-import { aiRouter, probeBrowser } from 'local-first-ai';
+import { createRouter, probeBrowser } from 'local-first-ai';
 import { promptApi } from 'local-first-ai/prompt-api';
 import { transformersJs } from 'local-first-ai/transformers-js';
 import { webllm } from 'local-first-ai/webllm';
 
 const local = [webllm, transformersJs, promptApi];
-const { model, control } = aiRouter(
+const { model, control } = createRouter(
   { providers: { anthropic: key, local } },
   { availability: await probeBrowser({ local }) },
 );
@@ -90,7 +90,7 @@ On a server there is no browser, so the cloud answers every call there too.
 To see the local path today, lower the floor:
 
 ```ts
-const { model, control } = aiRouter(
+const { model, control } = createRouter(
   { providers: { anthropic: key, local }, minLocalQuality: 0 },
   { availability: await probeBrowser({ local }) },
 );
@@ -194,7 +194,7 @@ If your own tests disagree with a number, pass the `quality` option. The catalog
 ## Configuration
 
 ```ts
-const { model, control } = aiRouter(config, options);
+const { model, control } = createRouter(config, options);
 ```
 
 ### `config`
@@ -222,16 +222,16 @@ A model id has the form `provider/model`, for example `'anthropic/claude-sonnet-
 
 ```ts
 // Local models only. No prompt leaves the browser.
-aiRouter({ providers: { local: [webllm] }, privacy: 'local' }, { availability });
+createRouter({ providers: { local: [webllm] }, privacy: 'local' }, { availability });
 
 // Your own quality numbers, as a map. Other models keep the catalog number.
-aiRouter({ providers, quality: { 'anthropic/claude-sonnet-5-5': 0.97, 'openai/gpt-6.2-sol': 0.65 } });
+createRouter({ providers, quality: { 'anthropic/claude-sonnet-5-5': 0.97, 'openai/gpt-6.2-sol': 0.65 } });
 
 // Your own quality numbers, as a function. Return null to keep the catalog number.
-aiRouter({ providers, quality: (entry, ctx) => (ctx.required.tools && entry.provider === 'anthropic' ? 0.95 : null) });
+createRouter({ providers, quality: (entry, ctx) => (ctx.required.tools && entry.provider === 'anthropic' ? 0.95 : null) });
 
 // One model, for a test. A pinned call has one candidate and does not fail over.
-aiRouter({ providers, pin: 'anthropic/claude-sonnet-5-5' });
+createRouter({ providers, pin: 'anthropic/claude-sonnet-5-5' });
 ```
 
 ### `options`
@@ -267,10 +267,10 @@ The `examples/` directory has one file for each pattern.
 
 ### Errors at construction
 
-`aiRouter()` throws at once on a wrong configuration:
+`createRouter()` throws at once on a wrong configuration:
 
 - `NoProvidersError`: no provider is configured.
-- `InvalidConfigError`: a value outside `providers` has the wrong shape or range, or a key is unknown. Examples are a misspelled `privcy`, a `minLocalQuality` above 1, and a configuration with no `providers` object. The check covers the top level of `config`, the overrides of `with()`, the options of `aiRouter()` and the options of `probeBrowser()`. A key of the `quality` map that names no model in the catalogs throws it too. The message starts with `local-first-ai: invalid config at '<path>'`. For an unknown key, it names the key and lists the accepted keys. Two cases are about the local engines:
+- `InvalidConfigError`: a value outside `providers` has the wrong shape or range, or a key is unknown. Examples are a misspelled `privcy`, a `minLocalQuality` above 1, and a configuration with no `providers` object. The check covers the top level of `config`, the overrides of `with()`, the options of `createRouter()` and the options of `probeBrowser()`. A key of the `quality` map that names no model in the catalogs throws it too. The message starts with `local-first-ai: invalid config at '<path>'`. For an unknown key, it names the key and lists the accepted keys. Two cases are about the local engines:
   - `localWorkers` gives a Worker to an engine that is not in `providers.local`. The message names the engine.
   - `localWorkers` gives a Worker to `prompt-api`, which takes no Worker. The message names the engine.
 - `InvalidProviderConfigError`: a value inside `providers` has the wrong shape, a key is empty, or a key is a placeholder. A key that the router does not know in `providers` or in a provider object throws it too, for example a misspelled `anthropc` or `baseUrl`, or the removed `github`. The message starts with `local-first-ai: invalid config for provider '<path>'`. It extends `InvalidConfigError`, so a `catch` of `InvalidConfigError` takes both. Two cases are about the local engines:

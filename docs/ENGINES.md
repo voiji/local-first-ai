@@ -15,7 +15,7 @@ At `a4c45a6`:
 
 1. `local-first-ai/registry` reaches every engine specifier, not only `.`. `dist/registry/index.js` is one line, `export { buildRegistry } from '../chunk-<hash>.js'`, and that shared chunk holds all four `import()` calls. Only `./svelte` is clean (it imports nothing).
 2. The routing gates do not go through the router's builders. `canLoad` and `isAvailable` (`src/availability.ts`) find the adapter in the global `ADAPTERS` list by `entry.provider`. Their callers are in `src/router.ts`, `src/prep-targets.ts` and `src/index.ts`. The local gates read page state that lives in the adapter: a refused package (`createEnginePackage`), a stalled queue (`queue.stalled()`), and Worker holds (`owners.blocks`). So the engine object must reach the gates, not only `createBuilders`.
-3. `probeBrowser()` runs before `aiRouter()` and takes its adapters from `ADAPTERS`. After the move, a probe that is not given the engines asks no engine. The snapshot then says `transformersJs: false` and has an empty `cachedModels`, and a router with transformers.js serves no local model and says nothing. The probe and the router must get the same list, and a mismatch must be refused.
+3. `probeBrowser()` runs before `createRouter()` and takes its adapters from `ADAPTERS`. After the move, a probe that is not given the engines asks no engine. The snapshot then says `transformersJs: false` and has an empty `cachedModels`, and a router with transformers.js serves no local model and says nothing. The probe and the router must get the same list, and a mismatch must be refused.
 4. `createCacheProbe()` (public, core) defaults to `webllmAdapter.isCached`. It is a WebLLM probe. The owner decided to delete it before 1.0 (section 10): `probeBrowser({ local, webllmCandidates })` covers its use.
 5. `ConfigSchema` used `v.object` at the top level, which removes unknown keys without an error. Since lane strict-providers, `providers` is a `v.strictObject`. Since lane strict-config, the top level and a provider object are strict too, and an unknown key in an object of the configuration with fixed keys throws. The error is `InvalidProviderConfigError` in `providers` and in a provider object, and `InvalidConfigError` elsewhere. The keys of `headers` stay free, and `with()` does not read `providers`. A schema with no `providers.local` key turns an old `local: true` into a silent no-op: the 9bz pattern. The key must stay, with a type that refuses the old values.
 6. The core and the engines must share one module instance. `src/adapters/serial-model.ts` keeps module-level `WeakMap`s (`loadWatchers`, `engineQueues`, `engineCalls` and others), which the core reads through `engineCallsOf` and `watchLoadProgress`. The core also tests `instanceof LocalEngineUnusableError` and `isLocalRefusal` (`src/errors.ts`). If the core and an engine entry carry two copies of these modules, progress, stall detection and refusal classification fail with no error. tsup splitting puts them in shared chunks (measured on the prototype). The Playwright build bundles `src/index.ts` alone into one file. It must bundle ONE entry that re-exports the core and the three engines.
@@ -23,7 +23,7 @@ At `a4c45a6`:
 8. The published-types check of `scripts/clean-install-test.sh` (the `LEAKS` grep over every `dist/**/*.d.ts`) stays green with the subpaths. Measured on the prototype: `dist/webllm/index.d.ts` declares `const webllm: LocalAdapter` and imports only type chunks, `@ai-sdk/provider` and `better-result`. No engine type reaches a `.d.ts`, because no entry exports the helper types (`WebllmPackages`, `MlcPackage`, `TransformersJsPackage`, `PromptApiPackage`). That stays true only while no entry exports them.
 9. The Prompt API catalog row is written inline in `src/adapters/prompt-api.ts`, not in a JSON file. The core must keep it without the adapter, so it moves to the core catalog module.
 10. `internals.localBuilders` replaces only `createProvider`. The gates and the catalog still come from the real adapter. The replaced builder skips the adapter's own wrapping (`loadFirst`, the queue, `clearedAfterInterrupt`). It has two users: `tests/index-limits.test.ts` and `tests/memory-prep-start.test.ts` (the second one arrived with lane p2-gates).
-11. The change touches many files. `local:` occurs more than 200 times in about 30 files of `tests/`. `local: true` or `local: {` occurs in 12 files of `examples/`, `README.md` and `docs/`. Every `*.pwtest.ts` calls `mod.aiRouter` and `mod.probeBrowser` on the page bundle.
+11. The change touches many files. `local:` occurs more than 200 times in about 30 files of `tests/`. `local: true` or `local: {` occurs in 12 files of `examples/`, `README.md` and `docs/`. Every `*.pwtest.ts` calls `mod.createRouter` and `mod.probeBrowser` on the page bundle.
 12. Bun has no escape for an unresolved dynamic import. esbuild prints "You can also add `.catch()` here to handle this failure at run-time instead of bundle-time". Bun reports `error: Could not resolve` and exits 1 for the same code. A `.catch()` change in `dist/` therefore fixes esbuild only. It is not a fix.
 13. The local catalogs are small: `webllm-catalog.json` is about 3 KB, `transformers-js-catalog.json` about 2 KB. The core keeps every catalog row, and the engine entries keep only engine code.
 14. Without `--splitting`, `bun build` inlines a dynamic import into the entry file. The fixture with the WebLLM subpath and its packages present gave one 6.68 MB file. An application bundle behaves the same way. The README must say that an application keeps an engine lazy only with code splitting turned on.
@@ -31,12 +31,12 @@ At `a4c45a6`:
 
 At `06a384b` (lane p2-gates landed after the design): see the plan header of `docs/lanes/engine-subpaths.md`. The two that change this design:
 
-16. The adapter factories take a third argument, the record of loaded models. The singletons pass `PAGE_LOADED_MODELS` (`src/memory-budget.ts`), which `aiRouter()` reads through `AvailabilitySnapshot.loadedModels`. Each engine entry must pass that same record, or the memory gate subtracts nothing and says nothing. The record is one more module-level state that needs one module instance (surprise 6).
+16. The adapter factories take a third argument, the record of loaded models. The singletons pass `PAGE_LOADED_MODELS` (`src/memory-budget.ts`), which `createRouter()` reads through `AvailabilitySnapshot.loadedModels`. Each engine entry must pass that same record, or the memory gate subtracts nothing and says nothing. The record is one more module-level state that needs one module instance (surprise 6).
 17. Five more test files use the adapter singletons: `tests/loaded-models-wiring.test.ts`, `tests/memory-failover.test.ts`, `tests/memory-loaded-models.test.ts`, `tests/memory-prep-start.test.ts` and `tests/webllm-shader-f16.test.ts`. They are in list C of the appendix.
 
 ## 2. The failure before this change (measured)
 
-The fixture is an application with `ai@7` and the packed tarball, and no engine package installed. `app.js` imports `aiRouter` from `local-first-ai` and builds a router with one cloud key. `app-registry.js` imports `buildRegistry` from `local-first-ai/registry`, and `app-svelte.js` imports `svelteStore` from `local-first-ai/svelte`.
+The fixture is an application with `ai@7` and the packed tarball, and no engine package installed. `app.js` imports `createRouter` from `local-first-ai` and builds a router with one cloud key. `app-registry.js` imports `buildRegistry` from `local-first-ai/registry`, and `app-svelte.js` imports `svelteStore` from `local-first-ai/svelte`.
 
 | Build | `local-first-ai` | `local-first-ai/registry` | `local-first-ai/svelte` |
 |---|---|---|---|
@@ -131,7 +131,7 @@ export interface AvailabilitySnapshot {
   readonly loadedModels?: LoadedModels;                    // unchanged
   /**
    * The engines that `probeBrowser` asked. `probeBrowser` always sets it.
-   * A snapshot built by hand has none, and then `aiRouter()` checks nothing.
+   * A snapshot built by hand has none, and then `createRouter()` checks nothing.
    */
   readonly probedEngines?: ReadonlySet<LocalEngineId>;
 }
@@ -148,7 +148,7 @@ export function probeBrowser(opts: ProbeBrowserOpts): Promise<AvailabilitySnapsh
 export function allWebllmSuffixes(): readonly string[];   // unchanged, stays in core: it reads catalog rows only
 
 // Removed from core and not moved: createCacheProbe, CacheProbe, CacheProbeOpts.
-// Removed: LocalProviderConfig (the object form of `local`), AiRouterOptions.internals.localBuilders.
+// Removed: LocalProviderConfig (the object form of `local`), RouterOptions.internals.localBuilders.
 
 // ── local-first-ai/registry ────────────────────────────────────────────
 export function buildRegistry(enabledProviders: readonly string[]): Registry; // unchanged: buildRegistry(['webllm']) still returns the WebLLM rows
@@ -176,7 +176,7 @@ The part that changes (the rest of the file stays as it is):
 
 ```ts
 import { streamText } from 'ai';
-import { aiRouter, type ControlCurrent, probeBrowser, RouterError } from 'local-first-ai';
+import { createRouter, type ControlCurrent, probeBrowser, RouterError } from 'local-first-ai';
 import { promptApi } from 'local-first-ai/prompt-api';
 import { transformersJs } from 'local-first-ai/transformers-js';
 import { webllm } from 'local-first-ai/webllm';
@@ -188,7 +188,7 @@ const local = [webllm, transformersJs, promptApi];
 
 // `probeBrowser()` reads the device and asks each engine in `local` which of
 // its models are in the browser cache. Pass it the same list as the router.
-const { model, control } = aiRouter(
+const { model, control } = createRouter(
   { providers: { anthropic: env.ANTHROPIC_API_KEY, local }, minLocalQuality: 0 },
   { availability: await probeBrowser({ local }) },
 );
@@ -200,14 +200,14 @@ A cloud-only application imports no subpath and writes no `local`.
 
 An application that passes no engine gets no local candidate. The registry holds the rows of the configured providers only, so a local row whose engine is absent is not in the registry. It is not a candidate, has no gate, and is not a preparation target, the same as a cloud model whose provider has no key.
 
-The router tells the application in one way only: `aiRouter()` throws at construction. It emits no event. The error is `InvalidProviderConfigError` for the paths `providers.local` and `local`. Since lane strict-config, it is `InvalidConfigError` for the path `localWorkers`, which is an option of `aiRouter()` and not a provider. It throws in each case where the application stated a local intent that the engines it passed cannot meet:
+The router tells the application in one way only: `createRouter()` throws at construction. It emits no event. The error is `InvalidProviderConfigError` for the paths `providers.local` and `local`. Since lane strict-config, it is `InvalidConfigError` for the path `localWorkers`, which is an option of `createRouter()` and not a provider. It throws in each case where the application stated a local intent that the engines it passed cannot meet:
 
 | Case | Where it is caught | Path in the error | What the message tells |
 |---|---|---|---|
 | `providers.local` is not a list of engines: `true`, `false`, an object, strings, or an `undefined` entry (a misspelled import) | the schema, in `resolveConfig` | `providers.local` | that `local` takes the engines from the subpaths, with the `import { webllm } from 'local-first-ai/webllm'` line |
-| The snapshot came from `probeBrowser` and did not probe an engine that `providers.local` names | `aiRouter()` | `local` | the engine id, and "pass the same list to `probeBrowser({ local })`" |
-| `localWorkers` names an engine that `providers.local` does not hold | `aiRouter()` | `localWorkers` | the engine id |
-| `localWorkers` names an engine that takes no Worker (`prompt-api`: Chrome runs Gemini Nano in its own process) | `aiRouter()` | `localWorkers` | the engine id, and that the engine takes no Worker |
+| The snapshot came from `probeBrowser` and did not probe an engine that `providers.local` names | `createRouter()` | `local` | the engine id, and "pass the same list to `probeBrowser({ local })`" |
+| `localWorkers` names an engine that `providers.local` does not hold | `createRouter()` | `localWorkers` | the engine id |
+| `localWorkers` names an engine that takes no Worker (`prompt-api`: Chrome runs Gemini Nano in its own process) | `createRouter()` | `localWorkers` | the engine id, and that the engine takes no Worker |
 
 Two cases already throw and keep their errors and messages:
 
@@ -220,7 +220,7 @@ An application that names nothing local (no `local`, no local `pin`, no `privacy
 
 Why a throw and not another signal:
 
-- An event. Events are not replayed, and the application holds `control` only after `aiRouter()` returns. For that reason `prep-deferred` with `reason: 'network'` needs a `queueMicrotask` in `aiRouter()`. Even so, it reaches only a listener that was attached in the same tick. An application that forgot its engine is also the one that does not listen.
+- An event. Events are not replayed, and the application holds `control` only after `createRouter()` returns. For that reason `prep-deferred` with `reason: 'network'` needs a `queueMicrotask` in `createRouter()`. Even so, it reaches only a listener that was attached in the same tick. An application that forgot its engine is also the one that does not listen.
 - A control field. A field is read only by code that knows to read it, so for everyone else it is silent.
 - A one-time console warning. `src/` has no `console` call. A user can filter a library warning out, and production logs can lose it. A test can assert it only through a spy on `console`.
 - A throw at construction is deterministic, it happens on every device in development, and it points at the line that is wrong. The configuration already does this for a placeholder key (`PLACEHOLDER_KEYS` in `src/config.ts`): "Reject up front with a pointer at the right fix". These cases are programming errors of that same kind, not states of the device.
@@ -408,9 +408,9 @@ const LocalEngineSchema = v.custom<LocalEngine>(isLocalEngine, LOCAL_ENGINE_MESS
 
 // src/index.ts
 export type { LocalEngine, LocalEngineId } from './adapters/types';
-// AiRouterOptions.internals keeps only `clock`. `localBuilders` is deleted.
-// aiRouter() runs one check before anything else is built:
-function assertLocalWiring(local: LocalEngines, opts: AiRouterOptions): void; // the two aiRouter() rows of the table in section 5
+// RouterOptions.internals keeps only `clock`. `localBuilders` is deleted.
+// createRouter() runs one check before anything else is built:
+function assertLocalWiring(local: LocalEngines, opts: RouterOptions): void; // the two createRouter() rows of the table in section 5
 
 // src/probes/browser.ts
 export interface ProbeBrowserOpts { readonly local: readonly LocalEngine[]; /* rest unchanged */ }
@@ -485,7 +485,7 @@ Files: `scripts/clean-install-test.sh`.
 - Install `esbuild@0.28.2` beside `ai@^7` and `typescript@^5` (pinned, so that a new esbuild does not change the oracle).
 - Write `app.js`, `app-registry.js` and `app-svelte.js` (the three fixture files of section 2). For each one, run `bun build <file> --target=browser --outdir=…` and `npx esbuild <file> --bundle --platform=browser --format=esm --outdir=…`, and fail on any exit other than 0.
 - Rewrite run step 4: `const { webllm } = await import('local-first-ai/webllm')`, a router with `local: [webllm]`, and the same assertions as before. `failure.attempts[0].error instanceof lib.LocalEnginePackageError` is also the oracle for one module instance between `local-first-ai` and `local-first-ai/webllm`.
-- Add a run step: `lib.aiRouter({ providers: { anthropic: 'sk-test', local: true } })` throws `lib.InvalidProviderConfigError`.
+- Add a run step: `lib.createRouter({ providers: { anthropic: 'sk-test', local: true } })` throws `lib.InvalidProviderConfigError`.
 - The type smoke drops `createCacheProbe` from the `local-first-ai` import and adds `import { webllm } from 'local-first-ai/webllm'`.
 
 The run of T6 adds two checks. Before the builds, the script fails if any of the five engine packages is in `node_modules`, because an installer can add an optional peer and then a green build proves nothing. And a negative arm: `bun build` of an app that imports `local-first-ai/webllm` must fail with `Could not resolve: "@browser-ai/web-llm"`, so a bundler that stopped resolving imports cannot pass the three builds with nothing checked.
@@ -515,7 +515,7 @@ export { promptApi } from '../src/engines/prompt-api';
 
 Test intent, in two arms:
 
-- The normal sweep. `bash scripts/e2e-full.sh` records a sweep with no more failures than `scripts/e2e-baseline.json` allows. `smoke.pwtest.ts` gets one assertion that `mod.aiRouter({ providers: { local: true } })` throws `mod.InvalidProviderConfigError` in the page. This arm loads no local model: every spec that loads one skips itself unless `LOCAL_MODEL=1`.
+- The normal sweep. `bash scripts/e2e-full.sh` records a sweep with no more failures than `scripts/e2e-baseline.json` allows. `smoke.pwtest.ts` gets one assertion that `mod.createRouter({ providers: { local: true } })` throws `mod.InvalidProviderConfigError` in the page. This arm loads no local model: every spec that loads one skips itself unless `LOCAL_MODEL=1`.
 - The local-model arm, run by hand under the lease, because it downloads a model. `local-instance.pwtest.ts` with `LOCAL_MODEL=1`, pinned to the transformers.js SmolLM2-360M row on wasm, in headless Chromium (it needs no GPU). `local-shared.pwtest.ts` with `LOCAL_MODEL=1`, pinned to `webllm/SmolLM2-360M-Instruct-q4f16_1-MLC`, in Chrome with WebGPU (`channel: 'chrome'`). Both have a recorded pass before this change (the two `VERIFY-DONE` lines of `docs/lanes/load-fallback.md`), and both read text from the local model. Each must return text again, through `local: [mod.transformersJs]` and `local: [mod.webllm]`.
 - `local-load.pwtest.ts`, `cache-probe.pwtest.ts` and `prep-slow.pwtest.ts` also skip without `LOCAL_MODEL=1`. T7 updates their `local` and `probeBrowser` calls. This design claims no pass for them. Board rows `ai-router-3e3`, `ai-router-q7n` and `ai-router-byp` name failing local loads.
 
@@ -525,7 +525,7 @@ Files:
 
 - `README.md`: the install section, both quickstart blocks, and the `config` and `options` tables.
 - `README.md`: Errors at construction, the Known limits line on the engine packages, and one line on code splitting (surprise 14).
-- `docs/DESIGN.md` (the Architecture bullet on `local: true`, the `Config` and `AiRouterOptions` blocks, the field and option counts)
+- `docs/DESIGN.md` (the Architecture bullet on `local: true`, the `Config` and `RouterOptions` blocks, the field and option counts)
 - `docs/DEPLOYMENT.md` (the server bundle no longer reaches an engine unless it imports a subpath, so `serverExternalPackages` is needed only then)
 - `docs/ANTIPATTERNS.md`
 - `CHANGELOG.md` (a breaking-change entry under 1.0.0 that names the removal of `createCacheProbe`, `CacheProbe` and `CacheProbeOpts`)

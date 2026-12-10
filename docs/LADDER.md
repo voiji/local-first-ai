@@ -63,7 +63,7 @@ The number 0.67 is for Google Chrome only, by the owner's decision of 2026-12-10
 
 - The catalog row holds 0.4, the number before the eval. That is below the floor: with a cloud provider, the cloud answers.
 - The device probe sets `browserBrand: 'chrome'` only when it identifies Google Chrome (`readBrowserBrand` in `src/probes/device.ts`).
-- `aiRouter` then puts the row of Google Chrome, 0.67, into its registry (`promptApiRowFor` in `src/adapters/local-catalogs.ts`). The id stays `prompt-api/text`.
+- `createRouter` then puts the row of Google Chrome, 0.67, into its registry (`promptApiRowFor` in `src/adapters/local-catalogs.ts`). The id stays `prompt-api/text`.
 - Every other case reads the catalog row: Edge, Opera, Brave, Vivaldi, Samsung Internet, a plain Chromium, and a snapshot built by hand with no brand.
 
 The probe reads the brand list of `navigator.userAgentData` first. The list names Google Chrome only in Chrome, and each other browser names itself or names Chromium only. When the browser has a list, the list decides, also when it does not name Google Chrome. The user agent decides only where there is no list. It names Edge, Opera, Samsung Internet and some others by a token of their own, but Brave, Vivaldi and many Chromium builds send the user agent of Chrome unchanged. So without a list, those browsers read as Chrome. Chrome has the list in a secure context (HTTPS or `localhost`).
@@ -100,7 +100,7 @@ A host serves open-weight models. A host holds no `frontier` row. Its best model
 
 So each provider with rows has a row that the default `costCeiling: 'standard'` accepts.
 
-The catalogs of `hyperbolic` and `sambanova` are empty. Nobody verified a model id of these hosts. The adapters stay. If one of them is the only configured provider, `aiRouter()` throws `EmptyCandidatePoolError` and names it. If it is configured beside a provider with rows, it adds no candidate.
+The catalogs of `hyperbolic` and `sambanova` are empty. Nobody verified a model id of these hosts. The adapters stay. If one of them is the only configured provider, `createRouter()` throws `EmptyCandidatePoolError` and names it. If it is configured beside a provider with rows, it adds no candidate.
 
 `bun run verify-catalogs` ran with provider keys on 2026-12-08. What it verified depends on what the listing of each provider states:
 
