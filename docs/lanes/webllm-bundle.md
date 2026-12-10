@@ -295,13 +295,28 @@ Both runs exited 0 with no console error, and each also logged its `router`, two
 - `bash scripts/e2e-full.sh` at `7b733ad`, port 3210, first run: 14 passed, 0 failed, 8 skipped, of 22. It wrote no stamp, because this report was being edited during the run and the tree was dirty.
 - `bash scripts/e2e-full.sh` at `6ca0b5f`, port 3210, on a clean tree: exit 0, 14 passed, 0 failed, 8 skipped, of 22. The stamp names `6ca0b5f`. The 8 skipped specs download a model and run only on request. None of the 14 loads the example or a Qwen3.5 model: "The pages in Chrome" of round 2 is the evidence for those.
 
+## Review fixes
+
+A review of the branch at `94b2e10` found five items. Each one has its own commit.
+
+1. The Vite half of `scripts/check-bundlers.mjs` could not fail (`9549398`). It read the `sources` of the sourcemaps, which are relative to the map in `dist/assets/`, not to the app. So the paths were wrong and never matched `src/`. The check now reads `moduleIds` from each chunk and makes them relative to the repository root, and the Vite build makes no sourcemap. The red run: an alias of `ai-router` and `ai-router/webllm` to `src/` in the Vite configuration, for one run, gave exit 1 and `FAIL vite build: bundled 56 file(s) from src/, for example src/adapters/anthropic-catalog.json`. The old check with the same alias printed `ok   vite build: ai-router came from dist/ (12 files)` and `check-bundlers: all checks pass`. The alias is removed again.
+2. `esbuild` 0.27.7 and `vite` 8.4.1 are direct dev dependencies, pinned to the versions that `bun.lock` resolved before (`50f41ee`). The lock moved only where `fsevents` is hoisted. Playwright keeps 2.3.2, and Vite and Rollup keep 2.3.3.
+3. `docs/LADDER.md` and `CLAUDE.md` say, where each measured peak is stated, that 4324 MB and 2884 MB come from web-llm 0.2.83 and its `v0_2_83` model libraries (`c2aba61`). Each place names the owed row from "Board changes owed": measure the peaks again with web-llm 0.2.89. `docs/lanes/measure-peak.md` line 20 names 0.2.83 as the engine of the second measurement. The lockfile held 0.2.83 at the first measurement too.
+4. `docs/ENGINES.md` section 3 and the esbuild risk of section 11, and the 0.2.83 line of `docs/LADDER.md`, are true for the floor of `^0.2.89` (`606eee5`). `src/probes/device.ts` names 0.2.83 for its WebGPU limits only and tells no user to pass a flag, so it is unchanged.
+5. `CLAUDE.md` describes `bun run ci` with `check:bundlers` (`a60444a`).
+
+Outside the list of files: `README.md` line 66 states the 4324 MB peak with no web-llm version. This round did not change it.
+
+### Verification of the review fixes
+
+- `bun run ci` at `a60444a`: exit 0. `biome` checked 263 files. Unit tests: 1973 pass, 0 fail, of 1973, in 99 files. `check-bundlers`: 6 of 6 lines `ok`.
+- `node scripts/check-bundlers.mjs` at `a60444a`: exit 0, 6 of 6 lines `ok`, with web-llm 0.2.89.
+
 ## Needs a human
 
 - The gate `mutation-score` fails on main at `0c3598f` (see "Verification"), so no branch from main can write a gate stamp. Default on silence: it stays red until someone runs `bun run mutation` and writes the baseline. Cost: each `git push` from main or a lane is refused, or needs `--no-verify`.
-- `CLAUDE.md` line 39 describes `bun run ci` as "lint + tsc + tsc of examples/ + tests + build". The ci script now also runs `check:bundlers`. The file is outside this lane's list, and no other file holds that description. Default on silence: the line stays incomplete. Cost: a reader does not know that ci bundles the example.
 - The measured peaks of Qwen3.5 0.8B and 2B are from the model libraries of web-llm 0.2.83. Version 0.2.89 loads the libraries of 0.2.87 (see "The local catalog check"). Default on silence: the catalog keeps 2884 MB and 4324 MB. Cost of a wrong default: medium-low. The 2B peak decides which device loads the row. If the peak grew by a lot, a 16 GB device can run out of memory. If the peak fell, a device stays on the cloud for no reason.
 - The README has 17 hits of the simple-English lint in older text, and `docs/ENGINES.md` has 14. This lane added none and fixed none.
-- Three places of older text, outside this lane's list, still name the url problem or the old version. `docs/ENGINES.md` line 79 says "esbuild stops on `url` (surprise 7)". `docs/ENGINES.md` line 558 names the risk for esbuild users and a board condition that is now met. `docs/LADDER.md` line 50 says "need `@mlc-ai/web-llm` 0.2.83 or later", which is still true but below the new floor. Default on silence: they stay. Cost: low. Line 22 of `docs/ENGINES.md` says the issue is resolved.
 
 ## Deviations from the brief
 
@@ -314,7 +329,7 @@ Both runs exited 0 with no console error, and each also logged its `router`, two
 ## Left undone
 
 - `mutation-score` is red on main. -> dismissed: owed under ## Board changes owed (docs/lanes/webllm-bundle.md)
-- `CLAUDE.md` describes `bun run ci` without the new check. -> dismissed: owed under ## Board changes owed (docs/lanes/webllm-bundle.md)
+- `CLAUDE.md` describes `bun run ci` without the new check. -> fixed: CLAUDE.md "build + check:bundlers"
 - The Qwen3.5 peaks were measured with the model libraries of 0.2.83. -> dismissed: owed under ## Board changes owed (docs/lanes/webllm-bundle.md)
 - No Playwright spec loads the example. -> dismissed: a call needs a model download, a load with no call adds little to check-bundlers, and the manual check is in this report
 - The gap of 58.5 s in the streamed Qwen3.5 call of the cold run is not explained. -> dismissed: owed under ## Board changes owed (docs/lanes/webllm-bundle.md)
@@ -328,6 +343,5 @@ This lane writes no board row.
 - The `docs/ENGINES.md` surprise 7 row that round 1 owed is no longer owed. Round 2 made the change.
 - `ai-router-wf4` says "The required adapter limits come from reading web-llm 0.2.83". The row stays open for its Firefox part. A note for its text: the detection code of 0.2.89 has the same limits (see "The WebGPU limits in 0.2.89").
 - New row, or a fix at the merge: the gate `mutation-score` is red on main (see "Needs a human"). `docs/board.jsonl` holds no row that names mutation. Condition: `gone:scripts/mutation-baseline.json|717cc4b`.
-- A fix at the merge: `CLAUDE.md` line 39 names the parts of `bun run ci` and leaves out `check:bundlers`. Condition: `gone:CLAUDE.md|tsc of examples/ \+ tests \+ build$`.
 - New row: measure the peaks of Qwen3.5 0.8B and 2B again with web-llm 0.2.89 and its `v0_2_87` model libraries. Default: 2884 MB and 4324 MB stay. Cost: medium-low (see "Needs a human"). Condition: `gone:docs/lanes/measure-peak.md|Engine: .@mlc-ai/web-llm. 0\.2\.83`.
 - New row: in the first run of the Qwen3.5 0.8B page, with an empty profile, the streamed second call ended 58.5 s after the first answer. Two runs with the model cached ended it in under 0.5 s, with thinking off. So the gap belongs to the first use of a profile, after the download, and it was seen once. Default: nobody looks, and a first user can wait about a minute for the second answer. Cost: medium-low. The answer is correct, only late, and only once per profile. Condition: `gone:docs/lanes/webllm-bundle.md|ended 58\.5 s after the first answer`.
