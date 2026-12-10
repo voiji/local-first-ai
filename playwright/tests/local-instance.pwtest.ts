@@ -82,14 +82,14 @@ async function runScenario(page: Page, scenario: Scenario): Promise<PageResult> 
   await page.goto('/');
   await page.waitForFunction(
     () => {
-      if (window.__aiRouterError) throw new Error(`local-first-ai bundle failed: ${window.__aiRouterError}`);
-      return Boolean(window.aiRouter);
+      if (window.__routerError) throw new Error(`local-first-ai bundle failed: ${window.__routerError}`);
+      return Boolean(window.createRouter);
     },
     { timeout: 15_000 },
   );
   return page.evaluate(
     async ({ pin, scenario, abortMs }) => {
-      const mod = window.aiRouter;
+      const mod = window.createRouter;
       if (!mod) throw new Error('local-first-ai bundle is not loaded');
 
       // The library's own probe: it calls navigator.gpu.requestAdapter() when navigator.gpu exists.
@@ -97,7 +97,7 @@ async function runScenario(page: Page, scenario: Scenario): Promise<PageResult> 
 
       // An explicit snapshot, not probeBrowser(): the device must be wasm whatever
       // this Chromium says about WebGPU, or the files and their sizes change.
-      const { model } = mod.aiRouter(
+      const { model } = mod.createRouter(
         { providers: { local: [mod.transformersJs] }, pin },
         {
           availability: {

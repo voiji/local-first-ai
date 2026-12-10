@@ -2,7 +2,7 @@ import { describe, expect, it } from 'bun:test';
 import { type AvailabilitySnapshot, NO_AVAILABILITY } from '../src/availability';
 import { resolveConfig } from '../src/config';
 import { InvalidConfigError, InvalidProviderConfigError } from '../src/errors';
-import { aiRouter } from '../src/index';
+import { createRouter } from '../src/index';
 import { probeBrowser } from '../src/probes/browser';
 import { promptApi, transformersJs, webllm } from './helpers/local-engines';
 
@@ -98,7 +98,7 @@ describe('InvalidConfigError: every path outside providers', () => {
   });
 
   it('an unknown key of with()', () => {
-    const { control } = aiRouter({ providers: anthropic });
+    const { control } = createRouter({ providers: anthropic });
     expectOther(
       thrown(() => control.with({ privcy: 'local' } as never)),
       'privcy',
@@ -106,30 +106,30 @@ describe('InvalidConfigError: every path outside providers', () => {
   });
 
   it('a value of with() that the schema refuses', () => {
-    const { control } = aiRouter({ providers: anthropic });
+    const { control } = createRouter({ providers: anthropic });
     expectOther(
       thrown(() => control.with({ minLocalQuality: 1.01 })),
       'minLocalQuality',
     );
   });
 
-  it('an unknown option of aiRouter()', () => {
+  it('an unknown option of createRouter()', () => {
     expectOther(
-      thrown(() => aiRouter({ providers: anthropic }, { availabilty: NO_AVAILABILITY } as never)),
+      thrown(() => createRouter({ providers: anthropic }, { availabilty: NO_AVAILABILITY } as never)),
       'availabilty',
     );
   });
 
-  it('a Worker in localWorkers, an option of aiRouter()', () => {
+  it('a Worker in localWorkers, an option of createRouter()', () => {
     const worker: unknown = { postMessage: () => {}, terminate: () => {} };
     const opts: unknown = { localWorkers: { 'transformers-js': worker } };
     expectOther(
-      thrown(() => aiRouter({ providers: { local: [webllm] } }, Object.assign({}, opts))),
+      thrown(() => createRouter({ providers: { local: [webllm] } }, Object.assign({}, opts))),
       'localWorkers',
     );
     const promptApiOpts: unknown = { localWorkers: { 'prompt-api': worker } };
     expectOther(
-      thrown(() => aiRouter({ providers: { local: [promptApi] } }, Object.assign({}, promptApiOpts))),
+      thrown(() => createRouter({ providers: { local: [promptApi] } }, Object.assign({}, promptApiOpts))),
       'localWorkers',
     );
   });
@@ -139,13 +139,13 @@ describe('InvalidConfigError: every path outside providers', () => {
       thrown(() => resolveConfig({ providers: anthropic, 'providers.anthropic': 'k' })),
       'providers.anthropic',
     );
-    const { control } = aiRouter({ providers: anthropic });
+    const { control } = createRouter({ providers: anthropic });
     expectOther(
       thrown(() => control.with({ 'providers.x': 1 } as never)),
       'providers.x',
     );
     expectOther(
-      thrown(() => aiRouter({ providers: anthropic }, { 'providers.x': 1 } as never)),
+      thrown(() => createRouter({ providers: anthropic }, { 'providers.x': 1 } as never)),
       'providers.x',
     );
   });
@@ -215,7 +215,7 @@ describe('InvalidProviderConfigError: every path inside providers, with its old 
       probedEngines: new Set(['webllm']),
     };
     expectProvider(
-      thrown(() => aiRouter({ providers: { local: [webllm, transformersJs] } }, { availability })),
+      thrown(() => createRouter({ providers: { local: [webllm, transformersJs] } }, { availability })),
       'local',
     );
   });

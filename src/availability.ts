@@ -27,16 +27,16 @@ export interface AvailabilitySnapshot {
    * memory from the budget of a model that is not loaded (`fitsMemoryBudget`).
    * Nothing is subtracted for a model that is already loaded, because refusing
    * it frees no memory.
-   * Leave it out: `aiRouter` then reads the page's own record, which the local
+   * Leave it out: `createRouter` then reads the page's own record, which the local
    * adapters keep as their loads start and fail. Absent elsewhere means
    * nothing is loaded.
    */
   readonly loadedModels?: LoadedModels;
   /**
    * The engines that `probeBrowser` asked. `probeBrowser` always sets it, and
-   * `aiRouter()` refuses a `providers.local` with an engine that is not here:
+   * `createRouter()` refuses a `providers.local` with an engine that is not here:
    * the snapshot then says nothing true about that engine. A snapshot built by
-   * hand has none, and then `aiRouter()` checks nothing.
+   * hand has none, and then `createRouter()` checks nothing.
    */
   readonly probedEngines?: ReadonlySet<LocalEngineId>;
 }

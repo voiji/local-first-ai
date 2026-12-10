@@ -10,10 +10,10 @@ const HTML = `<!DOCTYPE html>
   <body>
     <script type="module">
       try {
-        const aiRouter = await import('/playwright-dist/local-first-ai.js');
-        window.aiRouter = aiRouter;
+        const createRouter = await import('/playwright-dist/local-first-ai.js');
+        window.createRouter = createRouter;
       } catch (e) {
-        window.__aiRouterError = String(e?.stack ?? e);
+        window.__routerError = String(e?.stack ?? e);
       }
     </script>
   </body>

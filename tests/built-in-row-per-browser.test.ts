@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { aiRouter } from '../src';
+import { createRouter } from '../src';
 import { LOCAL_CATALOGS, promptApiRowFor } from '../src/adapters/local-catalogs';
 import type { AvailabilitySnapshot } from '../src/availability';
 import { DEFAULT_MIN_LOCAL_QUALITY } from '../src/pipeline/constants';
@@ -56,19 +56,19 @@ describe('the row of the built-in model per browser', () => {
 
 describe('a browser that is not Google Chrome, with the built-in model available and a cloud key', () => {
   it('the floor holds the built-in model back: the cloud answers the first call', () => {
-    const r = aiRouter(cloudAndBuiltIn, { availability: withBuiltIn(), prep: 'off' });
+    const r = createRouter(cloudAndBuiltIn, { availability: withBuiltIn(), prep: 'off' });
     expect(r.control.current.get().id).toBe(SONNET);
     expect(r.control.candidates.get().some((c) => c.id === NANO)).toBe(false);
   });
 
   it('a child router built with with() reads the same row', () => {
-    const r = aiRouter(cloudAndBuiltIn, { availability: withBuiltIn(), prep: 'off' });
+    const r = createRouter(cloudAndBuiltIn, { availability: withBuiltIn(), prep: 'off' });
     const child = r.control.with({ costPreference: 'free' });
     expect(child.control.current.get().id).not.toBe(NANO);
   });
 
   it('with no cloud provider the built-in model serves, marked below the floor with its score 0.4', () => {
-    const r = aiRouter(builtInOnly, { availability: withBuiltIn(), prep: 'off' });
+    const r = createRouter(builtInOnly, { availability: withBuiltIn(), prep: 'off' });
     const current = r.control.current.get();
     expect([current.id, current.belowFloor]).toEqual([NANO, true]);
     expect(r.control.candidates.get().find((c) => c.id === NANO)?.score).toBe(0.4);
@@ -77,14 +77,14 @@ describe('a browser that is not Google Chrome, with the built-in model available
 
 describe('Google Chrome with the built-in model available and a cloud key', () => {
   it('the built-in model answers the first call at 0.67', () => {
-    const r = aiRouter(cloudAndBuiltIn, { availability: withBuiltIn('chrome'), prep: 'off' });
+    const r = createRouter(cloudAndBuiltIn, { availability: withBuiltIn('chrome'), prep: 'off' });
     const current = r.control.current.get();
     expect([current.id, current.belowFloor]).toEqual([NANO, false]);
     expect(r.control.candidates.get().find((c) => c.id === NANO)?.score).toBe(0.67);
   });
 
   it('a child router built with with() reads the same row', () => {
-    const r = aiRouter(cloudAndBuiltIn, { availability: withBuiltIn('chrome'), prep: 'off' });
+    const r = createRouter(cloudAndBuiltIn, { availability: withBuiltIn('chrome'), prep: 'off' });
     expect(r.control.with({ costPreference: 'free' }).control.current.get().id).toBe(NANO);
   });
 });

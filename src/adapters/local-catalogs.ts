@@ -90,7 +90,7 @@ const PROMPT_API_CATALOG: readonly RegistryEntry[] = [PROMPT_API_ROW];
  * The row of the Prompt API for a browser brand (`DeviceCapabilities.browserBrand`):
  * the row of Google Chrome (0.67) for `'chrome'`, else the row of the catalog
  * (0.4). A snapshot with no brand (any other browser, or a snapshot built by
- * hand) gets the row of the catalog. `aiRouter` puts it into the registry of
+ * hand) gets the row of the catalog. `createRouter` puts it into the registry of
  * each router.
  */
 export function promptApiRowFor(brand: BrowserBrand | undefined): RegistryEntry {

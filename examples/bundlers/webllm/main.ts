@@ -8,7 +8,7 @@
  * downloads 198 MB once and answers from the device.
  */
 import { generateText } from 'ai';
-import { aiRouter, probeBrowser } from 'local-first-ai';
+import { createRouter, probeBrowser } from 'local-first-ai';
 import { webllm } from 'local-first-ai/webllm';
 
 const PIN = 'webllm/SmolLM2-360M-Instruct-q4f16_1-MLC';
@@ -23,7 +23,7 @@ function show(state: string, text: string): void {
 async function main(): Promise<void> {
   const local = [webllm];
   const availability = await probeBrowser({ local });
-  const { model, control } = aiRouter({ providers: { local }, pin: PIN }, { availability });
+  const { model, control } = createRouter({ providers: { local }, pin: PIN }, { availability });
   show('router', `router built, pinned to ${PIN}`);
   let served = 'none';
   control.on('attempt', (e) => {

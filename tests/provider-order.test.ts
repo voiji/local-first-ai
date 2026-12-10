@@ -2,7 +2,7 @@ import { describe, expect, it } from 'bun:test';
 import * as fc from 'fast-check';
 import { NO_AVAILABILITY } from '../src/availability';
 import { resolveConfig } from '../src/config';
-import { aiRouter } from '../src/index';
+import { createRouter } from '../src/index';
 import { rankByTier } from '../src/pipeline/ranking';
 import { buildRegistry } from '../src/registry';
 import type { Config } from '../src/schemas';
@@ -119,7 +119,7 @@ describe('ranking is stable: entries of equal rank keep their order', () => {
 
 describe('two providers on one step rank in the order of the configuration', () => {
   const candidateIds = (config: Config): readonly string[] =>
-    aiRouter(config)
+    createRouter(config)
       .control.candidates.get()
       .map((c) => c.id);
 
@@ -145,7 +145,7 @@ describe('two providers on one step rank in the order of the configuration', () 
   });
 
   it('the scores do tie in these cases: every candidate has the one score', () => {
-    const scores = aiRouter(configOf(['openai', 'anthropic']))
+    const scores = createRouter(configOf(['openai', 'anthropic']))
       .control.candidates.get()
       .map((c) => c.score);
     expect(new Set(scores)).toEqual(new Set([0.5]));
@@ -156,7 +156,7 @@ describe('two providers on one step rank in the order of the configuration', () 
     // tie. One override breaks the tie.
     const top = 'openai/gpt-6.2-astra';
     const best = (order: readonly CloudKey[]): string | undefined =>
-      aiRouter({
+      createRouter({
         providers: configOf(order).providers,
         costCeiling: 'high',
         quality: { [top]: 0.95 },
@@ -167,7 +167,7 @@ describe('two providers on one step rank in the order of the configuration', () 
 
   it('a child router keeps the order of its root', () => {
     for (const order of [['openai', 'anthropic'] as const, ['anthropic', 'openai'] as const]) {
-      const root = aiRouter(configOf(order));
+      const root = createRouter(configOf(order));
       const child = root.control.with({ costCeiling: 'standard' });
       const grandchild = child.control.with({ costPreference: 'free' });
       expect(providerRuns(child.control.candidates.get().map((c) => c.id))).toEqual([...order]);
@@ -179,7 +179,7 @@ describe('two providers on one step rank in the order of the configuration', () 
   it('the current model belongs to the first provider of the configuration', () => {
     const served: string[] = [];
     for (const order of [['openai', 'anthropic'] as const, ['anthropic', 'openai'] as const]) {
-      const { control } = aiRouter(configOf(order));
+      const { control } = createRouter(configOf(order));
       served.push(control.current.get().provider);
     }
     expect(served).toEqual(['openai', 'anthropic']);

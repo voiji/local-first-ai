@@ -117,7 +117,7 @@ export class NoProvidersError extends Error {
  * A configuration value that the router refuses at construction. `path` is the
  * dotted path of the value, for example `minLocalQuality`, `quality.<id>` or an
  * unknown key, and `<root>` for a configuration that is no object. The options
- * of `aiRouter()` and of `probeBrowser()`, and the overrides of `with()`, throw
+ * of `createRouter()` and of `probeBrowser()`, and the overrides of `with()`, throw
  * it too.
  *
  * An error inside `providers` (a provider key, a provider object, the engines of

@@ -85,8 +85,8 @@ async function stubLanguageModel(
   await page.goto('/');
   await page.waitForFunction(
     () => {
-      if (window.__aiRouterError) throw new Error(`local-first-ai bundle failed: ${window.__aiRouterError}`);
-      return Boolean(window.aiRouter);
+      if (window.__routerError) throw new Error(`local-first-ai bundle failed: ${window.__routerError}`);
+      return Boolean(window.createRouter);
     },
     { timeout: 15_000 },
   );
@@ -100,7 +100,7 @@ async function stubLanguageModel(
  */
 async function buildRouter(page: Page, cloud: boolean) {
   return page.evaluateHandle(async (withCloud) => {
-    const mod = window.aiRouter;
+    const mod = window.createRouter;
     if (!mod) throw new Error('local-first-ai bundle is not loaded');
     const answer = (model: string): Response =>
       new Response(
@@ -126,7 +126,7 @@ async function buildRouter(page: Page, cloud: boolean) {
     const local = [mod.promptApi];
     const availability = await mod.probeBrowser({ local });
     const providers = withCloud ? { anthropic: { apiKey: 'sk-test', fetch }, local } : { local };
-    const r = mod.aiRouter({ providers }, { availability });
+    const r = mod.createRouter({ providers }, { availability });
     const upgrades: string[] = [];
     r.control.on('upgrade', (e) => upgrades.push(`${e.from} -> ${e.to}`));
     return { r, availability, upgrades };

@@ -1,7 +1,7 @@
 /**
  * Hold one timer of a router that has no timer seam, and fire it by hand.
  *
- * The preparation budget of `aiRouter` is a `setTimeout` of the page. A test
+ * The preparation budget of `createRouter` is a `setTimeout` of the page. A test
  * that must show what happens BEFORE and AFTER the budget cannot depend on
  * real time: under machine load the real budget can pass before the test
  * reads the state. This helper swaps the `setTimeout` and `clearTimeout`

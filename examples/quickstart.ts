@@ -13,7 +13,7 @@
  * examples/client-proxy.ts.
  */
 import { streamText } from 'ai';
-import { aiRouter, type ControlCurrent, probeBrowser, RouterError } from 'local-first-ai';
+import { createRouter, type ControlCurrent, probeBrowser, RouterError } from 'local-first-ai';
 import { promptApi } from 'local-first-ai/prompt-api';
 import { transformersJs } from 'local-first-ai/transformers-js';
 import { webllm } from 'local-first-ai/webllm';
@@ -36,7 +36,7 @@ const local = [webllm, transformersJs, promptApi];
 // shows the local path today. The cost: a small local model answers, and
 // its answers can be poor. Remove that line to get the default floor of
 // 0.5. The notes below say what happens in each case.
-const { model, control } = aiRouter(
+const { model, control } = createRouter(
   { providers: { anthropic: env.ANTHROPIC_API_KEY, local }, minLocalQuality: 0 },
   { availability: await probeBrowser({ local }) },
 );
@@ -111,7 +111,7 @@ const stopProgress = control.progress.subscribe((fraction) => {
 // it still runs after 60 seconds, the 'prep-slow' event fires once. The
 // download goes on, and 'upgrade' fires when it ends. To get the event at
 // another time, pass `prep: { budgetMs: 120_000 }` in the options of
-// `aiRouter()`.
+// `createRouter()`.
 const stopSlow = control.on('prep-slow', ({ target, elapsedMs }) =>
   console.log(`[download] ${target} is taking a while: ${Math.round(elapsedMs / 1000)} s so far`),
 );

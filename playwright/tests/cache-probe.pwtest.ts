@@ -69,8 +69,8 @@ interface LoadView {
 async function waitForReady(page: Page): Promise<void> {
   await page.waitForFunction(
     () => {
-      if (window.__aiRouterError) throw new Error(`local-first-ai bundle failed: ${window.__aiRouterError}`);
-      return Boolean(window.aiRouter);
+      if (window.__routerError) throw new Error(`local-first-ai bundle failed: ${window.__routerError}`);
+      return Boolean(window.createRouter);
     },
     { timeout: 15_000 },
   );
@@ -79,11 +79,11 @@ async function waitForReady(page: Page): Promise<void> {
 /** `probeBrowser()` and what a router built from its snapshot says. No model is loaded. */
 function probe(page: Page): Promise<ProbeView> {
   return page.evaluate(async () => {
-    const mod = window.aiRouter;
+    const mod = window.createRouter;
     if (!mod) throw new Error('local-first-ai bundle is not loaded');
     const snapshot = await mod.probeBrowser({ local: [mod.webllm, mod.transformersJs, mod.promptApi] });
     // The cloud key is never used: no call is made on this router.
-    const { control } = mod.aiRouter(
+    const { control } = mod.createRouter(
       { providers: { anthropic: 'sk-test', local: [mod.transformersJs] }, minLocalQuality: 0 },
       { availability: snapshot, prep: 'off' },
     );
@@ -103,10 +103,10 @@ function probe(page: Page): Promise<ProbeView> {
 function loadThroughRouter(page: Page): Promise<LoadView> {
   return page.evaluate(
     async ({ pin, pollMs }) => {
-      const mod = window.aiRouter;
+      const mod = window.createRouter;
       if (!mod) throw new Error('local-first-ai bundle is not loaded');
       const snapshot = await mod.probeBrowser({ local: [mod.webllm, mod.transformersJs, mod.promptApi] });
-      const { model } = mod.aiRouter(
+      const { model } = mod.createRouter(
         { providers: { local: [mod.transformersJs] }, pin },
         { availability: snapshot, prep: 'off' },
       );
@@ -238,7 +238,7 @@ interface WebllmProbeView {
 /** `probeBrowser()` with its defaults, and what the browser stores. No model is loaded. */
 function probeWebllm(page: Page): Promise<WebllmProbeView> {
   return page.evaluate(async () => {
-    const mod = window.aiRouter;
+    const mod = window.createRouter;
     if (!mod) throw new Error('local-first-ai bundle is not loaded');
     const snapshot = await mod.probeBrowser({ local: [mod.webllm, mod.transformersJs, mod.promptApi] });
     const stored: { name: string; entries: number }[] = [];
@@ -260,10 +260,10 @@ function probeWebllm(page: Page): Promise<WebllmProbeView> {
 function loadWebllm(page: Page): Promise<{ ok: boolean; ms: number; text: string | null; error: string | null }> {
   return page.evaluate(
     async ({ pin }) => {
-      const mod = window.aiRouter;
+      const mod = window.createRouter;
       if (!mod) throw new Error('local-first-ai bundle is not loaded');
       const snapshot = await mod.probeBrowser({ local: [mod.webllm, mod.transformersJs, mod.promptApi] });
-      const { model } = mod.aiRouter(
+      const { model } = mod.createRouter(
         { providers: { local: [mod.webllm] }, pin },
         { availability: snapshot, prep: 'off' },
       );

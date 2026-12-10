@@ -13,13 +13,13 @@
  * opaque "no eligible candidates" message.
  */
 import { generateText } from 'ai';
-import { aiRouter } from 'local-first-ai';
+import { createRouter } from 'local-first-ai';
 import { promptApi } from 'local-first-ai/prompt-api';
 import { transformersJs } from 'local-first-ai/transformers-js';
 import { webllm } from 'local-first-ai/webllm';
 import { env } from './env';
 
-const { model, control } = aiRouter({
+const { model, control } = createRouter({
   providers: {
     anthropic: env.ANTHROPIC_API_KEY,
     openai: env.OPENAI_API_KEY,

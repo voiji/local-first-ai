@@ -69,8 +69,8 @@ done
 # The browser bundles. An application imports a core entry and passes no
 # engine, so each core entry must bundle with no engine package installed.
 cat > app.js <<'EOF'
-import { aiRouter } from 'local-first-ai';
-const { model } = aiRouter({ providers: { anthropic: 'sk-test' } });
+import { createRouter } from 'local-first-ai';
+const { model } = createRouter({ providers: { anthropic: 'sk-test' } });
 console.log(model.specificationVersion);
 EOF
 cat > app-registry.js <<'EOF'
@@ -121,7 +121,7 @@ import {
   NO_CROSS_TAB,
   NO_DEVICE,
   probeDevice,
-  aiRouter,
+  createRouter,
   type UpgradeEvent,
 } from 'local-first-ai';
 import { webllm } from 'local-first-ai/webllm';
@@ -132,7 +132,7 @@ void NO_DEVICE;
 void NO_AVAILABILITY;
 void NO_CROSS_TAB;
 
-const r = aiRouter({ providers: { anthropic: 'sk-test' } });
+const r = createRouter({ providers: { anthropic: 'sk-test' } });
 const _model = r.model;
 const _candidates: readonly ControlCandidate[] = r.control.candidates.get();
 const _current: ControlCurrent = r.control.current.get();
@@ -221,7 +221,7 @@ assert.equal(typeof registry.buildRegistry, 'function');
 assert.equal(typeof svelte.svelteStore, 'function');
 
 // 3. A router with one cloud provider builds and has that provider's models.
-const cloud = lib.aiRouter({ providers: { anthropic: 'sk-test' } });
+const cloud = lib.createRouter({ providers: { anthropic: 'sk-test' } });
 assert.equal(cloud.model.specificationVersion, 'v4');
 assert.equal(cloud.control.current.get().provider, 'anthropic');
 assert.ok(cloud.control.candidates.get().length > 0, 'no candidate for the cloud provider');
@@ -238,7 +238,7 @@ const availability = {
   promptApi: false,
   transformersJs: false,
 };
-const local = lib.aiRouter(
+const local = lib.createRouter(
   { providers: { local: [webllm] }, minLocalQuality: 0 },
   { availability, prep: 'off' },
 );
@@ -272,7 +272,7 @@ assert.equal(namedAgain.length, 0, 'WebLLM was tried again after its package fai
 
 // 6. The old shape of `local` is refused by name at construction.
 assert.throws(
-  () => lib.aiRouter({ providers: { anthropic: 'sk-test', local: true } }),
+  () => lib.createRouter({ providers: { anthropic: 'sk-test', local: true } }),
   (err) => err instanceof lib.InvalidProviderConfigError && err.message.includes("from 'local-first-ai/webllm'"),
 );
 

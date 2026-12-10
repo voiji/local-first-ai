@@ -4,10 +4,10 @@
  * registry's quality scores within the chosen costCeiling tier.
  */
 import { generateText } from 'ai';
-import { aiRouter } from 'local-first-ai';
+import { createRouter } from 'local-first-ai';
 import { env } from './env';
 
-const { model } = aiRouter({
+const { model } = createRouter({
   providers: { anthropic: env.ANTHROPIC_API_KEY },
 });
 

@@ -1,18 +1,18 @@
 import { describe, expect, it } from 'bun:test';
 import type { LanguageModelV4GenerateResult } from '@ai-sdk/provider';
 import {
-  type AiRouterOptions,
-  aiRouter,
   type CallSlowEvent,
   type CallStalledEvent,
   type Config,
   type Control,
   type ControlCurrent,
   type ControlSlowModel,
+  createRouter,
   DEFAULT_LOCAL_STALL_MS,
   DEFAULT_MIN_LOCAL_TOKENS_PER_SECOND,
   LocalCallSlowError,
   type PrepSlowEvent,
+  type RouterOptions,
   type UpgradeEvent,
 } from '../src';
 import type { BuildContext } from '../src/adapters/types';
@@ -26,7 +26,7 @@ import { call, readAll, stateOf } from './helpers/limits-harness';
 import { webllm, withBuilder } from './helpers/local-engines';
 
 /**
- * The stall limit and the speed floor, seen from `aiRouter()`: the two keys of
+ * The stall limit and the speed floor, seen from `createRouter()`: the two keys of
  * the configuration, `control.slow`, `control.current`, `control.candidates`
  * and the `upgrade` event.
  *
@@ -40,7 +40,7 @@ import { webllm, withBuilder } from './helpers/local-engines';
  *
  * The models are rows of the real catalogs. `tests/call-limits.test.ts` holds
  * the rules of the two limits on `createRoutingModel`. This file holds what
- * `aiRouter()` does with them.
+ * `createRouter()` does with them.
  */
 
 const MIB = 1024 * 1024;
@@ -58,7 +58,7 @@ const roomy = { hasGPU: true, gpuMaxBuffer: 64_000 * MIB, memoryGB: 64, tabBudge
 const tight = { hasGPU: true, gpuMaxBuffer: 400 * MIB, memoryGB: 4 };
 
 interface Rig {
-  readonly model: ReturnType<typeof aiRouter>['model'];
+  readonly model: ReturnType<typeof createRouter>['model'];
   readonly control: Control;
   readonly clock: FakeClock;
   /** The fake engine of one local model. The router builds it on the first call that reaches the model. */
@@ -80,12 +80,12 @@ const rig = (
     cached: readonly ModelId[];
     cloud?: boolean;
     device?: AvailabilitySnapshot['device'];
-    /** Default `'off'`: no preparation. `undefined` here is the default of `aiRouter()`, with its own loader. */
-    prep?: AiRouterOptions['prep'] | 'default';
-    localWorkers?: AiRouterOptions['localWorkers'];
+    /** Default `'off'`: no preparation. `undefined` here is the default of `createRouter()`, with its own loader. */
+    prep?: RouterOptions['prep'] | 'default';
+    localWorkers?: RouterOptions['localWorkers'];
     /**
      * Where a `doGenerate` of the engine runs. Default `'stream'`, where the
-     * test writes tokens. `'provider'` is WebLLM: the loader of `aiRouter()`
+     * test writes tokens. `'provider'` is WebLLM: the loader of `createRouter()`
      * calls `doGenerate` of the model, which then reaches `engine.generates`.
      */
     generateOn?: 'stream' | 'provider';
@@ -96,7 +96,7 @@ const rig = (
   const endpoint = anthropicEndpoint();
   const built: Rig['built'] = [];
   const prep = opts.prep ?? 'off';
-  const r = aiRouter(
+  const r = createRouter(
     {
       providers: {
         ...(opts.cloud !== false && { anthropic: { apiKey: 'sk-test', fetch: endpoint.fetch } }),
@@ -475,7 +475,7 @@ describe('control after call-slow', () => {
 describe('the upgrade event', () => {
   it('fires when a prepared local model becomes current', async () => {
     const endpoint = anthropicEndpoint();
-    const r = aiRouter(
+    const r = createRouter(
       { providers: { anthropic: { apiKey: 'sk-test', fetch: endpoint.fetch }, local: [webllm] } },
       {
         availability: { device: roomy, cachedModels: new Set<ModelId>() },
@@ -501,7 +501,7 @@ describe('the upgrade event', () => {
     expect(currentSeen).toEqual([onLocal]);
   });
 
-  it('the loader of aiRouter() prepares the target on its own engine: one generation of one token, then the upgrade', async () => {
+  it('the loader of createRouter() prepares the target on its own engine: one generation of one token, then the upgrade', async () => {
     const h = rig({}, { cached: [], prep: 'default', generateOn: 'provider' });
     const prepErrors: unknown[] = [];
     h.control.on('prep-error', (e) => prepErrors.push(e));
@@ -542,7 +542,7 @@ describe('the upgrade event', () => {
   });
 });
 
-describe('what the local builder gets from aiRouter()', () => {
+describe('what the local builder gets from createRouter()', () => {
   // A Worker that does nothing. The router only passes it on.
   const fakeWorker = (): Worker => ({ postMessage: () => {}, terminate: () => {} }) as unknown as Worker;
 

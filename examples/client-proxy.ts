@@ -8,13 +8,13 @@
  * Read DEPLOYMENT.md for the matching server-side code.
  */
 import { generateText } from 'ai';
-import { aiRouter } from 'local-first-ai';
+import { createRouter } from 'local-first-ai';
 
 // Your auth layer's token (NextAuth session, Supabase JWT, etc.) —
 // NOT the real ANTHROPIC_API_KEY.
 declare function getSessionToken(): string;
 
-const { model } = aiRouter({
+const { model } = createRouter({
   providers: {
     anthropic: {
       apiKey: getSessionToken(),

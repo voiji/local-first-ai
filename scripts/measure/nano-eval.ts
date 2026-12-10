@@ -118,9 +118,9 @@ const HTML = `<!DOCTYPE html>
   <body>
     <script type="module">
       try {
-        window.aiRouter = await import('/playwright-dist/local-first-ai.js');
+        window.createRouter = await import('/playwright-dist/local-first-ai.js');
       } catch (e) {
-        window.__aiRouterError = String(e?.stack ?? e);
+        window.__routerError = String(e?.stack ?? e);
       }
     </script>
   </body>
@@ -213,8 +213,8 @@ async function openPage(context: BrowserContext): Promise<Page> {
 }
 
 async function waitForBundle(page: Page): Promise<void> {
-  await page.waitForFunction(() => window.aiRouter !== undefined || window.__aiRouterError !== undefined);
-  const error = await page.evaluate(() => window.__aiRouterError);
+  await page.waitForFunction(() => window.createRouter !== undefined || window.__routerError !== undefined);
+  const error = await page.evaluate(() => window.__routerError);
   if (error !== undefined) throw new Error(`the bundle did not load: ${error}`);
 }
 
@@ -352,10 +352,10 @@ async function adapterCheck(): Promise<void> {
     await waitForBundle(page);
     const view = await page.evaluate(
       async ({ pin }) => {
-        const mod = window.aiRouter;
+        const mod = window.createRouter;
         if (!mod) throw new Error('local-first-ai bundle is not loaded');
         const snapshot = await mod.probeBrowser({ local: [mod.promptApi] });
-        const { model } = mod.aiRouter(
+        const { model } = mod.createRouter(
           { providers: { local: [mod.promptApi] }, pin },
           { availability: snapshot, prep: 'off' },
         );
@@ -432,7 +432,7 @@ async function sampling(): Promise<void> {
 async function askWebllm(page: Page, pin: string, prompt: string): Promise<Answer> {
   const answer = await page.evaluate(
     async ({ pin, prompt, maxOutputTokens, timeoutMs }) => {
-      const mod = window.aiRouter;
+      const mod = window.createRouter;
       if (!mod) throw new Error('local-first-ai bundle is not loaded');
       const t0 = performance.now();
       try {
@@ -440,7 +440,8 @@ async function askWebllm(page: Page, pin: string, prompt: string): Promise<Answe
           .probeBrowser({ local: [mod.webllm] })
           .then(
             (snapshot) =>
-              mod.aiRouter({ providers: { local: [mod.webllm] }, pin }, { availability: snapshot, prep: 'off' }).model,
+              mod.createRouter({ providers: { local: [mod.webllm] }, pin }, { availability: snapshot, prep: 'off' })
+                .model,
           );
         const model = await window.__evalWebllm;
         const res = await model.doGenerate({

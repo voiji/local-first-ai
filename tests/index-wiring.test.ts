@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, setSystemTime } from 'bun:test';
 import type { LanguageModelV4CallOptions } from '@ai-sdk/provider';
-import { type AttemptEvent, aiRouter, type RegistryEntry, type UpgradeEvent } from '../src';
+import { type AttemptEvent, createRouter, type RegistryEntry, type UpgradeEvent } from '../src';
 import transformersJsCatalogJson from '../src/adapters/transformers-js-catalog.json';
 import webllmCatalogJson from '../src/adapters/webllm-catalog.json';
 import type { AvailabilitySnapshot } from '../src/availability';
@@ -22,7 +22,7 @@ const belowDefaultFloor = (id: string): boolean => {
 };
 
 /**
- * What `aiRouter()` wires together, seen from outside: a call reaches the
+ * What `createRouter()` wires together, seen from outside: a call reaches the
  * provider client built from the consumer's config, `control.with()` children
  * keep the parent's preferences, the availability snapshot reaches the local
  * adapters, and `control.current` moves only on a real improvement.
@@ -92,10 +92,10 @@ function anthropicEndpoint(): {
 const textOf = (content: ReadonlyArray<{ type: string; text?: string }>): string =>
   content.map((part) => (part.type === 'text' ? (part.text ?? '') : '')).join('');
 
-describe('aiRouter(): a call reaches the configured provider client', () => {
+describe('createRouter(): a call reaches the configured provider client', () => {
   it('doGenerate asks the provider for the current model and returns its answer', async () => {
     const endpoint = anthropicEndpoint();
-    const r = aiRouter({ providers: { anthropic: { apiKey: 'sk-test', fetch: endpoint.fetch } } });
+    const r = createRouter({ providers: { anthropic: { apiKey: 'sk-test', fetch: endpoint.fetch } } });
     const current = r.control.current.get();
 
     const result = await r.model.doGenerate(callOptions());
@@ -126,7 +126,7 @@ describe('after a health cooldown ran out', () => {
       secondStarted = resolve;
     });
     let failSecond: () => void = () => {};
-    const r = aiRouter(
+    const r = createRouter(
       { providers: { local: [webllm] } },
       {
         availability: roomy,
@@ -158,7 +158,7 @@ describe('after a health cooldown ran out', () => {
     const endpoint = anthropicEndpoint();
     // The catalog holds two models on the best step with one number. The
     // override gives the scenario one best model, so a move back up is an upgrade.
-    const r = aiRouter({
+    const r = createRouter({
       providers: { anthropic: { apiKey: 'sk-test', fetch: endpoint.fetch } },
       costCeiling: 'high',
       quality: { 'anthropic/claude-fable-5-2': 0.95 },
@@ -217,8 +217,8 @@ describe('after a health cooldown ran out', () => {
 describe('control.with() keeps the preferences of the parent', () => {
   it('a child inherits costPreference', () => {
     const providers = { anthropic: offlineAnthropic, openrouter: 'sk-or-test' };
-    const qualityFirst = aiRouter({ providers });
-    const freeFirst = aiRouter({ providers, costPreference: 'free' });
+    const qualityFirst = createRouter({ providers });
+    const freeFirst = createRouter({ providers, costPreference: 'free' });
     // The scenario discriminates: the two preferences pick different models.
     expect(qualityFirst.control.current.get().provider).toBe('anthropic');
     expect(freeFirst.control.current.get().provider).toBe('openrouter');
@@ -241,8 +241,8 @@ describe('control.with() keeps the preferences of the parent', () => {
       cachedModels: new Set<ModelId>([modelIdOrThrow(bestWebllm.id)]),
       promptApi: true,
     };
-    const latencyFirst = aiRouter({ providers: { local: ALL_LOCAL } }, { availability, prep: 'off' });
-    const qualityFirst = aiRouter(
+    const latencyFirst = createRouter({ providers: { local: ALL_LOCAL } }, { availability, prep: 'off' });
+    const qualityFirst = createRouter(
       { providers: { local: ALL_LOCAL }, localPreference: 'quality' },
       { availability, prep: 'off' },
     );
@@ -261,7 +261,7 @@ describe('the availability snapshot reaches the transformers-js adapter', () => 
   const transformersIds = new Set<string>(transformersJsCatalogJson.map((e) => e.id));
 
   it('transformersJs: true makes the transformers-js entries servable', () => {
-    const r = aiRouter(
+    const r = createRouter(
       { providers: { local: ALL_LOCAL } },
       { availability: { device, cachedModels: new Set(), transformersJs: true }, prep: 'off' },
     );
@@ -273,7 +273,7 @@ describe('the availability snapshot reaches the transformers-js adapter', () => 
   });
 
   it('without the flag no transformers-js entry is servable', () => {
-    const r = aiRouter(
+    const r = createRouter(
       { providers: { local: ALL_LOCAL } },
       { availability: { device, cachedModels: new Set() }, prep: 'off' },
     );
@@ -291,7 +291,7 @@ describe('control after a preparation', () => {
   };
 
   it('a finished preparation makes the target current, not degraded, and servable in candidates', async () => {
-    const r = aiRouter(
+    const r = createRouter(
       { providers: { anthropic: offlineAnthropic, local: [webllm] }, quality: everyLocalPassesTheFloor },
       { availability, loadEngine: async () => {} },
     );
@@ -317,7 +317,7 @@ describe('control after a preparation', () => {
   it('the progressive path at the default floor: the cloud answers first, then calls go to the prepared local model', async () => {
     const endpoint = anthropicEndpoint();
     const loaded: ModelId[] = [];
-    const r = aiRouter(
+    const r = createRouter(
       {
         providers: { anthropic: { apiKey: 'sk-test', fetch: endpoint.fetch }, local: [webllm] },
         quality: everyLocalPassesTheFloor,
@@ -372,7 +372,7 @@ describe('control after a preparation', () => {
   it('a failed target is never promoted: the only upgrade is to the target that did load', async () => {
     const tried: ModelId[] = [];
     const upgrades: UpgradeEvent[] = [];
-    const r = aiRouter(
+    const r = createRouter(
       { providers: { local: [webllm] } },
       {
         availability,

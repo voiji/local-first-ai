@@ -672,7 +672,7 @@ describe('step B: the configuration key and the public names', () => {
   });
 
   it('a with() child takes the key, and the package exports the error class', () => {
-    const { control } = publicApi.aiRouter({ ...CLOUD_ONLY, localStallMs: 5_000 });
+    const { control } = publicApi.createRouter({ ...CLOUD_ONLY, localStallMs: 5_000 });
     expect(() => control.with({ localStallMs: -5 })).toThrow(InvalidConfigError);
     expect(() => control.with({ localStallMs: -5 })).toThrow("invalid config at 'localStallMs'");
     expect(() => control.with({ localStallMs: 1_000 })).not.toThrow();
@@ -875,7 +875,7 @@ describe('step C: the speed floor', () => {
     );
     expect(publicApi.DEFAULT_MIN_LOCAL_TOKENS_PER_SECOND).toBe(1);
     expect(publicApi.LocalCallSlowError).toBe(LocalCallSlowError);
-    const { control } = publicApi.aiRouter({ ...cloudOnly, minLocalTokensPerSecond: 3 });
+    const { control } = publicApi.createRouter({ ...cloudOnly, minLocalTokensPerSecond: 3 });
     expect(control.slow.get()).toEqual([]);
     expect(() => control.with({ minLocalTokensPerSecond: -2 })).toThrow(InvalidConfigError);
     expect(() => control.with({ minLocalTokensPerSecond: -2 })).toThrow("invalid config at 'minLocalTokensPerSecond'");

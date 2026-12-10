@@ -4,7 +4,7 @@
  *
  * The example files import from this module so they type-check without
  * any specific runtime's globals. An unset key reads as an empty string.
- * The configuration schema refuses an empty key, so `aiRouter()` throws
+ * The configuration schema refuses an empty key, so `createRouter()` throws
  * `InvalidProviderConfigError` at construction, before any call.
  *
  * Mirrors the env vars consumed by `scripts/provider-probes.ts` so the

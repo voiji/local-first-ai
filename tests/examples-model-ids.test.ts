@@ -123,7 +123,7 @@ describe('model ids in the examples and the documents', () => {
   });
 
   it('the usage rule finds an id with a misspelled provider name at each usage place', () => {
-    expect(usageIdsIn(`aiRouter({ providers, pin: 'antropic/claude-x' })`)).toEqual(['antropic/claude-x']);
+    expect(usageIdsIn(`createRouter({ providers, pin: 'antropic/claude-x' })`)).toEqual(['antropic/claude-x']);
     expect(usageIdsIn(`quality: { 'opnai/gpt-x': 0.65, "webllm/Some-Model-MLC": .5 }`)).toEqual([
       'opnai/gpt-x',
       'webllm/Some-Model-MLC',

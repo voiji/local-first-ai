@@ -2,10 +2,10 @@ import { describe, expect, it } from 'bun:test';
 import type { LanguageModelV4, LanguageModelV4CallOptions, LanguageModelV4GenerateResult } from '@ai-sdk/provider';
 import * as fc from 'fast-check';
 import {
-  aiRouter,
   type CapabilityMismatchEvent,
   type Config,
   type ControlCurrent,
+  createRouter,
   InvalidConfigError,
   DEFAULT_MIN_LOCAL_QUALITY as PUBLIC_DEFAULT_MIN_LOCAL_QUALITY,
   RouterError,
@@ -766,9 +766,9 @@ const cachedOnMid = (...ids: readonly ModelId[]): AvailabilitySnapshot => ({
 
 const withCloudAndWebllm = { anthropic: offlineAnthropic, local: [webllm] } as const;
 
-describe('the floor through aiRouter()', () => {
+describe('the floor through createRouter()', () => {
   it('a cached local model below the floor is not current and not a candidate, the cloud is', () => {
-    const r = aiRouter(
+    const r = createRouter(
       { providers: withCloudAndWebllm, minLocalQuality: floorAbove },
       { availability: cachedOnMid(bestFitting.id), prep: 'off' },
     );
@@ -778,7 +778,7 @@ describe('the floor through aiRouter()', () => {
   });
 
   it('a cached local model at the floor is current', () => {
-    const r = aiRouter(
+    const r = createRouter(
       { providers: withCloudAndWebllm, minLocalQuality: floorAt },
       { availability: cachedOnMid(bestFitting.id), prep: 'off' },
     );
@@ -791,7 +791,7 @@ describe('the floor through aiRouter()', () => {
     if (weakest === undefined || weakest.quality >= DEFAULT_MIN_LOCAL_QUALITY) {
       throw new Error('no webllm model sits below the default floor: adjust the fixture');
     }
-    const r = aiRouter({ providers: withCloudAndWebllm }, { availability: cachedOnMid(weakest.id), prep: 'off' });
+    const r = createRouter({ providers: withCloudAndWebllm }, { availability: cachedOnMid(weakest.id), prep: 'off' });
 
     expect(r.control.current.get().id).toBe(cloudBest.id);
     expect(r.control.candidates.get().map((x) => x.id)).not.toContain(weakest.id);
@@ -805,8 +805,14 @@ describe('the floor through aiRouter()', () => {
     const notANumber = (): number => Number.NaN;
     const availability = cachedOnMid(weakest.id);
 
-    const withCloud = aiRouter({ providers: withCloudAndWebllm, quality: notANumber }, { availability, prep: 'off' });
-    const localOnly = aiRouter({ providers: { local: [webllm] }, quality: notANumber }, { availability, prep: 'off' });
+    const withCloud = createRouter(
+      { providers: withCloudAndWebllm, quality: notANumber },
+      { availability, prep: 'off' },
+    );
+    const localOnly = createRouter(
+      { providers: { local: [webllm] }, quality: notANumber },
+      { availability, prep: 'off' },
+    );
 
     expect(withCloud.control.current.get()).toEqual({
       id: cloudBest.id,
@@ -828,7 +834,7 @@ describe('the floor through aiRouter()', () => {
   });
 
   it("the floor compares the caller's quality override", () => {
-    const r = aiRouter(
+    const r = createRouter(
       { providers: withCloudAndWebllm, minLocalQuality: floorAbove, quality: { [bestFitting.id]: floorAbove } },
       { availability: cachedOnMid(bestFitting.id), prep: 'off' },
     );
@@ -843,8 +849,8 @@ describe('the floor through aiRouter()', () => {
     const availability: AvailabilitySnapshot = { device: midDevice, cachedModels: new Set(), promptApi: true };
     if (nano.quality <= 0.01) throw new Error('the Prompt API quality leaves no room below it: adjust the fixture');
 
-    const dropped = aiRouter({ providers: withNano, minLocalQuality: nano.quality + 0.01 }, { availability });
-    const kept = aiRouter({ providers: withNano, minLocalQuality: nano.quality }, { availability });
+    const dropped = createRouter({ providers: withNano, minLocalQuality: nano.quality + 0.01 }, { availability });
+    const kept = createRouter({ providers: withNano, minLocalQuality: nano.quality }, { availability });
 
     expect(dropped.control.current.get().id).toBe(cloudBest.id);
     expect(dropped.control.candidates.get().map((x) => x.id)).not.toContain(nano.id);
@@ -855,7 +861,7 @@ describe('the floor through aiRouter()', () => {
   });
 
   it('with the cloud down, the call fails and the weak cached local model is never tried', async () => {
-    const r = aiRouter(
+    const r = createRouter(
       { providers: withCloudAndWebllm, minLocalQuality: floorAbove },
       { availability: cachedOnMid(bestFitting.id), prep: 'off' },
     );
@@ -873,22 +879,22 @@ describe('the floor through aiRouter()', () => {
     const opts = { availability: cachedOnMid(bestFitting.id), prep: 'off' } as const;
 
     it('carries the floor to a child', () => {
-      const r = aiRouter({ providers: withCloudAndWebllm, minLocalQuality: floorAbove }, opts);
+      const r = createRouter({ providers: withCloudAndWebllm, minLocalQuality: floorAbove }, opts);
 
       expect(r.control.with({}).control.current.get().id).toBe(cloudBest.id);
       expect(r.control.with({ costCeiling: 'high' }).control.current.get().local).toBe(false);
     });
 
     it('carries a floor of zero to a child', () => {
-      const r = aiRouter({ providers: withCloudAndWebllm, minLocalQuality: 0 }, opts);
+      const r = createRouter({ providers: withCloudAndWebllm, minLocalQuality: 0 }, opts);
 
       expect(r.control.current.get().id).toBe(bestFitting.id);
       expect(r.control.with({}).control.current.get().id).toBe(bestFitting.id);
     });
 
     it('lets a child override the floor, both ways', () => {
-      const strict = aiRouter({ providers: withCloudAndWebllm, minLocalQuality: floorAbove }, opts);
-      const open = aiRouter({ providers: withCloudAndWebllm, minLocalQuality: 0 }, opts);
+      const strict = createRouter({ providers: withCloudAndWebllm, minLocalQuality: floorAbove }, opts);
+      const open = createRouter({ providers: withCloudAndWebllm, minLocalQuality: 0 }, opts);
 
       expect(strict.control.with({ minLocalQuality: 0 }).control.current.get().id).toBe(bestFitting.id);
       expect(open.control.with({ minLocalQuality: floorAbove }).control.current.get().id).toBe(cloudBest.id);
@@ -898,7 +904,7 @@ describe('the floor through aiRouter()', () => {
     });
 
     it('rejects an override outside 0 to 1', () => {
-      const r = aiRouter({ providers: withCloudAndWebllm }, opts);
+      const r = createRouter({ providers: withCloudAndWebllm }, opts);
 
       expect(() => r.control.with({ minLocalQuality: 1.01 })).toThrow(InvalidConfigError);
       expect(() => r.control.with({ minLocalQuality: 1.01 })).toThrow("invalid config at 'minLocalQuality'");
@@ -924,7 +930,7 @@ describe('the floor through aiRouter()', () => {
     // the floor. The child lets the cloud in, and its router never serves that
     // model: its `current` stays on the cloud.
     const loaded: string[] = [];
-    const root = aiRouter(
+    const root = createRouter(
       { providers: withCloudAndWebllm, privacy: 'local', minLocalQuality: floorAbove },
       {
         availability: midSnapshot,
@@ -1003,11 +1009,11 @@ describe('preparation targets and the floor', () => {
   });
 });
 
-describe('preparation through aiRouter() and the floor', () => {
+describe('preparation through createRouter() and the floor', () => {
   /** Builds a router on `midDevice`, asks for a preparation, and reports what the loader was asked for. */
   const prepared = async (config: Config): Promise<readonly string[]> => {
     const loaded: string[] = [];
-    const r = aiRouter(config, {
+    const r = createRouter(config, {
       availability: midSnapshot,
       loadEngine: async (target) => {
         loaded.push(target);
@@ -1060,27 +1066,27 @@ describe('control.current.belowFloor', () => {
   const bestLocal = { id: bestFitting.id, provider: 'webllm', local: true } as const;
 
   it('is true on a local-only router whose best fitting model is below the floor', () => {
-    const r = aiRouter({ providers: localOnly, minLocalQuality: floorAbove }, off);
+    const r = createRouter({ providers: localOnly, minLocalQuality: floorAbove }, off);
 
     expect(r.control.current.get()).toEqual({ ...bestLocal, degraded: true, belowFloor: true });
   });
 
   it("is true under privacy: 'local' with a cloud provider configured", () => {
-    const r = aiRouter({ providers: withCloudAndWebllm, privacy: 'local', minLocalQuality: floorAbove }, off);
+    const r = createRouter({ providers: withCloudAndWebllm, privacy: 'local', minLocalQuality: floorAbove }, off);
 
     expect(r.control.current.get()).toEqual({ ...bestLocal, degraded: true, belowFloor: true });
   });
 
   it('is false on a local-only router whose model meets the floor, and with the floor off', () => {
-    const atFloor = aiRouter({ providers: localOnly, minLocalQuality: floorAt }, off);
-    const floorOff = aiRouter({ providers: localOnly, minLocalQuality: 0 }, off);
+    const atFloor = createRouter({ providers: localOnly, minLocalQuality: floorAt }, off);
+    const floorOff = createRouter({ providers: localOnly, minLocalQuality: 0 }, off);
 
     expect(atFloor.control.current.get()).toEqual({ ...bestLocal, degraded: true, belowFloor: false });
     expect(floorOff.control.current.get()).toEqual({ ...bestLocal, degraded: true, belowFloor: false });
   });
 
   it("follows the caller's quality override", () => {
-    const r = aiRouter(
+    const r = createRouter(
       { providers: localOnly, minLocalQuality: floorAbove, quality: { [bestFitting.id]: floorAbove } },
       off,
     );
@@ -1089,7 +1095,7 @@ describe('control.current.belowFloor', () => {
   });
 
   it('is false for a cloud model', () => {
-    const r = aiRouter({ providers: withCloudAndWebllm, minLocalQuality: 1 }, off);
+    const r = createRouter({ providers: withCloudAndWebllm, minLocalQuality: 1 }, off);
 
     expect(r.control.current.get()).toEqual({
       id: cloudBest.id,
@@ -1102,15 +1108,15 @@ describe('control.current.belowFloor', () => {
 
   it('is true for a pinned model below the floor, which the floor does not drop', () => {
     const availability = cachedOnMid(bestFitting.id);
-    const below = aiRouter(
+    const below = createRouter(
       { providers: withCloudAndWebllm, minLocalQuality: floorAbove, pin: bestFitting.id },
       { availability, prep: 'off' },
     );
-    const at = aiRouter(
+    const at = createRouter(
       { providers: withCloudAndWebllm, minLocalQuality: floorAt, pin: bestFitting.id },
       { availability, prep: 'off' },
     );
-    const pinnedCloud = aiRouter({ providers: withCloudAndWebllm, minLocalQuality: 1, pin: cloudBest.id }, off);
+    const pinnedCloud = createRouter({ providers: withCloudAndWebllm, minLocalQuality: 1, pin: cloudBest.id }, off);
 
     expect(below.control.current.get()).toEqual({ ...bestLocal, degraded: false, belowFloor: true });
     expect(at.control.current.get()).toEqual({ ...bestLocal, degraded: false, belowFloor: false });
@@ -1118,7 +1124,7 @@ describe('control.current.belowFloor', () => {
   });
 
   it('a child reports against its own floor', () => {
-    const r = aiRouter({ providers: localOnly, minLocalQuality: floorAbove }, off);
+    const r = createRouter({ providers: localOnly, minLocalQuality: floorAbove }, off);
 
     expect(r.control.with({ minLocalQuality: 0 }).control.current.get().belowFloor).toBe(false);
     expect(r.control.with({}).control.current.get().belowFloor).toBe(true);
@@ -1126,7 +1132,10 @@ describe('control.current.belowFloor', () => {
 
   it('is true for the built-in model on a local-only router with a floor above it', () => {
     const availability: AvailabilitySnapshot = { device: midDevice, cachedModels: new Set(), promptApi: true };
-    const r = aiRouter({ providers: { local: [promptApi] }, minLocalQuality: nano.quality + 0.01 }, { availability });
+    const r = createRouter(
+      { providers: { local: [promptApi] }, minLocalQuality: nano.quality + 0.01 },
+      { availability },
+    );
 
     expect(r.control.current.get()).toEqual({
       id: nano.id,
@@ -1142,7 +1151,7 @@ describe('control.current.belowFloor', () => {
     // function the test can change. A failed cloud call on the root changes
     // the shared health record, and every control refreshes.
     let localScore = 0.9;
-    const root = aiRouter(
+    const root = createRouter(
       {
         providers: withCloudAndWebllm,
         minLocalQuality: 0.5,
@@ -1170,7 +1179,7 @@ describe('control.current.belowFloor', () => {
   });
 
   it('stays true when a local-only router moves to the model it prepared', async () => {
-    const r = aiRouter(
+    const r = createRouter(
       { providers: localOnly, minLocalQuality: floorAbove },
       { availability: midSnapshot, loadEngine: async () => {} },
     );

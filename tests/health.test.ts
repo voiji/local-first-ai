@@ -156,8 +156,8 @@ describe('createHealth', () => {
 
 /**
  * `SlowMarks.onChange` is the one way that the router of a page learns of a
- * new slow mark: `aiRouter` subscribes, reads `slow.all()` again, and ranks the
- * candidates again. No `aiRouter` test can mark a model slow, because the only
+ * new slow mark: `createRouter` subscribes, reads `slow.all()` again, and ranks the
+ * candidates again. No `createRouter` test can mark a model slow, because the only
  * caller of `mark` is the speed check of a call on a local engine, and the
  * model of that engine comes from the real provider package. So these tests
  * hold the contract that the subscription relies on, through the interface.

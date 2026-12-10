@@ -11,8 +11,8 @@
 import { describe, expect, it } from 'bun:test';
 import {
   type AttemptEvent,
-  aiRouter,
   classifyError,
+  createRouter,
   EmptyCandidatePoolError,
   type ErrorClass,
   InvalidConfigError,
@@ -23,15 +23,15 @@ import {
   type UpgradeEvent,
 } from '../src';
 
-describe('DESIGN.md§29 — aiRouter signature', () => {
+describe('DESIGN.md§29 — createRouter signature', () => {
   it('returns { model, control }', () => {
-    const r = aiRouter({ providers: { anthropic: 'sk-test' } });
+    const r = createRouter({ providers: { anthropic: 'sk-test' } });
     expect(r).toHaveProperty('model');
     expect(r).toHaveProperty('control');
   });
 
   it("model is a LanguageModelV4 (specificationVersion === 'v4')", () => {
-    const r = aiRouter({ providers: { anthropic: 'sk-test' } });
+    const r = createRouter({ providers: { anthropic: 'sk-test' } });
     expect(r.model.specificationVersion).toBe('v4');
     expect(typeof r.model.doGenerate).toBe('function');
     expect(typeof r.model.doStream).toBe('function');
@@ -40,7 +40,7 @@ describe('DESIGN.md§29 — aiRouter signature', () => {
 
 describe('DESIGN.md§47-57 — Control shape', () => {
   it('exposes status / current / progress / candidates signals', () => {
-    const r = aiRouter({ providers: { anthropic: 'sk-test' } });
+    const r = createRouter({ providers: { anthropic: 'sk-test' } });
     for (const name of ['status', 'current', 'progress', 'candidates'] as const) {
       const sig = (r.control as unknown as Record<string, { get: unknown; subscribe: unknown }>)[name];
       expect(sig).toBeDefined();
@@ -50,7 +50,7 @@ describe('DESIGN.md§47-57 — Control shape', () => {
   });
 
   it('exposes with(overrides) method', () => {
-    const r = aiRouter({ providers: { anthropic: 'sk-test' } });
+    const r = createRouter({ providers: { anthropic: 'sk-test' } });
     expect(typeof r.control.with).toBe('function');
     const child = r.control.with({ costCeiling: 'high' });
     expect(child).toHaveProperty('model');
@@ -58,7 +58,7 @@ describe('DESIGN.md§47-57 — Control shape', () => {
   });
 
   it('exposes on(event, handler) — single overloaded method per DESIGN§55-56', () => {
-    const r = aiRouter({ providers: { anthropic: 'sk-test' } });
+    const r = createRouter({ providers: { anthropic: 'sk-test' } });
     expect(typeof r.control.on).toBe('function');
     // Both event names accepted; both return unsubscribe.
     const off1 = r.control.on('upgrade', (_e: UpgradeEvent) => {});
@@ -72,7 +72,7 @@ describe('DESIGN.md§47-57 — Control shape', () => {
 
 describe('DESIGN.md§188 — Signal<T> contract', () => {
   it('subscribe fires only on change (not synchronously on subscription)', () => {
-    const r = aiRouter({ providers: { anthropic: 'sk-test' } });
+    const r = createRouter({ providers: { anthropic: 'sk-test' } });
     let calls = 0;
     const off = r.control.status.subscribe(() => {
       calls++;
@@ -83,7 +83,7 @@ describe('DESIGN.md§188 — Signal<T> contract', () => {
   });
 
   it('get() returns immutable snapshots — successive reads compare with === when unchanged', () => {
-    const r = aiRouter({ providers: { anthropic: 'sk-test' } });
+    const r = createRouter({ providers: { anthropic: 'sk-test' } });
     const a = r.control.candidates.get();
     const b = r.control.candidates.get();
     // Same reference because state hasn't changed.
@@ -93,7 +93,7 @@ describe('DESIGN.md§188 — Signal<T> contract', () => {
 
 describe('DESIGN.md§51 — candidates entry shape', () => {
   it('every entry has { id, score, available }; score in [0, 1]; available is boolean', () => {
-    const r = aiRouter({ providers: { anthropic: 'sk-test' } });
+    const r = createRouter({ providers: { anthropic: 'sk-test' } });
     const cs = r.control.candidates.get();
     expect(cs.length).toBeGreaterThan(0);
     for (const c of cs) {
@@ -152,15 +152,17 @@ describe('DESIGN.md§148-156 — error classes', () => {
 
 describe('DESIGN.md§156-169 — construction-time error semantics', () => {
   it('throws NoProvidersError when providers is empty', () => {
-    expect(() => aiRouter({ providers: {} })).toThrow(NoProvidersError);
+    expect(() => createRouter({ providers: {} })).toThrow(NoProvidersError);
   });
 
   it("throws EmptyCandidatePoolError on privacy:'local' without local provider", () => {
-    expect(() => aiRouter({ providers: { anthropic: 'sk-test' }, privacy: 'local' })).toThrow(EmptyCandidatePoolError);
+    expect(() => createRouter({ providers: { anthropic: 'sk-test' }, privacy: 'local' })).toThrow(
+      EmptyCandidatePoolError,
+    );
   });
 
   it('throws MissingPinnedModelError on pin to unknown id', () => {
-    expect(() => aiRouter({ providers: { anthropic: 'sk-test' }, pin: 'unknown/model' })).toThrow(
+    expect(() => createRouter({ providers: { anthropic: 'sk-test' }, pin: 'unknown/model' })).toThrow(
       MissingPinnedModelError,
     );
   });
@@ -168,7 +170,7 @@ describe('DESIGN.md§156-169 — construction-time error semantics', () => {
 
 describe('DESIGN.md§44 — pin via canonical provider/model id', () => {
   it('pin against an existing entry shows up as control.current', () => {
-    const r = aiRouter({
+    const r = createRouter({
       providers: { anthropic: 'sk-test' },
       pin: 'anthropic/claude-sonnet-5-5',
     });

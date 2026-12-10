@@ -3,7 +3,7 @@ import type { LocalEngineId } from '../src/adapters/types';
 import type { AvailabilitySnapshot } from '../src/availability';
 import { resolveConfig } from '../src/config';
 import { InvalidConfigError, InvalidProviderConfigError } from '../src/errors';
-import { aiRouter } from '../src/index';
+import { createRouter } from '../src/index';
 import { ALL_LOCAL, promptApi, transformersJs, webllm } from './helpers/local-engines';
 
 /**
@@ -41,12 +41,12 @@ describe('providers.local takes the engines, and nothing else', () => {
   ];
 
   for (const [name, local] of OLD_SHAPES) {
-    it(`refuses ${name} with InvalidProviderConfigError, at resolveConfig and at aiRouter`, () => {
+    it(`refuses ${name} with InvalidProviderConfigError, at resolveConfig and at createRouter`, () => {
       const config: unknown = { providers: { anthropic: 'sk-test', local } };
       expect(() => resolveConfig(config)).toThrow(InvalidProviderConfigError);
-      // `aiRouter` takes a typed Config. JavaScript reaches it with any value:
+      // `createRouter` takes a typed Config. JavaScript reaches it with any value:
       // `Object.assign` with an `unknown` source keeps the type of its target.
-      expect(() => aiRouter(Object.assign({ providers: {} }, config))).toThrow(InvalidProviderConfigError);
+      expect(() => createRouter(Object.assign({ providers: {} }, config))).toThrow(InvalidProviderConfigError);
     });
   }
 
@@ -95,10 +95,10 @@ describe('providers.local takes the engines, and nothing else', () => {
   });
 });
 
-describe('aiRouter refuses a snapshot that did not probe an engine of providers.local', () => {
+describe('createRouter refuses a snapshot that did not probe an engine of providers.local', () => {
   it('throws when probedEngines lacks an engine, and names it', () => {
     const err = thrown(() =>
-      aiRouter({ providers: { local: [webllm, transformersJs] } }, { availability: snapshot(['webllm']) }),
+      createRouter({ providers: { local: [webllm, transformersJs] } }, { availability: snapshot(['webllm']) }),
     );
     expect(err).toBeInstanceOf(InvalidProviderConfigError);
     const message = err instanceof Error ? err.message : '';
@@ -108,17 +108,17 @@ describe('aiRouter refuses a snapshot that did not probe an engine of providers.
   });
 
   it('throws for an empty probedEngines and one engine passed', () => {
-    expect(() => aiRouter({ providers: { local: [promptApi] } }, { availability: snapshot([]) })).toThrow(
+    expect(() => createRouter({ providers: { local: [promptApi] } }, { availability: snapshot([]) })).toThrow(
       InvalidProviderConfigError,
     );
   });
 
   it('accepts a snapshot that probed every engine, or more', () => {
     expect(() =>
-      aiRouter({ providers: { local: [webllm] } }, { availability: snapshot(['webllm', 'transformers-js']) }),
+      createRouter({ providers: { local: [webllm] } }, { availability: snapshot(['webllm', 'transformers-js']) }),
     ).not.toThrow();
     expect(() =>
-      aiRouter(
+      createRouter(
         { providers: { local: ALL_LOCAL } },
         { availability: snapshot(['webllm', 'transformers-js', 'prompt-api']) },
       ),
@@ -126,18 +126,18 @@ describe('aiRouter refuses a snapshot that did not probe an engine of providers.
   });
 
   it('does not check a snapshot built by hand (no probedEngines)', () => {
-    expect(() => aiRouter({ providers: { local: ALL_LOCAL } }, { availability: snapshot() })).not.toThrow();
+    expect(() => createRouter({ providers: { local: ALL_LOCAL } }, { availability: snapshot() })).not.toThrow();
   });
 
   it('a cloud-only router accepts any probedEngines', () => {
-    expect(() => aiRouter({ providers: { anthropic: 'sk-test' } }, { availability: snapshot([]) })).not.toThrow();
+    expect(() => createRouter({ providers: { anthropic: 'sk-test' } }, { availability: snapshot([]) })).not.toThrow();
   });
 });
 
-describe('aiRouter refuses a Worker for an engine it was not given', () => {
+describe('createRouter refuses a Worker for an engine it was not given', () => {
   it('throws when localWorkers names an engine that providers.local does not hold, and names it', () => {
     const err = thrown(() =>
-      aiRouter({ providers: { local: [webllm] } }, { localWorkers: { 'transformers-js': fakeWorker() } }),
+      createRouter({ providers: { local: [webllm] } }, { localWorkers: { 'transformers-js': fakeWorker() } }),
     );
     expect(err).toBeInstanceOf(InvalidConfigError);
     const message = err instanceof Error ? err.message : '';
@@ -146,14 +146,14 @@ describe('aiRouter refuses a Worker for an engine it was not given', () => {
   });
 
   it('throws for a Worker on a cloud-only router', () => {
-    const run = () => aiRouter({ providers: { anthropic: 'sk-test' } }, { localWorkers: { webllm: fakeWorker() } });
+    const run = () => createRouter({ providers: { anthropic: 'sk-test' } }, { localWorkers: { webllm: fakeWorker() } });
     expect(run).toThrow(InvalidConfigError);
     expect(run).toThrow("invalid config at 'localWorkers'");
   });
 
   it('throws for a key that names no engine, from JavaScript', () => {
     const opts: unknown = { localWorkers: { 'transformer-js': fakeWorker() } };
-    const run = () => aiRouter({ providers: { local: ALL_LOCAL } }, Object.assign({}, opts));
+    const run = () => createRouter({ providers: { local: ALL_LOCAL } }, Object.assign({}, opts));
     expect(run).toThrow(InvalidConfigError);
     expect(run).toThrow("invalid config at 'localWorkers'");
   });
@@ -163,7 +163,7 @@ describe('aiRouter refuses a Worker for an engine it was not given', () => {
     const opts: unknown = { localWorkers: { 'prompt-api': fakeWorker() } };
 
     // The engine is passed: the refusal says that it takes no Worker.
-    const passed = thrown(() => aiRouter({ providers: { local: [promptApi] } }, Object.assign({}, opts)));
+    const passed = thrown(() => createRouter({ providers: { local: [promptApi] } }, Object.assign({}, opts)));
     expect(passed).toBeInstanceOf(InvalidConfigError);
     const message = passed instanceof Error ? passed.message : '';
     expect(message).toContain("invalid config at 'localWorkers'");
@@ -172,7 +172,7 @@ describe('aiRouter refuses a Worker for an engine it was not given', () => {
 
     // The engine is not passed: the refusal still says that it takes no Worker, because
     // "pass the engine in providers.local" would only lead to the throw above.
-    const absent = thrown(() => aiRouter({ providers: { local: [webllm] } }, Object.assign({}, opts)));
+    const absent = thrown(() => createRouter({ providers: { local: [webllm] } }, Object.assign({}, opts)));
     expect(absent).toBeInstanceOf(InvalidConfigError);
     const absentMessage = absent instanceof Error ? absent.message : '';
     expect(absentMessage).toContain("invalid config at 'localWorkers'");
@@ -182,10 +182,10 @@ describe('aiRouter refuses a Worker for an engine it was not given', () => {
 
   it('accepts a Worker for an engine it holds, and a key whose value is undefined', () => {
     expect(() =>
-      aiRouter({ providers: { local: [webllm, transformersJs] } }, { localWorkers: { webllm: fakeWorker() } }),
+      createRouter({ providers: { local: [webllm, transformersJs] } }, { localWorkers: { webllm: fakeWorker() } }),
     ).not.toThrow();
     // The type forbids an undefined value. JavaScript can write one, and it gives no Worker.
     const opts: unknown = { localWorkers: { 'transformers-js': undefined } };
-    expect(() => aiRouter({ providers: { local: [webllm] } }, Object.assign({}, opts))).not.toThrow();
+    expect(() => createRouter({ providers: { local: [webllm] } }, Object.assign({}, opts))).not.toThrow();
   });
 });

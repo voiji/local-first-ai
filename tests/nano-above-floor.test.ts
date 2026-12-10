@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import { type LanguageModelV4, type LanguageModelV4CallOptions, LoadSettingError } from '@ai-sdk/provider';
-import { aiRouter } from '../src';
+import { createRouter } from '../src';
 import type { AvailabilitySnapshot } from '../src/availability';
 import type { UpgradeEvent } from '../src/index';
 import type { ModelId } from '../src/types/branded';
@@ -54,7 +54,7 @@ async function prepared(
 ) {
   const loaded: string[] = [];
   const upgrades: UpgradeEvent[] = [];
-  const r = aiRouter(cfg, {
+  const r = createRouter(cfg, {
     availability,
     loadEngine: async (target) => {
       loaded.push(target);
@@ -70,7 +70,7 @@ async function prepared(
 
 describe('a Chrome page with Gemini Nano and a cloud key, default configuration', () => {
   it('the cloud answers while the built-in model warms up; then the built-in model is current, ahead of every cloud model', async () => {
-    const r = aiRouter(config, { availability: chromeWithNano(8192) });
+    const r = createRouter(config, { availability: chromeWithNano(8192) });
     expect(r.control.current.get().id).toBe(SONNET);
     expect(r.control.candidates.get()[0]).toMatchObject({ id: NANO, available: false });
     await afterWarmUp();
@@ -80,7 +80,7 @@ describe('a Chrome page with Gemini Nano and a cloud key, default configuration'
   });
 
   it("with prep: 'off', no warm-up: the first call goes to the built-in model, ahead of every cloud model", () => {
-    const r = aiRouter(config, { availability: chromeWithNano(8192), prep: 'off' });
+    const r = createRouter(config, { availability: chromeWithNano(8192), prep: 'off' });
     const current = r.control.current.get();
     expect([current.id, current.local, current.belowFloor]).toEqual([NANO, true, false]);
     expect(r.control.candidates.get()[0]).toMatchObject({ id: NANO, available: true });
@@ -164,7 +164,7 @@ describe('the snapshot says the model is available, and Chrome no longer has it'
   it("with prep: 'off', the call fails on the built-in model, the cloud answers, and the built-in model is tried again after 30 s", async () => {
     const endpoint = anthropicEndpoint();
     const clock = createFakeClock(1_000_000);
-    const r = aiRouter(
+    const r = createRouter(
       {
         providers: {
           anthropic: { apiKey: 'sk-test', fetch: endpoint.fetch },

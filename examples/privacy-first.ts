@@ -8,20 +8,20 @@
  * device serves. If that model is below the floor, `control.current`
  * reports `belowFloor: true`. Use the flag to warn the user.
  *
- * If no local engine is enabled, `aiRouter()` throws
+ * If no local engine is enabled, `createRouter()` throws
  * `EmptyCandidatePoolError`. If the device can load no local model, the
  * call fails with `RouterError`.
  *
  * Browser only.
  */
 import { generateText } from 'ai';
-import { aiRouter, probeBrowser } from 'local-first-ai';
+import { createRouter, probeBrowser } from 'local-first-ai';
 import { promptApi } from 'local-first-ai/prompt-api';
 import { transformersJs } from 'local-first-ai/transformers-js';
 import { webllm } from 'local-first-ai/webllm';
 
 const local = [webllm, transformersJs, promptApi];
-const { model, control } = aiRouter({ providers: { local }, privacy: 'local' }, { availability: await probeBrowser({ local }) });
+const { model, control } = createRouter({ providers: { local }, privacy: 'local' }, { availability: await probeBrowser({ local }) });
 
 const current = control.current.get();
 if (current.belowFloor) console.warn(`${current.id} is a small model. Its answers can be poor.`);

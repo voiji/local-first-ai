@@ -5,7 +5,7 @@ import type {
   LanguageModelV4GenerateResult,
   LanguageModelV4Usage,
 } from '@ai-sdk/provider';
-import { aiRouter } from '../src';
+import { createRouter } from '../src';
 import type { AvailabilitySnapshot } from '../src/availability';
 import { CHARS_PER_TOKEN } from '../src/pipeline/constants';
 import type { ModelId } from '../src/types/branded';
@@ -59,7 +59,7 @@ const promptOf = (tokens: number): LanguageModelV4CallOptions => ({
 });
 
 /** The ids that a call tried, in order. */
-async function attempts(model: LanguageModelV4, control: ReturnType<typeof aiRouter>['control'], tokens: number) {
+async function attempts(model: LanguageModelV4, control: ReturnType<typeof createRouter>['control'], tokens: number) {
   const starts: string[] = [];
   const off = control.on('attempt-start', (e) => starts.push(e.id));
   await model.doGenerate(promptOf(tokens));
@@ -75,7 +75,7 @@ describe('Chrome with Nano available and a cloud key: the Nano row states 4000 t
   };
   const build = () => {
     const endpoint = anthropicEndpoint();
-    return aiRouter(
+    return createRouter(
       {
         providers: {
           anthropic: { apiKey: 'sk-test', fetch: endpoint.fetch },
@@ -126,7 +126,7 @@ describe('the same defect on a WebLLM row: Qwen3.5-0.8B states 4096 tokens', () 
   };
   const build = () => {
     const endpoint = anthropicEndpoint();
-    return aiRouter(
+    return createRouter(
       {
         providers: {
           anthropic: { apiKey: 'sk-test', fetch: endpoint.fetch },
@@ -164,7 +164,7 @@ describe('Chrome with Nano available and no cloud provider: a prompt above the w
   };
   const build = () => {
     const loads: string[] = [];
-    const r = aiRouter(
+    const r = createRouter(
       {
         providers: {
           local: [

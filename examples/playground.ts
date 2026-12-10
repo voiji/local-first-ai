@@ -11,7 +11,7 @@ import {
   createBrowserCrossTab,
   probeBrowser,
   type ProviderApiConfig,
-  aiRouter,
+  createRouter,
 } from 'local-first-ai';
 import { promptApi } from 'local-first-ai/prompt-api';
 import { transformersJs } from 'local-first-ai/transformers-js';
@@ -22,7 +22,7 @@ const local = [webllm, transformersJs, promptApi];
 const availability = await probeBrowser({ local });
 const anthropic: ProviderApiConfig = { apiKey: env.ANTHROPIC_API_KEY };
 
-const { model, control } = aiRouter(
+const { model, control } = createRouter(
   {
     providers: {
       anthropic,

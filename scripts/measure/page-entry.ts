@@ -16,7 +16,7 @@
 import { CreateMLCEngine, type MLCEngine, prebuiltAppConfig } from '@mlc-ai/web-llm';
 import { getGPU } from '../../src/dom-glue';
 import { webllm } from '../../src/engines/webllm';
-import { aiRouter } from '../../src/index';
+import { createRouter } from '../../src/index';
 import { modelIdOrThrow } from '../../src/types/branded';
 
 interface GenerateResult {
@@ -99,7 +99,7 @@ window.__measure = {
     const gpu = getGPU();
     const adapter = gpu.isOk() ? await gpu.value.requestAdapter() : null;
     const gpuMaxBuffer = adapter?.limits.maxBufferSize ?? 0;
-    const router = aiRouter(
+    const router = createRouter(
       { providers: { local: [webllm] }, pin: model },
       {
         prep: 'off',
