@@ -243,9 +243,9 @@ describe('withCrossTab', () => {
   it('locks and subscribes on the target-derived name, and publishes to the same channel', async () => {
     const spy = spyCrossTab();
     await withCrossTab(spy.crossTab, async (_t, _s, onProgress) => onProgress(0.25))('m1', signal, () => {});
-    expect(spy.lockNames).toEqual(['ai-router:prep:m1']);
-    expect(spy.subscribed).toEqual(['ai-router:prep:m1']);
-    expect(spy.published).toEqual([{ channel: 'ai-router:prep:m1', message: { p: 0.25 } }]);
+    expect(spy.lockNames).toEqual(['local-first-ai:prep:m1']);
+    expect(spy.subscribed).toEqual(['local-first-ai:prep:m1']);
+    expect(spy.published).toEqual([{ channel: 'local-first-ai:prep:m1', message: { p: 0.25 } }]);
   });
 
   it('different targets use different lock names', async () => {

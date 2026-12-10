@@ -46,7 +46,7 @@ export function modelId(raw: string): Result<ModelId, { kind: 'invalid-format'; 
 export function modelIdOrThrow(raw: string): ModelId {
   const r = modelId(raw);
   if (r.isErr()) {
-    throw new Error(`ai-router: invariant violation — bad ModelId '${raw}' baked into a registry table`);
+    throw new Error(`local-first-ai: invariant violation — bad ModelId '${raw}' baked into a registry table`);
   }
   return r.value;
 }

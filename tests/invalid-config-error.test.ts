@@ -10,7 +10,7 @@ import { promptApi, transformersJs, webllm } from './helpers/local-engines';
  * Which class each configuration error has (bd ai-router-j3c, the owner's
  * decision of 2026-12-09). An error inside `providers` is an
  * `InvalidProviderConfigError` with its old message. Every other path is an
- * `InvalidConfigError` with the message `ai-router: invalid config at '<path>': ...`.
+ * `InvalidConfigError` with the message `local-first-ai: invalid config at '<path>': ...`.
  * The provider class extends the other one, so each "other" case also asserts
  * that the error is NOT the provider class.
  */
@@ -40,12 +40,14 @@ async function rejected(promise: Promise<unknown>): Promise<unknown> {
 function expectOther(err: unknown, path: string): void {
   expect(err).toBeInstanceOf(InvalidConfigError);
   expect(err).not.toBeInstanceOf(InvalidProviderConfigError);
-  expect(err instanceof Error ? err.message : '').toStartWith(`ai-router: invalid config at '${path}': `);
+  expect(err instanceof Error ? err.message : '').toStartWith(`local-first-ai: invalid config at '${path}': `);
 }
 
 function expectProvider(err: unknown, path: string): void {
   expect(err).toBeInstanceOf(InvalidProviderConfigError);
-  expect(err instanceof Error ? err.message : '').toStartWith(`ai-router: invalid config for provider '${path}': `);
+  expect(err instanceof Error ? err.message : '').toStartWith(
+    `local-first-ai: invalid config for provider '${path}': `,
+  );
 }
 
 describe('InvalidConfigError: every path outside providers', () => {

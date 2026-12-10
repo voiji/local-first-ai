@@ -156,7 +156,7 @@ describe('RouterError.detail', () => {
 
   it('leaves the message as it was', () => {
     const e = new RouterError([attempt('a/one', new Error('boom'))], 'all-exhausted');
-    expect(e.message).toBe('ai-router: all-exhausted (1 attempts)');
+    expect(e.message).toBe('local-first-ai: all-exhausted (1 attempts)');
     expect(e.cause).toBeInstanceOf(Error);
   });
 });

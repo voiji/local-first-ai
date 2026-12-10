@@ -612,14 +612,14 @@ describe('step B: the engine of an abandoned call', () => {
     expect(h.attempts[0]?.error).toBe(none.stalled);
     expect(none.stalled).toBeInstanceOf(LocalCallStalledError);
     expect(none.message).toBe(
-      "ai-router: no-eligible-candidates (0 attempts); a call on local model 'webllm/local-a' stalled and its engine is still held by a call that has not ended, so the models of that engine are not offered until it ends",
+      "local-first-ai: no-eligible-candidates (0 attempts); a call on local model 'webllm/local-a' stalled and its engine is still held by a call that has not ended, so the models of that engine are not offered until it ends",
     );
     // With the engine free again, the error has no such ending.
     h.engine.calls[0]?.finish();
     await settle();
     h.engine.calls[1]?.finish();
     await settle();
-    expect(routerFailure(h.deps, call(), []).message).toBe('ai-router: no-eligible-candidates (0 attempts)');
+    expect(routerFailure(h.deps, call(), []).message).toBe('local-first-ai: no-eligible-candidates (0 attempts)');
   });
 
   it('transformers.js: after a stall the model reads as unavailable, and as available again when the call ends', async () => {

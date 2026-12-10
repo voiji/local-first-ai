@@ -235,7 +235,7 @@ export function createPromptApiAdapter(importer: () => Promise<PromptApiPackage>
           // ships `prompt-api/text`, so the suffix is always 'text' at
           // runtime. Validate at the boundary instead of casting.
           if (suffix !== 'text') {
-            throw new Error(`ai-router/prompt-api: unknown model id '${suffix}' (only 'text' supported)`);
+            throw new Error(`local-first-ai/prompt-api: unknown model id '${suffix}' (only 'text' supported)`);
           }
           return lazyText();
         },

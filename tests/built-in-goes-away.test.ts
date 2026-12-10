@@ -18,7 +18,7 @@ import { webllm } from './helpers/local-engines';
  * comes back goes to it.
  *
  * Each case builds its own engine: the memory is the engine's, and the
- * engine of `ai-router/prompt-api` is one object for the whole page.
+ * engine of `local-first-ai/prompt-api` is one object for the whole page.
  */
 
 const NANO = 'prompt-api/text';

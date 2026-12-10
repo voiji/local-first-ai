@@ -7,7 +7,7 @@ import { getPageReportError, type ReportErrorScope } from './dom-glue';
  *   synchronously on subscribe). Returns an unsubscribe function.
  *
  * The synchronous-fire-on-subscribe behavior Svelte's store contract expects
- * is provided by the `ai-router/svelte` adapter, not by this primitive.
+ * is provided by the `local-first-ai/svelte` adapter, not by this primitive.
  */
 export interface Signal<T> {
   get(): T;
@@ -52,7 +52,7 @@ export function createSignal<T>(initial: T, opts?: SignalOptions<T>): WritableSi
 }
 
 /** The first argument of `console.error` for a listener error. */
-export const LISTENER_ERROR_MESSAGE = 'ai-router: a subscriber threw. The other subscribers still ran.';
+export const LISTENER_ERROR_MESSAGE = 'local-first-ai: a subscriber threw. The other subscribers still ran.';
 
 /**
  * Reports an error that a listener threw, and returns. In a browser page it

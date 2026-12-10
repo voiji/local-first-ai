@@ -255,7 +255,7 @@ async function openPage(context: BrowserContext): Promise<Page> {
   await page.goto('/');
   await page.waitForFunction(
     () => {
-      if (window.__aiRouterError) throw new Error(`ai-router bundle failed: ${window.__aiRouterError}`);
+      if (window.__aiRouterError) throw new Error(`local-first-ai bundle failed: ${window.__aiRouterError}`);
       return Boolean(window.aiRouter);
     },
     { timeout: 15_000 },
@@ -268,7 +268,7 @@ function runDtype(page: Page, pin: string, deviceKind: DeviceKind) {
   return page.evaluate(
     async ({ pin, deviceKind, facts }) => {
       const mod = window.aiRouter;
-      if (!mod) throw new Error('ai-router bundle is not loaded');
+      if (!mod) throw new Error('local-first-ai bundle is not loaded');
       const probed = await mod.probeDevice();
       const device =
         deviceKind === 'webgpu'
@@ -345,7 +345,7 @@ function runAbortLoad(page: Page, pin: string, deviceKind: DeviceKind) {
   return page.evaluate(
     async ({ pin, deviceKind }) => {
       const mod = window.aiRouter;
-      if (!mod) throw new Error('ai-router bundle is not loaded');
+      if (!mod) throw new Error('local-first-ai bundle is not loaded');
       const probed = await mod.probeDevice();
       const device =
         deviceKind === 'webgpu'
@@ -413,7 +413,7 @@ function runEngineOff(page: Page, which: OffPage, repos: readonly string[], webl
   return page.evaluate(
     async ({ which, repos, webllmPin }) => {
       const mod = window.aiRouter;
-      if (!mod) throw new Error('ai-router bundle is not loaded');
+      if (!mod) throw new Error('local-first-ai bundle is not loaded');
       // A garbage file of an earlier page must not be served from the Cache API.
       if (typeof caches !== 'undefined') await caches.delete('transformers-cache');
       const probed = await mod.probeDevice();

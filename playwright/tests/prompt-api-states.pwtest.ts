@@ -24,7 +24,7 @@ const EDGE_UA =
 const GOOGLE_CHROME = ['Google Chrome', 'Chromium', 'Not A(Brand'];
 
 /** The page event that lets a held `create()` of the stub end with a session. */
-const RELEASE_CREATE = 'ai-router-test:release-create';
+const RELEASE_CREATE = 'local-first-ai-test:release-create';
 
 /**
  * `brands`: the brand list the page reports, or `null` for the list of Playwright's Chromium.
@@ -85,7 +85,7 @@ async function stubLanguageModel(
   await page.goto('/');
   await page.waitForFunction(
     () => {
-      if (window.__aiRouterError) throw new Error(`ai-router bundle failed: ${window.__aiRouterError}`);
+      if (window.__aiRouterError) throw new Error(`local-first-ai bundle failed: ${window.__aiRouterError}`);
       return Boolean(window.aiRouter);
     },
     { timeout: 15_000 },
@@ -101,7 +101,7 @@ async function stubLanguageModel(
 async function buildRouter(page: Page, cloud: boolean) {
   return page.evaluateHandle(async (withCloud) => {
     const mod = window.aiRouter;
-    if (!mod) throw new Error('ai-router bundle is not loaded');
+    if (!mod) throw new Error('local-first-ai bundle is not loaded');
     const answer = (model: string): Response =>
       new Response(
         JSON.stringify({

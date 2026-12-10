@@ -203,7 +203,7 @@ describe('the router with a blocked adapter', () => {
     expect(caught instanceof RouterError && caught.reason).toBe('no-eligible-candidates');
     const message = caught instanceof Error ? caught.message : '';
     expect(message).toBe(
-      'ai-router: no-eligible-candidates (0 attempts); WebLLM models not offered because the GPU adapter reports maxStorageBuffersPerShaderStage 9, below the 10 that WebLLM needs',
+      'local-first-ai: no-eligible-candidates (0 attempts); WebLLM models not offered because the GPU adapter reports maxStorageBuffersPerShaderStage 9, below the 10 that WebLLM needs',
     );
     expect(resolved).toEqual([]);
   });
@@ -259,7 +259,7 @@ describe('the router with a blocked adapter', () => {
     } catch (err) {
       message = err instanceof Error ? err.message : '';
     }
-    expect(message).toContain('ai-router: ');
+    expect(message).toContain('local-first-ai: ');
     expect(message).not.toContain('GPU adapter');
   });
 
@@ -273,6 +273,6 @@ describe('the router with a blocked adapter', () => {
     } catch (err) {
       message = err instanceof Error ? err.message : '';
     }
-    expect(message).toBe('ai-router: all-exhausted (1 attempts)');
+    expect(message).toBe('local-first-ai: all-exhausted (1 attempts)');
   });
 });

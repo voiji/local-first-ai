@@ -127,7 +127,7 @@ interface StartView {
 async function waitForReady(page: Page): Promise<void> {
   await page.waitForFunction(
     () => {
-      if (window.__aiRouterError) throw new Error(`ai-router bundle failed: ${window.__aiRouterError}`);
+      if (window.__aiRouterError) throw new Error(`local-first-ai bundle failed: ${window.__aiRouterError}`);
       return Boolean(window.aiRouter);
     },
     { timeout: 15_000 },
@@ -139,7 +139,7 @@ function start(page: Page): Promise<StartView> {
   return page.evaluate(
     async ({ target, budgetMs }) => {
       const mod = window.aiRouter;
-      if (!mod) throw new Error('ai-router bundle is not loaded');
+      if (!mod) throw new Error('local-first-ai bundle is not loaded');
       const snapshot = await mod.probeBrowser({ local: [mod.webllm, mod.transformersJs, mod.promptApi] });
       const { model, control } = mod.aiRouter(
         {

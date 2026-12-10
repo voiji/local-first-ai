@@ -413,9 +413,9 @@ describe('wrapWithPrepTrigger', () => {
 // ---------------------------------------------------------------------- router
 
 describe('createRouter: identity', () => {
-  it('names its provider ai-router', () => {
+  it('names its provider local-first-ai', () => {
     const r = createRouter(mkDeps({ entries: [entry('anthropic/x')] }));
-    expect(r.provider).toBe('ai-router');
+    expect(r.provider).toBe('local-first-ai');
   });
 });
 

@@ -114,7 +114,7 @@ export type { Config, ProviderApiConfig, ProviderErrorShape } from './schemas';
 export type { Signal } from './signal';
 export { type ModelId, modelId, modelIdOrThrow, type ProviderName } from './types/branded';
 
-const SESSION_HEALTH_KEY = 'ai-router:health:v1';
+const SESSION_HEALTH_KEY = 'local-first-ai:health:v1';
 
 export interface ControlCandidate {
   readonly id: string;
@@ -1077,9 +1077,9 @@ function defaultEngineLoader(
 ): PrepareDeps['loadEngine'] {
   return warmUpLoader((target) => {
     const entry = byId.get(target);
-    if (!entry) throw new Error(`ai-router: prep target ${target} missing from registry`);
+    if (!entry) throw new Error(`local-first-ai: prep target ${target} missing from registry`);
     const builder = builders.get(entry.provider);
-    if (!builder) throw new Error(`ai-router: no client for prep target's provider '${entry.provider}'`);
+    if (!builder) throw new Error(`local-first-ai: no client for prep target's provider '${entry.provider}'`);
     return builder.languageModel(suffix(target), buildCtx);
   });
 }
@@ -1112,7 +1112,7 @@ function suffix(id: ModelId): string {
 function resolveModel(builders: Builders, entry: RegistryEntry, ctx: BuildContext): LanguageModelV4 {
   const builder = builders.get(entry.provider);
   if (builder) return builder.languageModel(suffix(entry.id), ctx);
-  throw new Error(`ai-router: no provider client wired for entry ${entry.id} (provider ${entry.provider})`);
+  throw new Error(`local-first-ai: no provider client wired for entry ${entry.id} (provider ${entry.provider})`);
 }
 
 function buildRouterConfig(resolved: ResolvedConfig): RouterConfig {
@@ -1251,7 +1251,7 @@ function buildControl(deps: BuildControlDeps): Control {
     const choice = pinned ?? loadable ?? ranked[0];
     if (!choice) {
       throw new Error(
-        'ai-router: no eligible entries for the configured registry (resolveConfig should have caught this)',
+        'local-first-ai: no eligible entries for the configured registry (resolveConfig should have caught this)',
       );
     }
     return { candidates: cs, current: describe(choice, now), entry: choice };

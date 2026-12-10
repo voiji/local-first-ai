@@ -69,7 +69,7 @@ interface LoadView {
 async function waitForReady(page: Page): Promise<void> {
   await page.waitForFunction(
     () => {
-      if (window.__aiRouterError) throw new Error(`ai-router bundle failed: ${window.__aiRouterError}`);
+      if (window.__aiRouterError) throw new Error(`local-first-ai bundle failed: ${window.__aiRouterError}`);
       return Boolean(window.aiRouter);
     },
     { timeout: 15_000 },
@@ -80,7 +80,7 @@ async function waitForReady(page: Page): Promise<void> {
 function probe(page: Page): Promise<ProbeView> {
   return page.evaluate(async () => {
     const mod = window.aiRouter;
-    if (!mod) throw new Error('ai-router bundle is not loaded');
+    if (!mod) throw new Error('local-first-ai bundle is not loaded');
     const snapshot = await mod.probeBrowser({ local: [mod.webllm, mod.transformersJs, mod.promptApi] });
     // The cloud key is never used: no call is made on this router.
     const { control } = mod.aiRouter(
@@ -104,7 +104,7 @@ function loadThroughRouter(page: Page): Promise<LoadView> {
   return page.evaluate(
     async ({ pin, pollMs }) => {
       const mod = window.aiRouter;
-      if (!mod) throw new Error('ai-router bundle is not loaded');
+      if (!mod) throw new Error('local-first-ai bundle is not loaded');
       const snapshot = await mod.probeBrowser({ local: [mod.webllm, mod.transformersJs, mod.promptApi] });
       const { model } = mod.aiRouter(
         { providers: { local: [mod.transformersJs] }, pin },
@@ -239,7 +239,7 @@ interface WebllmProbeView {
 function probeWebllm(page: Page): Promise<WebllmProbeView> {
   return page.evaluate(async () => {
     const mod = window.aiRouter;
-    if (!mod) throw new Error('ai-router bundle is not loaded');
+    if (!mod) throw new Error('local-first-ai bundle is not loaded');
     const snapshot = await mod.probeBrowser({ local: [mod.webllm, mod.transformersJs, mod.promptApi] });
     const stored: { name: string; entries: number }[] = [];
     for (const name of await caches.keys()) {
@@ -261,7 +261,7 @@ function loadWebllm(page: Page): Promise<{ ok: boolean; ms: number; text: string
   return page.evaluate(
     async ({ pin }) => {
       const mod = window.aiRouter;
-      if (!mod) throw new Error('ai-router bundle is not loaded');
+      if (!mod) throw new Error('local-first-ai bundle is not loaded');
       const snapshot = await mod.probeBrowser({ local: [mod.webllm, mod.transformersJs, mod.promptApi] });
       const { model } = mod.aiRouter(
         { providers: { local: [mod.webllm] }, pin },

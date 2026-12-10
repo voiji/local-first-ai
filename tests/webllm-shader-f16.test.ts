@@ -182,7 +182,7 @@ describe('an adapter without shader-f16 offers no WebLLM model', () => {
       throw caught;
     }).toThrow(RouterError);
     expect(caught instanceof Error ? caught.message : '').toBe(
-      'ai-router: no-eligible-candidates (0 attempts); WebLLM models not offered because the GPU adapter lacks the shader-f16 feature that WebLLM needs',
+      'local-first-ai: no-eligible-candidates (0 attempts); WebLLM models not offered because the GPU adapter lacks the shader-f16 feature that WebLLM needs',
     );
     expect(resolved).toEqual([]);
   });

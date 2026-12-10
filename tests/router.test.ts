@@ -80,7 +80,7 @@ describe('createRouter', () => {
   it('returns a v4-spec model with stable identity fields', () => {
     const r = createRouter(baseDeps({ registry: buildRegistry([entry('anthropic/x')]) }));
     expect(r.specificationVersion).toBe('v4');
-    expect(r.provider).toBe('ai-router');
+    expect(r.provider).toBe('local-first-ai');
     expect(typeof r.modelId).toBe('string');
   });
 

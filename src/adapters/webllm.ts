@@ -274,8 +274,8 @@ export interface WebllmPackages {
  * test model does passes packages that resolve.
  */
 const NO_PACKAGES: WebllmPackages = {
-  provider: () => Promise.reject(new Error('ai-router: this WebLLM adapter was built with no package importer')),
-  mlc: () => Promise.reject(new Error('ai-router: this WebLLM adapter was built with no package importer')),
+  provider: () => Promise.reject(new Error('local-first-ai: this WebLLM adapter was built with no package importer')),
+  mlc: () => Promise.reject(new Error('local-first-ai: this WebLLM adapter was built with no package importer')),
 };
 
 /**

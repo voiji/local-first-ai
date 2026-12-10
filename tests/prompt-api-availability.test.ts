@@ -63,7 +63,7 @@ afterEach(() => {
 /**
  * An engine of its own for each case. The engine remembers a model that a
  * call found not ready, for the whole page, and the engine of
- * `ai-router/prompt-api` is one object for every test file.
+ * `local-first-ai/prompt-api` is one object for every test file.
  */
 const freshEngine = () => createPromptApiAdapter(() => import('@browser-ai/core'));
 

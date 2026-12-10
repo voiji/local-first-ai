@@ -251,7 +251,7 @@ async function runPage(page: Page): Promise<PageReport> {
   await page.goto('/');
   await page.waitForFunction(
     () => {
-      if (window.__aiRouterError) throw new Error(`ai-router bundle failed: ${window.__aiRouterError}`);
+      if (window.__aiRouterError) throw new Error(`local-first-ai bundle failed: ${window.__aiRouterError}`);
       return Boolean(window.aiRouter);
     },
     { timeout: 15_000 },
@@ -270,7 +270,7 @@ async function runPage(page: Page): Promise<PageReport> {
       abortMs,
     }) => {
       const mod = window.aiRouter;
-      if (!mod) throw new Error('ai-router bundle is not loaded');
+      if (!mod) throw new Error('local-first-ai bundle is not loaded');
       const gpu = window.__gpuProbe ? await window.__gpuProbe() : '{"initScript":false}';
       const probedDevice = await mod.probeDevice();
       const probed = { hasGPU: probedDevice.hasGPU, gpuMaxBuffer: probedDevice.gpuMaxBuffer };
@@ -805,7 +805,7 @@ test.describe(`calls that share one local model instance (${ENGINE}, SmolLM2-360
         if (consoleLines.length < 400) consoleLines.push(`${msg.type()}: ${msg.text().slice(0, 300)}`);
       });
       if (CONTROL_BUNDLE !== undefined) {
-        await context.route('**/playwright-dist/ai-router.js', (route) =>
+        await context.route('**/playwright-dist/local-first-ai.js', (route) =>
           route.fulfill({ path: CONTROL_BUNDLE, contentType: 'text/javascript' }),
         );
       }

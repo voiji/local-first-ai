@@ -447,7 +447,7 @@ describe('the floor in the router', () => {
         const failure = await routerErrorOf(router[path](callOptions()));
         expect(failure.message).toContain('minLocalQuality');
         expect(failure.message).toBe(
-          'ai-router: no-eligible-candidates (0 attempts); 1 local model held back by minLocalQuality 0.5',
+          'local-first-ai: no-eligible-candidates (0 attempts); 1 local model held back by minLocalQuality 0.5',
         );
         expect(failure.attempts).toEqual([]);
       });
@@ -468,7 +468,7 @@ describe('the floor in the router', () => {
         await expect(router[path](callOptions())).rejects.toThrow(RouterError);
         const failure = await routerErrorOf(router[path](callOptions()));
         expect(failure.message).toBe(
-          `ai-router: all-exhausted (1 attempts); 2 local models held back by minLocalQuality ${DEFAULT_MIN_LOCAL_QUALITY}`,
+          `local-first-ai: all-exhausted (1 attempts); 2 local models held back by minLocalQuality ${DEFAULT_MIN_LOCAL_QUALITY}`,
         );
         expect(failure.attempts.map((a) => a.candidate)).toEqual([c.id]);
         expect(failure.detail).toBe(`${c.id}: down`);
@@ -484,7 +484,9 @@ describe('the floor in the router', () => {
             resolveModel: down,
           }),
         );
-        expect((await routerErrorOf(off[path](callOptions()))).message).toBe('ai-router: all-exhausted (2 attempts)');
+        expect((await routerErrorOf(off[path](callOptions()))).message).toBe(
+          'local-first-ai: all-exhausted (2 attempts)',
+        );
 
         // The floor is on and no local model is below it.
         const none = createRouter(
@@ -495,7 +497,7 @@ describe('the floor in the router', () => {
           }),
         );
         expect((await routerErrorOf(none[path](callOptions()))).message).toBe(
-          'ai-router: no-eligible-candidates (0 attempts)',
+          'local-first-ai: no-eligible-candidates (0 attempts)',
         );
 
         // No cloud model is eligible, so the floor holds nothing back.
@@ -507,7 +509,7 @@ describe('the floor in the router', () => {
           }),
         );
         expect((await routerErrorOf(localOnly[path](callOptions()))).message).toBe(
-          'ai-router: all-exhausted (1 attempts)',
+          'local-first-ai: all-exhausted (1 attempts)',
         );
       });
 
@@ -521,7 +523,7 @@ describe('the floor in the router', () => {
           }),
         );
         expect((await routerErrorOf(router[path](callOptions()))).message).toBe(
-          'ai-router: all-exhausted (1 attempts)',
+          'local-first-ai: all-exhausted (1 attempts)',
         );
       });
     }

@@ -109,7 +109,7 @@ describe('createEnginePackage', () => {
     expect(reason.packageName).toBe('@mlc-ai/web-llm');
     expect(reason.cause).toBe(cause);
     expect(reason.message).toBe(
-      "ai-router: local engine 'webllm' cannot run, because the import of its package '@mlc-ai/web-llm' failed. Install '@mlc-ai/web-llm' to use this engine",
+      "local-first-ai: local engine 'webllm' cannot run, because the import of its package '@mlc-ai/web-llm' failed. Install '@mlc-ai/web-llm' to use this engine",
     );
     expect(isLocalRefusal(reason)).toBe(true);
   });

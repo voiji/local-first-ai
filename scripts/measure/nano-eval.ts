@@ -118,7 +118,7 @@ const HTML = `<!DOCTYPE html>
   <body>
     <script type="module">
       try {
-        window.aiRouter = await import('/playwright-dist/ai-router.js');
+        window.aiRouter = await import('/playwright-dist/local-first-ai.js');
       } catch (e) {
         window.__aiRouterError = String(e?.stack ?? e);
       }
@@ -226,7 +226,7 @@ function buildBundle(): void {
       'playwright/bundle-entry.ts',
       '--target=browser',
       '--format=esm',
-      '--outfile=playwright-dist/ai-router.js',
+      '--outfile=playwright-dist/local-first-ai.js',
     ],
     { cwd: ROOT, stdout: 'inherit', stderr: 'inherit' },
   );
@@ -353,7 +353,7 @@ async function adapterCheck(): Promise<void> {
     const view = await page.evaluate(
       async ({ pin }) => {
         const mod = window.aiRouter;
-        if (!mod) throw new Error('ai-router bundle is not loaded');
+        if (!mod) throw new Error('local-first-ai bundle is not loaded');
         const snapshot = await mod.probeBrowser({ local: [mod.promptApi] });
         const { model } = mod.aiRouter(
           { providers: { local: [mod.promptApi] }, pin },
@@ -433,7 +433,7 @@ async function askWebllm(page: Page, pin: string, prompt: string): Promise<Answe
   const answer = await page.evaluate(
     async ({ pin, prompt, maxOutputTokens, timeoutMs }) => {
       const mod = window.aiRouter;
-      if (!mod) throw new Error('ai-router bundle is not loaded');
+      if (!mod) throw new Error('local-first-ai bundle is not loaded');
       const t0 = performance.now();
       try {
         window.__evalWebllm ??= mod

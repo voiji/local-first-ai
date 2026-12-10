@@ -12,7 +12,7 @@ describe('aiRouter()', () => {
   it('returns a v4-spec model + control surface', () => {
     const r = aiRouter({ providers: { anthropic: offlineAnthropic } });
     expect(r.model.specificationVersion).toBe('v4');
-    expect(r.model.provider).toBe('ai-router');
+    expect(r.model.provider).toBe('local-first-ai');
     expect(typeof r.control.status.get).toBe('function');
     expect(typeof r.control.current.get).toBe('function');
     expect(typeof r.control.progress.get).toBe('function');

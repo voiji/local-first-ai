@@ -42,7 +42,7 @@ describe('errors of the local engines', () => {
     const cause = new Error('boom');
     const e = new LocalEngineUnusableError('transformers-js', cause);
     expect(e.name).toBe('LocalEngineUnusableError');
-    expect(e.message).toBe("ai-router: local engine 'transformers-js' is unusable until the page reloads");
+    expect(e.message).toBe("local-first-ai: local engine 'transformers-js' is unusable until the page reloads");
     expect(e.cause).toBe(cause);
   });
 

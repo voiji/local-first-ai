@@ -7,7 +7,7 @@ import { type ModelId, modelIdOrThrow, type ProviderName } from '../src/types/br
 import { ALL_LOCAL } from './helpers/local-engines';
 
 /**
- * fast-check arbitraries for ai-router's core shapes. Shared across the
+ * fast-check arbitraries for local-first-ai's core shapes. Shared across the
  * property test suite. Conventions:
  *
  *   - Brand types (ModelId) are minted via the smart constructor so
