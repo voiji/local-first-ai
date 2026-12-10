@@ -191,13 +191,13 @@ export function createPromptApiAdapter(importer: () => Promise<PromptApiPackage>
      *
      * The router also calls this before each call while the engine remembers
      * that the model went away (`away`). An answer of `available` clears the
-     * memory, so that call can go to the model. Another answer replaces the
-     * remembered state and keeps the model away.
+     * memory, so that call can go to the model. Another answer keeps the
+     * model away.
      */
     async isSupported(): Promise<boolean> {
       if (enginePackage.refused()) return false;
       const notReady = await ask({});
-      if (notReady === null || away !== null) away = notReady;
+      if (notReady === null) away = null;
       return notReady === null;
     },
     /**
