@@ -21,7 +21,7 @@ Configure a cloud provider. Then the router starts Nano in the background as soo
 - When the warm-up ends well, each control reads the ranking again. `control.current` moves to the built-in model, and `upgrade` fires once per control. This is the path of a finished WebLLM load (`refresh`, `moveToward`).
 - A call pinned to the built-in model waits for the warm-up, then goes to the model. It never goes to the cloud.
 - With no eligible cloud model, the router starts no warm-up and nothing changes: Nano answers call 1, and the call waits for Chrome.
-- A warm-up that fails fires `prep-error` with the id of the built-in row and `final: true`. The model stays cold for that router, so the cloud keeps answering. The warm-up is not tried again.
+- A warm-up that fails fires `prep-error` with the id of the built-in row and `final: true`. The warm-up is not tried again. Round 3 changed the rest: the model is then no longer cold, and the router counts it as it does with no warm-up. See "Round 3".
 - `prep` does not turn the warm-up off. `prep` governs downloads, and the warm-up downloads nothing.
 - The router keeps the model of the warm-up for its life, so the session of the warm-up stays open. The reason is in "What makes the first call slow".
 
@@ -70,7 +70,7 @@ If no eligible row is a cloud row, `startWarmUp` returns nothing. Then `cold` is
 
 ### A failed warm-up
 
-The warm-up rejects, `prep-error` fires with the id of the built-in row and `final: true`, and the model stays cold for that router. If the failure was `BuiltInModelNotReadyError`, the engine also remembers the model as away, as for any call. While the model is cold, it goes last in each call. So if every cloud model fails, it still answers.
+The warm-up rejects, `prep-error` fires with the id of the built-in row and `final: true`, and the model stays cold for that router. If the failure was `BuiltInModelNotReadyError`, the engine also remembers the model as away, as for any call. While the model is cold, it goes last in each call. So if every cloud model fails, it still answers. (Rounds 1 and 2. Round 3 ends the cold state at a failure: see "Round 3", defect 2.)
 
 ### Surprises
 
@@ -132,7 +132,8 @@ In three runs, call 1 took 431 ms to 861 ms. The handover runs of `lane/handover
 
 ## Needs a human
 
-- A failed warm-up is not tried again. The router stays on the cloud for its life. Chrome's model can serve later, and the router still does not use it. A page reload ends it.
+- A failed warm-up is not tried again. Round 3 made the model serve again after a failure (defect 2), so the router no longer stays on the cloud for its life. The warm-up itself still runs once.
+- `prep: 'off'` does not turn the warm-up off. The brief of round 3 keeps that, and the owner decides.
 - The probe's first `LanguageModel.availability()` took 2 s to 28 s in a Chrome that had just started. A page awaits `probeBrowser` before it builds the router, so call 1 waits for the probe, before any cloud call. This lane did not change the probe.
 - The session of the warm-up keeps Gemini Nano loaded for the life of the router. The page can stop calling, and the model stays loaded. Its memory belongs to Chrome, and the router does not count it.
 
