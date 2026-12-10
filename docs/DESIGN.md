@@ -209,7 +209,7 @@ The rules of the floor:
 
 **Step 3: ranking.** Among survivors, prefer:
 
-1. browser built-in engines (Chrome's Prompt API / Gemini Nano) — the engine ships with the browser, no separate WebGPU process, no VRAM overhead. The probe counts the built-in model only when `LanguageModel.availability()` answers `available`. In the states `downloadable` and `downloading` the first session waits for a download of about 4 GB, so the router does not offer the model, and it does not start the download.
+1. browser built-in engines (Chrome's Prompt API / Gemini Nano) — the engine ships with the browser, no separate WebGPU process, no VRAM overhead. The probe counts the built-in model only when `LanguageModel.availability()` answers `available`. In the states `downloadable` and `downloading` the first session waits for a download of about 4 GB, so the router does not offer the model, and it does not start the download. Each call asks the state again before it opens a session, so a pinned call fails at once instead of waiting.
 2. cached local — a webllm/transformers-js model already downloaded
 3. fast cloud — hosted providers
 4. slow local: a cached model marked `slowOnCpu` on a device with no GPU

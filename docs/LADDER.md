@@ -154,7 +154,7 @@ Chrome with its built-in model on the device answers every call with that model,
 The router counts the built-in model only when `LanguageModel.availability()` answers `available` (`isSupported` in `src/adapters/prompt-api.ts`). In the nano-eval lane, Chrome 158 had the global with the states `unavailable` and `downloadable`. The rules:
 
 - `available`: the built-in model serves.
-- `downloadable` or `downloading`: the cloud answers. In these states `LanguageModel.create()` waits for a download of about 4 GB, so the router opens no session. It does not start the download either: Chrome starts it only from a page that has had a user gesture, and the page can do that.
+- `downloadable` or `downloading`: the cloud answers. In these states `LanguageModel.create()` waits for a download of about 4 GB, so the router opens no session. It does not start the download either: Chrome starts it only from a page that has had a user gesture, and the page can do that. A call that reaches the model anyway, because it is pinned or because its snapshot was built by hand, asks Chrome again and fails at once. The attempt error is a `LocalEngineUnusableError` whose `name` is `BuiltInModelNotReadyError`.
 - `unavailable`, or an answer the router does not know: the built-in model does not serve.
 
 A router reads the state once, from the snapshot it is built with. After the download ends, a new probe and a new router see the model. If the model goes away after the probe, a call fails on it, the router calls the cloud, and the built-in model is skipped for 30 seconds.
