@@ -24,7 +24,15 @@ import { createRouter, pickCandidates, type RouterDeps } from '../src/router';
 import type { ModelId } from '../src/types/branded';
 import { arbitraryAvailabilityWithCache, arbitraryEntry } from './arbitraries';
 import { untilEvent, untilSignal } from './helpers/await-signal';
-import { ALL_ENGINES, promptApi, promptApiAdapter, webllm, webllmAdapter } from './helpers/local-engines';
+import {
+  ALL_ENGINES,
+  afterWarmUp,
+  promptApi,
+  promptApiAdapter,
+  warmPromptApi,
+  webllm,
+  webllmAdapter,
+} from './helpers/local-engines';
 import { offlineAnthropic } from './helpers/offline-provider';
 import { entry } from './helpers/registry-entry';
 
@@ -826,8 +834,10 @@ describe('the floor through aiRouter()', () => {
     expect(r.control.current.get().id).toBe(bestFitting.id);
   });
 
-  it('the built-in Prompt API model follows the same rule', () => {
-    const withNano = { anthropic: offlineAnthropic, local: [promptApi] } as const;
+  it('the built-in Prompt API model follows the same rule', async () => {
+    // The kept model warms up first, and the cloud answers until then
+    // (docs/lanes/nano-warm.md). `warmPromptApi` ends its warm-up at once.
+    const withNano = { anthropic: offlineAnthropic, local: [warmPromptApi] } as const;
     const availability: AvailabilitySnapshot = { device: midDevice, cachedModels: new Set(), promptApi: true };
     if (nano.quality <= 0.01) throw new Error('the Prompt API quality leaves no room below it: adjust the fixture');
 
@@ -836,7 +846,10 @@ describe('the floor through aiRouter()', () => {
 
     expect(dropped.control.current.get().id).toBe(cloudBest.id);
     expect(dropped.control.candidates.get().map((x) => x.id)).not.toContain(nano.id);
+    expect(kept.control.current.get().id).toBe(cloudBest.id);
+    await afterWarmUp();
     expect(kept.control.current.get().id).toBe(nano.id);
+    expect(dropped.control.current.get().id).toBe(cloudBest.id);
   });
 
   it('with the cloud down, the call fails and the weak cached local model is never tried', async () => {

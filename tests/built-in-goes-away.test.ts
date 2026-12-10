@@ -5,7 +5,7 @@ import { createPromptApiAdapter } from '../src/adapters/prompt-api';
 import type { LocalEngine } from '../src/adapters/types';
 import { BuiltInModelNotReadyError } from '../src/errors';
 import { anthropicEndpoint } from './helpers/anthropic-endpoint';
-import { webllm } from './helpers/local-engines';
+import { afterWarmUp, webllm } from './helpers/local-engines';
 
 /**
  * The built-in model can stop being ready after the probe: Chrome evicts it,
@@ -98,6 +98,11 @@ async function chromePage(engine: LocalEngine = freshEngine()) {
   );
   const upgrades: string[] = [];
   r.control.on('upgrade', (e) => upgrades.push(`${e.from} -> ${e.to}`));
+  // With a cloud key the router warms the model up first, and the cloud
+  // answers until then (docs/lanes/nano-warm.md). The cases start once the
+  // warm-up has ended, so the model serves, as it did before the warm-up.
+  await afterWarmUp();
+  expect(upgrades.splice(0)).toEqual([`${SONNET} -> ${NANO}`]);
   return { r, upgrades };
 }
 
@@ -126,7 +131,8 @@ describe('the built-in model goes away after the probe', () => {
     expect(stub.asked.availability - before).toBe(1);
     expect(await attempts(r)).toEqual([SONNET]);
     expect(await attempts(r)).toEqual([SONNET]);
-    expect(stub.asked.create).toBe(0);
+    // One session: the warm-up's. The refused call opened none.
+    expect(stub.asked.create).toBe(1);
   });
 
   it('control.current stops naming it after the refused call, and no upgrade is announced', async () => {
@@ -189,7 +195,8 @@ describe('the built-in model goes away after the probe', () => {
     const err = await Promise.resolve(handMade.model.doStream(call)).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(RouterError);
     expect(starts).toEqual([]);
-    expect(stub.asked.create).toBe(0);
+    // One session: the warm-up's, in `chromePage`. The stream opened none.
+    expect(stub.asked.create).toBe(1);
   });
 });
 
@@ -208,7 +215,8 @@ describe('the built-in model comes back', () => {
     expect(stub.asked.availability - before).toBe(3);
     expect(r.control.current.get().id).toBe(NANO);
     expect(upgrades).toEqual([`${SONNET} -> ${NANO}`]);
-    expect(stub.asked.create).toBe(1);
+    // Two sessions: the warm-up's, and the call's.
+    expect(stub.asked.create).toBe(2);
   });
 
   it('a stream on a local-only page goes to it again', async () => {

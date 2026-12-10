@@ -1,3 +1,4 @@
+import type { LanguageModelV4 } from '@ai-sdk/provider';
 import { CLOUD_ADAPTERS } from '../../src/adapters';
 import type { TransformersJsPackage } from '../../src/adapters/transformers-js';
 import type { Adapter, LanguageModelBuilder, LocalEngine, LocalEngineId, LocalEngines } from '../../src/adapters/types';
@@ -68,3 +69,38 @@ export const RESOLVED_WEBLLM_PACKAGES: WebllmPackages = {
   provider: () => Promise.resolve({ createWebLLM: () => unused('createWebLLM') }),
   mlc: () => Promise.resolve({ prebuiltAppConfig: { model_list: [] }, hasModelInCache: () => Promise.resolve(false) }),
 };
+
+/**
+ * A model of the built-in engine that answers at once. A router with a cloud
+ * model warms the built-in model up when it is made (`startWarmUp` in
+ * src/index.ts), and the cloud answers until the warm-up ends. The page's own
+ * engine has no Chrome here, so its warm-up fails and the engine then
+ * remembers the model as away, for every later case that uses the engine.
+ * A case that needs the built-in model to answer next to a cloud model uses
+ * `warmPromptApi` and waits for the warm-up (`afterWarmUp`).
+ */
+const answersAtOnce: LanguageModelV4 = {
+  specificationVersion: 'v4',
+  provider: 'browser-ai',
+  modelId: 'text',
+  supportedUrls: {},
+  doGenerate: () =>
+    Promise.resolve({
+      content: [{ type: 'text', text: 'from the built-in model' }],
+      finishReason: { unified: 'stop', raw: 'stop' },
+      usage: {
+        inputTokens: { total: 1, noCache: 1, cacheRead: undefined, cacheWrite: undefined },
+        outputTokens: { total: 1, text: 1, reasoning: undefined },
+      },
+      warnings: [],
+    }),
+  doStream: () => Promise.reject(new Error('test setup: answersAtOnce does not stream')),
+};
+
+/** The Prompt API engine of the page, with a model that answers at once. */
+export const warmPromptApi: LocalEngine = withBuilder(promptApi, { languageModel: () => answersAtOnce });
+
+/** Lets a warm-up whose model answers at once end, and each control read the ranking again. */
+export async function afterWarmUp(): Promise<void> {
+  for (let i = 0; i < 5; i++) await new Promise((resolve) => setTimeout(resolve, 0));
+}

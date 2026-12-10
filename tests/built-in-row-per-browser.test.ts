@@ -4,7 +4,7 @@ import { LOCAL_CATALOGS, promptApiRowFor } from '../src/adapters/local-catalogs'
 import type { AvailabilitySnapshot } from '../src/availability';
 import { DEFAULT_MIN_LOCAL_QUALITY } from '../src/pipeline/constants';
 import type { ModelId } from '../src/types/branded';
-import { promptApi } from './helpers/local-engines';
+import { afterWarmUp, promptApi, warmPromptApi } from './helpers/local-engines';
 import { offlineAnthropic } from './helpers/offline-provider';
 
 /**
@@ -26,7 +26,10 @@ const withBuiltIn = (browserBrand?: 'chrome'): AvailabilitySnapshot => ({
   promptApi: true,
 });
 
-const cloudAndBuiltIn = { providers: { anthropic: offlineAnthropic, local: [promptApi] } } as const;
+// A built-in model that the router counts warms up first, and the cloud
+// answers until then (docs/lanes/nano-warm.md). `warmPromptApi` ends its
+// warm-up at once.
+const cloudAndBuiltIn = { providers: { anthropic: offlineAnthropic, local: [warmPromptApi] } } as const;
 const builtInOnly = { providers: { local: [promptApi] } } as const;
 
 describe('the row of the built-in model per browser', () => {
@@ -76,15 +79,18 @@ describe('a browser that is not Google Chrome, with the built-in model available
 });
 
 describe('Google Chrome with the built-in model available and a cloud key', () => {
-  it('the built-in model answers the first call at 0.67', () => {
+  it('the built-in model answers at 0.67 once its warm-up ends', async () => {
     const r = aiRouter(cloudAndBuiltIn, { availability: withBuiltIn('chrome'), prep: 'off' });
+    expect(r.control.current.get().local).toBe(false);
+    await afterWarmUp();
     const current = r.control.current.get();
     expect([current.id, current.belowFloor]).toEqual([NANO, false]);
     expect(r.control.candidates.get().find((c) => c.id === NANO)?.score).toBe(0.67);
   });
 
-  it('a child router built with with() reads the same row', () => {
+  it('a child router built with with() reads the same row', async () => {
     const r = aiRouter(cloudAndBuiltIn, { availability: withBuiltIn('chrome'), prep: 'off' });
+    await afterWarmUp();
     expect(r.control.with({ costPreference: 'free' }).control.current.get().id).toBe(NANO);
   });
 });

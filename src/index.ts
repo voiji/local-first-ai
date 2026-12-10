@@ -1,4 +1,4 @@
-import { type LanguageModelV4, LoadSettingError } from '@ai-sdk/provider';
+import { type LanguageModelV4, type LanguageModelV4CallOptions, LoadSettingError } from '@ai-sdk/provider';
 import { CLOUD_ADAPTERS } from './adapters';
 import { buildContextOf } from './adapters/build-context';
 import { isLocalEngineId, promptApiRowFor, takesWorker } from './adapters/local-catalogs';
@@ -7,7 +7,13 @@ import { type AvailabilitySnapshot, canLoad, isAvailable, NO_AVAILABILITY } from
 import { parseConfig, type ResolvedConfig, refuseUnknownConfigKeys, refuseUnknownKey, resolveConfig } from './config';
 import { type CrossTab, withCrossTab } from './cross-tab';
 import { addConnectionChangeListener, getNavigatorConnection } from './dom-glue';
-import { InvalidConfigError, InvalidProviderConfigError, isLocalRefusal, LocalEngineUnusableError } from './errors';
+import {
+  classifyError,
+  InvalidConfigError,
+  InvalidProviderConfigError,
+  isLocalRefusal,
+  LocalEngineUnusableError,
+} from './errors';
 import {
   type AttemptAbortedEvent,
   type AttemptEvent,
@@ -459,6 +465,7 @@ interface RouterCtx {
   readonly prepMode: 'sequential' | 'concurrent' | 'off';
   readonly workers?: Readonly<Partial<Record<LocalAdapterId, Worker>>>;
   readonly clock: Pick<RouterDeps, 'now' | 'setTimer'>;
+  readonly warmUp?: WarmUp;
 }
 
 /**
@@ -669,6 +676,15 @@ export function aiRouter(input: Config, opts: AiRouterOptions = {}): { model: La
     });
   }
 
+  const warmUp = startWarmUp(
+    resolved,
+    liveAvailability,
+    rootConfig,
+    rootScore,
+    (e) => resolveModel(builders, e, prepBuildCtx),
+    events,
+  );
+
   const ctx: RouterCtx = {
     resolved,
     health,
@@ -681,6 +697,7 @@ export function aiRouter(input: Config, opts: AiRouterOptions = {}): { model: La
     ...(prepare && { prepare }),
     ...(prepTarget && { prepTarget }),
     ...(opts.localWorkers && { workers: opts.localWorkers }),
+    ...(warmUp && { warmUp }),
   };
   return buildModelAndControl(ctx, rootConfig, written);
 }
@@ -701,8 +718,9 @@ function buildModelAndControl(
     config,
     resolveModel: (entry) => resolveModel(ctx.builders, entry, buildCtx),
     ...ctx.clock,
+    ...(ctx.warmUp && { cold: ctx.warmUp.cold }),
   });
-  const routed = askBuiltInsBeforeEachCall(baseModel, ctx);
+  const routed = waitForWarmUpOfPin(askBuiltInsBeforeEachCall(baseModel, ctx), ctx.warmUp, config.pin);
   const model =
     ctx.prepare && ctx.prepTarget && ctx.prepMode !== 'off'
       ? wrapWithPrepTrigger(routed, ctx.prepare, ctx.prepTarget, ctx.prepMode, ctx.events)
@@ -749,6 +767,100 @@ function askBuiltInsBeforeEachCall(model: LanguageModelV4, ctx: RouterCtx): Lang
     },
     doStream: async (options) => {
       await askAgain();
+      return model.doStream(options);
+    },
+  };
+}
+
+/**
+ * The warm-up of the built-in model, for a router with a cloud model. In
+ * Chrome, the first session of Gemini Nano after Chrome starts takes about
+ * 13 s to open (`LanguageModel.create()`), and later ones take milliseconds
+ * (docs/lanes/nano-warm.md). So the router runs the preparation loader
+ * (`warmUpLoader`) on the built-in model when it is made, and calls do not
+ * wait for it: while the model is cold, a call puts it after every other
+ * model that serves now (`RouterDeps.cold`), and the control reads it as not
+ * serving. When the warm-up ends well, each control reads the ranking again,
+ * so `control.current` moves to the model and `upgrade` fires.
+ *
+ * It starts only when the snapshot offers the built-in model, which means
+ * Chrome reported `available`, so it asks for no download. With no eligible
+ * cloud model there is nothing better to answer meanwhile, so no warm-up
+ * starts and a call waits for the model, as before. A warm-up that fails
+ * fires `prep-error` (`final: true`, it is not tried again), and the model
+ * stays cold for this router.
+ *
+ * The model of the warm-up stays in `held` for the life of the router, and
+ * `@browser-ai/core` keeps the session that the warm-up opened on it. Chrome
+ * unloads the built-in model between 15 s and 75 s after its last session
+ * closes, and then the next session takes as long as the first. With one
+ * session held, a new session after 75 s took 4 ms.
+ */
+interface WarmUp {
+  /** The built-in row that warms up. */
+  readonly entry: RegistryEntry;
+  /** True for `entry` until its warm-up ends well. */
+  readonly cold: (entry: RegistryEntry) => boolean;
+  /** Settles when the warm-up ends, well or not. It never rejects. */
+  readonly ended: Promise<void>;
+  /** Runs `listener` when the warm-up ends well. */
+  readonly onWarm: (listener: () => void) => void;
+  /** The model of the warm-up, once it is built. Nothing reads it: it keeps the session open. */
+  readonly held: { model?: LanguageModelV4 };
+}
+
+function startWarmUp(
+  resolved: ResolvedConfig,
+  availability: AvailabilitySnapshot,
+  config: RouterConfig,
+  score: ScoreFn,
+  modelFor: (entry: RegistryEntry) => LanguageModelV4,
+  events: EventEmitter,
+): WarmUp | undefined {
+  const eligible = filterEligible(NO_CAPS, config, [...resolved.registry.byId.values()], score);
+  const entry = eligible.find((e) => e.builtIn && isAvailable(e, availability, resolved.localEngines));
+  if (entry === undefined || eligible.every((e) => e.local)) return undefined;
+  let cold = true;
+  const listeners: (() => void)[] = [];
+  const held: { model?: LanguageModelV4 } = {};
+  const load = warmUpLoader(() => {
+    held.model = modelFor(entry);
+    return held.model;
+  });
+  const ended = load(entry.id, new AbortController().signal, () => undefined).then(
+    () => {
+      cold = false;
+      for (const listener of listeners) listener();
+    },
+    (err: unknown) => events.emitPrepError({ id: entry.id, error: classifyError(err), final: true }),
+  );
+  return {
+    entry,
+    cold: (e) => cold && e === entry,
+    ended,
+    onWarm: (listener) => {
+      listeners.push(listener);
+    },
+    held,
+  };
+}
+
+/**
+ * `model`, for a router pinned to the built-in model that warms up: each call
+ * waits until the warm-up ends, then goes to the model. A pinned call never
+ * goes elsewhere, so it waits for the one session that the warm-up opens
+ * rather than open its own.
+ */
+function waitForWarmUpOfPin(model: LanguageModelV4, warmUp: WarmUp | undefined, pin: ModelId | undefined) {
+  if (warmUp === undefined || pin !== warmUp.entry.id) return model;
+  return {
+    ...model,
+    doGenerate: async (options: LanguageModelV4CallOptions) => {
+      await warmUp.ended;
+      return model.doGenerate(options);
+    },
+    doStream: async (options: LanguageModelV4CallOptions) => {
+      await warmUp.ended;
       return model.doStream(options);
     },
   };
@@ -963,11 +1075,12 @@ function buildControl(deps: BuildControlDeps): Control {
   const isSlow = (e: RegistryEntry): boolean => slow.speedOf(e.id) !== undefined;
   const allEntries = [...resolved.registry.byId.values()];
 
-  // "Serves now": healthy, and usable without a download. One rule for
+  // "Serves now": healthy, usable without a download, and not cold (a
+  // built-in model whose warm-up has not ended well). One rule for
   // `candidates[].available`, for the first step of the pick in `recompute`,
   // and for `current.degraded`.
   const servesAt = (e: RegistryEntry, now: number): boolean =>
-    health.isHealthy(e.id, now) && isAvailable(e, availability, resolved.localEngines);
+    health.isHealthy(e.id, now) && isAvailable(e, availability, resolved.localEngines) && ctx.warmUp?.cold(e) !== true;
 
   // Whether a local entry is off (`LocalAdapter.isOff`): it cannot serve, and
   // no call ends that. A cloud entry has no engine to turn off.
@@ -1147,6 +1260,8 @@ function buildControl(deps: BuildControlDeps): Control {
   // away (`isLocalRefusal`), and a built-in model that is back serves again.
   // Neither marks health, so the ranking is read again after each attempt.
   events.on('attempt', () => refresh());
+  // The end of a warm-up makes the built-in model serve.
+  ctx.warmUp?.onWarm(refresh);
   // A new slow mark moves the model behind the others, so the ranking is read again.
   slow.onChange(() => {
     slowModels.set(slowNow());
