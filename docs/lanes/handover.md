@@ -163,6 +163,19 @@ No case failed, so the lane made no change in `src/`.
 - `docs/lanes/ladder-nano.md:360` says that headless Chrome does not read as Chrome. That holds for the user-agent fallback only. Headless Chrome 158 names `Google Chrome` in its brand list, and the probe reads the list first.
 - `AGENTS.md` is not in the repository, though `CLAUDE.md` names it first. `scripts/lane.sh list` shows this lane as `(main)` with no port. The lane used port 3242, from the dispatch.
 
+## Left undone
+
+The first five items are the rows under "Board changes owed". The first and the third are also items under "Seen, and not changed". The last three are the other items of that section.
+
+- The first call of the built-in model waits 16 to 21 s in a newly started Chrome. -> dismissed: owed under ## Board changes owed (docs/lanes/handover.md)
+- Chrome 158 warns `No output language was specified` on each page of the runs. -> dismissed: owed under ## Board changes owed (docs/lanes/handover.md)
+- `examples/local-first.ts:39` and `examples/prep-policies.ts:28` say that a typical browser has no download target with a cloud key. -> dismissed: owed under ## Board changes owed (docs/lanes/handover.md)
+- The router does not read the free disk or the quota before a download. -> dismissed: owed under ## Board changes owed (docs/lanes/handover.md)
+- The `mutation-score` gate fails on main with a baseline from `717cc4b`. -> dismissed: owed under ## Board changes owed (docs/lanes/handover.md)
+- `docs/lanes/ladder-nano.md:360` says that headless Chrome does not read as Chrome. -> dismissed: the sentence is under the heading of the user-agent fallback and is true for it; the header of scripts/handover/run.ts now says that headless Chrome 158 reads as Google Chrome through its brand list
+- `AGENTS.md` is not in the lane worktree, though `CLAUDE.md` names it first. -> dismissed: AGENTS.md is gitignored on purpose since commit ee744aa, and the main checkout holds it; a new worktree does not get it
+- `scripts/lane.sh list` shows this lane as `(main)` with no port. -> dismissed: the dispatch named port 3242, and every run of this lane used that port, so the listing changed no result
+
 ## Board changes owed
 
 This lane writes no board row.
