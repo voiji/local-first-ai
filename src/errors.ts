@@ -151,18 +151,22 @@ export class LocalEngineUnusableError extends Error {
 }
 
 /**
- * A call to the built-in model while Chrome does not report it `available`.
- * The router does not offer the model then, but two calls still reach it: a
- * call pinned to `prompt-api/text`, and a call of a router whose snapshot was
- * built by hand with `promptApi: true`. Without this refusal, such a call
- * waits in `LanguageModel.create()` for a download of about 4 GB.
+ * A call to the built-in model while Chrome does not report it `available`
+ * for the inputs of the call. The router does not offer the model then, but
+ * some calls still reach it: a call pinned to `prompt-api/text`, a call of a
+ * router whose snapshot was built by hand with `promptApi: true`, the first
+ * call after the model went away, and a call with an image or audio that
+ * Chrome cannot take yet. Without this refusal, such a call waits in
+ * `LanguageModel.create()` for a download of about 4 GB.
  *
  * `state` is what `LanguageModel.availability()` reported, or `unsupported`
  * and `unknown` when it reported nothing the adapter reads (see
  * `getBuiltInModelState`). It is a `LocalEngineUnusableError`, so
  * `isLocalRefusal` holds, the router marks no health for it, and failover
- * moves to the next candidate at once. Unlike its parent, a reload is not what
- * clears it: the next call asks Chrome again.
+ * moves to the next candidate at once. For a call with text only, the engine
+ * then answers `canLoadEntry` with `false` until Chrome reports the model
+ * `available` again. Unlike its parent, a reload is not what clears it: the
+ * router asks Chrome again before each call while the model is away.
  */
 export class BuiltInModelNotReadyError extends LocalEngineUnusableError {
   constructor(public readonly state: string) {
