@@ -30,7 +30,15 @@ export function createSignal<T>(initial: T, opts?: SignalOptions<T>): WritableSi
     set(next: T) {
       if (equals(value, next)) return;
       value = next;
-      for (const fn of subs) fn(value);
+      // One listener that throws stops no other one. Its error is not lost:
+      // it is thrown again in a later microtask, where the page sees it.
+      for (const fn of subs) {
+        try {
+          fn(value);
+        } catch (err) {
+          rethrowLater(err);
+        }
+      }
     },
     subscribe(fn) {
       subs.add(fn);
@@ -39,4 +47,15 @@ export function createSignal<T>(initial: T, opts?: SignalOptions<T>): WritableSi
       };
     },
   };
+}
+
+/**
+ * Throws `err` again in a later microtask. A browser then fires the `error`
+ * event of the page and writes the error to the console, as for any uncaught
+ * error. The code that caught it goes on.
+ */
+export function rethrowLater(err: unknown): void {
+  queueMicrotask(() => {
+    throw err;
+  });
 }
