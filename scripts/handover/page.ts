@@ -87,7 +87,10 @@ interface Handover {
   probe(): Promise<ProbeReport>;
   setup(opts: SetupOptions): Promise<StateReport>;
   call(prompt: string): Promise<CallReport>;
-  /** Resolves with the first of `upgrade`, a final `prep-error`, or the time limit. */
+  /**
+   * Resolves with the first of `upgrade`, a final `prep-error`, or the time limit.
+   * An outcome that fired before the call is kept, and the call resolves with it at once.
+   */
   waitForPrep(timeoutMs: number): Promise<string>;
   state(): StateReport;
   storage(): Promise<{ readonly usage: number; readonly quota: number } | null>;
@@ -106,6 +109,8 @@ const log: LogEntry[] = [];
 let router: { model: LanguageModelV4; control: Control } | undefined;
 let lastAttempts: { id: string; ok: boolean; error?: string }[] = [];
 const prepWaiters: ((outcome: string) => void)[] = [];
+/** The first `upgrade` or final `prep-error` since `setup`. A later `waitForPrep` resolves with it at once. */
+let prepOutcome: string | undefined;
 
 function now(): number {
   return Math.round(performance.now() - t0);
@@ -140,7 +145,9 @@ function routerOrThrow(): { model: LanguageModelV4; control: Control } {
 }
 
 function settlePrep(outcome: string): void {
-  for (const w of prepWaiters.splice(0)) w(outcome);
+  prepOutcome ??= outcome;
+  const first = prepOutcome;
+  for (const w of prepWaiters.splice(0)) w(first);
 }
 
 window.__handover = {
@@ -160,6 +167,7 @@ window.__handover = {
 
   async setup(opts) {
     t0 = performance.now();
+    prepOutcome = undefined;
     const probed = await probeBrowser({ local });
     const device =
       opts.memoryGB === undefined
@@ -246,6 +254,7 @@ window.__handover = {
   },
 
   waitForPrep(timeoutMs) {
+    if (prepOutcome !== undefined) return Promise.resolve(prepOutcome);
     return new Promise((resolve) => {
       const timer = setTimeout(() => resolve('timeout'), timeoutMs);
       prepWaiters.push((outcome) => {
