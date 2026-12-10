@@ -110,7 +110,7 @@ The catalogs of `hyperbolic` and `sambanova` are empty. Nobody verified a model 
 
 Every cloud id in the catalogs is verified. The owner removed `mistral/mistral-large-4-0` on 2026-12-08, because the Mistral key that ran the check cannot see any Large model (404 for `mistral-large-4-0`, `mistral-large-latest` and `mistral-large-2512`).
 
-On 2026-12-08, one paid call per `google` row asked for a function call. `gemini-3.5-flash-lite` returned one. `gemini-4-hydrogen` and `gemini-3.8-flash` answered 503 (high demand), and `gemini-4-carbon` answered 429 (no free-tier quota for the key). Function calling of those three rows is not verified.
+On 2026-12-08, one paid call per `google` row asked for a function call. `gemini-3.5-flash-lite` returned one. `gemini-4-hydrogen` and `gemini-3.8-flash` answered 503 (high demand), and `gemini-4-carbon` answered 429 (no free-tier quota for the key). Function calling of those three rows is not verified. On 2026-12-10, `scripts/probe-cloud-flags.ts google-fc` tried each of the three rows five times between 12:55 and 13:27 UTC. `gemini-4-hydrogen` and `gemini-3.8-flash` answered 503 (high demand) every time. `gemini-4-carbon` answered 429 every time, and the error names a free-tier quota of `limit: 0` for the key, so a wait does not change it. A control call to `gemini-3.5-flash-lite` at 13:28 UTC returned a function call. The rows keep `tools: true`, and function calling of the three rows stays not verified.
 
 `docs/lanes/catalog-ids.md` holds the evidence for each id.
 
