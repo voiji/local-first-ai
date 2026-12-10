@@ -42,7 +42,7 @@ It said "It sits below the default floor on purpose". It now says where the numb
 
 ### The first call on a device with Nano and a cloud key
 
-The built-in model answers the first call.
+The built-in model answers the first call. Since the section "Fixes before the merge", this holds only when Chrome reports the model `available`. This section describes the first round.
 
 - `src/adapters/prompt-api.ts:95` to `:97`: if the page has the `LanguageModel` global, `isSupported` is true. The probe sets `availability.promptApi` from it. `isEntryAvailable` (`:110`) reads that flag.
 - `src/pipeline/policy.ts:112`: the floor drops a local row below the floor while a cloud row is eligible. At 0.67 the Nano row is no longer dropped.
@@ -52,14 +52,14 @@ The built-in model answers the first call.
 
 Proved on the real catalogs in `tests/nano-above-floor.test.ts`: `control.current` is `prompt-api/text`, `local: true`, `belowFloor: false`, and it heads `control.candidates`.
 
-The flag is the global, not `LanguageModel.availability()`. `docs/lanes/nano-eval.md` saw Chrome 158 with the global and the states `unavailable` and `downloadable`. What the first call does then:
+In the first round, the flag was the global, not `LanguageModel.availability()`. Since fix 1 of "Fixes before the merge", the flag is true only for `available`, and each call asks Chrome again, so neither case below happens now. `docs/lanes/nano-eval.md` saw Chrome 158 with the global and the states `unavailable` and `downloadable`. What the first call does then:
 
 - `unavailable`: `getSession` in `@browser-ai/core` throws `LoadSettingError` "Built-in model not available in this browser" (`node_modules/@browser-ai/core/dist/index.mjs:1268`). `classifyError` (`src/errors.ts:510`) gives `kind: 'other'`. It is not a refusal (`isLocalRefusal`), so the router marks health, and the cooldown is 30 s (`src/health.ts:5`). The router calls the cloud. `tests/nano-above-floor.test.ts` proves it with a Prompt API builder that throws that error, a fake clock and an Anthropic endpoint that answers. The attempts are Nano, then the cloud. At 29 999 ms the next call goes to the cloud only. At 30 001 ms it tries Nano again.
 - `downloadable`: `getSession` calls `LanguageModel.create()` (`index.mjs:1273`) inside the call. The README says the Prompt API has no stall limit and no speed floor. So the call waits for whatever Chrome does: a download of about 4 GB (400 s in the nano-eval lane), or a refusal. Not run in this lane.
 
 ### The background download on a device where Nano answers
 
-It still runs, and with the defaults the downloaded model does not serve.
+In the first round it still ran, and with the defaults the downloaded model did not serve. Since fix 3 of "Fixes before the merge", nothing downloads in the default column and in the `'quality'` column at 16 GB. The table shows the first round.
 
 - `src/index.ts:534` to `:541`: `pickPrepTargets` chooses the targets at the construction of the router.
 - `src/prep-targets.ts:64`: `pickPrepTargets` leaves built-in rows out. Nothing compares a target with the built-in model.
@@ -94,7 +94,7 @@ The 0.8B change has one effect with no cloud key. A probe in this lane built `ai
 
 ### Context
 
-The Nano row states a context of 4000 tokens. Only `longContext` (`src/pipeline/policy.ts:123`, 8000 tokens at `src/pipeline/constants.ts:10`) drops a row by context. A probe in this lane sent prompts of about 5000 and 7000 tokens with a cloud key: both tried `prompt-api/text` first. At about 9000 tokens Nano was dropped. Before this lane the floor kept Nano out with a cloud key, so this is new exposure. What Chrome does with a prompt over its quota was not run.
+The Nano row states a context of 4000 tokens. Only `longContext` (`src/pipeline/policy.ts:123`, 8000 tokens at `src/pipeline/constants.ts:10`) drops a row by context. A probe in this lane sent prompts of about 5000 and 7000 tokens with a cloud key: both tried `prompt-api/text` first. At about 9000 tokens Nano was dropped. Before this lane the floor kept Nano out with a cloud key, so this is new exposure. What Chrome does with a prompt over its quota was not run. Since fix 2 of "Fixes before the merge", a prompt above the window of a local row skips the row.
 
 ## Changed test assertions
 
@@ -141,12 +141,12 @@ Nano quality (commit `6dea94a`):
 ## Needs a human
 
 - `bun run ci` fails at this lane's base, before any edit of this lane. `scripts/measure/nano-eval-calibrate.ts:166` holds an `as const`, and `scripts/check-no-cast.ts` refuses it. The file came with the merge of `lane/nano-eval` (commit `28e1c6b`). It is outside this lane's file list, so it is not fixed here. Default on silence: CI stays red on that line until someone edits the script. Cost: every gate run of this branch and of `main` after the merge fails `lint:no-cast`.
-- The probe reads the built-in model as present from the `LanguageModel` global alone. With Nano above the floor, a Chrome page whose model is `unavailable` now tries Nano first on a call every 30 s and fails. A page whose model is `downloadable` can wait in its first call for a download of about 4 GB, with no stall limit. The fix is in `src/adapters/prompt-api.ts` or `src/probes/browser.ts` (ask `LanguageModel.availability()` and count only `available`), outside this lane. Default on silence: as today. Cost: an extra failed attempt every 30 s on such a page, and on a `downloadable` page a first call that can take minutes.
-- Take a Chrome device with Nano, WebGPU and 16 GB or more. The default router downloads a WebLLM model (1032 or 2280 MB) there that does not serve. The fix is in `src/prep-targets.ts` (leave out a target that cannot rank first) or a change of the `localPreference` default. Default on silence: the download stays. Cost: a download of up to 2.3 GB per such user that brings nothing until Nano fails.
-- Prompts between 4000 and 8000 tokens go to Nano first, though its row states 4000. Default on silence: as today. Cost: if Chrome refuses the prompt, each such call has a failed attempt, and Nano goes into a cooldown of 30 s.
+- The probe reads the built-in model as present from the `LanguageModel` global alone. With Nano above the floor, a Chrome page whose model is `unavailable` now tries Nano first on a call every 30 s and fails. A page whose model is `downloadable` can wait in its first call for a download of about 4 GB, with no stall limit. The fix is in `src/adapters/prompt-api.ts` or `src/probes/browser.ts` (ask `LanguageModel.availability()` and count only `available`), outside this lane. Default on silence: as today. Cost: an extra failed attempt every 30 s on such a page, and on a `downloadable` page a first call that can take minutes. Fixed by fix 1 of "Fixes before the merge".
+- Take a Chrome device with Nano, WebGPU and 16 GB or more. The default router downloads a WebLLM model (1032 or 2280 MB) there that does not serve. The fix is in `src/prep-targets.ts` (leave out a target that cannot rank first) or a change of the `localPreference` default. Default on silence: the download stays. Cost: a download of up to 2.3 GB per such user that brings nothing until Nano fails. Fixed by fix 3 of "Fixes before the merge".
+- Prompts between 4000 and 8000 tokens go to Nano first, though its row states 4000. Default on silence: as today. Cost: if Chrome refuses the prompt, each such call has a failed attempt, and Nano goes into a cooldown of 30 s. Fixed by fix 2 of "Fixes before the merge".
 - The 2B row and the load spike (see "The 2B row"). Default on silence: 4324 stays. Cost: if the gate must cover the load spike, 4324 understates the peak in most loads. A 16 GB device has 8192 MB, so the gate still passes there.
 - `src/schemas.ts:175` says "A cached Phi-4-mini (quality ~0.5) wins over Nano (quality 0.4)" under `localPreference: 'quality'`. With Nano at 0.67, Phi-4-mini loses. The file is outside this lane's list. Default on silence: the comment stays wrong.
-- Edge has the `LanguageModel` global too, with Phi Silica. Nothing in the router separates it from Gemini Nano, so it gets the row and the number 0.67. The eval measured Gemini Nano only. Default on silence: Edge serves with the built-in model at 0.67. Cost: if Phi Silica scores below the floor, Edge users with a cloud key get weaker answers than the cloud gives.
+- Edge has the `LanguageModel` global too, with Phi Silica. Nothing in the router separates it from Gemini Nano, so it gets the row and the number 0.67. The eval measured Gemini Nano only. Default on silence: Edge serves with the built-in model at 0.67. Cost: if Phi Silica scores below the floor, Edge users with a cloud key get weaker answers than the cloud gives. Fixed by fix 4 of "Fixes before the merge": Edge keeps 0.4.
 - `AGENTS.md` does not exist in the lane. `CLAUDE.md` names it. The lane changed `CLAUDE.md` only.
 
 ## Deviations from the brief
@@ -171,20 +171,20 @@ Nano quality (commit `6dea94a`):
 This lane writes no board row.
 
 - `ai-router-8gu`: its description is out of date. It names peaks of 8894 and 12579 and a ladder proposal. The owner decided on 2026-12-09 that 8 GB devices stay on the cloud for 1.0. A Chrome device with Nano now answers on the device at any memory size. The row can close as decided, or keep a condition such as: the 2B row or the budget share changes.
-- New row: the probe reads the `LanguageModel` global as an available model. Default: as today. Cost: see "Needs a human". Condition: a test in which `LanguageModel.availability()` answers `unavailable` and the router does not try `prompt-api/text`.
-- New row: the background download runs on a device where Nano outranks every target. Default: the download stays. Cost: up to 2.3 GB per user for nothing. Condition: the 16 GB and 32 GB cases of `tests/nano-above-floor.test.ts` show no load with the default `localPreference`.
-- New row: prompts between the context of the Nano row (4000) and `LONG_CONTEXT_TOKENS` (8000) go to Nano. Default: as today. Condition: a call of 5000 tokens with a cloud key does not try `prompt-api/text`.
+- New row: the probe reads the `LanguageModel` global as an available model. Default: as today. Cost: see "Needs a human". Condition: a test in which `LanguageModel.availability()` answers `unavailable` and the router does not try `prompt-api/text`. No longer owed: fix 1 met the condition.
+- New row: the background download runs on a device where Nano outranks every target. Default: the download stays. Cost: up to 2.3 GB per user for nothing. Condition: the 16 GB and 32 GB cases of `tests/nano-above-floor.test.ts` show no load with the default `localPreference`. No longer owed: fix 3 met the condition.
+- New row: prompts between the context of the Nano row (4000) and `LONG_CONTEXT_TOKENS` (8000) go to Nano. Default: as today. Condition: a call of 5000 tokens with a cloud key does not try `prompt-api/text`. No longer owed: fix 2 met the condition.
 - New row, or a fix before the merge: the cast in `scripts/measure/nano-eval-calibrate.ts:166`. Condition: `bun run lint:no-cast` exits 0.
 - The stale comment at `src/schemas.ts:175` can go with the fix of the cast, in one small commit. Condition: `grep -n "Nano (quality 0.4)" src/schemas.ts` prints nothing.
 - New row: the gate and the load spike of the 2B row. Default: 4324 stays. Condition: `human` (the owner decides whether `peakMemoryMB` covers the load spike).
-- New row: Edge and Phi Silica share the Nano row. Default: 0.67 for both. Condition: `human`, or an eval of Phi Silica as `docs/lanes/nano-eval.md` ran for Nano.
+- New row: Edge and Phi Silica share the Nano row. Default: 0.67 for both. Condition: `human`, or an eval of Phi Silica as `docs/lanes/nano-eval.md` ran for Nano. No longer owed: fix 4 keeps 0.4 for Edge.
 - `ai-router-6u7` (growth across calls) needs no change. `docs/LADDER.md` now names it.
 
 ## The browser sweep
 
 `bash scripts/e2e-full.sh` ran once on the clean tree at `e22536d`: 6 passed, 0 failed, 8 skipped. The stamp names `e22536d`. The baseline allows 0 failures. The 8 skipped specs download a model and run only on request. The 6 that ran are the smoke specs, and none of them sends a call to the Prompt API.
 
-So no browser ran the new behavior. No Chrome with Gemini Nano `available` ran the default configuration with a cloud key in this lane. The answer about the first call rests on `tests/nano-above-floor.test.ts`. It runs the real catalogs and the real ranking under bun, with the `promptApi` flag set by hand.
+This sweep is from the first round. The sweep after the fixes is in "Fixes before the merge", under "Verification". In the first round, no browser ran the new behavior. No Chrome with Gemini Nano `available` ran the default configuration with a cloud key in this lane. The answer about the first call rests on `tests/nano-above-floor.test.ts`. It runs the real catalogs and the real ranking under bun, with the `promptApi` flag set by hand.
 
 The commits after `e22536d` change `tests/nano-above-floor.test.ts` and the docs only. Neither is in `scripts/lib/browser-reach.mjs`, so the stamp stays valid.
 
