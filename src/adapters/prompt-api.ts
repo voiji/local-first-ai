@@ -88,10 +88,11 @@ export function createPromptApiAdapter(importer: () => Promise<PromptApiPackage>
    * cooldown ends this: only a check that sees `available` does. The router
    * asks again before each call while the entry reads so (`isSupported`).
    *
-   * One value for the page, as Chrome's state is. Only a question about text
-   * sets it: a call with an image that Chrome cannot take yet keeps no text
-   * call from the model. The probe's answer goes into the snapshot, so the
-   * probe only clears this and never sets it.
+   * One value for the page, as Chrome's state is. It always holds the answer
+   * to the plain question (`{}`), the question of a text call with no
+   * sampling settings: a call with an image, or with a `topK` that Chrome
+   * cannot take, keeps no plain text call from the model. The probe's answer
+   * goes into the snapshot, so the probe only clears this and never sets it.
    */
   let away: ReportedState | null = null;
 
@@ -109,12 +110,15 @@ export function createPromptApiAdapter(importer: () => Promise<PromptApiPackage>
    * `LanguageModel.create()` only when every kind of input is `available`. A
    * call asks this after the package loads, so an absent package is named
    * first: building the provider model opens no session, and only its call
-   * does. The answer about text is remembered (`away`).
+   * does. The answer to the plain question is remembered (`away`). When the
+   * question of the call is another one and Chrome refuses it, the engine
+   * asks the plain question too: one more question, on a refused call only.
    */
   const assertOnDevice = async (options: LanguageModelV4CallOptions): Promise<void> => {
     const question = availabilityOptionsOf(options);
     const notReady = await ask(question);
-    if (question.expectedInputs === undefined) away = notReady;
+    const plain = Object.keys(question).length === 0;
+    away = plain || notReady === null ? notReady : await ask({});
     if (notReady !== null) throw new BuiltInModelNotReadyError(notReady);
   };
 
