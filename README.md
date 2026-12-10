@@ -400,7 +400,20 @@ A failed model goes into a cooldown and is skipped for a short time. An abort fr
 - The router counts four characters of a prompt as one token. Chinese, Japanese and Korean text has about one token for each character. So a prompt in those languages can pass the context window of a local row and still be too long for it.
 - On a device where the built-in model answers, no WebLLM model downloads with the defaults. If the built-in model fails, the cloud answers, not a local model.
 - A browser bundle of your application fails to build if it imports an engine subpath and the packages of that engine are absent, because the bundler cannot resolve the dynamic import. Install the packages, or do not import the subpath. The core entries (`ai-router`, `ai-router/registry`, `ai-router/svelte`) import no engine package.
-- esbuild cannot bundle `ai-router/webllm` for the browser, because `@mlc-ai/web-llm` 0.2.83 imports the Node module `url`. Pass `--external:url` to esbuild. Nobody checked that the page then runs. Bun and the other two engines bundle with no error.
+- With `@mlc-ai/web-llm` 0.2.83, esbuild cannot bundle `ai-router/webllm` for the browser: `Could not resolve "url"`. That version calls the Node module `url`. Version 0.2.84 and later do not hold the call, and `npm install @mlc-ai/web-llm` installs a later version (0.2.89 on 2026-12-10). esbuild bundled 0.2.84 and 0.2.89 with no flag. With 0.2.83, pass `--external:url` to esbuild, with or without `--splitting`:
+
+  ```sh
+  npx esbuild app.ts --bundle --platform=browser --format=esm --splitting --outdir=out --external:url
+  ```
+
+  The call stays in the bundle. It runs only where `document` and `location` are both absent, so a page and a Worker never reach it. Vite 8 needs no configuration: `vite build` replaces `url` with an empty module and prints a warning about it. On 2026-12-10, these pages answered a call in headless Google Chrome 158, from `webllm/SmolLM2-360M-Instruct-q4f16_1-MLC`, with no error in the console:
+
+  - the esbuild command above with 0.2.83, with and without `--splitting`
+  - plain esbuild with 0.2.89
+  - `vite build` with 0.2.83 and with 0.2.89
+  - the Vite dev server with 0.2.83
+
+  `bun run check:bundlers` keeps the build facts true. Bun and the other two engines bundle with no error.
 - An engine package stays out of the first download of the page only if your bundler splits code. Without code splitting, `bun build` puts the dynamic import of an engine package into the entry file (6.68 MB for WebLLM in one measurement).
 - The cloud model ids in the catalogs are not checked against the providers with a key. `bun run verify-catalogs` does that check.
 - A background download has no time limit (see [See the local path now](#see-the-local-path-now)). A download that never ends leaves `control.status` at `'preparing'` for the life of the page, and the cloud keeps answering.
