@@ -52,9 +52,9 @@ The memory of a device with more than 8 GB: the router reads `navigator.deviceMe
 
 ## What each run showed
 
-All runs: Chrome 158.0.8127.108, headless, port 3242, each under `scripts/e2e-lease.sh`. The times come from the page (`performance.now()` from `setup`). "First text" is the time from the call to its first chunk of text. The model of a call is the `id` of its `attempt` event with `ok: true`. The full reports are one JSON line per run, in `scripts/handover/runs-2026-12-10.jsonl`: the two probes and the four cases, in the order of the runs. The file holds no key.
+All runs: Chrome 158.0.8127.108, headless, port 3242, each under `scripts/e2e-lease.sh`. The times come from the page (`performance.now()` from `setup`). "First text" is the time from the call to its first chunk of text. The model of a call is the `id` of its `attempt` event with `ok: true`. The full reports are one JSON line per run, in `scripts/handover/runs-2026-12-10.jsonl`: the two probes and the four cases, in the order of the runs, then the three runs of the review fixes (see "Review fixes"). The file holds no key.
 
-Every run printed the same two lines on the console at the start:
+Every run of the first six printed the same two lines on the console at the start. The runs of the review fixes printed them too:
 
 - `Failed to load resource: ... 404`: the page has no `/favicon.ico`.
 - `No output language was specified in a LanguageModel API request ...`: Chrome warns on a `LanguageModel.availability()` call with no `expectedOutputs`. The router asks with `{}` (`getBuiltInModelState` in `src/dom-glue/index.ts`), and the probe of the driver page also asks with no options. The run cannot tell which call Chrome warned for.
@@ -165,7 +165,7 @@ No case failed, so the lane made no change in `src/`.
 
 ## Left undone
 
-The first five items are the rows under "Board changes owed". The first and the third are also items under "Seen, and not changed". The last three are the other items of that section.
+The first five items are the rows under "Board changes owed". The first and the third are also items under "Seen, and not changed". The next three are the other items of that section. The last two come from the runs of the review fixes.
 
 - The first call of the built-in model waits 16 to 21 s in a newly started Chrome. -> dismissed: owed under ## Board changes owed (docs/lanes/handover.md)
 - Chrome 158 warns `No output language was specified` on each page of the runs. -> dismissed: owed under ## Board changes owed (docs/lanes/handover.md)
@@ -175,6 +175,8 @@ The first five items are the rows under "Board changes owed". The first and the 
 - `docs/lanes/ladder-nano.md:360` says that headless Chrome does not read as Chrome. -> dismissed: the sentence is under the heading of the user-agent fallback and is true for it; the header of scripts/handover/run.ts now says that headless Chrome 158 reads as Google Chrome through its brand list
 - `AGENTS.md` is not in the lane worktree, though `CLAUDE.md` names it first. -> dismissed: AGENTS.md is gitignored on purpose since commit ee744aa, and the main checkout holds it; a new worktree does not get it
 - `scripts/lane.sh list` shows this lane as `(main)` with no port. -> dismissed: the dispatch named port 3242, and every run of this lane used that port, so the listing changed no result
+- `probe.languageModel` in the driver report reads `null` in every run except the two `probe` runs, also in `nano`, where the router's snapshot has `promptApi: true`. -> dismissed: the field is a diagnostic of the driver only; no check reads it, and every check reads the router's snapshot, whose `promptApi` matched the profile in all nine runs
+- Chrome 158 warned `The model was available but there was not an execution config available for the feature` twice in the first `cloud-first` run of the review fixes, and in no other run. -> dismissed: that case turns the built-in model off with `promptApi: false`, all five checks passed, and one run is not enough to name a cause; the run log holds the console lines
 
 ## Board changes owed
 
@@ -185,3 +187,49 @@ This lane writes no board row.
 - New row: `examples/local-first.ts:39` and `examples/prep-policies.ts:28` say that a typical browser has no download target with a cloud key. Default: as today. Condition: `grep -n "typical browser has no" examples/` prints nothing.
 - New row: during the load of the 4B model (2277 MB), the profile held 4.8 GB. The router does not read the free disk or the quota before a download. Default: as today. A download that fails fires `prep-error`, but no run here filled a disk, so that path was not seen. Cost: on a nearly full disk a download can fail after it fetched gigabytes. Condition: `human` (the owner decides whether the target gate reads `navigator.storage.estimate()`).
 - New row: the `mutation-score` gate fails on main. Its baseline is from `717cc4b`, and 16 files in `src/` changed between `717cc4b` and `0c3598f`. This lane changed none of them. Default: the gate stays red, and `bun run gates` writes no stamp, so a push needs `--no-verify`. Condition: `node scripts/check-mutation.mjs` exits 0 on main.
+
+## Review fixes
+
+A review of the branch at `d3a99dd` found eight items. Each fix is its own commit.
+
+| Item | Fix | Commit |
+|---|---|---|
+| 1 | A `## Left undone` section gives each of the five owed rows and each item of "Seen, and not changed" a disposition. `node scripts/check-review-undone.mjs` read 54 items before and 62 after, with 0 undisposed. With one disposition removed, it reported `docs/lanes/handover.md:170 UNDISPOSED`. | `f266ae9` |
+| 2 | The header of `run.ts` says that headless Chrome 158 names `Google Chrome` in its brand list. `HANDOVER_HEADED` matters only where the probe falls back to the user agent. | `9696c4c` |
+| 3 | `docs/DEPLOYMENT.md`: `cloud-first` makes one cloud call and downloads about 2.3 GB. `small-device` makes two and downloads nothing. | `515db78` |
+| 4 | `README.md` gives each time its conditions: the browser, the device, the provider, the proxy, and the number of runs. | `a2b2fa5`, `2ec0e71`, `1bcadc3` |
+| 5 | The `HANDOVER_E2E` skip comes before the argument check. The header, `docs/DEPLOYMENT.md` and this report say that the case `probe` reads no key. | `d5cdd5e` |
+| 6 | The page keeps the first `upgrade` or final `prep-error`. A later `waitForPrep` resolves with it at once. | `2dac052` |
+| 7 | The page takes the budget of `small-device` from `classifyTabBudgetMB` in `src/probes/device.ts`, the function the probe uses. | `08ccf5a` |
+| 8 | The `nano` case checks that no `upgrade` fires. | `61c8b39` |
+
+The run of `cloud-first` asked for by the review does not execute item 7, because that case sets no memory. The `upgrade` of that run also fired after the driver called `waitForPrep`, so the run did not reach the new branch of item 6. Commit `628fde7` adds two checks: the download cases call `waitForPrep` a second time and expect the same outcome in less than 1 s, and `small-device` checks the `memoryGB` and `tabBudgetMB` of its snapshot.
+
+### The runs
+
+Three runs on 2026-12-10, each in headless Chrome 158.0.8127.108, with Groq through the proxy, port 3242 and a new profile. The first run waited for the e2e lease of the lane `nano-cold`. The other two shared one lease. The three reports are the last three lines of `scripts/handover/runs-2026-12-10.jsonl`.
+
+| Run | Commit | Checks | Values |
+|---|---|---|---|
+| `cloud-first` | `f266ae9` | 5 of 5 passed | Call 1 `groq/openai/gpt-oss-120b`, first text 512 ms. `upgrade` to `webllm/Qwen3.5-4B-q4f16_1-MLC` 56.6 s after call 1 ended, 2277 MB. Call 2 on the device, first text 473 ms. |
+| `cloud-first` | `628fde7` | 6 of 6 passed | Call 1 by Groq, first text 301 ms. `upgrade` 51.7 s after call 1 ended, 2277 MB. The second `waitForPrep` returned the same `upgrade` after 76 ms. Call 2 on the device, first text 496 ms. |
+| `small-device` | `628fde7` | 5 of 5 passed | The snapshot held `memoryGB` 8 and `tabBudgetMB` 4096. Both calls by Groq, first text 452 ms and 569 ms. No `prep-deferred`, no `upgrade`, storage usage 0. |
+
+The key: a search for the value of the key in the three new reports, the outputs of the runs, and the diff from `main` to the head found it nowhere. The three profiles are deleted.
+
+### The skip paths, at `1bcadc3`
+
+| Run | Printed | Exit |
+|---|---|---|
+| No argument, no `HANDOVER_E2E` | `handover: skipped: HANDOVER_E2E=1 is not set` | 0 |
+| `cloud-first`, no `HANDOVER_E2E` | `handover: skipped: HANDOVER_E2E=1 is not set` | 0 |
+| `HANDOVER_E2E=1`, no `HANDOVER_ENV_FILE` | `handover: skipped: HANDOVER_ENV_FILE is not set` | 0 |
+| `HANDOVER_E2E=1`, an env file that does not exist | `handover: skipped: HANDOVER_ENV_FILE does not exist: <path>` | 0 |
+| `HANDOVER_E2E=1`, an env file with no `GROQ_API_KEY` | `handover: skipped: GROQ_API_KEY is not set in HANDOVER_ENV_FILE` | 0 |
+| `HANDOVER_E2E=1`, no argument | the usage error. This is not a skip. | 1 |
+
+No skip run made a profile.
+
+### CI
+
+`bun run ci` at `1bcadc3`: 1973 pass, 0 fail, of 1973 tests across 99 files. Lint, the type checks and the build passed. The commit of this section changes only this report.
