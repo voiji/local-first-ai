@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import type { LanguageModelV4CallOptions } from '@ai-sdk/provider';
-import { aiRouter, probeBrowser } from '../src';
+import { type AiRouterOptions, aiRouter, probeBrowser } from '../src';
 import { createPromptApiAdapter } from '../src/adapters/prompt-api';
 import type { LocalEngine } from '../src/adapters/types';
 import type { PrepErrorEvent, PrepSlowEvent } from '../src/events';
@@ -86,6 +86,7 @@ function asGoogleChrome(): void {
 afterEach(() => {
   Reflect.deleteProperty(globalThis, 'LanguageModel');
   Reflect.deleteProperty(globalThis.navigator, 'userAgentData');
+  Reflect.deleteProperty(globalThis.navigator, 'connection');
 });
 
 const freshEngine = (): LocalEngine => createPromptApiAdapter(() => import('@browser-ai/core'));
@@ -95,8 +96,14 @@ async function settle(): Promise<void> {
   for (let i = 0; i < 20; i++) await new Promise((resolve) => setTimeout(resolve, 0));
 }
 
-/** A Chrome page whose model is `available` at the probe, with a cloud key unless `cloud` is false. */
-async function chromePage(opts: { cloud?: boolean; pin?: string; clock?: FakeClock; quality?: QualityFn } = {}) {
+/**
+ * A Chrome page whose model is `available` at the probe, with a cloud key
+ * unless `cloud` is false. `prep` is the default (`'sequential'`) unless the
+ * case gives one: `prep: 'off'` turns the warm-up off.
+ */
+async function chromePage(
+  opts: { cloud?: boolean; pin?: string; clock?: FakeClock; quality?: QualityFn; prep?: AiRouterOptions['prep'] } = {},
+) {
   asGoogleChrome();
   const local = [freshEngine()];
   const availability = await probeBrowser({ local });
@@ -106,7 +113,11 @@ async function chromePage(opts: { cloud?: boolean; pin?: string; clock?: FakeClo
     opts.cloud === false ? { local } : { anthropic: { apiKey: 'sk-test', fetch: endpoint.fetch }, local };
   const r = aiRouter(
     { providers, ...(opts.pin !== undefined && { pin: opts.pin }), ...(opts.quality && { quality: opts.quality }) },
-    { availability, prep: 'off', ...(opts.clock !== undefined && { internals: { clock: opts.clock } }) },
+    {
+      availability,
+      ...(opts.prep !== undefined && { prep: opts.prep }),
+      ...(opts.clock !== undefined && { internals: { clock: opts.clock } }),
+    },
   );
   const upgrades: string[] = [];
   const prepErrors: PrepErrorEvent[] = [];
@@ -621,5 +632,79 @@ describe('controls whose calls the built-in model serves during the warm-up', ()
     await settle();
     expect(page.r.control.current.get()).toMatchObject({ id: NANO, degraded: false });
     expect(page.r.control.candidates.get().find((c) => c.id === NANO)?.available).toBe(true);
+  });
+});
+
+describe("prep: 'off' turns the warm-up off", () => {
+  it('no session at router creation; call 1 goes to the built-in model and waits for its first session; no upgrade', async () => {
+    const stub = slowFirstSession();
+    const page = await chromePage({ prep: 'off' });
+    await settle();
+    expect(stub.asked.create).toBe(0);
+    expect(page.r.control.current.get()).toMatchObject({ id: NANO, local: true, degraded: false });
+
+    page.starts.length = 0;
+    const first = page.r.model.doGenerate(call);
+    // The call waits for the slow first session, and the cloud is not tried.
+    expect((await outcome(first)).state).toBe('pending');
+    expect(stub.asked.create).toBe(1);
+    expect(page.starts).toEqual([NANO]);
+
+    stub.release();
+    const result = await first;
+    expect(result.content).toEqual([{ type: 'text', text: 'from the built-in model' }]);
+    expect(page.starts).toEqual([NANO]);
+    await settle();
+    expect(page.upgrades).toEqual([]);
+    expect(page.prepSlow).toEqual([]);
+  });
+
+  for (const prep of ['sequential', 'concurrent'] as const) {
+    it(`with prep: '${prep}', the warm-up still starts when the router is made, and the cloud answers meanwhile`, async () => {
+      const stub = slowFirstSession();
+      const page = await chromePage({ prep });
+      await settle();
+      expect(stub.asked.create).toBe(1);
+      expect((await generate(page)).tried).toEqual([SONNET]);
+      stub.release();
+      await settle();
+      expect(page.upgrades).toEqual([`${SONNET} -> ${NANO}`]);
+    });
+  }
+
+  it('a connection that the router reads as constrained resolves prep to off, and so starts no warm-up', async () => {
+    const stub = slowFirstSession();
+    Object.defineProperty(globalThis.navigator, 'connection', {
+      configurable: true,
+      value: Object.assign(new EventTarget(), { effectiveType: '2g', saveData: false }),
+    });
+    await chromePage();
+    await settle();
+    expect(stub.asked.create).toBe(0);
+  });
+
+  it('the same connection with respectsConnection: false keeps the warm-up', async () => {
+    const stub = slowFirstSession();
+    Object.defineProperty(globalThis.navigator, 'connection', {
+      configurable: true,
+      value: Object.assign(new EventTarget(), { effectiveType: '2g', saveData: false }),
+    });
+    await chromePage({ prep: { respectsConnection: false } });
+    await settle();
+    expect(stub.asked.create).toBe(1);
+  });
+
+  it('a with() child of a router with prep: off has no warm-up to wait for: a child pinned to the model opens its own session', async () => {
+    const stub = slowFirstSession();
+    const page = await chromePage({ prep: 'off' });
+    const child = page.r.control.with({ pin: NANO });
+    await settle();
+    expect(stub.asked.create).toBe(0);
+    const pending = child.model.doGenerate(call);
+    expect((await outcome(pending)).state).toBe('pending');
+    expect(stub.asked.create).toBe(1);
+    stub.release();
+    expect((await pending).content).toEqual([{ type: 'text', text: 'from the built-in model' }]);
+    expect(page.upgrades).toEqual([]);
   });
 });

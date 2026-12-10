@@ -197,11 +197,8 @@ describe('a Chrome page whose model is `downloadable`, with a cloud key', () => 
 });
 
 describe('a Chrome page whose model is `available`, with a cloud key', () => {
-  it('the built-in model ranks first, and the cloud is current while it warms up', async () => {
-    // The `create()` of this stub never ends, so the warm-up never ends
-    // (docs/lanes/nano-warm.md). The router asks for one session, and the
-    // cloud stays current.
-    const stub = stubLanguageModel(() => Promise.resolve('available'));
+  it('the built-in model is the first candidate, as before', async () => {
+    stubLanguageModel(() => Promise.resolve('available'));
     asGoogleChrome();
     const endpoint = anthropicEndpoint();
     const local = [freshEngine()];
@@ -210,10 +207,8 @@ describe('a Chrome page whose model is `available`, with a cloud key', () => {
       { providers: { anthropic: { apiKey: 'sk-test', fetch: endpoint.fetch }, local } },
       { availability, prep: 'off' },
     );
-    expect(r.control.candidates.get()[0]).toMatchObject({ id: NANO, available: false });
-    for (let i = 0; i < 10; i++) await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(stub.asked.create).toBe(1);
-    expect(r.control.current.get().id).toBe(SONNET);
+    expect(r.control.current.get().id).toBe(NANO);
+    expect(r.control.candidates.get()[0]?.id).toBe(NANO);
   });
 });
 

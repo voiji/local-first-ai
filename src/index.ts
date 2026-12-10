@@ -300,6 +300,8 @@ export interface AiRouterOptions {
    *     `'concurrent'` — prep starts immediately on the first call.
    *       Trades bandwidth/memory for a faster upgrade.
    *     `'off'` — prep disabled. `control.warm()` becomes a no-op.
+   *       The warm-up of the built-in model is off too: a call that
+   *       goes to it waits for its first session.
    *
    *   Object form (power-user / test escape hatch):
    *     `{ mode?, budgetMs?, respectsConnection? }`
@@ -677,16 +679,23 @@ export function aiRouter(input: Config, opts: AiRouterOptions = {}): { model: La
     });
   }
 
-  const warmUp = startWarmUp(
-    resolved,
-    liveAvailability,
-    rootConfig,
-    rootScore,
-    (e) => resolveModel(builders, e, prepBuildCtx),
-    events,
-    health,
-    clock,
-  );
+  // `prep: 'off'` turns every background task off, the warm-up included. The
+  // mode is the resolved one, so a constrained connection turns it off too.
+  // The root makes the warm-up, and `with()` takes no `prep`: a child shares
+  // the root's warm-up, or its absence, through `ctx`.
+  const warmUp =
+    prepMode === 'off'
+      ? undefined
+      : startWarmUp(
+          resolved,
+          liveAvailability,
+          rootConfig,
+          rootScore,
+          (e) => resolveModel(builders, e, prepBuildCtx),
+          events,
+          health,
+          clock,
+        );
 
   const ctx: RouterCtx = {
     resolved,
@@ -790,7 +799,10 @@ function askBuiltInsBeforeEachCall(model: LanguageModelV4, ctx: RouterCtx): Lang
  * Chrome reported `available`, so it asks for no download. With no eligible
  * cloud model there is nothing better to answer meanwhile, so no warm-up
  * starts and a call waits for the model, as before. Nor does one start for a
- * router pinned to another model: it never calls this one.
+ * router pinned to another model: it never calls this one. Nor does one start
+ * when the resolved prep mode is `'off'`, given or set by a constrained
+ * connection: the first call then goes to the model and waits for its first
+ * session, as before.
  *
  * A warm-up that fails fires `prep-error` (`final: true`, it is not tried
  * again), and the model is no longer cold. The failure follows the rule of a

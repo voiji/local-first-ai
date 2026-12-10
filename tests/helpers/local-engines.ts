@@ -73,7 +73,8 @@ export const RESOLVED_WEBLLM_PACKAGES: WebllmPackages = {
 /**
  * A model of the built-in engine that answers at once. A router with a cloud
  * model warms the built-in model up when it is made (`startWarmUp` in
- * src/index.ts), and the cloud answers until the warm-up ends. The page's own
+ * src/index.ts), unless its prep mode is `'off'`, and the cloud answers until
+ * the warm-up ends. The page's own
  * engine has no Chrome here, so its warm-up fails and the engine then
  * remembers the model as away, for every later case that uses the engine.
  * A case that needs the built-in model to answer next to a cloud model uses
