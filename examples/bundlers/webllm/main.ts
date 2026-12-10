@@ -1,6 +1,8 @@
 /**
  * A browser application that imports `ai-router` and `ai-router/webllm` the
- * way README.md shows, with no cloud key.
+ * way README.md shows, with no cloud key. `scripts/check-bundlers.mjs` bundles
+ * it with esbuild and with Vite in `bun run ci`. A person runs it in Google
+ * Chrome with `scripts/measure/bundle-page.mjs`.
  *
  * The call is pinned to the smallest WebLLM row of the catalog, so the page
  * downloads 198 MB once and answers from the device.
