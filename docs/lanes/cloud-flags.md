@@ -87,7 +87,7 @@ So the key works and the request is valid. The three failures are about these mo
 
 ## Verification
 
-`bun run ci` on the final head: see the closing line of the handoff of this lane. On `7b91904` it printed `1973 pass`, `0 fail`, `Ran 1973 tests across 99 files`.
+`bun run ci` exited 0 on `7b91904` and on `b1a12ec`, the commit before this line. Both runs printed `1973 pass`, `0 fail`, `Ran 1973 tests across 99 files`. Biome printed `Checked 262 files`. `check-review-undone` printed 0 undisposed items, and `check-lane-pending` printed no markers. This lane ran no browser.
 
 ## Deviations from the brief
 
