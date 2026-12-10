@@ -36,7 +36,7 @@
  *   HANDOVER_PROVIDER=<name>  groq (default), cerebras or openrouter.
  *   HANDOVER_HEADED=1         headed Chrome. Headless Chrome 158 names `Google Chrome` in its
  *                             brand list, and the probe reads the list first, so headless runs
- *                             read `browserBrand: 'chrome'` (all six runs of 2026-12-10 were
+ *                             read `browserBrand: 'chrome'` (every run of 2026-12-10 was
  *                             headless). This switch matters only where the probe falls back to
  *                             the user agent, which says `HeadlessChrome` in headless mode.
  *   HANDOVER_OUT=<file>       also append the report as one JSON line.
@@ -86,6 +86,8 @@ if (existsSync(PROFILE)) throw new Error(`HANDOVER_PROFILE exists: ${PROFILE}. A
 const HEADED = process.env.HANDOVER_HEADED === '1';
 const DOWNLOAD_TIMEOUT_MS = Number(process.env.HANDOVER_DOWNLOAD_TIMEOUT_S ?? 1800) * 1000;
 const IDLE_MS = Number(process.env.HANDOVER_IDLE_S ?? 30) * 1000;
+/** The limit of the second `waitForPrep`. A kept outcome comes back far sooner; a lost one is `timeout`. */
+const KEPT_WAIT_MS = 5000;
 const ORIGIN = `http://localhost:${PORT}`;
 /** The session token of the page. The proxy accepts it and nothing else. */
 const TOKEN = `handover-session-${crypto.randomUUID()}`;
@@ -315,11 +317,16 @@ async function main(): Promise<void> {
       ? await page.evaluate((ms) => window.__handover?.waitForPrep(ms) ?? 'no page', DOWNLOAD_TIMEOUT_MS)
       : await page.evaluate((ms) => window.__handover?.waitForPrep(ms) ?? 'no page', IDLE_MS);
     const prepMs = Date.now() - prepStarted;
+    // A second wait after the outcome: the page keeps the first outcome, so this resolves at once.
+    const againStarted = Date.now();
+    const again = await page.evaluate((ms) => window.__handover?.waitForPrep(ms) ?? 'no page', KEPT_WAIT_MS);
+    const againMs = Date.now() - againStarted;
     const storageAfter = await page.evaluate(() => window.__handover?.storage() ?? null);
     const afterPrep = await state();
     report.prep = {
       outcome,
       waitedMs: prepMs,
+      again: { outcome: again, waitedMs: againMs },
       storageBefore,
       storageAfter,
       downloadedMB:
@@ -346,6 +353,11 @@ async function main(): Promise<void> {
         );
         check('a download starts after call 1', deferred.length === 1, JSON.stringify(deferred));
         check('upgrade fires', outcome.startsWith('upgrade'), outcome);
+        check(
+          'a later waitForPrep returns the kept outcome at once',
+          again === outcome && againMs < KEPT_WAIT_MS / 5,
+          `${again} after ${againMs} ms`,
+        );
         check('call 2 is answered on the device', isLocal(call2.answeredBy), String(call2.answeredBy));
         break;
       case 'nano':
@@ -374,12 +386,26 @@ async function main(): Promise<void> {
         check('a download starts after call 1', deferred.length === 1, JSON.stringify(deferred));
         check('upgrade fires', outcome.startsWith('upgrade'), outcome);
         check(
+          'a later waitForPrep returns the kept outcome at once',
+          again === outcome && againMs < KEPT_WAIT_MS / 5,
+          `${again} after ${againMs} ms`,
+        );
+        check(
           'call 2 is answered by a WebLLM model',
           call2.answeredBy?.startsWith('webllm/') === true,
           String(call2.answeredBy),
         );
         break;
-      case 'small-device':
+      case 'small-device': {
+        const snap = v.safeParse(
+          v.object({ device: v.looseObject({ memoryGB: v.number(), tabBudgetMB: v.number() }) }),
+          afterCall2.log.find((e) => e.kind === 'snapshot')?.data,
+        );
+        check(
+          'the snapshot holds 8 GB and the budget the probe derives from it',
+          snap.success && snap.output.device.memoryGB === 8 && snap.output.device.tabBudgetMB === 4096,
+          snap.success ? JSON.stringify(snap.output.device) : 'no snapshot',
+        );
         check(
           'call 1 is answered by the cloud',
           call1.answeredBy !== null && !isLocal(call1.answeredBy),
@@ -396,6 +422,7 @@ async function main(): Promise<void> {
           String(call2.answeredBy),
         );
         break;
+      }
     }
   } finally {
     report.checks = checks;
