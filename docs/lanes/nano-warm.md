@@ -90,7 +90,7 @@ The warm-up rejects, `prep-error` fires with the id of the built-in row and `fin
 
 Each case below asserted that Nano answers at once with a cloud key. The owner's decision changes that.
 
-- `tests/nano-above-floor.test.ts`: the engines are `warmPromptApi`. The first case checks the cloud at construction and Nano after the warm-up. The cases with no download now expect one `upgrade`, from the cloud to Nano (`WARM`), where they expected none. The `'quality'` case at 32 GB expects `WARM` before the upgrade to Qwen3.5-4B. One case has a model that went away after the probe. In that case the warm-up now fails with a final `prep-error`, and the cloud answers each call. Before, Nano was tried by the first call and again after a 30 s cooldown. A failed warm-up marks no health and is not tried again.
+- `tests/nano-above-floor.test.ts`: the engines are `warmPromptApi`. The first case checks the cloud at construction and Nano after the warm-up. The cases with no download now expect one `upgrade`, from the cloud to Nano (`WARM`), where they expected none. The `'quality'` case at 32 GB expects `WARM` before the upgrade to Qwen3.5-4B. One case has a model that went away after the probe. In rounds 1 and 2, the warm-up failed with a final `prep-error`, and the cloud answered each call. Round 3 restored this case to its text at `993bf56`: Nano is tried by the first call and again after a 30 s cooldown.
 - `tests/built-in-goes-away.test.ts`: `chromePage` waits for the warm-up and checks its `upgrade`. Three counts of `create()` grow by one, the session of the warm-up.
 - `tests/prompt-api-availability.test.ts`: "the built-in model is the first candidate, as before" is now "ranks first, and the cloud is current while it warms up". The stub never ends `create()`.
 - `tests/built-in-row-per-browser.test.ts`: two cases wait for the warm-up. The first checks the cloud before it.
@@ -157,7 +157,7 @@ A review of the source found six defects and confirmed each one with a probe tes
    - The limit: `WARM_UP_LIMIT_MS`, 60 s, the same as `DEFAULT_LOCAL_STALL_MS`. A WebLLM load past its budget fires `prep-slow` and goes on (`createPrepare`), so the warm-up does the same. `prep-slow` fires once, with `target` and `elapsedMs`. Then `ended` settles, and pinned calls stop waiting and open their own session. The warm-up goes on, and the model stays cold until it ends. A late end makes the model serve, with one `upgrade`. The timer is the clock of the router (`timerOf`, now exported from `src/streaming.ts`), and it is cancelled when the warm-up ends.
    - Tests: "a call pinned to the built-in model can be aborted during the warm-up" (four cases) and "a warm-up that still runs after 60 s" (three cases, a fake clock).
 2. A model that was away during the warm-up never served again for that router.
-   - Fix: the smaller of the two changes. Every end of the warm-up clears `cold`, a failure too, and runs `refresh`. Then the existing logic decides. A refusal leaves the model away until `askBuiltInsBeforeEachCall` finds it `available`. Another failure leaves the next call to try it, as before the warm-up. The warm-up marks no health.
+   - Fix: wider than the brief asked. See "Deviation in defect 2" below. Every end of the warm-up clears `cold`, a failure too, and runs `refresh`. Then the existing logic decides. A refusal leaves the model away until `askBuiltInsBeforeEachCall` finds it `available`. Another failure leaves the next call to try it, as before the warm-up. The warm-up marks no health.
    - The oracle: the 30 s case of `tests/nano-above-floor.test.ts` is back to its text at `993bf56`, and it passes.
    - A consequence: after a failure that is not a refusal, `refresh` moves `control.current` to the built-in model and fires `upgrade`, right after `prep-error`. The failed-warm-up case of `tests/nano-warm.test.ts` holds it. That case was rewritten, because its old oracle said the model stays cold.
    - Tests: "a built-in model that is away during the warm-up" and the failed-warm-up case.
@@ -176,15 +176,27 @@ A review of the source found six defects and confirmed each one with a probe tes
    - README.md:7 now gives its conditions: four runs on one Mac with Chrome 158, 24 s to 33 s. The brief asked for three runs. The real run of this round gave 33 s, so the range now names four.
    - Tests: "controls whose calls the built-in model serves during the warm-up" (two cases).
 
+### Deviation in defect 2
+
+The brief asked to clear `cold` when the warm-up fails with a local refusal (`isLocalRefusal`). The fix clears it at every failure. The reason: `isLocalRefusal` is false for the `LoadSettingError` of the 30 s case of `tests/nano-above-floor.test.ts` (`@browser-ai/core` throws it when `availability()` answers `unavailable`). With the refusal-only fix, that warm-up keeps the model cold, and the oracle of `993bf56` stays false. With this fix it is true again. `BuiltInModelNotReadyError` is a local refusal, so probe B passes with either fix.
+
+The cost: after a failure that is not a refusal, with a cloud key, the next call goes to the built-in model first. If Chrome's model is not loaded, that call waits for a cold `create()`, the wait that this lane removes. No session is kept after a failed warm-up, so the wait can come back after an idle time. `upgrade` also fires right after `prep-error`.
+
+To narrow it to the brief's fix: in `startWarmUp`, the failure handler calls `end()`, which clears `cold`. Clear `cold` there only when `isLocalRefusal(err)` is true. Then two cases flip: the 30 s case of `tests/nano-above-floor.test.ts`, and the failed-warm-up case of `tests/nano-warm.test.ts`. Commit `1739169` holds four of the six fixes, so this decision cannot be reverted alone. The board row below names it.
+
 Not changed: `prep: 'off'` does not turn the warm-up off. The owner decides. See "Needs a human".
 
 Probe F of the review (a `quality` override that puts a cloud model above the built-in model) is not a case. The probe printed the built-in model first in the ranking, so it did not reach the case it was named for, and it found no defect.
 
 ### Verification of round 3
 
-- `bun run ci` at `77d9b9f`: exit 0. 2002 pass, 0 fail, of 2002 tests in 100 files. The later commits change docs and the run log only.
-- `bash scripts/e2e-full.sh` at `59d4f78`: exit 0. 15 passed, 0 failed, 8 skipped, of 23. The run stamped `59d4f78`.
-- Stryker, with the source of `1739169` (the source is the same at the head):
+- `bun run ci` at `f292a22`: exit 0. 2002 pass, 0 fail, of 2002 tests in 100 files. An earlier run at `77d9b9f` had the same counts.
+- `bash scripts/e2e-full.sh` at `f292a22`: exit 0. 15 passed, 0 failed, 8 skipped, of 23. The run stamped `f292a22`. An earlier run at `59d4f78` had the same counts.
+- Stryker on the comment-only change of `f292a22`'s parent (`src/router.ts`, `src/events.ts`):
+  - `src/router.ts`: 245 mutants, 242 killed, 3 survived. The baseline is 3.
+  - `src/events.ts`: 27 mutants, 27 killed, 0 survived. The baseline is 0.
+- `bun run gates` at `3e6fb85`: exit 1, at the row `mutation-score`. That row says that the baseline of `scripts/mutation-baseline.json` is stale: 12 files in the scope changed since `717cc4b`. It was stale already at the base `993bf56`, where 16 files under `src/` differ from `717cc4b`. The baseline file is outside the file list of this round. Its rows before it passed (`board-sync` is a bypass on a lane branch). The rows after it did not run, and the run stopped the unit tests that ran beside it.
+- Stryker, with the source of `1739169` (the warm-up code is the same at the head):
   - `src/index.ts`: 729 mutants, 680 killed, 49 survived. The baseline is 49.
   - `src/signal.ts`: 19 mutants, 19 killed, 0 survived. The baseline is 0.
   - `src/streaming.ts`: 693 mutants, 639 killed, 4 timed out, 50 survived. The baseline is 50. Its change is one `export` and a narrower parameter type.
@@ -228,7 +240,8 @@ This lane writes no board row.
 
 - (Round 1 owed a row for "a failed warm-up is not tried again, and the cloud answers until the page reloads". Round 3 fixed the cost of that row: after a failure the router counts the built-in model as it does with no warm-up. The row is no longer owed.)
 - New row: `prep: 'off'` does not turn the warm-up of the built-in model off. Default: as today, the warm-up runs with any `prep`. Cost: a page that turned background work off still opens a Chrome session and keeps it for the life of the router. Condition: `human` (the owner decides whether `prep: 'off'` or a new option turns the warm-up off).
-- New row: after a warm-up that fails with an error that is not a refusal, `upgrade` fires to the built-in model right after `prep-error`. Default: as today. Cost: a page that shows `upgrade` as "the device model is ready" shows that after a failure, and the next call tries the model and can fail again. Condition: `human` (the owner decides whether a failed warm-up marks health, which keeps the model out for the 30 s cooldown and makes the 30 s case of `tests/nano-above-floor.test.ts` false).
+- New row: after a warm-up that fails with an error that is not a refusal, the router counts the built-in model at once, and `upgrade` fires right after `prep-error`. Default: as today. Cost: with a cloud key, the next call goes to the built-in model first and can wait for a cold `create()` (13 s to 22 s), the wait that the warm-up removes. No session is kept after a failed warm-up, so the wait can come back after an idle time. A page that shows `upgrade` as "the device model is ready" shows it after a failure. Condition: `human` (the owner decides between this and the refusal-only fix of the brief, or a health mark at a failed warm-up. Both make the 30 s case of `tests/nano-above-floor.test.ts` false. See "Deviation in defect 2").
+- New row: the mutation baseline (`scripts/mutation-baseline.json`) is stale since `717cc4b`, and `bun run gates` fails at `mutation-score`. Default: the merge to main runs `bun run mutation` and writes the baseline. Cost: no gate holds the mutation counts of 12 files. Condition: `bun run gates` passes the row `mutation-score`.
 - New row: `examples/quickstart.ts:50` gives "about 25 s" with no conditions. Default: as today. Cost: a reader takes one machine's number as a general one. Condition: `examples/quickstart.ts` says on how many runs, on which machine and in which Chrome its warm-up time was measured.
 - New row: the first `availability()` of the probe takes up to 28 s in a Chrome that just started, and call 1 waits behind it. Default: as today. Cost: the first answer of the page can wait as long as before this lane, in the probe and not in the call. Condition: `human` (the owner decides whether the probe gets a time limit for the Prompt API).
 - New row: the session of the warm-up holds Nano in memory for the life of the router. Default: as today. Cost: GPU memory of Chrome's model while the page does not call. Condition: `human`.
