@@ -200,7 +200,7 @@ describe('a Chrome page whose model is `available`, with a cloud key', () => {
  */
 describe('a call that reaches the built-in model while Chrome reports it not `available`', () => {
   /** Rejects if the call is still running after one second: the call waits for the download. */
-  const withinASecond = <T>(p: Promise<T>): Promise<T> =>
+  const withinASecond = <T>(p: PromiseLike<T>): Promise<T> =>
     Promise.race([p, new Promise<never>((_, reject) => setTimeout(() => reject(new Error('the call waited')), 1000))]);
 
   for (const state of ['downloadable', 'downloading', 'unavailable']) {
