@@ -29,6 +29,7 @@ import { promptApi, webllm, withBuilder } from './helpers/local-engines';
 const NANO = 'prompt-api/text';
 const SONNET = 'anthropic/claude-sonnet-5-5';
 const QWEN_08B = 'webllm/Qwen3.5-0.8B-q4f16_1-MLC';
+const QWEN_2B = 'webllm/Qwen3.5-2B-q4f16_1-MLC';
 const MIB = 1024 * 1024;
 
 const usage: LanguageModelV4Usage = {
@@ -146,5 +147,54 @@ describe('the same defect on a WebLLM row: Qwen3.5-0.8B states 4096 tokens', () 
   it('a prompt of 5000 tokens skips it: the cloud answers first', async () => {
     const { model, control } = build();
     expect(await attempts(model, control, 5000)).toEqual([SONNET]);
+  });
+});
+
+/**
+ * The owner decided on 2026-12-10: on a page with only local engines, a
+ * prompt above the window of Nano skips Nano, and the call can load a WebLLM
+ * model inside the call, as the first call of a local-only page does when no
+ * model is cached. The call does not fail for want of a model on the device.
+ */
+describe('Chrome with Nano available and no cloud provider: a prompt above the window of Nano', () => {
+  const chrome: AvailabilitySnapshot = {
+    device: { hasGPU: true, gpuMaxBuffer: 4096 * MIB, memoryGB: 16, tabBudgetMB: 8192, browserBrand: 'chrome' },
+    cachedModels: new Set<ModelId>(),
+    promptApi: true,
+  };
+  const build = () => {
+    const loads: string[] = [];
+    const r = aiRouter(
+      {
+        providers: {
+          local: [
+            withBuilder(promptApi, { languageModel: () => answering }),
+            withBuilder(webllm, {
+              languageModel: (suffix) => {
+                loads.push(`webllm/${suffix}`);
+                return answering;
+              },
+            }),
+          ],
+        },
+      },
+      { availability: chrome, prep: 'off' },
+    );
+    return { r, loads };
+  };
+
+  it('a prompt of 4000 tokens goes to Nano', async () => {
+    const { r, loads } = build();
+    expect(await attempts(r.model, r.control, 4000)).toEqual([NANO]);
+    expect(loads).toEqual([]);
+  });
+
+  it('a prompt of 5000 tokens skips Nano and loads a WebLLM model whose window takes it, inside the call', async () => {
+    const { r, loads } = build();
+    // Qwen3.5-2B is the first WebLLM row of the ranking that fits 8192 MB,
+    // and its window (8192) takes the prompt. Nothing is cached, so the call
+    // builds it, which in a page downloads it.
+    expect(await attempts(r.model, r.control, 5000)).toEqual([QWEN_2B]);
+    expect(loads).toEqual([QWEN_2B]);
   });
 });
