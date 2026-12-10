@@ -47,9 +47,10 @@ for await (const chunk of result.textStream) write(chunk);
 //
 // In Google Chrome with its built-in model (Gemini Nano, quality 0.67) ready
 // on the device, the router warms that model up in the background when it
-// is made, about 25 s in Chrome 158. The cloud answers until the warm-up
-// ends. Then the built-in model answers calls without tools, images or a
-// prompt above 4000 tokens. Otherwise the cloud answers first. In Chrome
+// is made. In four runs on one Mac with Chrome 158, the warm-up took 24 s to
+// 33 s. The cloud answers until the warm-up ends. Then the built-in model
+// answers calls without tools, images or a prompt above 4000 tokens.
+// Otherwise the cloud answers first. In Chrome
 // with WebGPU, on a device with enough memory, the router then downloads a
 // local model in the background, and later calls are answered on the
 // device. "What happens today" in README.md names the model for each
