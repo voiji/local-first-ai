@@ -50,7 +50,7 @@ What these numbers are and are not:
 - The Qwen3.5 rows need `@mlc-ai/web-llm` 0.2.83 or later. Older versions do not hold these builds.
 - No transformers.js row reaches the 2B step. A device without WebGPU stays on the cloud by default.
 
-The built-in row is `prompt-api/text`, with quality 0.67 and `qualitySource: 'estimated'`. Gemini Nano in Chrome has no version and no published score. The owner set the number on 2026-12-09 from an eval (`docs/lanes/nano-eval.md`):
+The built-in row is `prompt-api/text`, with `qualitySource: 'estimated'`. In Google Chrome its quality is 0.67, and in every other browser it is 0.4 (see the rule below). Gemini Nano in Chrome has no version and no published score. The owner set the number on 2026-12-09 from an eval (`docs/lanes/nano-eval.md`):
 
 - The eval asked 280 MMLU-Pro questions, 20 from each category, in Chrome 158 on one Mac. Nano answered 100 (35.7%).
 - Two calibration models answered the same questions as the router serves them: Qwen3.5-2B 83 (29.6%) and Phi-4-mini 86 (30.7%). Their published scores are 0.553 and 0.528.
@@ -59,14 +59,16 @@ The built-in row is `prompt-api/text`, with quality 0.67 and `qualitySource: 'es
 
 The number is above the default floor. So the built-in model serves beside a cloud provider, and it ranks above Qwen3.5-2B (0.55) and Phi-4-mini (0.53). Chrome chooses the Nano build from the device and can update it without notice. The eval holds for `v3Nano` 2025.06.30.1229 only.
 
-Edge has the same `LanguageModel` global with another model, Phi Silica. Nobody measured that model, so in Edge the row keeps 0.4, its number before the eval. That is below the floor: with a cloud provider, the cloud answers in Edge. The split works like this:
+The number 0.67 is for Google Chrome only, by the owner's decision of 2026-12-10. Other browsers can have the same `LanguageModel` global with another model: Edge serves Phi Silica, and nobody knows what Opera, Brave, Vivaldi or Samsung Internet serve. Nobody measured those models. So the rule is an allowlist:
 
-- The device probe sets `browserBrand: 'edge'` when the user agent names Edge (`classifyBrowserBrand` in `src/probes/device.ts`).
-- `aiRouter` puts the row of that browser into its registry (`promptApiRowFor` in `src/adapters/local-catalogs.ts`). The id stays `prompt-api/text`.
-- The `qualityRef` of each row names its browser and its model.
-- Every other Chromium browser reads as Chrome and gets 0.67.
+- The catalog row holds 0.4, the number before the eval. That is below the floor: with a cloud provider, the cloud answers.
+- The device probe sets `browserBrand: 'chrome'` only when it identifies Google Chrome (`readBrowserBrand` in `src/probes/device.ts`).
+- `aiRouter` then puts the row of Google Chrome, 0.67, into its registry (`promptApiRowFor` in `src/adapters/local-catalogs.ts`). The id stays `prompt-api/text`.
+- Every other case reads the catalog row: Edge, Opera, Brave, Vivaldi, Samsung Internet, a plain Chromium, and a snapshot built by hand with no brand.
 
-To change the number of Edge, measure Phi Silica as `docs/lanes/nano-eval.md` measured Gemini Nano, and edit the Edge row.
+The probe reads the brand list of `navigator.userAgentData` first. The list names Google Chrome only in Chrome, and each other browser names itself or names Chromium only. When the browser has a list, the list decides, also when it does not name Google Chrome. The user agent decides only where there is no list. It names Edge, Opera, Samsung Internet and some others by a token of their own, but Brave, Vivaldi and many Chromium builds send the user agent of Chrome unchanged. So without a list, those browsers read as Chrome. Chrome has the list in a secure context (HTTPS or `localhost`).
+
+To give another browser a number of its own, measure its model as `docs/lanes/nano-eval.md` measured Gemini Nano, and add a brand and a row for it.
 
 ### Cloud rows
 
@@ -139,17 +141,25 @@ With the default floor, five local rows pass:
 
 | Row | Quality | `sizeMB` | `vramMB` | `peakMemoryMB` | `contextWindow` |
 |---|---|---|---|---|---|
-| `prompt-api/text` (Chrome) | 0.67 (estimated) | 0 | 0 | none | 4000 |
+| `prompt-api/text` (Google Chrome) | 0.67 (estimated) | 0 | 0 | none | 4000 |
 | `webllm/Qwen3.5-2B-q4f16_1-MLC` | 0.55 | 1032 | 2245 | 4324 (measured) | 8192 |
 | `webllm/Phi-4-mini-instruct-q4f16_1-MLC` | 0.53 | 2079 | 3438 | 8894 | 16384 |
 | `webllm/Qwen3.5-4B-q4f16_1-MLC` | 0.79 | 2280 | 3868 | 9534 | 16384 |
 | `webllm/Qwen3.5-9B-q4f16_1-MLC` | 0.83 | 4827 | 6433 | 15638 | 16384 |
 
-Every other local row is below the floor: the two other WebLLM rows, both transformers.js rows, and the built-in row in Edge (0.4).
+Every other local row is below the floor: the two other WebLLM rows, both transformers.js rows, and the built-in row in every browser that is not Google Chrome (0.4).
 
 ### Which device gets a local model above the floor
 
-Chrome with its built-in model on the device answers every call with that model, the first call included, on any device. The built-in row is tier 0 in the ranking, above the cloud. It has no `peakMemoryMB`, so the memory gate passes it. Chrome decides on which device Gemini Nano runs.
+Google Chrome with its built-in model on the device answers calls with that model, the first call included, on any device. The built-in row is tier 0 in the ranking, above the cloud. It has no `peakMemoryMB`, so the memory gate passes it. Chrome decides on which device Gemini Nano runs.
+
+The built-in model does not answer these calls:
+
+- A call with tools. The row states no tools.
+- A call with an image or audio. The row states no vision.
+- A prompt above 4000 tokens, the window of the row.
+
+With a cloud provider, the cloud answers them. With only local engines, see the window rule below.
 
 The router counts the built-in model only when `LanguageModel.availability()` answers `available` (`isSupported` in `src/adapters/prompt-api.ts`). In the nano-eval lane, Chrome 158 had the global with the states `unavailable` and `downloadable`. The rules:
 
@@ -157,9 +167,15 @@ The router counts the built-in model only when `LanguageModel.availability()` an
 - `downloadable` or `downloading`: the cloud answers. In these states `LanguageModel.create()` waits for a download of about 4 GB, so the router opens no session. It does not start the download either: Chrome starts it only from a page that has had a user gesture, and the page can do that. A call that reaches the model anyway, because it is pinned or because its snapshot was built by hand, asks Chrome again and fails at once. The attempt error is a `LocalEngineUnusableError` whose `name` is `BuiltInModelNotReadyError`.
 - `unavailable`, or an answer the router does not know: the built-in model does not serve.
 
-A router reads the state once, from the snapshot it is built with. After the download ends, a new probe and a new router see the model. If the model goes away after the probe, a call fails on it, the router calls the cloud, and the built-in model is skipped for 30 seconds.
+A router built from a snapshot that says `false` does not ask again. After the download ends, a new probe and a new router see the model.
+
+The model can also go away after a probe that saw it `available`. Then the next call that reaches it asks Chrome, fails at once, and the router calls the next candidate, for example the cloud. That failure marks no health, so no cooldown applies. The engine remembers the state, and from then on its row reads as unable to serve: calls do not try it, and `control.current` names the next model. Before each call while the model is away, the router asks Chrome again (`isSupported`). The call after Chrome reports `available` goes to the model again, and `control` fires `upgrade`. While the model is ready, the router asks once per call, at the call, and `@browser-ai/core` asks once more before it opens the session. While the model is away, the router asks once per call, before the call routes.
+
+A router whose model went away does not start a background download. It chose its download targets when it was built, against the model that answered then (`pickPrepTargets` in `src/prep-targets.ts`), and with the defaults there were none. Such a page uses the cloud until the model comes back.
 
 A prompt above the `contextWindow` of a local row skips that row (`fitsContextWindow` in `src/router.ts`). The built-in row states 4000 tokens, and the WebLLM 0.8B row 4096. The router counts the prompt only, at four characters per token. Before 2026-12-10 nothing compared the prompt with the window: the memory gate passed the built-in row, which has no `peakMemoryMB`, and only a prompt above 8000 tokens dropped a row by context.
+
+On a page with only local engines, a prompt above the window of the built-in model skips that model. The call can then load a WebLLM model inside the call, as the first call of a local-only page does when no model is in the cache. On a device that reports 16 GB, that is `webllm/Qwen3.5-2B-q4f16_1-MLC` (window 8192), and the call waits for its download. The owner decided on 2026-12-10 to keep this. `tests/context-window.test.ts` states the case.
 
 On a device where the built-in model answers, no WebLLM model downloads with the default `localPreference: 'latency'`. A background download needs a target that, once in the cache, ranks above the model that answers now (`pickPrepTargets` in `src/prep-targets.ts`). Tier 0 ranks above every cached WebLLM model. With `'quality'`, a WebLLM row above 0.67 downloads: Qwen3.5-4B (0.79) and Qwen3.5-9B (0.83), where they fit.
 
@@ -173,7 +189,7 @@ The memory gate (`src/memory-budget.ts`) gives a page half of the device memory 
 - A device that reports 32 GB downloads `webllm/Qwen3.5-4B-q4f16_1-MLC` (2280 MB), the best model that passes the gates there. Seen in Chrome 158 on a Mac with 32 GB: `upgrade` after 51 s, and the next answer came from the 4B model with no thinking text.
 - A device that reports 8 GB, a browser that reports no memory, and Safari stay on the cloud. Chrome with its built-in model is the exception. The owner decided on 2026-12-09 that this stays so for 1.0 and that the page keeps half of the device memory.
 
-On a Chrome device with the built-in model, the background download still runs: `webllm/Qwen3.5-2B-q4f16_1-MLC` on 16 GB, `webllm/Qwen3.5-4B-q4f16_1-MLC` on 32 GB. The choice of the download (`pickPrepTargets` in `src/prep-targets.ts`) leaves the built-in row out and does not compare a target with it. With the default `localPreference: 'latency'`, the built-in model ranks above a cached WebLLM model, so the downloaded model does not serve. With `localPreference: 'quality'`, the 4B model (0.79) serves after its download, and the 2B model (0.55) does not. `tests/nano-above-floor.test.ts` states each case.
+On a Chrome device where the built-in model answers, these downloads do not run with the default `localPreference: 'latency'`, because no WebLLM model would rank above the built-in model (see above). With `localPreference: 'quality'`, the 4B model (0.79) downloads on 32 GB and serves after its download, and the 2B model (0.55) does not download on 16 GB. `tests/nano-above-floor.test.ts` states each case.
 
 The measurement, on 2026-12-05:
 

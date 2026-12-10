@@ -45,9 +45,9 @@ for await (const chunk of result.textStream) write(chunk);
 
 // What happens with a cloud key and the default floor of 0.5:
 //
-// In Chrome with its built-in model (Gemini Nano, quality 0.67) ready on the
-// device, that model answers calls without tools or images, the first call
-// included. Otherwise the cloud answers
+// In Google Chrome with its built-in model (Gemini Nano, quality 0.67) ready
+// on the device, that model answers calls without tools, images or a prompt
+// above 4000 tokens, the first call included. Otherwise the cloud answers
 // first. In Chrome with WebGPU, on a device with enough memory, the router
 // then downloads a local model in the background, and later calls are
 // answered on the device. "What happens today" in README.md names the model
