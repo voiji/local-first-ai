@@ -20,6 +20,7 @@ import { promptApi } from '../../src/engines/prompt-api';
 import { transformersJs } from '../../src/engines/transformers-js';
 import { webllm } from '../../src/engines/webllm';
 import { type AvailabilitySnapshot, aiRouter, type Control, probeBrowser } from '../../src/index';
+import { classifyTabBudgetMB } from '../../src/probes/device';
 
 const local = [webllm, transformersJs, promptApi];
 
@@ -172,8 +173,12 @@ window.__handover = {
     const device =
       opts.memoryGB === undefined
         ? probed.device
-        : // The probe derives `tabBudgetMB` from `memoryGB`, and the gate reads the budget first.
-          { ...probed.device, memoryGB: opts.memoryGB, tabBudgetMB: Math.floor(opts.memoryGB * 1024 * 0.5) };
+        : // The gate reads the budget first, so derive it from `memoryGB` with the function the probe uses.
+          {
+            ...probed.device,
+            memoryGB: opts.memoryGB,
+            tabBudgetMB: classifyTabBudgetMB(navigator.userAgent, navigator.maxTouchPoints, opts.memoryGB),
+          };
     const availability: AvailabilitySnapshot = {
       ...probed,
       device,
