@@ -18,9 +18,9 @@ Branch `lane/cloud-flags`. The owner approved small paid calls for this lane. Ev
 - `src/adapters/nvidia-catalog.json`: the two `contextWindow` values. No test pins them.
 - `docs/LADDER.md`: what is now verified, with the date and how.
 
-`capabilitySource` of both NVIDIA rows stays `"openrouter"`. The field means that at least one value came from OpenRouter, and `vision` and `costTier` of these rows still do.
+`capabilitySource` of both NVIDIA rows stays `"openrouter"`. The field means that at least one value came from OpenRouter, and `vision` of these rows still does.
 
-`src/adapters/openrouter-catalog.json` keeps 262144 for `nvidia/nemotron-3-ultra-550b-a55b:free`. That row is a different host, and the OpenRouter listing states 262144 for it.
+`src/adapters/openrouter-catalog.json` holds 1000000 for `nvidia/nemotron-3-ultra-550b-a55b:free`, on this branch and on main. That row is a different host. The OpenRouter listing states that number, and `verify-catalogs` checked it on 2026-12-08. This lane did not change it.
 
 ## Evidence: NVIDIA context
 
@@ -32,7 +32,7 @@ The NVIDIA model card was not needed. The `/models` listing states no context:
 {"id":"nvidia/nemotron-3.5-lightning-30b-a3b","object":"model","created":735790403,"owned_by":"nvidia"}
 ```
 
-The lane then sent a prompt of 300000 words (`max_tokens` 1) to each row. Both answered 200 and counted `"prompt_tokens":300017`, so the limit of both rows is above the catalog value of 262144:
+The lane then sent a prompt of 300000 words (`max_tokens` 1) to each row. Both answered 200. The log below keeps only the status lines, so the token count of the 200 bodies is not quoted here. The 400 bodies further down state each limit, so the limit of both rows is above the catalog value of 262144:
 
 ```
 2026-12-10T12:55:54.861Z nvidia/nemotron-3-ultra-550b-a55b words=300000 -> HTTP 200
@@ -74,7 +74,7 @@ Every 429 body started with the text below. The script cut the printed body at 6
 { "error": { "code": 429, "message": "You exceeded your current quota, please check your plan and billing details. ... \n* Quota exceeded for metric: generativelanguage.googleapis.com/generate_content_free_tier_input_token_count, limit: 0, model: gemini-4-carbon, description: Generate content input tokens per day limit exceeded on Free Tier. ...
 ```
 
-`limit: 0` on the free tier means that the key has no quota for this model. A wait does not change that, and only a change to the Google account can. The lane still sent all five attempts, as the brief asks. A later commit of the script prints error bodies in full. The lane did not send a sixth call to read the rest of the body, because the brief allows five per model.
+`limit: 0` on the free tier means that the key has no quota for this model. A wait does not change that, and only a change to the Google account can. The lane still sent all five attempts, as the brief asks. A later commit of the script prints up to 3000 characters of an error body. The lane did not send a sixth call to read the rest of the body, because the brief allows five per model.
 
 A control call checked the key and the request shape:
 
