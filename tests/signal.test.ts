@@ -1,6 +1,6 @@
 import { describe, expect, it, mock } from 'bun:test';
-import { createSignal } from '../src/signal';
-import { asBrowserPage, recordReported } from './helpers/reported';
+import { createSignal, reportListenerError } from '../src/signal';
+import { browserPageScope, recordReported, withDocumentStub } from './helpers/reported';
 
 describe('Signal', () => {
   it('subscribe does NOT fire synchronously on subscription', () => {
@@ -74,7 +74,23 @@ describe('Signal', () => {
 
   it('in a browser page, the error of a listener goes to reportError and not to console.error', () => {
     const bug = new Error('a bug in one listener');
-    const page = asBrowserPage();
+    const page = browserPageScope();
+    const reported = recordReported();
+    try {
+      reportListenerError(bug, page);
+      expect(page.reported).toEqual([bug]);
+      expect(page.receivers).toEqual([page]);
+      expect(reported.calls).toEqual([]);
+    } finally {
+      reported.restore();
+    }
+  });
+
+  it('on Bun with a document stub, the error of a listener goes to console.error and not to reportError', () => {
+    // The real globalThis: Bun's own `Bun` global is the sign of a server
+    // runtime. Its `reportError` would end this process with exit code 1.
+    const bug = new Error('a bug in one listener');
+    const stub = withDocumentStub();
     const reported = recordReported();
     try {
       const s = createSignal(0);
@@ -85,11 +101,24 @@ describe('Signal', () => {
       s.subscribe((v) => seen.push(v));
       s.set(1);
       expect(seen).toEqual([1]);
-      expect(page.reported).toEqual([bug]);
-      expect(reported.calls).toEqual([]);
+      expect(stub.reported).toEqual([]);
+      expect(reported.calls).toEqual([['ai-router: a subscriber threw. The other subscribers still ran.', bug]]);
     } finally {
       reported.restore();
-      page.restore();
+      stub.restore();
+    }
+  });
+
+  it('a page with a fake Bun global sends the error of a listener to console.error', () => {
+    const bug = new Error('a bug in one listener');
+    const page = { ...browserPageScope(), Bun: {} };
+    const reported = recordReported();
+    try {
+      reportListenerError(bug, page);
+      expect(page.reported).toEqual([]);
+      expect(reported.calls).toEqual([['ai-router: a subscriber threw. The other subscribers still ran.', bug]]);
+    } finally {
+      reported.restore();
     }
   });
 });

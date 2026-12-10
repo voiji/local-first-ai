@@ -262,20 +262,49 @@ export function addUnhandledRejectionListener(
 }
 
 /**
+ * The globals that `getPageReportError` reads: `globalThis`, or the plain
+ * object of a test. Each one is unknown until it is read through `v.is`.
+ */
+export interface ReportErrorScope {
+  readonly document?: unknown;
+  readonly reportError?: unknown;
+  readonly Bun?: unknown;
+  readonly Deno?: unknown;
+  readonly process?: unknown;
+}
+
+/** A global of a server runtime, such as `Bun` or `Deno`: an object or a function. */
+const RuntimeGlobalSchema = v.union([v.object({}), v.function()]);
+/** The `process` of Node, and of Bun, which also sets `versions.node`. */
+const NodeProcessSchema = v.object({ versions: v.object({ node: v.string() }) });
+
+/**
  * The `reportError` of a browser page: it fires the `error` event of the page
  * and writes the error to the console, and the code that called it goes on.
  *
  * Bun 1.4 and Deno 2.1 also have a global `reportError`, but there it ends
  * the process with exit code 1, also with an `error` listener in Bun. Node 24
- * has none. So this returns `reportError` only where a `document` exists,
- * which is a browser page. A Web Worker gets `'unavailable'` too: no run
- * showed that a worker of each runtime survives the call.
+ * has none. So this returns `reportError` only where a `document` exists and
+ * no server runtime is present. The signs of a server runtime are a global
+ * `Bun`, a global `Deno` or a `process.versions.node`. A `document` stub on a
+ * server (happy-dom, or a test setup) thus gets `'unavailable'`. A Web Worker
+ * gets `'unavailable'` too: no run showed that a worker of each runtime
+ * survives the call.
+ *
+ * `scope` is `globalThis`. A test gives a plain object, because Bun's own
+ * `Bun` global cannot be removed.
  */
-export function getPageReportError(): Result<(err: unknown) => void, 'unavailable'> {
-  const target = globalThis as { document?: unknown; reportError?: unknown };
-  const report = target.reportError;
-  if (target.document === undefined || !v.is(v.function(), report)) return Result.err('unavailable');
+export function getPageReportError(
+  scope: ReportErrorScope = globalThis,
+): Result<(err: unknown) => void, 'unavailable'> {
+  const report = scope.reportError;
+  if (scope.document === undefined || !v.is(v.function(), report)) return Result.err('unavailable');
+  const serverRuntime =
+    v.is(RuntimeGlobalSchema, scope.Bun) ||
+    v.is(RuntimeGlobalSchema, scope.Deno) ||
+    v.is(NodeProcessSchema, scope.process);
+  if (serverRuntime) return Result.err('unavailable');
   return Result.ok((err: unknown) => {
-    report.call(globalThis, err);
+    report.call(scope, err);
   });
 }

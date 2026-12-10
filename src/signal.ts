@@ -1,4 +1,4 @@
-import { getPageReportError } from './dom-glue';
+import { getPageReportError, type ReportErrorScope } from './dom-glue';
 
 /**
  * Reactive value primitive shaped to React's useSyncExternalStore contract:
@@ -59,10 +59,13 @@ export const LISTENER_ERROR_MESSAGE = 'ai-router: a subscriber threw. The other 
  * goes to `reportError`, which fires the `error` event of the page and writes
  * the error to the console. Elsewhere it goes to `console.error`: there a
  * global `reportError` ends the process (Bun, Deno) or does not exist (Node),
- * and a subscriber that throws must not end a server.
+ * and a subscriber that throws must not end a server. A server with a
+ * `document` stub is not a browser page (`getPageReportError`).
+ *
+ * `scope` is `globalThis`. A test gives a plain object that looks like a page.
  */
-export function reportListenerError(err: unknown): void {
-  const report = getPageReportError();
+export function reportListenerError(err: unknown, scope: ReportErrorScope = globalThis): void {
+  const report = getPageReportError(scope);
   if (report.isOk()) {
     report.value(err);
     return;
