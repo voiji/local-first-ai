@@ -48,7 +48,8 @@ const availability = await probeBrowser({ local });
 }
 
 // Off — no background prep at all. control.warm() becomes a no-op.
-// This mode turns off the background download only. If no model is
+// This mode turns off the background download and the warm-up of
+// Chrome's built-in model. If no model is
 // ready at the start of a call, the router can still load a local model
 // that is not in the cache. The call then waits for that download.
 // Useful for cloud-only deployments or when consumer-side logic drives

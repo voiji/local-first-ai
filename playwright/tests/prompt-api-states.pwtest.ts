@@ -126,7 +126,7 @@ async function buildRouter(page: Page, cloud: boolean) {
     const local = [mod.promptApi];
     const availability = await mod.probeBrowser({ local });
     const providers = withCloud ? { anthropic: { apiKey: 'sk-test', fetch }, local } : { local };
-    const r = mod.aiRouter({ providers }, { availability, prep: 'off' });
+    const r = mod.aiRouter({ providers }, { availability });
     const upgrades: string[] = [];
     r.control.on('upgrade', (e) => upgrades.push(`${e.from} -> ${e.to}`));
     return { r, availability, upgrades };

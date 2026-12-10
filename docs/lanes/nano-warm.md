@@ -22,7 +22,7 @@ Configure a cloud provider. Then the router starts Nano in the background as soo
 - A call pinned to the built-in model waits for the warm-up, then goes to the model. It never goes to the cloud.
 - With no eligible cloud model, the router starts no warm-up and nothing changes: Nano answers call 1, and the call waits for Chrome.
 - A warm-up that fails fires `prep-error` with the id of the built-in row and `final: true`. The warm-up is not tried again. Round 3 changed the rest: the model is then no longer cold, and the router counts it as it does with no warm-up. See "Round 3".
-- Since round 6, the router starts no warm-up when its resolved prep mode is `'off'`: `prep: 'off'`, or a connection that the router reads as constrained. Then Nano answers call 1, and the call waits for Chrome, as before this lane. The owner decided this on 2026-12-10. See "Round 6".
+- Since round 6, the router starts no warm-up when the page passes `prep: 'off'`. A constrained connection does not stop it (see "Round 6"). Then Nano answers call 1, and the call waits for Chrome, as before this lane. The owner decided this on 2026-12-10. See "Round 6".
 - The router keeps the model of the warm-up for its life, so the session of the warm-up stays open. The reason is in "What makes the first call slow".
 
 ## Seam scan
@@ -321,9 +321,9 @@ The owner decided on 2026-12-10 that `prep: 'off'` turns off all background work
 
 ### What changed
 
-- `aiRouter()` in `src/index.ts` calls `startWarmUp` only when the resolved prep mode (`prepMode`) is not `'off'`. With `prep: 'off'`, Chrome with Nano `available` and a cloud key, no session opens when the router is made. Call 1 goes to Nano and waits for its first session, as before this lane. No `upgrade` fires.
+- `aiRouter()` in `src/index.ts` calls `startWarmUp` only when the declared prep mode (`declaredPrepMode`) is not `'off'`. With `prep: 'off'`, Chrome with Nano `available` and a cloud key, no session opens when the router is made. Call 1 goes to Nano and waits for its first session, as before this lane. No `upgrade` fires.
 - The rule for `with()`: the root decides. `prep` is a field of `AiRouterOptions`, not of `Config`. `CONFIG_KEYS` (`src/schemas.ts`) does not list it, so `with({ prep })` throws for an unknown key. The root makes the warm-up, and each child shares it, or its absence, through `ctx`. A child pinned to Nano under a root with `prep: 'off'` has no warm-up to wait for. Its call opens the first session and waits for it.
-- The resolved mode, not the given one, decides. A connection that the router reads as constrained (`2g`, `slow-2g`, `3g` or `saveData`) resolves the mode to `'off'`, so it turns the warm-up off too, although the warm-up downloads nothing. `respectsConnection: false` keeps it. The brief said "the resolved prep mode", and this is that rule.
+- The lane first used the resolved mode, so a constrained connection (`2g`, `slow-2g`, `3g` or `saveData`) also turned the warm-up off. The orchestrator changed it to the declared mode (`declaredPrepMode`) at the merge review: the warm-up downloads nothing, and without it call 1 on a slow connection waits 13 s to 22 s for Nano. The 2g test now expects one `create()`.
 
 ### Tests
 
