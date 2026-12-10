@@ -148,6 +148,62 @@ Round 1 left one sweep case red and `examples/quickstart.ts` unchanged, because 
 - `examples/quickstart.ts`: both comments now say that the cloud answers while the router warms the built-in model up, and that one `upgrade` fires when the warm-up ends. They no longer say that the built-in model answers the first call. No other file under `examples/` made the claim.
 - `README.md`: the limit for a device that reports 8 GB now says that the built-in model answers once its warm-up ends. The other sections of the README were changed in round 1.
 
+## Round 3: review fixes
+
+A review of the source found six defects and confirmed each one with a probe test. Each probe is now a case in `tests/nano-warm.test.ts` or `tests/signal.test.ts`. 16 cases fail on the source of `b963771` and pass after the fix, the restored 30 s case of `tests/nano-above-floor.test.ts` included. The case "two routers on one page" is a guard of the docs, and it passes before the fix.
+
+1. A pinned call could not be aborted during the warm-up.
+   - Fix: `untilEndedOrAborted` in `src/index.ts`. A pinned call waits for `ended` or for its abort signal, and rejects with `signal.reason`. A signal that is aborted already rejects at once. When the wait ends, the call takes its listener off the signal.
+   - The limit: `WARM_UP_LIMIT_MS`, 60 s, the same as `DEFAULT_LOCAL_STALL_MS`. A WebLLM load past its budget fires `prep-slow` and goes on (`createPrepare`), so the warm-up does the same. `prep-slow` fires once, with `target` and `elapsedMs`. Then `ended` settles, and pinned calls stop waiting and open their own session. The warm-up goes on, and the model stays cold until it ends. A late end makes the model serve, with one `upgrade`. The timer is the clock of the router (`timerOf`, now exported from `src/streaming.ts`), and it is cancelled when the warm-up ends.
+   - Tests: "a call pinned to the built-in model can be aborted during the warm-up" (four cases) and "a warm-up that still runs after 60 s" (three cases, a fake clock).
+2. A model that was away during the warm-up never served again for that router.
+   - Fix: the smaller of the two changes. Every end of the warm-up clears `cold`, a failure too, and runs `refresh`. Then the existing logic decides. A refusal leaves the model away until `askBuiltInsBeforeEachCall` finds it `available`. Another failure leaves the next call to try it, as before the warm-up. The warm-up marks no health.
+   - The oracle: the 30 s case of `tests/nano-above-floor.test.ts` is back to its text at `993bf56`, and it passes.
+   - A consequence: after a failure that is not a refusal, `refresh` moves `control.current` to the built-in model and fires `upgrade`, right after `prep-error`. The failed-warm-up case of `tests/nano-warm.test.ts` holds it. That case was rewritten, because its old oracle said the model stays cold.
+   - Tests: "a built-in model that is away during the warm-up" and the failed-warm-up case.
+3. A subscriber that throws broke the other controls and rejected pinned calls.
+   - Fix: `createSignal` in `src/signal.ts` calls each listener in a `try`. A caught error goes to `rethrowLater`, which throws it again in a later microtask, so the page sees it. The router reported no listener error before: the event emitter (`fire` in `src/events.ts`) swallows them. So the later microtask is the route. `ended` now settles before any listener runs, and nothing in its chain throws.
+   - Tests: "a subscriber that throws" and the new case of `tests/signal.test.ts`. `tests/helpers/rethrown.ts` records the errors, because bun fails a test on any uncaught error.
+4. The warm-up ran for a router pinned to another model.
+   - Fix: `startWarmUp` returns nothing if `pin` names another row. A `with()` child of that router pinned to the built-in model then gets no warm-up, and it behaves as before the lane: its call opens its own session and waits for it, and it reads as serving.
+   - Tests: "a router pinned to a cloud model" (two cases).
+5. Resource cost and a false comment.
+   - The comment of `waitForWarmUpOfPin` now says that the pinned call opens its own session after the warm-up.
+   - Reuse of the session of the warm-up: not a small change, so not made. `@browser-ai/core` keeps one session per model object (`SessionManager.getSession`). It returns that session before it reads the options of the call, so a call on the model of the warm-up would lose its system prompt and expected inputs. The Chrome session also keeps every turn, so the call would carry the "." turn of the warm-up. A reuse needs a clone of the session per call (`session.clone()`), or a session made with the options of the call. "Can a session made ahead of time serve call 1?" above reached the same answer.
+   - Docs: README, CHANGELOG and DESIGN now say that a router keeps one session for its life, that each call opens its own, and that two routers on one page each warm up and keep a session. The case "two routers on one page" holds the count of two sessions.
+6. `degraded` read `true` for a model that serves.
+   - Fix: `coldCounts` in `buildControl`. A cold model reads as not serving only for a control with no pin and with a cloud model in its policy. That is where the router puts the model after a cloud model. A pinned control, or a `with({ privacy: 'local' })` child, reads it as serving, and `candidates[].available` follows the same rule. The pinned control after a failed warm-up is fixed by defect 2.
+   - README.md:7 now gives its conditions: four runs on one Mac with Chrome 158, 24 s to 33 s. The brief asked for three runs. The real run of this round gave 33 s, so the range now names four.
+   - Tests: "controls whose calls the built-in model serves during the warm-up" (two cases).
+
+Not changed: `prep: 'off'` does not turn the warm-up off. The owner decides. See "Needs a human".
+
+Probe F of the review (a `quality` override that puts a cloud model above the built-in model) is not a case. The probe printed the built-in model first in the ranking, so it did not reach the case it was named for, and it found no defect.
+
+### Verification of round 3
+
+- `bun run ci` at `77d9b9f`: exit 0. 2002 pass, 0 fail, of 2002 tests in 100 files. The later commits change docs and the run log only.
+- `bash scripts/e2e-full.sh` at `59d4f78`: exit 0. 15 passed, 0 failed, 8 skipped, of 23. The run stamped `59d4f78`.
+- Stryker, with the source of `1739169` (the source is the same at the head):
+  - `src/index.ts`: 729 mutants, 680 killed, 49 survived. The baseline is 49.
+  - `src/signal.ts`: 19 mutants, 19 killed, 0 survived. The baseline is 0.
+  - `src/streaming.ts`: 693 mutants, 639 killed, 4 timed out, 50 survived. The baseline is 50. Its change is one `export` and a narrower parameter type.
+- The real run: the `nano` case of `scripts/handover/run.ts` at `59d4f78`, under the e2e lease, port 3205. Google Chrome 158.0.8127.108, headless, a new APFS clone of the Nano profile. Groq through the proxy of the driver. All 7 checks passed. Line 4 of `scripts/handover/runs-nano-warm-2026-12-10.jsonl` holds the report. It holds no key.
+
+| Time after setup | Event |
+|---|---|
+| 6 ms | `control.current`: `groq/openai/gpt-oss-120b` |
+| 19 ms | Call 1 starts |
+| 830 ms | Call 1 ends: `groq/openai/gpt-oss-120b`, first text 760 ms, total 811 ms |
+| 33246 ms | `control.current`: `prompt-api/text`. `upgrade`: `groq/openai/gpt-oss-120b -> prompt-api/text` |
+| after 90 s with no call | Call 2: `prompt-api/text`, first text 1093 ms, total 3224 ms |
+
+The warm-up took longer than in the three runs before (24039 ms to 29146 ms). It ended before the 60 s limit, so no `prep-slow` fired. The proxy saw one request, call 1.
+
+### Files outside the list
+
+- `examples/quickstart.ts:50` says "about 25 s in Chrome 158", the same claim with no conditions as README.md:7 had. The file is outside the file list of round 3, so it was not changed. It needs the same conditions: four runs on one Mac, 24 s to 33 s.
+
 ## Verification
 
 - `bun run ci` at `25fd99a`: exit 0. 1987 pass, 0 fail, of 1987 tests in 100 files.
@@ -170,7 +226,10 @@ Round 1 left one sweep case red and `examples/quickstart.ts` unchanged, because 
 
 This lane writes no board row.
 
-- New row: a failed warm-up is not tried again. Default: as today, the cloud answers until the page reloads. Cost: a page whose warm-up failed once never uses Nano in that page load. Condition: `human` (the owner decides whether the router tries the warm-up again, and when).
+- (Round 1 owed a row for "a failed warm-up is not tried again, and the cloud answers until the page reloads". Round 3 fixed the cost of that row: after a failure the router counts the built-in model as it does with no warm-up. The row is no longer owed.)
+- New row: `prep: 'off'` does not turn the warm-up of the built-in model off. Default: as today, the warm-up runs with any `prep`. Cost: a page that turned background work off still opens a Chrome session and keeps it for the life of the router. Condition: `human` (the owner decides whether `prep: 'off'` or a new option turns the warm-up off).
+- New row: after a warm-up that fails with an error that is not a refusal, `upgrade` fires to the built-in model right after `prep-error`. Default: as today. Cost: a page that shows `upgrade` as "the device model is ready" shows that after a failure, and the next call tries the model and can fail again. Condition: `human` (the owner decides whether a failed warm-up marks health, which keeps the model out for the 30 s cooldown and makes the 30 s case of `tests/nano-above-floor.test.ts` false).
+- New row: `examples/quickstart.ts:50` gives "about 25 s" with no conditions. Default: as today. Cost: a reader takes one machine's number as a general one. Condition: `examples/quickstart.ts` says on how many runs, on which machine and in which Chrome its warm-up time was measured.
 - New row: the first `availability()` of the probe takes up to 28 s in a Chrome that just started, and call 1 waits behind it. Default: as today. Cost: the first answer of the page can wait as long as before this lane, in the probe and not in the call. Condition: `human` (the owner decides whether the probe gets a time limit for the Prompt API).
 - New row: the session of the warm-up holds Nano in memory for the life of the router. Default: as today. Cost: GPU memory of Chrome's model while the page does not call. Condition: `human`.
 - New row: the warm-up shows in no status signal (`control.status`, `control.progress`). Default: as today. Cost: a page cannot show that Nano is warming up. Condition: `human`.
