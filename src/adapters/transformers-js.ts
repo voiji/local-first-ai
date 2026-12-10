@@ -134,7 +134,7 @@ export type TransformersJsPackage = Pick<
  * engine entry `src/engines/transformers-js.ts`, so the core reaches no engine.
  */
 const NO_PACKAGE = (): Promise<TransformersJsPackage> =>
-  Promise.reject(new Error('ai-router: this transformers.js adapter was built with no package importer'));
+  Promise.reject(new Error('local-first-ai: this transformers.js adapter was built with no package importer'));
 
 /**
  * A model as a tenant of the Worker, from its catalog id and the device it loads

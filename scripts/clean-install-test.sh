@@ -34,22 +34,22 @@ TARBALL="$(npm pack --silent)"
 echo "[clean-install] tarball: $TARBALL"
 
 # Stand up a temp consumer project.
-TMP="$(mktemp -d -t ai-router-clean-install)"
+TMP="$(mktemp -d -t local-first-ai-clean-install)"
 trap 'rm -rf "$TMP" "$REPO_ROOT/$TARBALL"' EXIT
 
 cd "$TMP"
 cat > package.json <<'EOF'
 {
-  "name": "ai-router-clean-install-smoke",
+  "name": "local-first-ai-clean-install-smoke",
   "private": true,
   "type": "module"
 }
 EOF
 
-# Install the ai-router tarball and `ai`, its one required peer. The cloud
-# provider packages come with ai-router as its own dependencies. The local
+# Install the local-first-ai tarball and `ai`, its one required peer. The cloud
+# provider packages come with local-first-ai as its own dependencies. The local
 # engine packages are optional peers, and this install has none of them.
-echo "[clean-install] installing ai-router + ai..."
+echo "[clean-install] installing local-first-ai + ai..."
 # esbuild is pinned, so that a new esbuild does not change the oracle.
 npm install --silent "file:$REPO_ROOT/$TARBALL" \
   ai@^7 \
@@ -69,16 +69,16 @@ done
 # The browser bundles. An application imports a core entry and passes no
 # engine, so each core entry must bundle with no engine package installed.
 cat > app.js <<'EOF'
-import { aiRouter } from 'ai-router';
-const { model } = aiRouter({ providers: { anthropic: 'sk-test' } });
+import { createRouter } from 'local-first-ai';
+const { model } = createRouter({ providers: { anthropic: 'sk-test' } });
 console.log(model.specificationVersion);
 EOF
 cat > app-registry.js <<'EOF'
-import { buildRegistry } from 'ai-router/registry';
+import { buildRegistry } from 'local-first-ai/registry';
 console.log(buildRegistry(['anthropic']).byId.size);
 EOF
 cat > app-svelte.js <<'EOF'
-import { svelteStore } from 'ai-router/svelte';
+import { svelteStore } from 'local-first-ai/svelte';
 console.log(typeof svelteStore);
 EOF
 for app in app.js app-registry.js app-svelte.js; do
@@ -92,20 +92,20 @@ done
 # is absent. Without it, a bundler that stopped resolving imports would pass
 # the three builds above with nothing checked.
 cat > app-webllm.js <<'EOF'
-import { webllm } from 'ai-router/webllm';
+import { webllm } from 'local-first-ai/webllm';
 console.log(webllm.id);
 EOF
-echo "[clean-install] bun build of ai-router/webllm must fail with no WebLLM package..."
+echo "[clean-install] bun build of local-first-ai/webllm must fail with no WebLLM package..."
 if NEGATIVE="$(bun build app-webllm.js --target=browser --outdir=out-bun-app-webllm 2>&1)"; then
-  echo "[clean-install] FAILED: ai-router/webllm bundled with no WebLLM package installed" >&2
+  echo "[clean-install] FAILED: local-first-ai/webllm bundled with no WebLLM package installed" >&2
   exit 1
 fi
 if ! grep -q 'Could not resolve: "@browser-ai/web-llm"' <<<"$NEGATIVE"; then
-  echo "[clean-install] FAILED: the bundle of ai-router/webllm failed for another reason:" >&2
+  echo "[clean-install] FAILED: the bundle of local-first-ai/webllm failed for another reason:" >&2
   echo "$NEGATIVE" >&2
   exit 1
 fi
-echo '[clean-install] the bundle of ai-router/webllm fails as it must: Could not resolve "@browser-ai/web-llm"'
+echo '[clean-install] the bundle of local-first-ai/webllm fails as it must: Could not resolve "@browser-ai/web-llm"'
 
 # Smoke import — exercises every public export the README + examples use.
 cat > smoke.ts <<'EOF'
@@ -121,18 +121,18 @@ import {
   NO_CROSS_TAB,
   NO_DEVICE,
   probeDevice,
-  aiRouter,
+  createRouter,
   type UpgradeEvent,
-} from 'ai-router';
-import { webllm } from 'ai-router/webllm';
-import { transformersJs } from 'ai-router/transformers-js';
-import { promptApi } from 'ai-router/prompt-api';
+} from 'local-first-ai';
+import { webllm } from 'local-first-ai/webllm';
+import { transformersJs } from 'local-first-ai/transformers-js';
+import { promptApi } from 'local-first-ai/prompt-api';
 
 void NO_DEVICE;
 void NO_AVAILABILITY;
 void NO_CROSS_TAB;
 
-const r = aiRouter({ providers: { anthropic: 'sk-test' } });
+const r = createRouter({ providers: { anthropic: 'sk-test' } });
 const _model = r.model;
 const _candidates: readonly ControlCandidate[] = r.control.candidates.get();
 const _current: ControlCurrent = r.control.current.get();
@@ -184,13 +184,13 @@ npx --no-install tsc
 # comment are left out, because the documentation names the packages.
 echo "[clean-install] reading the published types for engine imports..."
 ENGINE_IMPORT="(from|import\\()[[:space:]]*['\"](@browser-ai/(core|transformers-js|web-llm)|@huggingface/transformers|@mlc-ai/web-llm)['\"/]"
-LEAKS="$(grep -rnE --include='*.d.ts' "$ENGINE_IMPORT" node_modules/ai-router/dist | grep -vE '^[^:]+:[0-9]+:[[:space:]]*(\*|/\*|//)' || true)"
+LEAKS="$(grep -rnE --include='*.d.ts' "$ENGINE_IMPORT" node_modules/local-first-ai/dist | grep -vE '^[^:]+:[0-9]+:[[:space:]]*(\*|/\*|//)' || true)"
 if [ -n "$LEAKS" ]; then
   echo "[clean-install] FAILED: the published types import an optional engine package:" >&2
   echo "$LEAKS" >&2
   exit 1
 fi
-DTS_COUNT="$(find node_modules/ai-router/dist -name '*.d.ts' | wc -l | tr -d ' ')"
+DTS_COUNT="$(find node_modules/local-first-ai/dist -name '*.d.ts' | wc -l | tr -d ' ')"
 if [ "$DTS_COUNT" -eq 0 ]; then
   echo "[clean-install] FAILED: no .d.ts file in the installed dist, so nothing was read" >&2
   exit 1
@@ -214,14 +214,14 @@ for (const name of ENGINE_PACKAGES) {
 }
 
 // 2. The three entry points import.
-const lib = await import('ai-router');
-const registry = await import('ai-router/registry');
-const svelte = await import('ai-router/svelte');
+const lib = await import('local-first-ai');
+const registry = await import('local-first-ai/registry');
+const svelte = await import('local-first-ai/svelte');
 assert.equal(typeof registry.buildRegistry, 'function');
 assert.equal(typeof svelte.svelteStore, 'function');
 
 // 3. A router with one cloud provider builds and has that provider's models.
-const cloud = lib.aiRouter({ providers: { anthropic: 'sk-test' } });
+const cloud = lib.createRouter({ providers: { anthropic: 'sk-test' } });
 assert.equal(cloud.model.specificationVersion, 'v4');
 assert.equal(cloud.control.current.get().provider, 'anthropic');
 assert.ok(cloud.control.candidates.get().length > 0, 'no candidate for the cloud provider');
@@ -229,16 +229,16 @@ assert.ok(cloud.control.candidates.get().length > 0, 'no candidate for the cloud
 // 4. A local engine that is needed says by name which package it lacks.
 //    The router has the WebLLM engine only, and the snapshot says the
 //    device can run WebLLM. Nothing here reaches a network. The error class
-//    comes from `ai-router` and the throw from `ai-router/webllm`, so the
+//    comes from `local-first-ai` and the throw from `local-first-ai/webllm`, so the
 //    `instanceof` below also says the two entries share one module instance.
-const { webllm } = await import('ai-router/webllm');
+const { webllm } = await import('local-first-ai/webllm');
 const availability = {
   device: { ...lib.NO_DEVICE, hasGPU: true, gpuMaxBuffer: 2 ** 40, memoryGB: 64 },
   cachedModels: new Set(lib.allWebllmSuffixes().map((suffix) => lib.modelIdOrThrow(`webllm/${suffix}`))),
   promptApi: false,
   transformersJs: false,
 };
-const local = lib.aiRouter(
+const local = lib.createRouter(
   { providers: { local: [webllm] }, minLocalQuality: 0 },
   { availability, prep: 'off' },
 );
@@ -272,8 +272,8 @@ assert.equal(namedAgain.length, 0, 'WebLLM was tried again after its package fai
 
 // 6. The old shape of `local` is refused by name at construction.
 assert.throws(
-  () => lib.aiRouter({ providers: { anthropic: 'sk-test', local: true } }),
-  (err) => err instanceof lib.InvalidProviderConfigError && err.message.includes("from 'ai-router/webllm'"),
+  () => lib.createRouter({ providers: { anthropic: 'sk-test', local: true } }),
+  (err) => err instanceof lib.InvalidProviderConfigError && err.message.includes("from 'local-first-ai/webllm'"),
 );
 
 // 7. An unhandled rejection ends node with a non-zero code, so reaching

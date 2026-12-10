@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import type { LanguageModelV4CallOptions } from '@ai-sdk/provider';
-import { aiRouter, type UpgradeEvent } from '../src';
+import { createRouter, type UpgradeEvent } from '../src';
 import { anthropicAdapter } from '../src/adapters';
 import { type AvailabilitySnapshot, canLoad, fitsMemoryBudgetAtCtx } from '../src/availability';
 import { pickPrepTargets } from '../src/prep-targets';
@@ -127,11 +127,11 @@ describe('pickPrepTargets', () => {
   });
 });
 
-describe('aiRouter() on a device whose snapshot does not say transformers.js is supported', () => {
+describe('createRouter() on a device whose snapshot does not say transformers.js is supported', () => {
   it('never downloads a transformers.js model and never makes one current', async () => {
     const downloaded: ModelId[] = [];
     const upgrades: UpgradeEvent[] = [];
-    const r = aiRouter(
+    const r = createRouter(
       { providers: { anthropic: offlineAnthropic, local: [transformersJs] } },
       {
         availability: { device: roomyDevice, cachedModels: new Set() },

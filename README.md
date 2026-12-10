@@ -1,8 +1,8 @@
-# ai-router
+# local-first-ai
 
 One model for text generation that runs in the cloud first and on the device later.
 
-`ai-router` gives you a Vercel AI SDK `LanguageModelV4`. You pass it to `streamText` or `generateText` from `ai`. For each call, the router picks the best model that is available now. It picks from your cloud providers and from local browser models: WebLLM, transformers.js and the Chrome Prompt API.
+`local-first-ai` gives you a Vercel AI SDK `LanguageModelV4`. You pass it to `streamText` or `generateText` from `ai`. For each call, the router picks the best model that is available now. It picks from your cloud providers and from local browser models: WebLLM, transformers.js and the Chrome Prompt API.
 
 With a cloud provider configured and the defaults of today, Chrome with its built-in model (Gemini Nano) on the device answers on the device once the router has warmed that model up. In four runs on one Mac with Chrome 158, that took 24 s to 33 s after the router was made. The cloud answers until then. Chrome with WebGPU on a device that reports 16 GB or more answers on the device after a background download. Other browsers stay on the cloud. See [What happens today](#what-happens-today).
 
@@ -13,10 +13,10 @@ It needs `ai@^7` and Node 22 or later.
 Install the router and `ai`:
 
 ```sh
-npm install ai-router ai
+npm install local-first-ai ai
 ```
 
-The cloud provider packages come with `ai-router`. A local engine is optional. To use one, install its packages:
+The cloud provider packages come with `local-first-ai`. A local engine is optional. To use one, install its packages:
 
 ```sh
 npm install @browser-ai/web-llm @mlc-ai/web-llm                    # WebLLM (needs WebGPU)
@@ -24,7 +24,7 @@ npm install @browser-ai/transformers-js @huggingface/transformers  # transformer
 npm install @browser-ai/core                                       # the Chrome Prompt API
 ```
 
-Each engine is an import from its own subpath: `ai-router/webllm`, `ai-router/transformers-js` and `ai-router/prompt-api`. You pass the engines that you import in `providers.local`. The core of `ai-router` imports no engine, so an application that imports no engine subpath builds with no engine package installed.
+Each engine is an import from its own subpath: `local-first-ai/webllm`, `local-first-ai/transformers-js` and `local-first-ai/prompt-api`. You pass the engines that you import in `providers.local`. The core of `local-first-ai` imports no engine, so an application that imports no engine subpath builds with no engine package installed.
 
 The router imports an engine package at the first moment that it needs the engine. If the package is absent, the first call on that engine fails with `LocalEnginePackageError`, which names the package. The router then tries the next candidate, and the engine stays off until the page reloads.
 
@@ -32,13 +32,13 @@ Make the router, call `streamText`, and print the stream:
 
 ```ts
 import { streamText } from 'ai';
-import { aiRouter, probeBrowser } from 'ai-router';
-import { promptApi } from 'ai-router/prompt-api';
-import { transformersJs } from 'ai-router/transformers-js';
-import { webllm } from 'ai-router/webllm';
+import { createRouter, probeBrowser } from 'local-first-ai';
+import { promptApi } from 'local-first-ai/prompt-api';
+import { transformersJs } from 'local-first-ai/transformers-js';
+import { webllm } from 'local-first-ai/webllm';
 
 const local = [webllm, transformersJs, promptApi];
-const { model, control } = aiRouter(
+const { model, control } = createRouter(
   { providers: { anthropic: key, local } },
   { availability: await probeBrowser({ local }) },
 );
@@ -90,7 +90,7 @@ On a server there is no browser, so the cloud answers every call there too.
 To see the local path today, lower the floor:
 
 ```ts
-const { model, control } = aiRouter(
+const { model, control } = createRouter(
   { providers: { anthropic: key, local }, minLocalQuality: 0 },
   { availability: await probeBrowser({ local }) },
 );
@@ -121,7 +121,7 @@ The snippets pass a provider key to the router. Do that for a local trial only. 
 A real application adds two things: it shows which model serves, and it handles a failed call.
 
 ```ts
-import { RouterError } from 'ai-router';
+import { RouterError } from 'local-first-ai';
 
 // Which model serves now. `belowFloor` is true when a local model below the
 // floor serves. That happens only with no eligible cloud model, or with a pin.
@@ -194,7 +194,7 @@ If your own tests disagree with a number, pass the `quality` option. The catalog
 ## Configuration
 
 ```ts
-const { model, control } = aiRouter(config, options);
+const { model, control } = createRouter(config, options);
 ```
 
 ### `config`
@@ -216,22 +216,22 @@ const { model, control } = aiRouter(config, options);
 
 The catalogs of `hyperbolic` and `sambanova` hold no model today. So these keys add no candidate. A configuration with one of them alone throws `EmptyCandidatePoolError`.
 
-`providers.local` is the list of the local engines to use: `webllm` from `ai-router/webllm`, `transformersJs` from `ai-router/transformers-js` and `promptApi` from `ai-router/prompt-api`. The router uses only the engines in the list. Any other value, `true` or an object of flags included, throws `InvalidProviderConfigError`, and the message names the subpath import.
+`providers.local` is the list of the local engines to use: `webllm` from `local-first-ai/webllm`, `transformersJs` from `local-first-ai/transformers-js` and `promptApi` from `local-first-ai/prompt-api`. The router uses only the engines in the list. Any other value, `true` or an object of flags included, throws `InvalidProviderConfigError`, and the message names the subpath import.
 
 A model id has the form `provider/model`, for example `'anthropic/claude-sonnet-5-5'`.
 
 ```ts
 // Local models only. No prompt leaves the browser.
-aiRouter({ providers: { local: [webllm] }, privacy: 'local' }, { availability });
+createRouter({ providers: { local: [webllm] }, privacy: 'local' }, { availability });
 
 // Your own quality numbers, as a map. Other models keep the catalog number.
-aiRouter({ providers, quality: { 'anthropic/claude-sonnet-5-5': 0.97, 'openai/gpt-6.2-sol': 0.65 } });
+createRouter({ providers, quality: { 'anthropic/claude-sonnet-5-5': 0.97, 'openai/gpt-6.2-sol': 0.65 } });
 
 // Your own quality numbers, as a function. Return null to keep the catalog number.
-aiRouter({ providers, quality: (entry, ctx) => (ctx.required.tools && entry.provider === 'anthropic' ? 0.95 : null) });
+createRouter({ providers, quality: (entry, ctx) => (ctx.required.tools && entry.provider === 'anthropic' ? 0.95 : null) });
 
 // One model, for a test. A pinned call has one candidate and does not fail over.
-aiRouter({ providers, pin: 'anthropic/claude-sonnet-5-5' });
+createRouter({ providers, pin: 'anthropic/claude-sonnet-5-5' });
 ```
 
 ### `options`
@@ -257,7 +257,7 @@ aiRouter({ providers, pin: 'anthropic/claude-sonnet-5-5' });
 | `warm()` | Starts the background download at once. With `prep: 'off'`, it does nothing. With no download target on the device, it does nothing too. If the target no longer fits the memory that the loaded models leave, it loads nothing and `prep-deferred` fires with `reason: 'memory'`. |
 | `on(event, handler)` | Listens to an event. It returns a function that removes the listener. |
 
-A signal is a value that you can read and watch: `{ get(), subscribe(listener) }`. `subscribe` calls the listener on a change only, so read the first value with `get()`. It returns a function that removes the listener. A subscriber that throws, of a signal or of `on`, is reported, and the other subscribers still run. In a browser page the router gives the error to `reportError`, which fires the `error` event of the page. Where no `document` exists, or where a server runtime runs (Bun, Deno or Node, also with a `document` stub such as happy-dom), it writes the error with `console.error`, so a server process does not end. In React, pass both to `useSyncExternalStore`. For Svelte, `ai-router/svelte` exports `svelteStore(signal)`.
+A signal is a value that you can read and watch: `{ get(), subscribe(listener) }`. `subscribe` calls the listener on a change only, so read the first value with `get()`. It returns a function that removes the listener. A subscriber that throws, of a signal or of `on`, is reported, and the other subscribers still run. In a browser page the router gives the error to `reportError`, which fires the `error` event of the page. Where no `document` exists, or where a server runtime runs (Bun, Deno or Node, also with a `document` stub such as happy-dom), it writes the error with `console.error`, so a server process does not end. In React, pass both to `useSyncExternalStore`. For Svelte, `local-first-ai/svelte` exports `svelteStore(signal)`.
 
 If you need several routers with different values of `config`, make one router and call `control.with()`. The routers then share health records, so one provider failure is found once and not once per router.
 
@@ -267,13 +267,13 @@ The `examples/` directory has one file for each pattern.
 
 ### Errors at construction
 
-`aiRouter()` throws at once on a wrong configuration:
+`createRouter()` throws at once on a wrong configuration:
 
 - `NoProvidersError`: no provider is configured.
-- `InvalidConfigError`: a value outside `providers` has the wrong shape or range, or a key is unknown. Examples are a misspelled `privcy`, a `minLocalQuality` above 1, and a configuration with no `providers` object. The check covers the top level of `config`, the overrides of `with()`, the options of `aiRouter()` and the options of `probeBrowser()`. A key of the `quality` map that names no model in the catalogs throws it too. The message starts with `ai-router: invalid config at '<path>'`. For an unknown key, it names the key and lists the accepted keys. Two cases are about the local engines:
+- `InvalidConfigError`: a value outside `providers` has the wrong shape or range, or a key is unknown. Examples are a misspelled `privcy`, a `minLocalQuality` above 1, and a configuration with no `providers` object. The check covers the top level of `config`, the overrides of `with()`, the options of `createRouter()` and the options of `probeBrowser()`. A key of the `quality` map that names no model in the catalogs throws it too. The message starts with `local-first-ai: invalid config at '<path>'`. For an unknown key, it names the key and lists the accepted keys. Two cases are about the local engines:
   - `localWorkers` gives a Worker to an engine that is not in `providers.local`. The message names the engine.
   - `localWorkers` gives a Worker to `prompt-api`, which takes no Worker. The message names the engine.
-- `InvalidProviderConfigError`: a value inside `providers` has the wrong shape, a key is empty, or a key is a placeholder. A key that the router does not know in `providers` or in a provider object throws it too, for example a misspelled `anthropc` or `baseUrl`, or the removed `github`. The message starts with `ai-router: invalid config for provider '<path>'`. It extends `InvalidConfigError`, so a `catch` of `InvalidConfigError` takes both. Two cases are about the local engines:
+- `InvalidProviderConfigError`: a value inside `providers` has the wrong shape, a key is empty, or a key is a placeholder. A key that the router does not know in `providers` or in a provider object throws it too, for example a misspelled `anthropc` or `baseUrl`, or the removed `github`. The message starts with `local-first-ai: invalid config for provider '<path>'`. It extends `InvalidConfigError`, so a `catch` of `InvalidConfigError` takes both. Two cases are about the local engines:
   - `providers.local` is not a list of engines, for example `true`, an object of flags, or an `undefined` entry from a misspelled import. The message names the subpath import.
   - The snapshot came from `probeBrowser` and did not ask an engine of `providers.local`. The message names the engine. Pass the same list to `probeBrowser({ local })`.
 - `MissingPinnedModelError`: no configured provider serves the pinned id.
@@ -288,7 +288,7 @@ A call fails with `RouterError` in two cases. Its `reason` says which.
 
 `RouterError` carries:
 
-- `message`: the reason and the number of attempts. If the floor held local models back, the message ends with their count and the floor. Example: `ai-router: no-eligible-candidates (0 attempts); 2 local models held back by minLocalQuality 0.5`.
+- `message`: the reason and the number of attempts. If the floor held local models back, the message ends with their count and the floor. Example: `local-first-ai: no-eligible-candidates (0 attempts); 2 local models held back by minLocalQuality 0.5`.
 - `detail`: one line for each attempt, `<model id>: <cause>`, in the order tried. If nothing was tried, it is empty. Log it together with `message`.
 - `attempts`: the full record of each attempt, with the original error and its class.
 - `heldBack`: the numbers `{ count, minLocalQuality }`. It is set only for a call where the floor held local models back.
@@ -405,8 +405,8 @@ A failed model goes into a cooldown and is skipped for a short time. An abort fr
 - The router does not start the download of the built-in model, and a router never sees that download end. Probe again and build a new router to use the model after it downloads.
 - The router counts four characters of a prompt as one token. Chinese, Japanese and Korean text has about one token for each character. So a prompt in those languages can pass the context window of a local row and still be too long for it.
 - On a device where the built-in model answers, no WebLLM model downloads with the defaults. If the built-in model fails, the cloud answers, not a local model.
-- A browser bundle of your application fails to build if it imports an engine subpath and the packages of that engine are absent, because the bundler cannot resolve the dynamic import. Install the packages, or do not import the subpath. The core entries (`ai-router`, `ai-router/registry`, `ai-router/svelte`) import no engine package.
-- ai-router asks for `@mlc-ai/web-llm` `^0.2.89`. If you force 0.2.83, esbuild cannot bundle `ai-router/webllm` for the browser (`Could not resolve "url"`), and `--external:url` lets the build pass. Version 0.2.84 and later need no flag.
+- A browser bundle of your application fails to build if it imports an engine subpath and the packages of that engine are absent, because the bundler cannot resolve the dynamic import. Install the packages, or do not import the subpath. The core entries (`local-first-ai`, `local-first-ai/registry`, `local-first-ai/svelte`) import no engine package.
+- local-first-ai asks for `@mlc-ai/web-llm` `^0.2.89`. If you force 0.2.83, esbuild cannot bundle `local-first-ai/webllm` for the browser (`Could not resolve "url"`), and `--external:url` lets the build pass. Version 0.2.84 and later need no flag.
 - An engine package stays out of the first download of the page only if your bundler splits code. Without code splitting, `bun build` puts the dynamic import of an engine package into the entry file (6.68 MB for WebLLM in one measurement).
 - The cloud model ids in the catalogs are not checked against the providers with a key. `bun run verify-catalogs` does that check.
 - A background download has no time limit (see [See the local path now](#see-the-local-path-now)). A download that never ends leaves `control.status` at `'preparing'` for the life of the page, and the cloud keeps answering.
@@ -455,7 +455,7 @@ These parts change only in a major version:
 - The shape of a `candidates` entry: `{ id, score, available }`. `score` is from 0 to 1, and it is the score that the router used.
 - The model id format `provider/model`.
 - `RankContext` (`{ required, availability }`) and `RequiredCapabilities` (`{ tools, vision, json, longContext }`), as the input of a `quality` function.
-- The shape of `RegistryEntry` from `ai-router/registry`, and the values of `qualitySource`.
+- The shape of `RegistryEntry` from `local-first-ai/registry`, and the values of `qualitySource`.
 - The `Signal` contract: `get()` returns a new object after a change, and `subscribe` fires on a change only.
 - `RouterError.attempts`, and the values of `ErrorClass`.
 - The streaming rule: a stream commits to one model at its first output chunk.

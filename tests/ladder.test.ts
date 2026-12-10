@@ -2,7 +2,7 @@ import { describe, expect, it } from 'bun:test';
 import { readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import * as v from 'valibot';
-import { aiRouter } from '../src';
+import { createRouter } from '../src';
 import { type CatalogJsonEntry, CatalogJsonSchema, type CatalogStep } from '../src/adapters/catalog';
 import { promptApiRowFor } from '../src/adapters/local-catalogs';
 import { EmptyCandidatePoolError } from '../src/errors';
@@ -238,7 +238,7 @@ describe('the ladder: cloud rows', () => {
     for (const provider of [...MODEL_MAKERS, ...HOSTS]) {
       const standard = (await rowsOf(provider)).filter((row) => row.step === 'standard');
       expect({ provider, standardRows: standard.length }).toEqual({ provider, standardRows: 1 });
-      const router = aiRouter({ providers: { [provider]: { apiKey: 'k', fetch: offlineFetch } } });
+      const router = createRouter({ providers: { [provider]: { apiKey: 'k', fetch: offlineFetch } } });
       const current: string = router.control.current.get().id;
       expect({ provider, current }).toEqual({ provider, current: standard[0]?.id ?? '' });
     }
@@ -273,13 +273,13 @@ describe('the ladder: the dropped hosts', () => {
       });
 
       it('configured alone, the router refuses to start and names the provider', () => {
-        const start = (): unknown => aiRouter({ providers: { [provider]: { apiKey: 'k', fetch: offlineFetch } } });
+        const start = (): unknown => createRouter({ providers: { [provider]: { apiKey: 'k', fetch: offlineFetch } } });
         expect(start).toThrow(EmptyCandidatePoolError);
         expect(start).toThrow(`(enabled: ${provider})`);
       });
 
       it('configured beside a provider with entries, it adds no candidate', () => {
-        const router = aiRouter({
+        const router = createRouter({
           providers: { [provider]: { apiKey: 'k', fetch: offlineFetch }, anthropic: offlineAnthropic },
           costCeiling: 'high',
         });

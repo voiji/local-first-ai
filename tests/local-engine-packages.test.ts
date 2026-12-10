@@ -33,7 +33,7 @@ import { type AttemptEvent, createEvents } from '../src/events';
 import { createHealth, type SerializedHealth } from '../src/health';
 import { probeBrowser } from '../src/probes/browser';
 import type { Registry, RegistryEntry } from '../src/registry';
-import { createRouter } from '../src/router';
+import { createRoutingModel } from '../src/router';
 import { settle } from './helpers/fake-clock';
 import { ALL_ENGINES } from './helpers/local-engines';
 import { entry as cloudEntry } from './helpers/registry-entry';
@@ -109,7 +109,7 @@ describe('createEnginePackage', () => {
     expect(reason.packageName).toBe('@mlc-ai/web-llm');
     expect(reason.cause).toBe(cause);
     expect(reason.message).toBe(
-      "ai-router: local engine 'webllm' cannot run, because the import of its package '@mlc-ai/web-llm' failed. Install '@mlc-ai/web-llm' to use this engine",
+      "local-first-ai: local engine 'webllm' cannot run, because the import of its package '@mlc-ai/web-llm' failed. Install '@mlc-ai/web-llm' to use this engine",
     );
     expect(isLocalRefusal(reason)).toBe(true);
   });
@@ -511,7 +511,7 @@ describe('with the default probe, an absent package reaches the caller as a name
       const attempts: AttemptEvent[] = [];
       events.on('attempt', (e) => attempts.push(e));
       const suffix = local.id.slice(adapter.id.length + 1);
-      const router = createRouter({
+      const router = createRoutingModel({
         local: ALL_ENGINES,
         registry,
         health,

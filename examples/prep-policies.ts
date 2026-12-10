@@ -10,10 +10,10 @@
  * knobs (budgetMs, respectsConnection).
  */
 import { generateText } from 'ai';
-import { aiRouter, probeBrowser } from 'ai-router';
-import { promptApi } from 'ai-router/prompt-api';
-import { transformersJs } from 'ai-router/transformers-js';
-import { webllm } from 'ai-router/webllm';
+import { createRouter, probeBrowser } from 'local-first-ai';
+import { promptApi } from 'local-first-ai/prompt-api';
+import { transformersJs } from 'local-first-ai/transformers-js';
+import { webllm } from 'local-first-ai/webllm';
 import { env } from './env';
 
 const local = [webllm, transformersJs, promptApi];
@@ -35,14 +35,14 @@ const availability = await probeBrowser({ local });
 // Default (sequential) — prep starts AFTER the first generation settles.
 // Most consumers want this; the active call gets the full pipe.
 {
-  const { model } = aiRouter(config, { availability });
+  const { model } = createRouter(config, { availability });
   await generateText({ model, prompt: 'hi' });
 }
 
 // Concurrent: the download starts with the first call. If bandwidth and
 // memory are not a limit and you want the upgrade early, use this mode.
 {
-  const { model, control } = aiRouter(config, { availability, prep: 'concurrent' });
+  const { model, control } = createRouter(config, { availability, prep: 'concurrent' });
   const promise = generateText({ model, prompt: 'hi' });
   // If the device fits a local model that is not in the cache: 'preparing'.
   console.log('prep status while call runs:', control.status.get());
@@ -57,7 +57,7 @@ const availability = await probeBrowser({ local });
 // Useful for cloud-only deployments or when consumer-side logic drives
 // model selection (e.g. user explicitly clicks "download" before use).
 {
-  const { model, control } = aiRouter(config, { availability, prep: 'off' });
+  const { model, control } = createRouter(config, { availability, prep: 'off' });
   await generateText({ model, prompt: 'hi' });
   control.warm(); // no-op
 }
@@ -70,7 +70,7 @@ const availability = await probeBrowser({ local });
 //                     and 'upgrade' fires when it ends.
 // respectsConnection  Skip the download on a slow connection (default true).
 {
-  const { model } = aiRouter(config, {
+  const { model } = createRouter(config, {
     availability,
     prep: { mode: 'sequential', budgetMs: 600_000, respectsConnection: true },
   });

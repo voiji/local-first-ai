@@ -251,8 +251,8 @@ async function runPage(page: Page): Promise<PageReport> {
   await page.goto('/');
   await page.waitForFunction(
     () => {
-      if (window.__aiRouterError) throw new Error(`ai-router bundle failed: ${window.__aiRouterError}`);
-      return Boolean(window.aiRouter);
+      if (window.__routerError) throw new Error(`local-first-ai bundle failed: ${window.__routerError}`);
+      return Boolean(window.createRouter);
     },
     { timeout: 15_000 },
   );
@@ -269,8 +269,8 @@ async function runPage(page: Page): Promise<PageReport> {
       longTokens,
       abortMs,
     }) => {
-      const mod = window.aiRouter;
-      if (!mod) throw new Error('ai-router bundle is not loaded');
+      const mod = window.createRouter;
+      if (!mod) throw new Error('local-first-ai bundle is not loaded');
       const gpu = window.__gpuProbe ? await window.__gpuProbe() : '{"initScript":false}';
       const probedDevice = await mod.probeDevice();
       const probed = { hasGPU: probedDevice.hasGPU, gpuMaxBuffer: probedDevice.gpuMaxBuffer };
@@ -286,7 +286,7 @@ async function runPage(page: Page): Promise<PageReport> {
       const workerErrors: string[] = [];
       worker?.addEventListener('error', (e) => workerErrors.push(String(e.message)));
       const routerFor = (pinned: string) =>
-        mod.aiRouter(
+        mod.createRouter(
           { providers: { local: [engine === 'webllm' ? mod.webllm : mod.transformersJs] }, pin: pinned },
           // prep off: with a GPU the prep loader would fetch its own target, a different and larger model.
           {
@@ -805,7 +805,7 @@ test.describe(`calls that share one local model instance (${ENGINE}, SmolLM2-360
         if (consoleLines.length < 400) consoleLines.push(`${msg.type()}: ${msg.text().slice(0, 300)}`);
       });
       if (CONTROL_BUNDLE !== undefined) {
-        await context.route('**/playwright-dist/ai-router.js', (route) =>
+        await context.route('**/playwright-dist/local-first-ai.js', (route) =>
           route.fulfill({ path: CONTROL_BUNDLE, contentType: 'text/javascript' }),
         );
       }

@@ -242,7 +242,7 @@ describe('properties: resolveConfig totality', () => {
 });
 
 describe('properties: prep input polymorphism', () => {
-  it('every prep input variant resolves without crashing aiRouter construction (via smoke)', () => {
+  it('every prep input variant resolves without crashing createRouter construction (via smoke)', () => {
     // normalizePrep is internal; we exercise it through the public surface
     // by constructing a router with each variant and asserting it doesn't
     // throw. The router is short-lived; we only care about the construction
@@ -250,10 +250,10 @@ describe('properties: prep input polymorphism', () => {
     fc.assert(
       fc.property(arbitraryPrepInput(), (prepInput) => {
         // Wrap in valibot's accepted shape by routing through the Config schema.
-        // aiRouter accepts the prep option as-typed but we bypass strict
+        // createRouter accepts the prep option as-typed but we bypass strict
         // typing here to exercise unknown polymorphic shapes.
         const dynamic: Record<string, unknown> = prepInput === undefined ? {} : { prep: prepInput };
-        // We don't actually call aiRouter here — schema-only test would
+        // We don't actually call createRouter here — schema-only test would
         // require provider keys etc. Instead, verify the prep shape is one
         // of the documented variants. This documents what arbitraryPrepInput
         // produces and acts as a regression on the arbitrary itself.

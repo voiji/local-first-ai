@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import type { LanguageModelV4CallOptions, LanguageModelV4GenerateResult } from '@ai-sdk/provider';
-import { aiRouter, type PrepDeferredEvent } from '../src';
+import { createRouter, type PrepDeferredEvent } from '../src';
 import type { LoadableModel } from '../src/adapters/serial-model';
 import { createWebllmAdapter } from '../src/adapters/webllm';
 import { createLoadedModelsRecord } from '../src/memory-budget';
@@ -65,7 +65,7 @@ async function firstCallThenPrep(tabBudgetMB: number) {
   const loads: string[] = [];
   const record = createLoadedModelsRecord();
   const adapter = createWebllmAdapter((suffix) => fakeModel(suffix, loads), RESOLVED_WEBLLM_PACKAGES, record);
-  const { model, control } = aiRouter(
+  const { model, control } = createRouter(
     { providers: { local: [withBuilder(webllm, adapter.createProvider())] } },
     {
       availability: {

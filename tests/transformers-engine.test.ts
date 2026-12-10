@@ -29,7 +29,7 @@ import { LocalEnginePackageError, LocalEngineUnusableError, LocalWorkerHeldError
 import { type AttemptEvent, createEvents } from '../src/events';
 import { createHealth } from '../src/health';
 import type { Registry, RegistryEntry } from '../src/registry';
-import { createRouter } from '../src/router';
+import { createRoutingModel } from '../src/router';
 import type { ModelId } from '../src/types/branded';
 import { ALL_ENGINES, RESOLVED_TRANSFORMERS_PACKAGE } from './helpers/local-engines';
 import { entry as cloudEntry } from './helpers/registry-entry';
@@ -828,7 +828,7 @@ describe('transformers-js: the router moves on from an unusable engine', () => {
     const events = createEvents();
     const attempts: AttemptEvent[] = [];
     events.on('attempt', (e) => attempts.push(e));
-    const router = createRouter({
+    const router = createRoutingModel({
       local: ALL_ENGINES,
       registry,
       health: createHealth(),

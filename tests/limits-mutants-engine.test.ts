@@ -354,7 +354,7 @@ describe('the small ones: the errors, the configuration, the router and the rank
   it('the stall error says where the call was, for each phase', () => {
     const said = (phase: 'queue' | 'load' | 'first-token' | 'generation'): string =>
       new LocalCallStalledError('webllm/local-a', phase, 61_400).message;
-    const head = "ai-router: local model 'webllm/local-a' gave no sign of life for 61 s ";
+    const head = "local-first-ai: local model 'webllm/local-a' gave no sign of life for 61 s ";
     const tail = '. The engine cannot be stopped, so its models are unavailable until the abandoned call ends';
     expect(said('queue')).toBe(`${head}while the call waited for its turn on the engine${tail}`);
     expect(said('load')).toBe(`${head}during the load of the model${tail}`);
@@ -364,7 +364,7 @@ describe('the small ones: the errors, the configuration, the router and the rank
 
   it('the slow error says the speed and the floor', () => {
     expect(new LocalCallSlowError('webllm/local-a', 0.5, 1).message).toBe(
-      "ai-router: local model 'webllm/local-a' wrote 0.5 tokens per second, below the floor of 1, so the call moved to the next candidate",
+      "local-first-ai: local model 'webllm/local-a' wrote 0.5 tokens per second, below the floor of 1, so the call moved to the next candidate",
     );
   });
 
@@ -412,7 +412,7 @@ describe('the small ones: the errors, the configuration, the router and the rank
 
   it('the router names itself', () => {
     const h = harness();
-    expect(h.router.provider).toBe('ai-router');
+    expect(h.router.provider).toBe('local-first-ai');
     expect(h.router.modelId).toBe('router');
   });
 

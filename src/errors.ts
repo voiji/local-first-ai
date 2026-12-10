@@ -96,7 +96,7 @@ export class RouterError extends Error {
         ? ''
         : `; a call on local model '${stalled.model}' stalled and its engine is still held by a call that has not ended, so the models of that engine are not offered until it ends`;
     super(
-      `ai-router: ${reason} (${attempts.length} attempts)${floorNote}${gpuNote}${stallNote}`,
+      `local-first-ai: ${reason} (${attempts.length} attempts)${floorNote}${gpuNote}${stallNote}`,
       lastError !== undefined ? { cause: lastError } : undefined,
     );
     this.name = 'RouterError';
@@ -108,7 +108,7 @@ export class RouterError extends Error {
 
 export class NoProvidersError extends Error {
   constructor() {
-    super('ai-router: no providers configured or no candidates derivable');
+    super('local-first-ai: no providers configured or no candidates derivable');
     this.name = 'NoProvidersError';
   }
 }
@@ -117,7 +117,7 @@ export class NoProvidersError extends Error {
  * A configuration value that the router refuses at construction. `path` is the
  * dotted path of the value, for example `minLocalQuality`, `quality.<id>` or an
  * unknown key, and `<root>` for a configuration that is no object. The options
- * of `aiRouter()` and of `probeBrowser()`, and the overrides of `with()`, throw
+ * of `createRouter()` and of `probeBrowser()`, and the overrides of `with()`, throw
  * it too.
  *
  * An error inside `providers` (a provider key, a provider object, the engines of
@@ -126,7 +126,7 @@ export class NoProvidersError extends Error {
  */
 export class InvalidConfigError extends Error {
   constructor(path: string, message: string) {
-    super(`ai-router: invalid config at '${path}': ${message}`);
+    super(`local-first-ai: invalid config at '${path}': ${message}`);
     this.name = 'InvalidConfigError';
   }
 }
@@ -140,21 +140,21 @@ export class InvalidConfigError extends Error {
 export class InvalidProviderConfigError extends InvalidConfigError {
   constructor(provider: string, message: string) {
     super(provider, message);
-    this.message = `ai-router: invalid config for provider '${provider}': ${message}`;
+    this.message = `local-first-ai: invalid config for provider '${provider}': ${message}`;
     this.name = 'InvalidProviderConfigError';
   }
 }
 
 export class MissingPinnedModelError extends Error {
   constructor(public id: string) {
-    super(`ai-router: pinned model '${id}' not served by any configured provider`);
+    super(`local-first-ai: pinned model '${id}' not served by any configured provider`);
     this.name = 'MissingPinnedModelError';
   }
 }
 
 export class EmptyCandidatePoolError extends Error {
   constructor(public reason: string) {
-    super(`ai-router: candidate pool is empty after filtering — ${reason}`);
+    super(`local-first-ai: candidate pool is empty after filtering — ${reason}`);
     this.name = 'EmptyCandidatePoolError';
   }
 }
@@ -170,7 +170,7 @@ export class LocalEngineUnusableError extends Error {
     public readonly engine: string,
     cause: unknown,
   ) {
-    super(`ai-router: local engine '${engine}' is unusable until the page reloads`, { cause });
+    super(`local-first-ai: local engine '${engine}' is unusable until the page reloads`, { cause });
     this.name = 'LocalEngineUnusableError';
   }
 }
@@ -196,7 +196,7 @@ export class LocalEngineUnusableError extends Error {
 export class BuiltInModelNotReadyError extends LocalEngineUnusableError {
   constructor(public readonly state: string) {
     super('prompt-api', undefined);
-    this.message = `ai-router: Chrome reports the built-in model '${state}', not 'available', so the call does not wait for it`;
+    this.message = `local-first-ai: Chrome reports the built-in model '${state}', not 'available', so the call does not wait for it`;
     this.name = 'BuiltInModelNotReadyError';
   }
 }
@@ -223,7 +223,7 @@ export class LocalEnginePackageError extends LocalEngineUnusableError {
     cause: unknown,
   ) {
     super(engine, cause);
-    this.message = `ai-router: local engine '${engine}' cannot run, because the import of its package '${packageName}' failed. Install '${packageName}' to use this engine`;
+    this.message = `local-first-ai: local engine '${engine}' cannot run, because the import of its package '${packageName}' failed. Install '${packageName}' to use this engine`;
     this.name = 'LocalEnginePackageError';
   }
 }
@@ -251,7 +251,7 @@ export class LocalWorkerHeldError extends Error {
     public readonly model: string,
   ) {
     super(
-      `ai-router: the '${engine}' Worker is held by model '${heldBy}' until the page reloads, so '${model}' cannot load on it`,
+      `local-first-ai: the '${engine}' Worker is held by model '${heldBy}' until the page reloads, so '${model}' cannot load on it`,
     );
     this.name = 'LocalWorkerHeldError';
   }
@@ -298,7 +298,7 @@ export class LocalCallStalledError extends Error {
     public readonly silentMs: number,
   ) {
     super(
-      `ai-router: local model '${model}' gave no sign of life for ${Math.round(silentMs / 1000)} s ${PHASE_TEXT[phase]}. The engine cannot be stopped, so its models are unavailable until the abandoned call ends`,
+      `local-first-ai: local model '${model}' gave no sign of life for ${Math.round(silentMs / 1000)} s ${PHASE_TEXT[phase]}. The engine cannot be stopped, so its models are unavailable until the abandoned call ends`,
     );
     this.name = 'LocalCallStalledError';
   }
@@ -339,7 +339,7 @@ export class LocalCallSlowError extends Error {
     public readonly floor: number,
   ) {
     super(
-      `ai-router: local model '${model}' wrote ${tokensPerSecond} tokens per second, below the floor of ${floor}, so the call moved to the next candidate`,
+      `local-first-ai: local model '${model}' wrote ${tokensPerSecond} tokens per second, below the floor of ${floor}, so the call moved to the next candidate`,
     );
     this.name = 'LocalCallSlowError';
   }
@@ -363,7 +363,7 @@ export class LocalMemoryBudgetError extends Error {
     public readonly peakMemoryMB: number | undefined,
   ) {
     super(
-      `ai-router: local model '${model}' was not tried, because the models that the page loaded during this call leave too little memory for it`,
+      `local-first-ai: local model '${model}' was not tried, because the models that the page loaded during this call leave too little memory for it`,
     );
     this.name = 'LocalMemoryBudgetError';
   }

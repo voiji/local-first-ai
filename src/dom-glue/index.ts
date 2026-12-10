@@ -168,7 +168,7 @@ export function getBroadcastChannelCtor(): Result<MinimalBroadcastChannelCtor, '
 export type { MinimalBroadcastChannel, MinimalBroadcastChannelCtor, MinimalLockManager };
 
 /**
- * Minimal shape of a `PromiseRejectionEvent`. Enough for ai-router's
+ * Minimal shape of a `PromiseRejectionEvent`. Enough for local-first-ai's
  * prep loop to read `.reason` — we don't need `.promise` or DOM
  * event-target identity.
  */

@@ -21,7 +21,7 @@ import { pickPrepTargets } from '../src/prep-targets';
 import { wrapWithPrepTrigger } from '../src/prep-trigger';
 import type { Prepare, PrepareStatus } from '../src/prepare';
 import type { Registry, RegistryEntry } from '../src/registry';
-import { createRouter, pickCandidates, type RouterConfig, type RouterDeps } from '../src/router';
+import { createRoutingModel, pickCandidates, type RouterConfig, type RouterDeps } from '../src/router';
 import { createSignal } from '../src/signal';
 import { type ModelId, modelIdOrThrow } from '../src/types/branded';
 import { ALL_ENGINES } from './helpers/local-engines';
@@ -412,10 +412,10 @@ describe('wrapWithPrepTrigger', () => {
 
 // ---------------------------------------------------------------------- router
 
-describe('createRouter: identity', () => {
-  it('names its provider ai-router', () => {
-    const r = createRouter(mkDeps({ entries: [entry('anthropic/x')] }));
-    expect(r.provider).toBe('ai-router');
+describe('createRoutingModel: identity', () => {
+  it('names its provider local-first-ai', () => {
+    const r = createRoutingModel(mkDeps({ entries: [entry('anthropic/x')] }));
+    expect(r.provider).toBe('local-first-ai');
   });
 });
 
@@ -426,7 +426,7 @@ describe('router: no eligible candidates', () => {
     const a = entry('anthropic/a');
     const deps = mkDeps({ entries: [a], config: { privacy: 'any', costCeiling: 'high', pin: missing } });
     expect(pickCandidates(deps, callOptions())).toEqual([]);
-    const e = await rejection(createRouter(deps).doGenerate(callOptions()));
+    const e = await rejection(createRoutingModel(deps).doGenerate(callOptions()));
     expect(e).toBeInstanceOf(RouterError);
     if (e instanceof RouterError) {
       expect(e.reason).toBe('no-eligible-candidates');
@@ -454,7 +454,9 @@ describe('router: no eligible candidates', () => {
 
     const unpinned = mismatchLog();
     const e1 = await rejection(
-      createRouter(mkDeps({ entries: [cloud], config: local, events: unpinned.events })).doGenerate(callOptions()),
+      createRoutingModel(mkDeps({ entries: [cloud], config: local, events: unpinned.events })).doGenerate(
+        callOptions(),
+      ),
     );
     expect(e1).toBeInstanceOf(RouterError);
     expect(unpinned.log).toHaveLength(1);
@@ -462,9 +464,9 @@ describe('router: no eligible candidates', () => {
 
     const pinned = mismatchLog();
     const e2 = await rejection(
-      createRouter(mkDeps({ entries: [cloud], config: { ...local, pin: missing }, events: pinned.events })).doGenerate(
-        callOptions(),
-      ),
+      createRoutingModel(
+        mkDeps({ entries: [cloud], config: { ...local, pin: missing }, events: pinned.events }),
+      ).doGenerate(callOptions()),
     );
     expect(e2).toBeInstanceOf(RouterError);
     expect(pinned.log).toEqual([]);
@@ -473,7 +475,9 @@ describe('router: no eligible candidates', () => {
   it('when no entry was dropped by eligibility, no capability-mismatch is reported', async () => {
     // Empty registry, and a registry whose every entry is eligible but unhealthy.
     const empty = mismatchLog();
-    const e1 = await rejection(createRouter(mkDeps({ entries: [], events: empty.events })).doGenerate(callOptions()));
+    const e1 = await rejection(
+      createRoutingModel(mkDeps({ entries: [], events: empty.events })).doGenerate(callOptions()),
+    );
     expect(e1).toBeInstanceOf(RouterError);
     expect(empty.log).toEqual([]);
 
@@ -482,7 +486,7 @@ describe('router: no eligible candidates', () => {
     health.mark(a.id, 'auth', 0);
     const sick = mismatchLog();
     const e2 = await rejection(
-      createRouter(mkDeps({ entries: [a], health, events: sick.events })).doGenerate(callOptions()),
+      createRoutingModel(mkDeps({ entries: [a], health, events: sick.events })).doGenerate(callOptions()),
     );
     expect(e2).toBeInstanceOf(RouterError);
     if (e2 instanceof RouterError) expect(e2.reason).toBe('no-eligible-candidates');
@@ -502,7 +506,7 @@ describe('router: attempt events', () => {
     const events = createEvents();
     const log: AttemptEvent[] = [];
     events.on('attempt', (e) => log.push(e));
-    const r = createRouter(mkDeps({ entries: [a, b], models, events }));
+    const r = createRoutingModel(mkDeps({ entries: [a, b], models, events }));
     expect(textOf(await r.doGenerate(callOptions()))).toBe('from-b');
     expect(log).toHaveLength(2);
     expect(log[0]?.id).toBe(a.id);
@@ -527,7 +531,7 @@ describe('router: what counts as an abort', () => {
         [a.id, fakeModel(() => Promise.reject(make()))],
         [b.id, fakeModel(() => Promise.resolve(okResult('from-b')))],
       ]);
-      const r = createRouter(mkDeps({ entries: [a, b], models }));
+      const r = createRoutingModel(mkDeps({ entries: [a, b], models }));
       expect(textOf(await r.doGenerate(callOptions()))).toBe('from-b');
     }
   });
@@ -539,7 +543,7 @@ describe('router: what counts as an abort', () => {
       [a.id, fakeModel(() => Promise.reject(new DOMException('slow', 'TimeoutError')))],
       [b.id, fakeModel(() => Promise.resolve(okResult('from-b')))],
     ]);
-    const r = createRouter(mkDeps({ entries: [a, b], models }));
+    const r = createRoutingModel(mkDeps({ entries: [a, b], models }));
     expect(textOf(await r.doGenerate(callOptions()))).toBe('from-b');
   });
 
@@ -558,7 +562,7 @@ describe('router: what counts as an abort', () => {
         }),
       ],
     ]);
-    const e = await rejection(createRouter(mkDeps({ entries: [a, b], models })).doGenerate(callOptions()));
+    const e = await rejection(createRoutingModel(mkDeps({ entries: [a, b], models })).doGenerate(callOptions()));
     expect(e).toBe(plain);
     expect(bCalls).toBe(0);
   });
@@ -578,7 +582,7 @@ describe('router: what counts as an abort', () => {
         }),
       ],
     ]);
-    const e = await rejection(createRouter(mkDeps({ entries: [a, b], models })).doGenerate(callOptions()));
+    const e = await rejection(createRoutingModel(mkDeps({ entries: [a, b], models })).doGenerate(callOptions()));
     expect(e).toBe(abort);
     expect(bCalls).toBe(0);
   });
@@ -606,7 +610,7 @@ describe('router: what a failed attempt records', () => {
       [b.id, fakeModel(() => Promise.resolve(okResult('b')))],
     ]);
     const { health, calls } = recordingHealth();
-    await createRouter(mkDeps({ entries: [a, b], models, health, now: () => 42 })).doGenerate(callOptions());
+    await createRoutingModel(mkDeps({ entries: [a, b], models, health, now: () => 42 })).doGenerate(callOptions());
     expect(calls.map(([id, kind, now]) => [id, kind, now])).toEqual([[a.id, 'network', 42]]);
   });
 
@@ -618,7 +622,7 @@ describe('router: what a failed attempt records', () => {
       [b.id, fakeModel(() => Promise.resolve(okResult('b')))],
     ]);
     const { health, calls } = recordingHealth();
-    await createRouter(mkDeps({ entries: [a, b], models, health, now: () => 7 })).doGenerate(callOptions());
+    await createRoutingModel(mkDeps({ entries: [a, b], models, health, now: () => 7 })).doGenerate(callOptions());
     expect(calls).toEqual([[a.id, 'rate-limit', 7, { retryAfterMs: 600_000 }]]);
   });
 
@@ -639,7 +643,7 @@ describe('router: what a failed attempt records', () => {
               }),
             ]),
           );
-          const router = createRouter(mkDeps({ entries, models, now: () => clock }));
+          const router = createRoutingModel(mkDeps({ entries, models, now: () => clock }));
           const e = await rejection(router.doGenerate(callOptions()));
           expect(e).toBeInstanceOf(RouterError);
           if (e instanceof RouterError) {
@@ -706,7 +710,7 @@ describe('router: doGenerate returns the first candidate that neither throws nor
         const events = createEvents();
         const log: AttemptEvent[] = [];
         events.on('attempt', (e) => log.push(e));
-        const router = createRouter(mkDeps({ entries, models, health, events }));
+        const router = createRoutingModel(mkDeps({ entries, models, health, events }));
 
         const winner = outcomes.findIndex((o) => o.kind === 'result' && !FAILED.has(o.unified));
         const tried = winner === -1 ? outcomes.length : winner + 1;

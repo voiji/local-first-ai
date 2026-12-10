@@ -38,7 +38,7 @@ import { warmUpLoader, wrapWithPrepTrigger } from './prep-trigger';
 import { createPrepare, type Prepare, type PrepareDeps, type PrepareStatus } from './prepare';
 import { type RankContext, resolveScore } from './quality';
 import type { Registry, RegistryEntry } from './registry';
-import { createRouter, DEFAULT_LOCAL_STALL_MS, type RouterConfig, type RouterDeps } from './router';
+import { createRoutingModel, DEFAULT_LOCAL_STALL_MS, type RouterConfig, type RouterDeps } from './router';
 import { CONFIG_KEYS, type Config } from './schemas';
 import { createSignal, reportListenerError, type Signal } from './signal';
 import { timerOf } from './streaming';
@@ -114,7 +114,7 @@ export type { Config, ProviderApiConfig, ProviderErrorShape } from './schemas';
 export type { Signal } from './signal';
 export { type ModelId, modelId, modelIdOrThrow, type ProviderName } from './types/branded';
 
-const SESSION_HEALTH_KEY = 'ai-router:health:v1';
+const SESSION_HEALTH_KEY = 'local-first-ai:health:v1';
 
 export interface ControlCandidate {
   readonly id: string;
@@ -228,7 +228,7 @@ export interface Control {
    *                     after this call" instead of an inaccurate "downloading".
    *                     Also fires once, with `reason: 'network'`, when a slow
    *                     connection switched prep off at construction. That one
-   *                     is delivered a microtask after `aiRouter()` returns:
+   *                     is delivered a microtask after `createRouter()` returns:
    *                     subscribe in the same tick to receive it. Events are
    *                     not replayed to a later subscriber. Fires with
    *                     `reason: 'memory'` when a preparation was about to
@@ -253,7 +253,7 @@ export interface PrepConfig {
   readonly respectsConnection?: boolean;
 }
 
-export interface AiRouterOptions {
+export interface RouterOptions {
   /**
    * Pre-computed local-engine availability snapshot. Plumbed into the
    * router's pickCandidates and the initial Control snapshot so webllm
@@ -360,13 +360,13 @@ export interface AiRouterOptions {
 }
 
 /**
- * The keys that `aiRouter()` takes in its options, one entry per key of
- * `AiRouterOptions`. The mapped type makes the list name every key: a key added
- * to `AiRouterOptions` is a compile error here until it is listed, and a key
+ * The keys that `createRouter()` takes in its options, one entry per key of
+ * `RouterOptions`. The mapped type makes the list name every key: a key added
+ * to `RouterOptions` is a compile error here until it is listed, and a key
  * listed here that the interface lacks is one too. Only the keys are read, so
  * each value is `null`: a value that means nothing gives a mutant nothing to flip.
  */
-const AI_ROUTER_OPTION_ENTRIES: { readonly [K in keyof AiRouterOptions]-?: null } = {
+const ROUTER_OPTION_ENTRIES: { readonly [K in keyof RouterOptions]-?: null } = {
   availability: null,
   loadEngine: null,
   crossTab: null,
@@ -374,7 +374,7 @@ const AI_ROUTER_OPTION_ENTRIES: { readonly [K in keyof AiRouterOptions]-?: null 
   localWorkers: null,
   internals: null,
 };
-const AI_ROUTER_OPTION_KEYS: readonly string[] = Object.keys(AI_ROUTER_OPTION_ENTRIES);
+const ROUTER_OPTION_KEYS: readonly string[] = Object.keys(ROUTER_OPTION_ENTRIES);
 
 /**
  * Every `Config` field a child may override, each one present. The mapped
@@ -500,7 +500,7 @@ interface ResolvedPrep {
  *   { mode: 'off' }    → { mode: 'off', respectsConnection: true }
  *   { budgetMs: 1000 } → { mode: 'sequential', budgetMs: 1000, respectsConnection: true }
  */
-function normalizePrep(input: AiRouterOptions['prep']): ResolvedPrep {
+function normalizePrep(input: RouterOptions['prep']): ResolvedPrep {
   if (input === undefined) return { mode: 'sequential', respectsConnection: true };
   if (input === 'sequential' || input === 'concurrent' || input === 'off')
     return { mode: input, respectsConnection: true };
@@ -528,7 +528,7 @@ function normalizePrep(input: AiRouterOptions['prep']): ResolvedPrep {
  *
  * A snapshot built by hand has no `probedEngines`, and is not checked.
  */
-function assertLocalWiring(local: LocalEngines, opts: AiRouterOptions): void {
+function assertLocalWiring(local: LocalEngines, opts: RouterOptions): void {
   const probed = opts.availability?.probedEngines;
   if (probed !== undefined) {
     for (const id of local.keys()) {
@@ -558,11 +558,11 @@ function assertLocalWiring(local: LocalEngines, opts: AiRouterOptions): void {
   }
 }
 
-export function aiRouter(input: Config, opts: AiRouterOptions = {}): { model: LanguageModelV4; control: Control } {
+export function createRouter(input: Config, opts: RouterOptions = {}): { model: LanguageModelV4; control: Control } {
   const written = snapshotConfig(input);
   const initial = opts.availability ?? NO_AVAILABILITY;
   const resolved = forThisBrowser(resolveConfig(written), initial);
-  refuseUnknownKey(opts, AI_ROUTER_OPTION_KEYS);
+  refuseUnknownKey(opts, ROUTER_OPTION_KEYS);
   assertLocalWiring(resolved.localEngines, opts);
   // Live snapshot — cachedModels is mutated when prep completes so the
   // router's next call routes to the freshly-cached entry. Shared by
@@ -607,8 +607,8 @@ export function aiRouter(input: Config, opts: AiRouterOptions = {}): { model: La
   const prepMode: 'sequential' | 'concurrent' | 'off' = networkConstrained ? 'off' : declaredPrepMode;
   if (networkConstrained && prepTarget !== undefined && declaredPrepMode !== 'off') {
     // One microtask later, not now: the caller does not hold `control`
-    // until aiRouter() returns, and events are not replayed. A listener
-    // attached in the same tick as the aiRouter() call receives this.
+    // until createRouter() returns, and events are not replayed. A listener
+    // attached in the same tick as the createRouter() call receives this.
     const deferred: PrepDeferredEvent = { target: prepTarget.id, reason: 'network' };
     queueMicrotask(() => events.emitPrepDeferred(deferred));
   }
@@ -629,7 +629,7 @@ export function aiRouter(input: Config, opts: AiRouterOptions = {}): { model: La
     // signal the UI. The init-time gate (line above) only fires
     // once; without this listener a slow-2g flip would let a 2 GB
     // download keep streaming. Subscription is process-lifetime —
-    // aiRouter has no dispose API today; treated as singleton.
+    // createRouter has no dispose API today; treated as singleton.
     const unsub = addConnectionChangeListener(() => {
       if (!isNetworkConstrained()) return;
       if (prepare.status.get().state !== 'preparing') return;
@@ -721,7 +721,7 @@ function buildModelAndControl(
   raw: Config,
 ): { model: LanguageModelV4; control: Control } {
   const buildCtx = buildContextOf(ctx.availability.device, ctx.workers);
-  const baseModel = createRouter({
+  const baseModel = createRoutingModel({
     registry: ctx.resolved.registry,
     health: ctx.health,
     slow: ctx.slow,
@@ -955,7 +955,7 @@ function waitForWarmUpOfPin(model: LanguageModelV4, warmUp: WarmUp | undefined, 
 
 /**
  * A child router. Its configuration (`childConfig`) is checked by
- * `resolveConfig` exactly as `aiRouter()` checks a fresh configuration,
+ * `resolveConfig` exactly as `createRouter()` checks a fresh configuration,
  * so a child throws what a fresh router with the same configuration
  * throws: `EmptyCandidatePoolError` for `privacy: 'local'` with no local
  * engine, `MissingPinnedModelError` for an unknown pin,
@@ -964,7 +964,7 @@ function waitForWarmUpOfPin(model: LanguageModelV4, warmUp: WarmUp | undefined, 
  *
  * Only the routing fields of the resolved child are used. The registry,
  * the provider clients and the health records are built once per
- * `aiRouter()` call and shared by every child through `ctx`.
+ * `createRouter()` call and shared by every child through `ctx`.
  */
 function withOverrides(
   ctx: RouterCtx,
@@ -1012,7 +1012,7 @@ function checkMemoryAtStart(
 function buildPrepare(
   builders: Builders,
   byId: ReadonlyMap<ModelId, RegistryEntry>,
-  opts: AiRouterOptions,
+  opts: RouterOptions,
   buildCtx: BuildContext,
   prepCfg: ResolvedPrep,
   events: EventEmitter,
@@ -1077,15 +1077,15 @@ function defaultEngineLoader(
 ): PrepareDeps['loadEngine'] {
   return warmUpLoader((target) => {
     const entry = byId.get(target);
-    if (!entry) throw new Error(`ai-router: prep target ${target} missing from registry`);
+    if (!entry) throw new Error(`local-first-ai: prep target ${target} missing from registry`);
     const builder = builders.get(entry.provider);
-    if (!builder) throw new Error(`ai-router: no client for prep target's provider '${entry.provider}'`);
+    if (!builder) throw new Error(`local-first-ai: no client for prep target's provider '${entry.provider}'`);
     return builder.languageModel(suffix(target), buildCtx);
   });
 }
 
 /**
- * Builders keyed by adapter id. Built once per aiRouter() call.
+ * Builders keyed by adapter id. Built once per createRouter() call.
  * Each adapter encapsulates its provider client + per-call settings
  * shape behind one method: `languageModel(suffix, ctx)`. The router
  * never sees the underlying client or any engine-specific settings.
@@ -1112,7 +1112,7 @@ function suffix(id: ModelId): string {
 function resolveModel(builders: Builders, entry: RegistryEntry, ctx: BuildContext): LanguageModelV4 {
   const builder = builders.get(entry.provider);
   if (builder) return builder.languageModel(suffix(entry.id), ctx);
-  throw new Error(`ai-router: no provider client wired for entry ${entry.id} (provider ${entry.provider})`);
+  throw new Error(`local-first-ai: no provider client wired for entry ${entry.id} (provider ${entry.provider})`);
 }
 
 function buildRouterConfig(resolved: ResolvedConfig): RouterConfig {
@@ -1251,7 +1251,7 @@ function buildControl(deps: BuildControlDeps): Control {
     const choice = pinned ?? loadable ?? ranked[0];
     if (!choice) {
       throw new Error(
-        'ai-router: no eligible entries for the configured registry (resolveConfig should have caught this)',
+        'local-first-ai: no eligible entries for the configured registry (resolveConfig should have caught this)',
       );
     }
     return { candidates: cs, current: describe(choice, now), entry: choice };

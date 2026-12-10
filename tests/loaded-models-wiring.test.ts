@@ -7,8 +7,8 @@ import { transformersJsAdapter, webllmAdapter } from './helpers/local-engines';
 /**
  * Review finding F5 (row ai-router-05f). The page's two engine singletons,
  * `webllmAdapter` and `transformersJsAdapter`, must write their loads to
- * `PAGE_LOADED_MODELS`: that is the record whose view `aiRouter` hands to the
- * memory gate (`tests/memory-loaded-models.test.ts`, "aiRouter hands the page
+ * `PAGE_LOADED_MODELS`: that is the record whose view `createRouter` hands to the
+ * memory gate (`tests/memory-loaded-models.test.ts`, "createRouter hands the page
  * record to the gate", proves the read side).
  *
  * The real engine packages are installed, and a load reaches the claim of the

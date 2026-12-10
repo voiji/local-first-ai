@@ -13,7 +13,7 @@ import { type AttemptEvent, createEvents } from '../src/events';
 import { createHealth } from '../src/health';
 import { createLoadedModelsRecord } from '../src/memory-budget';
 import type { Registry, RegistryEntry } from '../src/registry';
-import { createRouter } from '../src/router';
+import { createRoutingModel } from '../src/router';
 import type { ModelId } from '../src/types/branded';
 import { ALL_ENGINES, RESOLVED_WEBLLM_PACKAGES, webllmAdapter } from './helpers/local-engines';
 
@@ -112,7 +112,7 @@ function setup(tabBudgetMB: number, pin?: ModelId) {
     loadedModels: record.view,
   };
   const health = createHealth();
-  const router: LanguageModelV4 = createRouter({
+  const router: LanguageModelV4 = createRoutingModel({
     local: ALL_ENGINES,
     registry,
     health,
@@ -181,7 +181,7 @@ function setupObserved() {
   const events = createEvents();
   const attempts: AttemptEvent[] = [];
   events.on('attempt', (e) => attempts.push(e));
-  const router: LanguageModelV4 = createRouter({
+  const router: LanguageModelV4 = createRoutingModel({
     local: ALL_ENGINES,
     registry: { byId: new Map(entries.map((e) => [e.id, e])), byProvider: new Map([['webllm', entries]]) },
     health: createHealth(),

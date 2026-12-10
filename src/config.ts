@@ -177,7 +177,7 @@ const RawConfigSchema = v.looseObject({
  * Refuses an unknown key anywhere in a configuration, read from the caller's
  * own object before the parse: the top level, `providers`, a provider object
  * and the record form of `quality`. `resolveConfig` calls it, and so does the
- * snapshot of `aiRouter()` and `with()`, whose parse would drop the key first.
+ * snapshot of `createRouter()` and `with()`, whose parse would drop the key first.
  */
 export function refuseUnknownConfigKeys(input: unknown): void {
   refuseUnknownKey(input, CONFIG_KEYS);
@@ -243,7 +243,7 @@ function providersInOrder(providers: Config['providers'], order: readonly string
 /**
  * Parses a configuration and keeps the caller's order of the providers. This
  * is the only place the configuration is parsed: `resolveConfig` and the
- * snapshot that `aiRouter()` keeps both go through it, so the order survives
+ * snapshot that `createRouter()` keeps both go through it, so the order survives
  * into every child router.
  */
 export function parseConfig(input: unknown): v.SafeParseResult<typeof ConfigSchema> {
@@ -323,7 +323,7 @@ export function resolveConfig(input: unknown): ResolvedConfig {
 
   if (privacy === 'local' && localEngines.size === 0) {
     throw new EmptyCandidatePoolError(
-      "privacy: 'local' requires at least one local engine (import { webllm } from 'ai-router/webllm', then providers: { local: [webllm] })",
+      "privacy: 'local' requires at least one local engine (import { webllm } from 'local-first-ai/webllm', then providers: { local: [webllm] })",
     );
   }
 

@@ -127,8 +127,8 @@ interface StartView {
 async function waitForReady(page: Page): Promise<void> {
   await page.waitForFunction(
     () => {
-      if (window.__aiRouterError) throw new Error(`ai-router bundle failed: ${window.__aiRouterError}`);
-      return Boolean(window.aiRouter);
+      if (window.__routerError) throw new Error(`local-first-ai bundle failed: ${window.__routerError}`);
+      return Boolean(window.createRouter);
     },
     { timeout: 15_000 },
   );
@@ -138,10 +138,10 @@ async function waitForReady(page: Page): Promise<void> {
 function start(page: Page): Promise<StartView> {
   return page.evaluate(
     async ({ target, budgetMs }) => {
-      const mod = window.aiRouter;
-      if (!mod) throw new Error('ai-router bundle is not loaded');
+      const mod = window.createRouter;
+      if (!mod) throw new Error('local-first-ai bundle is not loaded');
       const snapshot = await mod.probeBrowser({ local: [mod.webllm, mod.transformersJs, mod.promptApi] });
-      const { model, control } = mod.aiRouter(
+      const { model, control } = mod.createRouter(
         {
           // The key is never sent to a provider: the spec answers the endpoint.
           providers: { anthropic: 'sk-test', local: [mod.webllm] },

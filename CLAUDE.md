@@ -1,4 +1,4 @@
-# ai-router
+# local-first-ai
 
 Routing library producing a Vercel AI SDK `LanguageModelV4` that picks the best available model from configured cloud providers + local browser inference. Built on `ai@^7` / `@ai-sdk/provider@^4`.
 
@@ -12,7 +12,7 @@ Routing library producing a Vercel AI SDK `LanguageModelV4` that picks the best 
 
 ## Current state
 
-All CI green. The target is 1.0.0, the first public release as `ai-router`. `CHANGELOG.md` describes the surface.
+All CI green. The target is 1.0.0, the first public release as `local-first-ai`. `CHANGELOG.md` describes the surface.
 
 Text generation is the priority of this release. `examples/quickstart.ts` is the reference for the developer experience: the cloud answers first, a local model downloads in the background, and later answers come from the device. Vision and tool-calling routing exist and are not the focus.
 
@@ -342,4 +342,4 @@ the diff between its two passes to memory. Before copying logic, `/one-fact-one-
 - Dev server: `bun run playwright/serve.ts` (the Playwright fixture server), port 3334 (`DEFAULT_PORT` in `scripts/app-identity.mjs`, or `E2E_PORT`).
 - Review and lane reports: `docs/reviews/` and `docs/lanes/`. The review-undone and lane-pending gates read them.
 - Memory: facts go to `bd remember` / `bd recall`. The Claude Code MEMORY.md is a pointer index and holds none.
-- Browser sweep: `bash scripts/e2e-full.sh`. Playwright's `webServer.command` builds the browser bundle (`playwright-dist/ai-router.js`) and then starts the fixture server, so every sweep tests the current `src/`.
+- Browser sweep: `bash scripts/e2e-full.sh`. Playwright's `webServer.command` builds the browser bundle (`playwright-dist/local-first-ai.js`) and then starts the fixture server, so every sweep tests the current `src/`.

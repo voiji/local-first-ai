@@ -23,7 +23,7 @@ import { ADAPTERS } from './helpers/local-engines';
  *   with a misspelled provider name fails.
  *
  * Neither rule reads an import path, a URL or a media type as an id. An
- * import path such as `'ai-router/registry'` does not start with an adapter
+ * import path such as `'local-first-ai/registry'` does not start with an adapter
  * id and does not stand at a usage place. The same is true of a media type
  * such as `'application/json'`. A URL starts with a scheme or a slash, so it
  * does not have the shape `<word>/<rest>`.
@@ -117,13 +117,13 @@ describe('model ids in the examples and the documents', () => {
       'webllm/Some-Model-MLC',
       'openai/gpt-x',
     ]);
-    expect(idsIn(`import { x } from 'ai-router/registry'; fetch('/api/anthropic-proxy')`)).toEqual([]);
+    expect(idsIn(`import { x } from 'local-first-ai/registry'; fetch('/api/anthropic-proxy')`)).toEqual([]);
     // An id built at run time, written in two parts so that this file holds no placeholder.
     expect(idsIn(['modelIdOrThrow(`webllm/$', '{suffix}`)'].join(''))).toEqual([]);
   });
 
   it('the usage rule finds an id with a misspelled provider name at each usage place', () => {
-    expect(usageIdsIn(`aiRouter({ providers, pin: 'antropic/claude-x' })`)).toEqual(['antropic/claude-x']);
+    expect(usageIdsIn(`createRouter({ providers, pin: 'antropic/claude-x' })`)).toEqual(['antropic/claude-x']);
     expect(usageIdsIn(`quality: { 'opnai/gpt-x': 0.65, "webllm/Some-Model-MLC": .5 }`)).toEqual([
       'opnai/gpt-x',
       'webllm/Some-Model-MLC',
@@ -135,7 +135,7 @@ describe('model ids in the examples and the documents', () => {
 
   it('the usage rule reads no import path, URL, media type or header as an id', () => {
     const notIds = [
-      `import { x } from 'ai-router/registry';`,
+      `import { x } from 'local-first-ai/registry';`,
       `import { y } from '@ai-sdk/openai';`,
       `fetch('https://api.anthropic.com/v1/messages')`,
       `{ baseURL: '/api/anthropic-proxy' }`,

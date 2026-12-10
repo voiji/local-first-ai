@@ -66,7 +66,7 @@ describe('Signal', () => {
       // Not thrown again, so a server process goes on.
       expect(() => s.set(1)).not.toThrow();
       expect(seen).toEqual([1]);
-      expect(reported.calls).toEqual([['ai-router: a subscriber threw. The other subscribers still ran.', bug]]);
+      expect(reported.calls).toEqual([['local-first-ai: a subscriber threw. The other subscribers still ran.', bug]]);
     } finally {
       reported.restore();
     }
@@ -102,7 +102,7 @@ describe('Signal', () => {
       s.set(1);
       expect(seen).toEqual([1]);
       expect(stub.reported).toEqual([]);
-      expect(reported.calls).toEqual([['ai-router: a subscriber threw. The other subscribers still ran.', bug]]);
+      expect(reported.calls).toEqual([['local-first-ai: a subscriber threw. The other subscribers still ran.', bug]]);
     } finally {
       reported.restore();
       stub.restore();
@@ -116,7 +116,7 @@ describe('Signal', () => {
     try {
       reportListenerError(bug, page);
       expect(page.reported).toEqual([]);
-      expect(reported.calls).toEqual([['ai-router: a subscriber threw. The other subscribers still ran.', bug]]);
+      expect(reported.calls).toEqual([['local-first-ai: a subscriber threw. The other subscribers still ran.', bug]]);
     } finally {
       reported.restore();
     }

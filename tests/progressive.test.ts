@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import { LoadSettingError } from '@ai-sdk/provider';
 import * as v from 'valibot';
-import { aiRouter } from '../src';
+import { createRouter } from '../src';
 import { CatalogJsonSchema, toRegistryEntry } from '../src/adapters/catalog';
 import transformersJsCatalogJson from '../src/adapters/transformers-js-catalog.json';
 import webllmCatalogJson from '../src/adapters/webllm-catalog.json';
@@ -37,7 +37,7 @@ const fullDevice: AvailabilitySnapshot = {
 
 // TARGET derives from production's selection rule — pickPrepTargets[0]
 // against our fullDevice fixture. This is what the router will actually
-// pick on first call; identical to the rule used by aiRouter.
+// pick on first call; identical to the rule used by createRouter.
 // Previously TARGET picked the highest-quality WEBLLM entry, which
 // worked accidentally (transformers-js entries exceeded the memory
 // gate today). A future catalog edit shrinking a transformers-js peak would
@@ -65,7 +65,7 @@ const TARGET = firstPrepTarget.id;
 /**
  * Run `body` with the preparation budget timer held by hand (see
  * `tests/helpers/budget-timer.ts`). The budget is a `setTimeout` of the page
- * and `aiRouter` has no timer seam, so the test fires it itself. No test here
+ * and `createRouter` has no timer seam, so the test fires it itself. No test here
  * waits on real time, and machine load cannot move the budget past a read.
  */
 const withHeldBudget =
@@ -116,7 +116,7 @@ describe('a preparation that outlasts its budget', () => {
   // A delay that only these routers use, so the held timer is theirs alone.
   const BUDGET_MS = 20_017;
   const slowRouter = (loadEngine: ReturnType<typeof manualLoader>['loadEngine']) =>
-    aiRouter(
+    createRouter(
       { providers: { anthropic: offlineAnthropic, local: ALL_LOCAL }, minLocalQuality: 0 },
       { availability: fullDevice, loadEngine, prep: { budgetMs: BUDGET_MS } },
     );
@@ -254,7 +254,7 @@ describe('a preparation that outlasts its budget', () => {
   it(
     'a load that ends inside the budget fires no prep-slow',
     withHeldBudget(BUDGET_MS, async (budget) => {
-      const r = aiRouter(
+      const r = createRouter(
         { providers: { anthropic: offlineAnthropic, local: ALL_LOCAL }, minLocalQuality: 0 },
         { availability: fullDevice, loadEngine: async () => {}, prep: { budgetMs: BUDGET_MS } },
       );
@@ -283,7 +283,7 @@ describe('an unhandled rejection in the page during a preparation', () => {
     globalThis.dispatchEvent(Object.assign(new Event('unhandledrejection'), { reason }));
   };
   const routerWith = (loadEngine: ReturnType<typeof manualLoader>['loadEngine'], budgetMs?: number) =>
-    aiRouter(
+    createRouter(
       { providers: { anthropic: offlineAnthropic, local: ALL_LOCAL }, minLocalQuality: 0 },
       { availability: fullDevice, loadEngine, ...(budgetMs !== undefined && { prep: { budgetMs } }) },
     );
@@ -398,10 +398,10 @@ describe('an unhandled rejection in the page during a preparation', () => {
   );
 });
 
-describe('aiRouter progressive enhancement', () => {
+describe('createRouter progressive enhancement', () => {
   it('cold start → fallback serves first call → prep ready → upgrade fires → current swaps', async () => {
     const upgrades: UpgradeEvent[] = [];
-    const r = aiRouter(
+    const r = createRouter(
       { providers: { anthropic: offlineAnthropic, local: ALL_LOCAL }, minLocalQuality: 0 },
       {
         availability: fullDevice,
@@ -455,7 +455,7 @@ describe('aiRouter progressive enhancement', () => {
       promptApi: true,
     };
     const upgrades: UpgradeEvent[] = [];
-    const r = aiRouter(
+    const r = createRouter(
       { providers: { local: ALL_LOCAL } },
       {
         availability: builtInDevice,
@@ -483,7 +483,7 @@ describe('aiRouter progressive enhancement', () => {
 
   it('progress signal cycles null → 0 → ... → null on success', async () => {
     const progressTrace: (number | null)[] = [];
-    const r = aiRouter(
+    const r = createRouter(
       { providers: { anthropic: offlineAnthropic, local: ALL_LOCAL }, minLocalQuality: 0 },
       {
         availability: fullDevice,
@@ -514,7 +514,7 @@ describe('aiRouter progressive enhancement', () => {
 
   it("status signal cycles 'ready' → 'preparing' → 'ready' on success", async () => {
     const statusTrace: ('ready' | 'preparing')[] = [];
-    const r = aiRouter(
+    const r = createRouter(
       { providers: { anthropic: offlineAnthropic, local: ALL_LOCAL }, minLocalQuality: 0 },
       {
         availability: fullDevice,
@@ -540,7 +540,7 @@ describe('aiRouter progressive enhancement', () => {
   it('does not trigger prep when no GPU is available', async () => {
     const upgrades: UpgradeEvent[] = [];
     let loaderCalls = 0;
-    const r = aiRouter(
+    const r = createRouter(
       { providers: { anthropic: offlineAnthropic, local: ALL_LOCAL }, minLocalQuality: 0 },
       {
         availability: { device: { hasGPU: false, gpuMaxBuffer: 0 }, cachedModels: new Set() },
@@ -565,7 +565,7 @@ describe('aiRouter progressive enhancement', () => {
 
   it('does not trigger prep when every local entry is already cached', async () => {
     let loaderCalls = 0;
-    const r = aiRouter(
+    const r = createRouter(
       { providers: { anthropic: offlineAnthropic, local: ALL_LOCAL }, minLocalQuality: 0 },
       {
         availability: { device: fullDevice.device, cachedModels: ALL_LOCAL_IDS },
@@ -593,7 +593,7 @@ describe('aiRouter progressive enhancement', () => {
     // among them, so the transformers.js rows are still the targets.
     const transformersFirst = (e: { provider: string; quality: number }): number | null =>
       e.provider === 'transformers-js' ? 0.9 + e.quality / 10 : null;
-    const r = aiRouter(
+    const r = createRouter(
       {
         providers: { anthropic: offlineAnthropic, local: ALL_LOCAL },
         minLocalQuality: 0,
@@ -626,7 +626,7 @@ describe('aiRouter progressive enhancement', () => {
 
   it('repeated calls do not re-trigger prep (idempotent first-call wrapper)', async () => {
     let loaderCalls = 0;
-    const r = aiRouter(
+    const r = createRouter(
       { providers: { anthropic: offlineAnthropic, local: ALL_LOCAL }, minLocalQuality: 0 },
       {
         availability: fullDevice,
@@ -658,7 +658,7 @@ describe('aiRouter progressive enhancement', () => {
 
   it('control.warm() triggers prep before any doGenerate call', async () => {
     let loaderCalls = 0;
-    const r = aiRouter(
+    const r = createRouter(
       { providers: { anthropic: offlineAnthropic, local: ALL_LOCAL }, minLocalQuality: 0 },
       {
         availability: fullDevice,
@@ -677,7 +677,7 @@ describe('aiRouter progressive enhancement', () => {
 
   it('control.warm() is idempotent — repeated calls do not re-prep', async () => {
     let loaderCalls = 0;
-    const r = aiRouter(
+    const r = createRouter(
       { providers: { anthropic: offlineAnthropic, local: ALL_LOCAL }, minLocalQuality: 0 },
       {
         availability: fullDevice,
@@ -699,7 +699,7 @@ describe('aiRouter progressive enhancement', () => {
     const tried: ModelId[] = [];
     const prepErrors: PrepErrorEvent[] = [];
     const upgrades: UpgradeEvent[] = [];
-    const r = aiRouter(
+    const r = createRouter(
       { providers: { anthropic: offlineAnthropic, local: ALL_LOCAL }, minLocalQuality: 0 },
       {
         availability: fullDevice,
@@ -732,7 +732,7 @@ describe('aiRouter progressive enhancement', () => {
   it('emits prep-error with final=true after every candidate fails', async () => {
     const tried: ModelId[] = [];
     const prepErrors: PrepErrorEvent[] = [];
-    const r = aiRouter(
+    const r = createRouter(
       { providers: { anthropic: offlineAnthropic, local: ALL_LOCAL }, minLocalQuality: 0 },
       {
         availability: fullDevice,
@@ -766,7 +766,7 @@ describe('aiRouter progressive enhancement', () => {
 
   it('control.warm() is a no-op when no prep target exists (everything cached)', async () => {
     let loaderCalls = 0;
-    const r = aiRouter(
+    const r = createRouter(
       { providers: { anthropic: offlineAnthropic, local: ALL_LOCAL }, minLocalQuality: 0 },
       {
         availability: { device: fullDevice.device, cachedModels: ALL_LOCAL_IDS },
@@ -802,7 +802,7 @@ describe('aiRouter progressive enhancement', () => {
       setConnection({ saveData: true });
       const deferred: { target: string; reason: string }[] = [];
       let loaderCalls = 0;
-      const r = aiRouter(
+      const r = createRouter(
         { providers: { anthropic: offlineAnthropic, local: ALL_LOCAL }, minLocalQuality: 0 },
         {
           availability: fullDevice,
@@ -812,7 +812,7 @@ describe('aiRouter progressive enhancement', () => {
         },
       );
       r.control.on('prep-deferred', (e) => deferred.push({ target: e.target, reason: e.reason }));
-      // The deferred event is delivered one microtask after aiRouter()
+      // The deferred event is delivered one microtask after createRouter()
       // returns, so this subscription receives it. Its payload is asserted
       // in tests/index-options.test.ts ('a connection that is slow at
       // construction says why to a listener attached in the same tick,
@@ -822,7 +822,7 @@ describe('aiRouter progressive enhancement', () => {
       } catch {
         /* ignored */
       }
-      // Gate decided at aiRouter() init (prepMode 'off'); nothing to wait for.
+      // Gate decided at createRouter() init (prepMode 'off'); nothing to wait for.
       expect(loaderCalls).toBe(0);
       clearConnection();
     });
@@ -830,7 +830,7 @@ describe('aiRouter progressive enhancement', () => {
     it("effectiveType='2g' skips prep", async () => {
       setConnection({ effectiveType: '2g' });
       let loaderCalls = 0;
-      const r = aiRouter(
+      const r = createRouter(
         { providers: { anthropic: offlineAnthropic, local: ALL_LOCAL }, minLocalQuality: 0 },
         {
           availability: fullDevice,
@@ -844,7 +844,7 @@ describe('aiRouter progressive enhancement', () => {
       } catch {
         /* ignored */
       }
-      // Gate decided at aiRouter() init (prepMode 'off'); nothing to wait for.
+      // Gate decided at createRouter() init (prepMode 'off'); nothing to wait for.
       expect(loaderCalls).toBe(0);
       clearConnection();
     });
@@ -852,7 +852,7 @@ describe('aiRouter progressive enhancement', () => {
     it('prepRespectsConnection: false bypasses the gate; prep runs on slow connections', async () => {
       setConnection({ saveData: true });
       let loaderCalls = 0;
-      const r = aiRouter(
+      const r = createRouter(
         { providers: { anthropic: offlineAnthropic, local: ALL_LOCAL }, minLocalQuality: 0 },
         {
           availability: fullDevice,
@@ -886,7 +886,7 @@ describe('aiRouter progressive enhancement', () => {
         get: () => conn,
       });
       let aborted = false;
-      const r = aiRouter(
+      const r = createRouter(
         { providers: { anthropic: offlineAnthropic, local: ALL_LOCAL }, minLocalQuality: 0 },
         {
           availability: fullDevice,
@@ -916,7 +916,7 @@ describe('aiRouter progressive enhancement', () => {
     it("effectiveType='4g' does not skip prep", async () => {
       setConnection({ effectiveType: '4g' });
       let loaderCalls = 0;
-      const r = aiRouter(
+      const r = createRouter(
         { providers: { anthropic: offlineAnthropic, local: ALL_LOCAL }, minLocalQuality: 0 },
         {
           availability: fullDevice,
@@ -939,7 +939,7 @@ describe('aiRouter progressive enhancement', () => {
 
   describe('prepMode', () => {
     it("default 'sequential': prep status stays 'ready' synchronously after doGenerate is called", async () => {
-      const r = aiRouter(
+      const r = createRouter(
         { providers: { anthropic: offlineAnthropic, local: ALL_LOCAL }, minLocalQuality: 0 },
         {
           availability: fullDevice,
@@ -966,7 +966,7 @@ describe('aiRouter progressive enhancement', () => {
     });
 
     it("'concurrent' mode: prep status flips to 'preparing' synchronously on doGenerate", async () => {
-      const r = aiRouter(
+      const r = createRouter(
         { providers: { anthropic: offlineAnthropic, local: ALL_LOCAL }, minLocalQuality: 0 },
         {
           availability: fullDevice,
@@ -987,7 +987,7 @@ describe('aiRouter progressive enhancement', () => {
 
     it("'off' mode: prep never starts, control.warm() is a no-op", async () => {
       let loaderCalls = 0;
-      const r = aiRouter(
+      const r = createRouter(
         { providers: { anthropic: offlineAnthropic, local: ALL_LOCAL }, minLocalQuality: 0 },
         {
           availability: fullDevice,
@@ -1009,7 +1009,7 @@ describe('aiRouter progressive enhancement', () => {
 
     it('sequential streaming: prep fires only after the stream is fully consumed', async () => {
       const events: Array<'load-start' | 'stream-end'> = [];
-      const r = aiRouter(
+      const r = createRouter(
         { providers: { local: ALL_LOCAL } },
         {
           availability: { ...fullDevice, cachedModels: new Set([TARGET]) },

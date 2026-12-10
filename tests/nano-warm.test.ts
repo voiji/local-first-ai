@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import type { LanguageModelV4CallOptions } from '@ai-sdk/provider';
-import { type AiRouterOptions, aiRouter, probeBrowser } from '../src';
+import { createRouter, probeBrowser, type RouterOptions } from '../src';
 import { createPromptApiAdapter } from '../src/adapters/prompt-api';
 import type { LocalEngine } from '../src/adapters/types';
 import type { PrepErrorEvent, PrepSlowEvent } from '../src/events';
@@ -102,7 +102,7 @@ async function settle(): Promise<void> {
  * case gives one: `prep: 'off'` turns the warm-up off.
  */
 async function chromePage(
-  opts: { cloud?: boolean; pin?: string; clock?: FakeClock; quality?: QualityFn; prep?: AiRouterOptions['prep'] } = {},
+  opts: { cloud?: boolean; pin?: string; clock?: FakeClock; quality?: QualityFn; prep?: RouterOptions['prep'] } = {},
 ) {
   asGoogleChrome();
   const local = [freshEngine()];
@@ -111,7 +111,7 @@ async function chromePage(
   const endpoint = anthropicEndpoint();
   const providers =
     opts.cloud === false ? { local } : { anthropic: { apiKey: 'sk-test', fetch: endpoint.fetch }, local };
-  const r = aiRouter(
+  const r = createRouter(
     { providers, ...(opts.pin !== undefined && { pin: opts.pin }), ...(opts.quality && { quality: opts.quality }) },
     {
       availability,
@@ -353,7 +353,7 @@ describe('the warm-up starts no download', () => {
     const availability = await probeBrowser({ local });
     expect(availability.promptApi).toBe(false);
     const endpoint = anthropicEndpoint();
-    aiRouter({ providers: { anthropic: { apiKey: 'sk-test', fetch: endpoint.fetch }, local } }, { availability });
+    createRouter({ providers: { anthropic: { apiKey: 'sk-test', fetch: endpoint.fetch }, local } }, { availability });
     await settle();
     expect(stub.asked.create).toBe(0);
   });

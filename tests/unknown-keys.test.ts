@@ -3,7 +3,7 @@ import * as v from 'valibot';
 import { NO_AVAILABILITY } from '../src/availability';
 import { resolveConfig, unknownKey } from '../src/config';
 import { InvalidConfigError, InvalidProviderConfigError } from '../src/errors';
-import { aiRouter } from '../src/index';
+import { createRouter } from '../src/index';
 import { probeBrowser } from '../src/probes/browser';
 import { buildRegistry } from '../src/registry';
 import { CONFIG_KEYS, ConfigSchema, PROVIDER_API_KEYS, ProviderApiConfigSchema } from '../src/schemas';
@@ -64,16 +64,16 @@ describe('the top level of the configuration', () => {
     expect(run).toThrow(`The accepted keys are ${CONFIG_KEYS.join(', ')}.`);
   });
 
-  it('refuses it through aiRouter(), whose snapshot parse used to drop the key', () => {
+  it('refuses it through createRouter(), whose snapshot parse used to drop the key', () => {
     const cfg: unknown = { providers: anthropic, minLocalQualty: 0.3 };
-    const run = () => aiRouter(JSON.parse(JSON.stringify(cfg)));
+    const run = () => createRouter(JSON.parse(JSON.stringify(cfg)));
     expect(run).toThrow(InvalidConfigError);
     expect(run).toThrow("invalid config at 'minLocalQualty': unknown key 'minLocalQualty'");
   });
 
   it('refuses constructor and __proto__ from JSON.parse', () => {
     for (const key of ['constructor', '__proto__']) {
-      const run = () => aiRouter(JSON.parse(`{"providers":{"anthropic":"sk-test"},"${key}":1}`));
+      const run = () => createRouter(JSON.parse(`{"providers":{"anthropic":"sk-test"},"${key}":1}`));
       expect(run).toThrow(InvalidConfigError);
       expect(run).toThrow(`invalid config at '${key}': unknown key '${key}'`);
     }
@@ -109,12 +109,12 @@ describe('the top level of the configuration', () => {
   });
 });
 
-describe('providers: inherited names through aiRouter()', () => {
+describe('providers: inherited names through createRouter()', () => {
   // Before this lane the check of providers ran in resolveConfig, after the
-  // snapshot parse of aiRouter() had dropped these names.
+  // snapshot parse of createRouter() had dropped these names.
   it('refuses constructor and __proto__ in providers', () => {
     for (const key of ['constructor', '__proto__']) {
-      const run = () => aiRouter(JSON.parse(`{"providers":{"anthropic":"sk-test","${key}":"k"}}`));
+      const run = () => createRouter(JSON.parse(`{"providers":{"anthropic":"sk-test","${key}":"k"}}`));
       expect(run).toThrow(InvalidProviderConfigError);
       expect(run).toThrow(`invalid config for provider 'providers.${key}': unknown key '${key}'`);
     }
@@ -129,8 +129,8 @@ describe('a provider object', () => {
     expect(run).toThrow(`The accepted keys are ${PROVIDER_API_KEYS.join(', ')}.`);
   });
 
-  it('refuses it through aiRouter()', () => {
-    const run = () => aiRouter({ providers: { openai: { apiKey: 'sk-test', header: { a: 'b' } } } } as never);
+  it('refuses it through createRouter()', () => {
+    const run = () => createRouter({ providers: { openai: { apiKey: 'sk-test', header: { a: 'b' } } } } as never);
     expect(run).toThrow(InvalidProviderConfigError);
     expect(run).toThrow("'providers.openai.header'");
   });
@@ -150,7 +150,7 @@ describe('a provider object', () => {
 });
 
 describe('with() overrides', () => {
-  const parent = () => aiRouter({ providers: anthropic }).control;
+  const parent = () => createRouter({ providers: anthropic }).control;
 
   it('refuses a misspelled override, which used to be dropped', () => {
     const run = () => parent().with({ privcy: 'local' } as never);
@@ -164,7 +164,7 @@ describe('with() overrides', () => {
   });
 
   it('keeps the parent value for a known override written as undefined', () => {
-    const control = aiRouter({ providers: anthropic, pin: 'anthropic/claude-sonnet-5-5' }).control;
+    const control = createRouter({ providers: anthropic, pin: 'anthropic/claude-sonnet-5-5' }).control;
     const child = control.with({ pin: undefined } as never);
     expect(child.control.current.get().id).toBe('anthropic/claude-sonnet-5-5');
   });
@@ -180,22 +180,22 @@ describe('with() overrides', () => {
   });
 });
 
-describe('AiRouterOptions', () => {
+describe('RouterOptions', () => {
   it('refuses a misspelled option, which used to run with NO_AVAILABILITY', () => {
-    const run = () => aiRouter({ providers: anthropic }, { availabilty: NO_AVAILABILITY } as never);
+    const run = () => createRouter({ providers: anthropic }, { availabilty: NO_AVAILABILITY } as never);
     expect(run).toThrow(InvalidConfigError);
     expect(run).toThrow("invalid config at 'availabilty': unknown key 'availabilty'");
     expect(run).toThrow('The accepted keys are availability, loadEngine, crossTab, prep, localWorkers, internals.');
   });
 
   it('refuses constructor from JSON.parse', () => {
-    expect(() => aiRouter({ providers: anthropic }, JSON.parse('{"constructor":1}'))).toThrow(
+    expect(() => createRouter({ providers: anthropic }, JSON.parse('{"constructor":1}'))).toThrow(
       "unknown key 'constructor'",
     );
   });
 
   it('takes a known option written as undefined, as before', () => {
-    expect(() => aiRouter({ providers: anthropic }, { availability: undefined } as never)).not.toThrow();
+    expect(() => createRouter({ providers: anthropic }, { availability: undefined } as never)).not.toThrow();
   });
 });
 
@@ -245,9 +245,9 @@ describe('the record form of quality', () => {
     expect(() => resolveConfig({ providers: anthropic, quality: { [String(openaiId)]: 0.5 } })).not.toThrow();
   });
 
-  it('refuses constructor from JSON.parse through aiRouter(), which the record parse drops', () => {
+  it('refuses constructor from JSON.parse through createRouter(), which the record parse drops', () => {
     const run = () =>
-      aiRouter(
+      createRouter(
         { providers: anthropic, quality: JSON.parse('{"constructor":0.5}') },
         { internals: { clock: { now: () => 0 } } },
       );
@@ -260,7 +260,7 @@ describe('the record form of quality', () => {
 
   it('reaches a router built with a real provider', () => {
     const run = () =>
-      aiRouter({ providers: { anthropic: offlineAnthropic }, quality: { 'anthropic/x': 0.5 } } as never);
+      createRouter({ providers: { anthropic: offlineAnthropic }, quality: { 'anthropic/x': 0.5 } } as never);
     expect(run).toThrow("unknown key 'anthropic/x'");
   });
 });

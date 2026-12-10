@@ -6,7 +6,7 @@ import { createHealth } from '../src/health';
 import { pickPrepTargets } from '../src/prep-targets';
 import { type DeviceCapabilities, probeDevice } from '../src/probes/device';
 import type { RegistryEntry } from '../src/registry';
-import { createRouter } from '../src/router';
+import { createRoutingModel } from '../src/router';
 import { ALL_ENGINES, webllmAdapter } from './helpers/local-engines';
 
 /**
@@ -160,7 +160,7 @@ describe('an adapter without shader-f16 offers no WebLLM model', () => {
     const small: RegistryEntry | undefined = webllmAdapter.catalog[0];
     if (small === undefined) throw new Error('the webllm catalog is empty');
     const resolved: string[] = [];
-    const router = createRouter({
+    const router = createRoutingModel({
       local: ALL_ENGINES,
       registry: { byId: new Map([[small.id, small]]), byProvider: new Map([[small.provider, [small]]]) },
       health: createHealth(),
@@ -182,7 +182,7 @@ describe('an adapter without shader-f16 offers no WebLLM model', () => {
       throw caught;
     }).toThrow(RouterError);
     expect(caught instanceof Error ? caught.message : '').toBe(
-      'ai-router: no-eligible-candidates (0 attempts); WebLLM models not offered because the GPU adapter lacks the shader-f16 feature that WebLLM needs',
+      'local-first-ai: no-eligible-candidates (0 attempts); WebLLM models not offered because the GPU adapter lacks the shader-f16 feature that WebLLM needs',
     );
     expect(resolved).toEqual([]);
   });

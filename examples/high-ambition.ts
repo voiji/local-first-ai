@@ -6,10 +6,10 @@
  * reasoning, agent loops, research-grade Q&A — and you've costed it.
  */
 import { generateText } from 'ai';
-import { aiRouter } from 'ai-router';
+import { createRouter } from 'local-first-ai';
 import { env } from './env';
 
-const { model } = aiRouter({
+const { model } = createRouter({
   providers: { anthropic: env.ANTHROPIC_API_KEY, openai: env.OPENAI_API_KEY },
   costCeiling: 'high',
 });

@@ -121,7 +121,7 @@ export function createLoadedModelsRecord(): LoadedModelsRecord {
 
 /**
  * The one record of the page. The engines `webllm` and `transformersJs`
- * (`src/engines/*`) write it, and `aiRouter` hands its view to the gate (`AvailabilitySnapshot.loadedModels`).
+ * (`src/engines/*`) write it, and `createRouter` hands its view to the gate (`AvailabilitySnapshot.loadedModels`).
  * An adapter that a test makes with `createWebllmAdapter` or
  * `createTransformersJsAdapter` gets a record of its own.
  */

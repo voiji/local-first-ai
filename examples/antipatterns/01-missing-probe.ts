@@ -1,8 +1,8 @@
 /**
- * Anti-pattern #4 — calling aiRouter() for local engines without first
+ * Anti-pattern #4 — calling createRouter() for local engines without first
  * awaiting probeBrowser().
  *
- * aiRouter() is SYNCHRONOUS. With no `availability` option it defaults to
+ * createRouter() is SYNCHRONOUS. With no `availability` option it defaults to
  * NO_AVAILABILITY (no GPU, empty cache), so every webllm / transformers-js
  * candidate is `available: false` and the router silently behaves cloud-only.
  * A "local-first" app wired this way never goes local.
@@ -11,17 +11,17 @@
  * server-safe (returns NO_AVAILABILITY off-browser), so you can call it
  * unconditionally.
  */
-import { aiRouter, probeBrowser } from 'ai-router';
-import { promptApi } from 'ai-router/prompt-api';
-import { transformersJs } from 'ai-router/transformers-js';
-import { webllm } from 'ai-router/webllm';
+import { createRouter, probeBrowser } from 'local-first-ai';
+import { promptApi } from 'local-first-ai/prompt-api';
+import { transformersJs } from 'local-first-ai/transformers-js';
+import { webllm } from 'local-first-ai/webllm';
 
 const local = [webllm, transformersJs, promptApi];
 
 // ❌ BAD — no snapshot. Local candidates are invisible; this is cloud-only
 // behaviour wearing a local-first config.
 function bad() {
-  const { model, control } = aiRouter({ providers: { local } });
+  const { model, control } = createRouter({ providers: { local } });
   // control.candidates.get() shows every local entry as available:false,
   // regardless of the actual device.
   return { model, control };
@@ -30,7 +30,7 @@ function bad() {
 // ✅ GOOD — probe first, hand the snapshot in.
 async function good() {
   const availability = await probeBrowser({ local });
-  const { model, control } = aiRouter({ providers: { local } }, { availability });
+  const { model, control } = createRouter({ providers: { local } }, { availability });
   return { model, control };
 }
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import type { LanguageModelV4CallOptions, LanguageModelV4GenerateResult } from '@ai-sdk/provider';
-import { aiRouter } from '../src';
+import { createRouter } from '../src';
 import type { LoadableModel } from '../src/adapters/serial-model';
 import { createTransformersJsAdapter } from '../src/adapters/transformers-js';
 import { createWebllmAdapter } from '../src/adapters/webllm';
@@ -346,9 +346,9 @@ describe('the record is kept per load, not per catalog id', () => {
   });
 });
 
-describe('aiRouter hands the page record to the gate', () => {
+describe('createRouter hands the page record to the gate', () => {
   const config = { providers: { local: [webllm] } } as const;
-  const availableIds = (r: ReturnType<typeof aiRouter>): string[] =>
+  const availableIds = (r: ReturnType<typeof createRouter>): string[] =>
     r.control.candidates
       .get()
       .filter((c) => c.available)
@@ -356,10 +356,10 @@ describe('aiRouter hands the page record to the gate', () => {
 
   it('a model that the page loaded counts against the next router', () => {
     const av = snapshot(TIGHT_MB);
-    expect(availableIds(aiRouter(config, { availability: av, prep: 'off' }))).toContain(webllmRow(Q08).id);
+    expect(availableIds(createRouter(config, { availability: av, prep: 'off' }))).toContain(webllmRow(Q08).id);
     const load = PAGE_LOADED_MODELS.started(webllmRow(Q2), false);
     try {
-      const ids = availableIds(aiRouter(config, { availability: av, prep: 'off' }));
+      const ids = availableIds(createRouter(config, { availability: av, prep: 'off' }));
       expect(ids).toContain(webllmRow(Q2).id);
       expect(ids).not.toContain(webllmRow(Q08).id);
     } finally {
@@ -370,7 +370,7 @@ describe('aiRouter hands the page record to the gate', () => {
   it('a snapshot that states its own loaded models is used as given', () => {
     const record = createLoadedModelsRecord();
     record.started(webllmRow(Q2), false);
-    const ids = availableIds(aiRouter(config, { availability: snapshot(TIGHT_MB, record.view), prep: 'off' }));
+    const ids = availableIds(createRouter(config, { availability: snapshot(TIGHT_MB, record.view), prep: 'off' }));
     expect(ids).not.toContain(webllmRow(Q08).id);
   });
 });

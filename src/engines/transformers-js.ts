@@ -1,5 +1,5 @@
 /**
- * The transformers.js engine: `import { transformersJs } from 'ai-router/transformers-js'`.
+ * The transformers.js engine: `import { transformersJs } from 'local-first-ai/transformers-js'`.
  *
  * This is the only file that names `@browser-ai/transformers-js`. That package
  * imports `@huggingface/transformers` itself, so the import fails also when that

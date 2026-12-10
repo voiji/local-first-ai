@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import type { AvailabilitySnapshot } from '../src';
-import { aiRouter } from '../src';
+import { createRouter } from '../src';
 import type { LoadableModel } from '../src/adapters/serial-model';
 import { createTransformersJsAdapter } from '../src/adapters/transformers-js';
 import type { LocalEngine } from '../src/adapters/types';
@@ -38,7 +38,7 @@ const snapshot = (cached: readonly ModelId[]): AvailabilitySnapshot => ({
   transformersJs: true,
 });
 
-type Router = ReturnType<typeof aiRouter>;
+type Router = ReturnType<typeof createRouter>;
 
 /** Test models whose calls `answerAll` answers, one fake engine per build. */
 function answerer() {
@@ -107,7 +107,7 @@ function watch(r: Router) {
 
 /** A page with WebLLM and transformers.js and no cloud provider. */
 function localRouter(local: readonly LocalEngine[], clock: FakeClock, cached: readonly ModelId[]): Router {
-  return aiRouter(
+  return createRouter(
     { providers: { local: [...local] }, localStallMs: STALL_MS },
     { availability: snapshot(cached), prep: 'off', internals: { clock } },
   );
@@ -116,7 +116,7 @@ function localRouter(local: readonly LocalEngine[], clock: FakeClock, cached: re
 /** A page with transformers.js and a cloud key. The floor is 0, so the cached model ranks first. */
 function cloudRouter(tjs: LocalEngine, clock: FakeClock): Router {
   const endpoint = anthropicEndpoint();
-  return aiRouter(
+  return createRouter(
     {
       providers: { anthropic: { apiKey: 'sk-test', fetch: endpoint.fetch }, local: [tjs] },
       localStallMs: STALL_MS,
@@ -282,7 +282,7 @@ async function until(clock: FakeClock, done: () => boolean): Promise<void> {
 
 /** A page whose only engine is `engine`, with a Worker for it. */
 function workerRouter(engine: LocalEngine, av: AvailabilitySnapshot, clock: FakeClock): Router {
-  return aiRouter(
+  return createRouter(
     { providers: { local: [engine] }, minLocalQuality: 0 },
     { availability: av, prep: 'off', localWorkers: { [engine.id]: fakeWorker() }, internals: { clock } },
   );

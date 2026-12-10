@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { aiRouter } from '../src';
+import { createRouter } from '../src';
 import type { AvailabilitySnapshot } from '../src/availability';
 import type { ModelId } from '../src/types/branded';
 import { ALL_LOCAL, promptApi, transformersJs, webllm } from './helpers/local-engines';
@@ -26,13 +26,13 @@ const NO_DEVICE_AVAILABILITY: AvailabilitySnapshot = {
 
 describe('examples — construction smoke', () => {
   it('cloud-only.ts: single Anthropic key', () => {
-    const r = aiRouter({ providers: { anthropic: 'sk-ant-test' } });
+    const r = createRouter({ providers: { anthropic: 'sk-ant-test' } });
     expect(r.model).toBeDefined();
     expect(r.control.current.get()).toBeDefined();
   });
 
   it('local-first.ts: hybrid cloud + local', () => {
-    const r = aiRouter(
+    const r = createRouter(
       { providers: { anthropic: 'sk-ant-test', local: ALL_LOCAL } },
       { availability: NO_DEVICE_AVAILABILITY },
     );
@@ -41,13 +41,16 @@ describe('examples — construction smoke', () => {
   });
 
   it('privacy-first.ts: local + privacy=local', () => {
-    const r = aiRouter({ providers: { local: ALL_LOCAL }, privacy: 'local' }, { availability: NO_DEVICE_AVAILABILITY });
+    const r = createRouter(
+      { providers: { local: ALL_LOCAL }, privacy: 'local' },
+      { availability: NO_DEVICE_AVAILABILITY },
+    );
     expect(r.model).toBeDefined();
     expect(r.control.current.get().local).toBe(true);
   });
 
   it("high-ambition.ts: costCeiling: 'high'", () => {
-    const r = aiRouter({
+    const r = createRouter({
       providers: { anthropic: 'sk-ant-test', openai: 'sk-test' },
       costCeiling: 'high',
     });
@@ -55,7 +58,7 @@ describe('examples — construction smoke', () => {
   });
 
   it('pinned.ts: pin overrides ranking', () => {
-    const r = aiRouter({
+    const r = createRouter({
       providers: { anthropic: 'sk-ant-test' },
       pin: 'anthropic/claude-sonnet-5-5',
     });
@@ -63,7 +66,7 @@ describe('examples — construction smoke', () => {
   });
 
   it('quality-override.ts: function form with ctx.required', () => {
-    const r = aiRouter({
+    const r = createRouter({
       providers: { anthropic: 'sk-ant-test', openai: 'sk-test' },
       quality: (entry, ctx) => {
         if (ctx.required.tools && entry.provider === 'anthropic') return 0.95;
@@ -74,7 +77,7 @@ describe('examples — construction smoke', () => {
   });
 
   it('specialized-routers.ts: with() derives a child router', () => {
-    const root = aiRouter({
+    const root = createRouter({
       providers: { anthropic: 'sk-ant-test' },
       costCeiling: 'high',
     });
@@ -84,7 +87,7 @@ describe('examples — construction smoke', () => {
   });
 
   it('capability-driven.ts: hybrid + capability-mismatch subscriber', () => {
-    const r = aiRouter({
+    const r = createRouter({
       providers: { anthropic: 'sk-ant-test', openai: 'sk-test', local: ALL_LOCAL },
     });
     const unsub = r.control.on('capability-mismatch', () => {});
@@ -93,14 +96,14 @@ describe('examples — construction smoke', () => {
   });
 
   it('client-proxy.ts: baseURL routes via proxy, apiKey is a session token', () => {
-    const r = aiRouter({
+    const r = createRouter({
       providers: { anthropic: { apiKey: 'session-token-not-a-real-key', baseURL: '/api/anthropic-proxy' } },
     });
     expect(r.model).toBeDefined();
   });
 
   it('observability.ts: all five event kinds subscribable', () => {
-    const r = aiRouter(
+    const r = createRouter(
       { providers: { anthropic: 'sk-ant-test', openai: 'sk-test', local: ALL_LOCAL } },
       { availability: NO_DEVICE_AVAILABILITY },
     );
@@ -120,13 +123,13 @@ describe('examples — construction smoke', () => {
   it('prep-policies.ts: all three prep modes (string shorthand)', () => {
     const modes = ['sequential', 'concurrent', 'off'] as const;
     for (const mode of modes) {
-      const r = aiRouter({ providers: { anthropic: 'sk-ant-test', local: ALL_LOCAL } }, { prep: mode });
+      const r = createRouter({ providers: { anthropic: 'sk-ant-test', local: ALL_LOCAL } }, { prep: mode });
       expect(r.model).toBeDefined();
     }
   });
 
   it('prep-policies.ts: object form with budgetMs + respectsConnection', () => {
-    const r = aiRouter(
+    const r = createRouter(
       { providers: { anthropic: 'sk-ant-test', local: ALL_LOCAL } },
       { prep: { mode: 'sequential', budgetMs: 30_000, respectsConnection: true } },
     );
@@ -134,7 +137,7 @@ describe('examples — construction smoke', () => {
   });
 
   it('playground.ts: maximum-surface config — every documented knob', () => {
-    const r = aiRouter(
+    const r = createRouter(
       {
         providers: {
           anthropic: { apiKey: 'sk-ant-test' },

@@ -153,18 +153,18 @@ function enginesToProbe(opts: ProbeBrowserOpts): readonly LocalEngine[] {
  *
  * Hides the assembly that consumers were doing manually — DESIGN.md
  * never named `AvailabilitySnapshot` as a consumer-facing object, but
- * keeping `aiRouter()` synchronous forced us to expose snapshot
+ * keeping `createRouter()` synchronous forced us to expose snapshot
  * construction. This helper restores the "one call, gets you ready"
  * shape:
  *
  * ```ts
  * const local = [webllm, transformersJs, promptApi];
  * const availability = await probeBrowser({ local });
- * const { model, control } = aiRouter({ providers: { local } }, { availability });
+ * const { model, control } = createRouter({ providers: { local } }, { availability });
  * ```
  *
  * The snapshot names the engines it asked (`probedEngines`), on every return.
- * `aiRouter()` refuses a `providers.local` that holds an engine the probe did
+ * `createRouter()` refuses a `providers.local` that holds an engine the probe did
  * not ask.
  */
 export async function probeBrowser(opts: ProbeBrowserOpts): Promise<AvailabilitySnapshot> {

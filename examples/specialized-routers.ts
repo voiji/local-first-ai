@@ -10,10 +10,10 @@
  * calls during one outage.
  */
 import { generateText } from 'ai';
-import { aiRouter } from 'ai-router';
+import { createRouter } from 'local-first-ai';
 import { env } from './env';
 
-const root = aiRouter({
+const root = createRouter({
   providers: { anthropic: env.ANTHROPIC_API_KEY },
 });
 

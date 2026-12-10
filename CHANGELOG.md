@@ -13,20 +13,24 @@ Text generation is the focus of this release. The design is this: the cloud answ
 
 The README says what happens today, under "What happens today". `examples/quickstart.ts` sets `minLocalQuality: 0` and shows the local path on more devices, with a small model. Vision and tool-calling routing exist, but they are not the focus.
 
+### The package is now `local-first-ai`
+
+The package name is `local-first-ai`, not `ai-router`. The subpaths moved with it: `local-first-ai/webllm`, `local-first-ai/transformers-js`, `local-first-ai/prompt-api`, `local-first-ai/registry` and `local-first-ai/svelte`. Error messages start with `local-first-ai:`, and the model reports `provider: 'local-first-ai'`. The names of the cross-tab locks and channels start with `local-first-ai:prep:`, and the health key in `sessionStorage` is `local-first-ai:health:v1`. The factory `aiRouter()` is now `createRouter()`, and its options type `AiRouterOptions` is now `RouterOptions`. No version was published under the old names, so no alias keeps them.
+
 ### Breaking: the local engines are subpath imports
 
 This change came before the release. It breaks code written against the earlier builds of 1.0.0.
 
-- `providers.local` takes the engines, not flags: `local: [webllm, transformersJs, promptApi]`, with `webllm` from `ai-router/webllm`, `transformersJs` from `ai-router/transformers-js` and `promptApi` from `ai-router/prompt-api`. `local: true`, an object of flags, and any other value throw `InvalidProviderConfigError`, and the message names the subpath import. The type `LocalProviderConfig` is removed. The new public types are `LocalEngine` (its members are internal) and `LocalEngineId`.
-- The core entries (`ai-router`, `ai-router/registry`, `ai-router/svelte`) import no engine package. Before, a browser bundle of an application with no engine package failed to build, with `Could not resolve` for each of the four engine packages. Now a bundle holds only the engines it imports.
-- `probeBrowser({ local })` takes the same list of engines and asks only those. The snapshot names them in `probedEngines`. `aiRouter()` throws `InvalidProviderConfigError` when that snapshot did not ask an engine of `providers.local`. It throws `InvalidConfigError` when `localWorkers` gives a Worker to an engine that is not in `providers.local`, and when it gives one to `prompt-api`, which takes no Worker.
+- `providers.local` takes the engines, not flags: `local: [webllm, transformersJs, promptApi]`, with `webllm` from `local-first-ai/webllm`, `transformersJs` from `local-first-ai/transformers-js` and `promptApi` from `local-first-ai/prompt-api`. `local: true`, an object of flags, and any other value throw `InvalidProviderConfigError`, and the message names the subpath import. The type `LocalProviderConfig` is removed. The new public types are `LocalEngine` (its members are internal) and `LocalEngineId`.
+- The core entries (`local-first-ai`, `local-first-ai/registry`, `local-first-ai/svelte`) import no engine package. Before, a browser bundle of an application with no engine package failed to build, with `Could not resolve` for each of the four engine packages. Now a bundle holds only the engines it imports.
+- `probeBrowser({ local })` takes the same list of engines and asks only those. The snapshot names them in `probedEngines`. `createRouter()` throws `InvalidProviderConfigError` when that snapshot did not ask an engine of `providers.local`. It throws `InvalidConfigError` when `localWorkers` gives a Worker to an engine that is not in `providers.local`, and when it gives one to `prompt-api`, which takes no Worker.
 - `createCacheProbe`, `CacheProbe` and `CacheProbeOpts` are removed. `probeBrowser({ local, webllmCandidates })` asks about a shorter list of WebLLM models.
 
 ### Breaking: the `github` provider key is removed
 
 This change came before the release. It breaks code written against the earlier builds of 1.0.0.
 
-- GitHub retired GitHub Models on July 30, 2026, with its catalog and its inference API, so the key `github` is removed from `providers`. A configuration that still passes it gets what any unknown key gets: `aiRouter()` throws `InvalidProviderConfigError`, and the message names `github`.
+- GitHub retired GitHub Models on July 30, 2026, with its catalog and its inference API, so the key `github` is removed from `providers`. A configuration that still passes it gets what any unknown key gets: `createRouter()` throws `InvalidProviderConfigError`, and the message names `github`.
 
 ### Breaking: an unknown key in `providers` throws
 
@@ -38,23 +42,23 @@ This change came before the release. It breaks code written against the earlier 
 
 This change came before the release. It breaks code written against the earlier builds of 1.0.0.
 
-- A key that the router does not know throws at construction, in every object that you pass. In a provider object such as `{ apiKey, baseURL }`, the error is `InvalidProviderConfigError`. At the top level of `config`, in the overrides of `control.with()`, in the options of `aiRouter()` and in the options of `probeBrowser()`, the error is `InvalidConfigError`. `probeBrowser()` rejects its promise with the error.
+- A key that the router does not know throws at construction, in every object that you pass. In a provider object such as `{ apiKey, baseURL }`, the error is `InvalidProviderConfigError`. At the top level of `config`, in the overrides of `control.with()`, in the options of `createRouter()` and in the options of `probeBrowser()`, the error is `InvalidConfigError`. `probeBrowser()` rejects its promise with the error.
 - The message names the key with its path, for example `providers.anthropic.baseUrl`, and lists the accepted keys.
 - Before, each of these objects dropped such a key with no error. A misspelled `privacy` gave `privacy: 'any'`, so user text went to a cloud provider. A misspelled `baseURL` sent calls to the endpoint of the provider, past the proxy.
 - A key of the `quality` map that names no model in the catalogs throws `InvalidConfigError`, and the message lists the models of the provider that the key names. A model of a provider that your configuration does not enable is accepted.
-- A key is a key whatever its value: an unknown key written as `undefined` throws too. Inherited names such as `constructor`, and `__proto__` from `JSON.parse`, throw as well. Before, `aiRouter()` dropped them from `providers` too.
+- A key is a key whatever its value: an unknown key written as `undefined` throws too. Inherited names such as `constructor`, and `__proto__` from `JSON.parse`, throw as well. Before, `createRouter()` dropped them from `providers` too.
 
 ### Breaking: an error outside `providers` is `InvalidConfigError`
 
 This change came before the release. It breaks code written against the earlier builds of 1.0.0.
 
-- A configuration error whose path is outside `providers` throws the new class `InvalidConfigError`. Its message is `ai-router: invalid config at '<path>': <message>`. Examples are a misspelled `privcy`, a `minLocalQuality` out of range, a key or a value of the `quality` map, a configuration with no `providers` object, an unknown option of `aiRouter()` or `probeBrowser()`, and a wrong `localWorkers`. Before, these threw `InvalidProviderConfigError` with the message `invalid config for provider '<path>'`, also for a path that is no provider.
+- A configuration error whose path is outside `providers` throws the new class `InvalidConfigError`. Its message is `local-first-ai: invalid config at '<path>': <message>`. Examples are a misspelled `privcy`, a `minLocalQuality` out of range, a key or a value of the `quality` map, a configuration with no `providers` object, an unknown option of `createRouter()` or `probeBrowser()`, and a wrong `localWorkers`. Before, these threw `InvalidProviderConfigError` with the message `invalid config for provider '<path>'`, also for a path that is no provider.
 - An error inside `providers` still throws `InvalidProviderConfigError`, with the same message. That is a provider key, a provider value or object, a placeholder API key and `providers.local`. The two checks of `local` outside the configuration throw it too: a snapshot that did not ask an engine of `providers.local`, and the `local` option of `probeBrowser()`.
 - `InvalidProviderConfigError` extends `InvalidConfigError`. If your code catches `InvalidProviderConfigError` for a value outside `providers`, for example `minLocalQuality`, catch `InvalidConfigError`. One `catch` of `InvalidConfigError` takes both classes.
 
 ### What's in 1.0.0
 
-**Cloud providers** (10 keys, 8 with models). First-party AI SDK adapters; the library does not bundle them. The catalogs of `hyperbolic` and `sambanova` are empty in this release. Their keys are accepted and add no model. With one of them as the only provider, `aiRouter()` throws `EmptyCandidatePoolError`.
+**Cloud providers** (10 keys, 8 with models). First-party AI SDK adapters; the library does not bundle them. The catalogs of `hyperbolic` and `sambanova` are empty in this release. Their keys are accepted and add no model. With one of them as the only provider, `createRouter()` throws `EmptyCandidatePoolError`.
 
 ```
 anthropic · openai · google · openrouter · groq · cerebras ·
@@ -71,7 +75,7 @@ The device probe reads the WebGPU adapter limits that WebLLM needs. An adapter b
 
 The probe also reads the `shader-f16` feature of the adapter. Every WebLLM row is a `q4f16` build, and its shaders need that feature. An adapter that is known to lack it offers no WebLLM model, and a failed call names the feature. A `features` object that is absent or cannot be read blocks nothing. `WebllmGpuBlock` is a union of `WebllmGpuLimitBlock` and `WebllmGpuFeatureBlock`. Code that reads `limit` must first check `'limit' in block`.
 
-The memory gate counts the local models that the page already holds. With no Worker, a loaded WebLLM model stays in the page while the next one loads. In Chrome 158 a preparation loaded Qwen3.5-4B beside a loaded Qwen3.5-2B, and the page held about 11 GB. The gate now subtracts the peak memory of the loaded models, of either engine, from the budget of a model that is not loaded. Nothing is subtracted for a model that is already loaded, because refusing it frees no memory. A model on a Worker does not count against a model of its own engine. A model counts once, however many loads hold it. `AvailabilitySnapshot.loadedModels` carries the record. Leave it out, and `aiRouter` reads the record of the page.
+The memory gate counts the local models that the page already holds. With no Worker, a loaded WebLLM model stays in the page while the next one loads. In Chrome 158 a preparation loaded Qwen3.5-4B beside a loaded Qwen3.5-2B, and the page held about 11 GB. The gate now subtracts the peak memory of the loaded models, of either engine, from the budget of a model that is not loaded. Nothing is subtracted for a model that is already loaded, because refusing it frees no memory. A model on a Worker does not count against a model of its own engine. A model counts once, however many loads hold it. `AvailabilitySnapshot.loadedModels` carries the record. Leave it out, and `createRouter` reads the record of the page.
 
 The gate is asked again at two later times. Before each candidate of a call after the first, because an earlier candidate can load a model and then fail. A candidate that no longer fits is refused with the new `LocalMemoryBudgetError`, a refusal that marks no health. And when a preparation starts, because a call can load a model after the router chose the target. A target that no longer fits is not loaded, and `'prep-deferred'` fires with the new reason `'memory'`.
 
@@ -97,7 +101,7 @@ This prevents the pair of 4B and 2B only when the tab budget is below 15469 MB, 
 - Refusal-aware: `LocalEngineUnusableError`, `LocalWorkerHeldError` and `LocalMemoryBudgetError` say that a model cannot run in this page, not that it is broken. The router records the attempt (`RouterError.attempts`, `RouterError.detail`, the `'attempt'` event) and marks no health for them, on `doGenerate` and on `doStream`. So nothing about the refusal is left in `sessionStorage` after the reload that frees the Worker or the engine.
 - Load-aware: both local adapters run the load of a model themselves, before the first call on it, in one shared step. A caller that aborts during a load is rejected at once with the signal's reason. The load goes on, and the next call uses it. A call whose signal is aborted when its load ends, or before a loaded model is asked, never reaches the model. On WebLLM such a call ran a full generation before.
 - Interrupt-aware on WebLLM: after a stream that was cancelled or aborted, a call with no stream answers in full. The MLC engine keeps its interrupt flag set after an interrupted call and then returns empty text with no error. The adapter clears the flag before the next call starts, with one stream of one token. A result that still comes back interrupted while nobody stopped the call is a failed attempt (`FailedFinishError`), never an empty answer.
-- Failure-explaining: `RouterError.detail` is one line per attempt, `<candidate id>: <error message>`, in attempt order. `RouterError.message` keeps the reason and the attempt count. When the `minLocalQuality` floor held back at least one local model for the failed call, the message ends with the count and the floor, for example `ai-router: no-eligible-candidates (0 attempts); 2 local models held back by minLocalQuality 0.5`, and `RouterError.heldBack` carries the two numbers. The count is every local model that the floor dropped, whether or not the device can load it. A pinned call has no floor and no such ending.
+- Failure-explaining: `RouterError.detail` is one line per attempt, `<candidate id>: <error message>`, in attempt order. `RouterError.message` keeps the reason and the attempt count. When the `minLocalQuality` floor held back at least one local model for the failed call, the message ends with the count and the floor, for example `local-first-ai: no-eligible-candidates (0 attempts); 2 local models held back by minLocalQuality 0.5`, and `RouterError.heldBack` carries the two numbers. The count is every local model that the floor dropped, whether or not the device can load it. A pinned call has no floor and no such ending.
 - Stall-aware: a call on WebLLM or transformers.js has a stall limit, `localStallMs` (default 60 000, `0` turns it off). The router counts the time since the last sign of life of the engine: the grant of the turn on the engine, a progress report of the load, the end of the load, or a token. A call that waits behind another call hears the signs of that call. At the limit the `'call-stalled'` event fires (`id`, `phase`, `silentMs`). If another model can serve, the router moves on, and otherwise it waits and reports. To move on, the attempt fails with `LocalCallStalledError` (`model`, `phase`, `silentMs`) and the next candidate answers. A model in a cooldown and a model of the same engine cannot serve. A call that waits does not fail: `'call-stalled'` fires again after each further limit of silence, with the whole silence in `silentMs`, until the engine answers or the caller aborts. If another model can serve at one of these moments, the router moves on then. A stream whose first token reached the caller always waits and does not end with an error. `phase` is `'queue'`, `'load'`, `'first-token'` or `'generation'`. The engine is not stopped. When the router moves on, the call that was left keeps the engine until it ends. Until then every model of that engine reads as not available. If another model can serve a call that arrives in that time, the call is refused at once with `LocalEngineHeldError`. No health is marked for it. A call that no other model can serve waits in the queue of the engine and reports `'call-stalled'`. `RouterError` names the model whose call stalled (`RouterError.stalled`). The answer of the call that was left reaches no call. If the stall timer runs late because the device slept, the router starts the count again one time. Cloud models and the Prompt API have no stall limit.
 - Speed-aware: a local model on WebLLM or transformers.js has a speed floor, `minLocalTokensPerSecond` (default 1, `0` turns it off). The router measures the speed once per call. On a stream it asks 10 seconds after the first token, and an answer that ends sooner is not measured. If no more text arrived by then, it asks again 10 seconds later, and the whole time since the first token counts. A model that writes nothing more at all is a stall. On a stream the speed is an estimate from the text after the first output: each Han, Hiragana, Katakana or Hangul character is one token, and every four other characters are one token. A WebLLM `generateText` call is measured after the call, from the output tokens that the engine reports, and is never left in the middle. Below the floor the `'call-slow'` event fires with the estimated speed, and the model is marked slow until the page reloads. The router never removes a mark, and a later fast answer does not clear it. `control.slow` lists the marks. A slow model ranks after every model that is not slow. If no other model can serve, the slow model still serves. If a later candidate can serve now, a `generateText` call moves to it at once. The slow attempt is recorded with `LocalCallSlowError`. A candidate in a cooldown and a candidate that cannot load now do not count. If every later candidate then fails, the call fails and the slow answer is lost. A stream goes on. If the slow model is the one in `control.current` and another model can serve, `control.current` moves to that model. No `'upgrade'` event fires for that move.
 - Start-aware: the `'attempt-start'` event fires at the start of each attempt, before the model is asked. A call that waits for a local engine is visible from its first moment. One `'attempt'` event closes each attempt. If the caller's abort ends the attempt, one `'attempt-aborted'` event (`id`, `reason`) closes it, and no `'attempt'` event fires.
@@ -129,7 +133,7 @@ interface Config {
     anthropic?:  string | ProviderApiConfig;
     openai?:     string | ProviderApiConfig;
     // ...one key for each of the 10 cloud providers. `hyperbolic` and `sambanova` have no model today.
-    local?:      readonly LocalEngine[];        // from ai-router/webllm, ai-router/transformers-js, ai-router/prompt-api
+    local?:      readonly LocalEngine[];        // from local-first-ai/webllm, local-first-ai/transformers-js, local-first-ai/prompt-api
   };
   privacy?:         'local' | 'any';            // default: 'any'
   costCeiling?:     'standard' | 'high';        // default: 'standard'
@@ -142,7 +146,7 @@ interface Config {
   minLocalTokensPerSecond?: number;             // default: 1, 0 = off
 }
 
-interface AiRouterOptions {
+interface RouterOptions {
   availability?: AvailabilitySnapshot;
   loadEngine?:   (target: ModelId, signal: AbortSignal, onProgress: (p: number) => void) => Promise<void>;
   crossTab?:     CrossTab;
@@ -169,17 +173,17 @@ interface Control {
 }
 ```
 
-`Signal<T>` is the reactive primitive — `{ get(): T; subscribe(fn): () => void }`. Compatible with `useSyncExternalStore` natively (`useSyncExternalStore(s.subscribe, s.get)`); the `ai-router/svelte` subpath ships `svelteStore(signal)` because Svelte stores demand sync-fire-on-subscribe.
+`Signal<T>` is the reactive primitive — `{ get(): T; subscribe(fn): () => void }`. Compatible with `useSyncExternalStore` natively (`useSyncExternalStore(s.subscribe, s.get)`); the `local-first-ai/svelte` subpath ships `svelteStore(signal)` because Svelte stores demand sync-fire-on-subscribe.
 
-The call is `aiRouter(config, options?)`. It returns `{ model, control }`.
+The call is `createRouter(config, options?)`. It returns `{ model, control }`.
 
 Eight config fields, five options, four signals, five events, three methods (`with`, `warm`, `on`). See `docs/DESIGN.md` for the design and its reasons, and `docs/DEPLOYMENT.md` for the server-only / client-local / proxy patterns.
 
-The package `ai-router` exports these names, and no others.
+The package `local-first-ai` exports these names, and no others.
 
 Values:
 
-- The entry: `aiRouter`.
+- The entry: `createRouter`.
 - Probes: `probeBrowser`, `probeDevice`, `allWebllmSuffixes`, `NO_AVAILABILITY`, `NO_DEVICE`.
 - Errors: `RouterError`, `NoProvidersError`, `InvalidConfigError`, `InvalidProviderConfigError`, `MissingPinnedModelError`, `EmptyCandidatePoolError`, `LocalEngineUnusableError`, `LocalWorkerHeldError`, `LocalMemoryBudgetError`, `LocalCallStalledError`, `LocalEngineHeldError`, `LocalCallSlowError`, `FailedFinishError`, and the function `classifyError`.
 - Defaults: `DEFAULT_MIN_LOCAL_QUALITY`, `DEFAULT_LOCAL_STALL_MS`, `DEFAULT_MIN_LOCAL_TOKENS_PER_SECOND`.
@@ -191,13 +195,13 @@ Types:
 
 - The config: `Config`, `ProviderApiConfig`, `LocalEngine`, `LocalEngineId`, `ProviderErrorShape`, `QualityConfig`, `QualityFn`.
 - The input of a `quality` function: `RegistryEntry`, `QualitySource`, `RankContext`, `RequiredCapabilities`.
-- `control` and the options: `Control`, `ControlCurrent`, `ControlCandidate`, `ControlEventMap`, `AiRouterOptions`, `PrepConfig`, `Signal`.
+- `control` and the options: `Control`, `ControlCurrent`, `ControlCandidate`, `ControlEventMap`, `RouterOptions`, `PrepConfig`, `Signal`.
 - The device snapshot and the probes: `AvailabilitySnapshot`, `DeviceCapabilities`, `ProbeOpts`, `ProbeBrowserOpts`.
 - Coordination between tabs: `CrossTab`, `MemoryCrossTabHub`.
 - Errors and events: `AttemptRecord`, `ClassifiedError`, `ErrorClass`, `FloorHold`, `DropReason`, `EventEmitter`, `UpgradeEvent`, `AttemptEvent`, `PrepErrorEvent`, `PrepDeferredEvent`, `CapabilityMismatchEvent`.
 - Model ids: `ModelId`, `ProviderName`.
 
-`ai-router/registry` exports the registry types and `buildRegistry`. `ai-router/svelte` exports `svelteStore`. `ai-router/webllm`, `ai-router/transformers-js` and `ai-router/prompt-api` each export one engine: `webllm`, `transformersJs` and `promptApi`.
+`local-first-ai/registry` exports the registry types and `buildRegistry`. `local-first-ai/svelte` exports `svelteStore`. `local-first-ai/webllm`, `local-first-ai/transformers-js` and `local-first-ai/prompt-api` each export one engine: `webllm`, `transformersJs` and `promptApi`.
 
 **Quality data**
 
@@ -217,7 +221,7 @@ Changes to the cloud rows after `bun run verify-catalogs` ran with provider keys
 Changes to the local rows on 2026-12-09:
 
 - `prompt-api/text` (Gemini Nano) has quality 0.67, before 0.4. It stays `'estimated'`. The number maps an MMLU-Pro run of 280 questions in Chrome 158 onto the vendor scale through two calibration models, Qwen3.5-2B and Phi-4-mini. The range is 0.56 to 0.80. `docs/lanes/nano-eval.md` holds the run. The number is above the default floor, so the built-in model now serves beside a cloud provider.
-- `prompt-api/text` has quality 0.67 in Google Chrome only. The catalog row keeps 0.4, and every other browser reads it: Edge (Phi Silica), Opera, Brave, Vivaldi, Samsung Internet, a plain Chromium, and a snapshot built by hand with no brand. The device probe sets `browserBrand: 'chrome'` only when it identifies Google Chrome: from the brand list of `navigator.userAgentData`, or from the user agent where the browser has no list. `aiRouter` then gives the row 0.67. The `qualityRef` of each row says which browser it covers.
+- `prompt-api/text` has quality 0.67 in Google Chrome only. The catalog row keeps 0.4, and every other browser reads it: Edge (Phi Silica), Opera, Brave, Vivaldi, Samsung Internet, a plain Chromium, and a snapshot built by hand with no brand. The device probe sets `browserBrand: 'chrome'` only when it identifies Google Chrome: from the brand list of `navigator.userAgentData`, or from the user agent where the browser has no list. `createRouter` then gives the row 0.67. The `qualityRef` of each row says which browser it covers.
 - `webllm/Qwen3.5-0.8B-q4f16_1-MLC` has `peakMemoryMB` 2884, measured in Chrome 158. Before, it held 4126, extrapolated. `docs/lanes/measure-peak.md` holds the measurement. The row is below the default floor, so this changes nothing with a cloud key. With no cloud provider, a device that reports 8 GB now downloads this row in place of `webllm/SmolLM2-360M-Instruct-q4f16_1-MLC` (quality 0.11).
 
 Changes to the built-in model and the background download on 2026-12-10:

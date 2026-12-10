@@ -26,10 +26,10 @@
  *                 which means unstated: the lease's stray-listener reap stays
  *                 off and scripts/e2e-full.sh refuses to guess a port.
  */
-export const APP_NAME = 'ai-router';
+export const APP_NAME = 'local-first-ai';
 
 /** @type {readonly string[]} */
-export const APP_MARKERS = ['<title>ai-router playwright fixture</title>'];
+export const APP_MARKERS = ['<title>local-first-ai playwright fixture</title>'];
 
 /**
  * Is `body` this app's response? `null` when no marker is stated: an empty

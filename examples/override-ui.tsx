@@ -5,7 +5,7 @@
  * uses internally.
  */
 import { useSyncExternalStore } from 'react';
-import type { Control } from 'ai-router';
+import type { Control } from 'local-first-ai';
 
 interface Props {
   control: Control;

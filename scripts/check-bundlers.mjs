@@ -4,7 +4,7 @@
  *
  * Usage: node scripts/check-bundlers.mjs   (after `bun run build`: it bundles dist/)
  *
- * `examples/bundlers/webllm/main.ts` imports `ai-router` and `ai-router/webllm`.
+ * `examples/bundlers/webllm/main.ts` imports `local-first-ai` and `local-first-ai/webllm`.
  * The check bundles it in memory, with the esbuild and the Vite that are in
  * node_modules, and holds two facts of the README:
  *
@@ -18,8 +18,8 @@
  *      engine out of the first download, and that build can fail by itself.
  *   2. `vite build` passes with no configuration.
  *
- * Each build must take `ai-router` from dist/, through the self-reference of
- * the package, and never from src/. `examples/tsconfig.json` maps `ai-router`
+ * Each build must take `local-first-ai` from dist/, through the self-reference of
+ * the package, and never from src/. `examples/tsconfig.json` maps `local-first-ai`
  * to src/ for the type check, so the esbuild runs pass an empty tsconfig.
  *
  * What this check does not see: that the page runs. That needs Google Chrome
@@ -75,7 +75,7 @@ function checkInputs(label, inputs) {
   const fromDist = own.filter((p) => p.startsWith('dist/') || p.includes('/dist/'));
   if (fromSrc.length > 0) fail(`${label}: bundled ${fromSrc.length} file(s) from src/, for example ${fromSrc[0]}`);
   else if (fromDist.length === 0) fail(`${label}: bundled no file from dist/; run \`bun run build\` first`);
-  else pass(`${label}: ai-router came from dist/ (${fromDist.length} files)`);
+  else pass(`${label}: local-first-ai came from dist/ (${fromDist.length} files)`);
 }
 
 // 1. Plain esbuild, with and without code splitting.

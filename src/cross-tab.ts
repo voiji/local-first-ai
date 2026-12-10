@@ -7,7 +7,7 @@ const ProgressMessageSchema = v.looseObject({ p: AnyNumberSchema });
 
 /**
  * Cross-tab coordination primitive. Lets multiple tabs of the same
- * ai-router consumer share download work: one tab downloads a model,
+ * local-first-ai consumer share download work: one tab downloads a model,
  * the others observe progress without re-downloading.
  *
  * Production wiring uses navigator.locks + BroadcastChannel.
@@ -106,8 +106,8 @@ export function withCrossTab<T extends string>(
   inner: (target: T, signal: AbortSignal, onProgress: (p: number) => void) => Promise<void>,
 ): (target: T, signal: AbortSignal, onProgress: (p: number) => void) => Promise<void> {
   return async (target, signal, onProgress) => {
-    const lockName = `ai-router:prep:${target}`;
-    const channel = `ai-router:prep:${target}`;
+    const lockName = `local-first-ai:prep:${target}`;
+    const channel = `local-first-ai:prep:${target}`;
 
     const off = crossTab.subscribe(channel, (msg) => {
       if (v.is(ProgressMessageSchema, msg)) {

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import type { LocalEngine } from '../src/adapters/types';
 import { InvalidProviderConfigError } from '../src/errors';
-import { aiRouter } from '../src/index';
+import { createRouter } from '../src/index';
 import { allWebllmSuffixes, probeBrowser } from '../src/probes/browser';
 import { type ModelId, modelIdOrThrow } from '../src/types/branded';
 import { ALL_LOCAL, promptApiAdapter, transformersJsAdapter, webllmAdapter } from './helpers/local-engines';
@@ -151,7 +151,7 @@ describe('allWebllmSuffixes', () => {
   // Regression guard. Earlier the default candidate list was a hardcoded
   // three Llama variants, so probeBrowser silently skipped Phi, Qwen,
   // and any future catalog entries — consumers got an incomplete
-  // cachedModels set and aiRouter picked a lower tier on first paint.
+  // cachedModels set and createRouter picked a lower tier on first paint.
   it('covers the whole bundled webllm catalog, not just three Llamas', () => {
     const suffixes = allWebllmSuffixes();
     expect(suffixes.length).toBeGreaterThan(3);
@@ -229,7 +229,7 @@ describe('probeBrowser and the router on two different objects with one id', () 
     expect(supportAsked).toEqual(['first']);
     expect(av.transformersJs).toBe(false);
 
-    expect(() => aiRouter({ providers: { local: [first, second] } })).toThrow(InvalidProviderConfigError);
+    expect(() => createRouter({ providers: { local: [first, second] } })).toThrow(InvalidProviderConfigError);
   });
 });
 

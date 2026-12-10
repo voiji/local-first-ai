@@ -255,8 +255,8 @@ async function openPage(context: BrowserContext): Promise<Page> {
   await page.goto('/');
   await page.waitForFunction(
     () => {
-      if (window.__aiRouterError) throw new Error(`ai-router bundle failed: ${window.__aiRouterError}`);
-      return Boolean(window.aiRouter);
+      if (window.__routerError) throw new Error(`local-first-ai bundle failed: ${window.__routerError}`);
+      return Boolean(window.createRouter);
     },
     { timeout: 15_000 },
   );
@@ -267,14 +267,14 @@ async function openPage(context: BrowserContext): Promise<Page> {
 function runDtype(page: Page, pin: string, deviceKind: DeviceKind) {
   return page.evaluate(
     async ({ pin, deviceKind, facts }) => {
-      const mod = window.aiRouter;
-      if (!mod) throw new Error('ai-router bundle is not loaded');
+      const mod = window.createRouter;
+      if (!mod) throw new Error('local-first-ai bundle is not loaded');
       const probed = await mod.probeDevice();
       const device =
         deviceKind === 'webgpu'
           ? { hasGPU: probed.hasGPU, gpuMaxBuffer: probed.gpuMaxBuffer, memoryGB: 32, tabBudgetMB: 16384 }
           : { hasGPU: false, gpuMaxBuffer: 0, memoryGB: 32, tabBudgetMB: 16384 };
-      const { model } = mod.aiRouter(
+      const { model } = mod.createRouter(
         { providers: { local: [mod.transformersJs] }, pin },
         { prep: 'off', availability: { device, cachedModels: new Set(), promptApi: false, transformersJs: true } },
       );
@@ -344,14 +344,14 @@ function runDtype(page: Page, pin: string, deviceKind: DeviceKind) {
 function runAbortLoad(page: Page, pin: string, deviceKind: DeviceKind) {
   return page.evaluate(
     async ({ pin, deviceKind }) => {
-      const mod = window.aiRouter;
-      if (!mod) throw new Error('ai-router bundle is not loaded');
+      const mod = window.createRouter;
+      if (!mod) throw new Error('local-first-ai bundle is not loaded');
       const probed = await mod.probeDevice();
       const device =
         deviceKind === 'webgpu'
           ? { hasGPU: probed.hasGPU, gpuMaxBuffer: probed.gpuMaxBuffer, memoryGB: 32, tabBudgetMB: 16384 }
           : { hasGPU: false, gpuMaxBuffer: 0, memoryGB: 32, tabBudgetMB: 16384 };
-      const { model } = mod.aiRouter(
+      const { model } = mod.createRouter(
         { providers: { local: [mod.transformersJs] }, pin },
         { prep: 'off', availability: { device, cachedModels: new Set(), promptApi: false, transformersJs: true } },
       );
@@ -412,8 +412,8 @@ function runAbortLoad(page: Page, pin: string, deviceKind: DeviceKind) {
 function runEngineOff(page: Page, which: OffPage, repos: readonly string[], webllmPin: string) {
   return page.evaluate(
     async ({ which, repos, webllmPin }) => {
-      const mod = window.aiRouter;
-      if (!mod) throw new Error('ai-router bundle is not loaded');
+      const mod = window.createRouter;
+      if (!mod) throw new Error('local-first-ai bundle is not loaded');
       // A garbage file of an earlier page must not be served from the Cache API.
       if (typeof caches !== 'undefined') await caches.delete('transformers-cache');
       const probed = await mod.probeDevice();
@@ -432,7 +432,7 @@ function runEngineOff(page: Page, which: OffPage, repos: readonly string[], webl
       }
       const attempts: Attempt[] = [];
       const make = (name: string, pin: string | undefined, webllmCached = true) => {
-        const made = mod.aiRouter(
+        const made = mod.createRouter(
           { providers: { local: [mod.webllm, mod.transformersJs] }, ...(pin !== undefined && { pin }) },
           {
             prep: 'off',

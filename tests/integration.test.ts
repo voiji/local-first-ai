@@ -10,7 +10,7 @@ import {
 import { classifyError, RouterError } from '../src/errors';
 import { createHealth } from '../src/health';
 import type { Registry, RegistryEntry } from '../src/registry';
-import { createRouter } from '../src/router';
+import { createRoutingModel } from '../src/router';
 import { type ModelId, modelIdOrThrow } from '../src/types/branded';
 import { ALL_ENGINES } from './helpers/local-engines';
 
@@ -135,7 +135,7 @@ describe('end-to-end router failover with a real anthropic provider', () => {
       [fakeFallbackEntry.id, fakeSuccessModel],
     ]);
     const health = createHealth();
-    const router = createRouter({
+    const router = createRoutingModel({
       local: ALL_ENGINES,
       registry: buildRegistry([realAnthropicEntry, fakeFallbackEntry]),
       health,
@@ -161,7 +161,7 @@ describe('end-to-end router failover with a real anthropic provider', () => {
       fetch: (() => Promise.resolve(status503())) as unknown as typeof fetch,
     });
     const models = new Map<ModelId, LanguageModelV4>([[realAnthropicEntry.id, realAnthropic('claude-sonnet-5-5')]]);
-    const router = createRouter({
+    const router = createRoutingModel({
       local: ALL_ENGINES,
       registry: buildRegistry([realAnthropicEntry]),
       health: createHealth(),

@@ -1,5 +1,5 @@
 {
-  "name": "ai-router",
+  "name": "local-first-ai",
   "version": "1.0.0",
   "type": "module",
   "main": "./dist/index.js",

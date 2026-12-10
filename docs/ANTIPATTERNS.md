@@ -4,7 +4,7 @@ Things that compile, look reasonable, and bite you anyway. Each entry is a real
 failure mode — grounded in the library's contract (`docs/DESIGN.md`,
 `docs/DEPLOYMENT.md`) or in mistakes real consumers have shipped. The fix is
 never "the library should stop you"; most of these are deliberate non-features
-(see *What ai-router will not do for you* in `docs/DEPLOYMENT.md`).
+(see *What local-first-ai will not do for you* in `docs/DEPLOYMENT.md`).
 
 Runnable bad-vs-good pairs for the three subtlest ones live in
 `examples/antipatterns/`.
@@ -22,7 +22,7 @@ browser, visible in DevTools.
 ```ts
 // ❌ ships your key to every visitor
 'use client';
-const { model } = aiRouter({
+const { model } = createRouter({
   providers: { anthropic: process.env.NEXT_PUBLIC_ANTHROPIC_KEY },
 });
 ```
@@ -31,10 +31,10 @@ const { model } = aiRouter({
 // ✅ proxy cloud through your server; hand the client a short-lived token
 // (Deployment Pattern C). The client config still has a `providers.anthropic`
 // field — it holds the session token + a fetch that points at YOUR proxy.
-const { model } = aiRouter({
+const { model } = createRouter({
   providers: {
     anthropic: { apiKey: sessionToken, baseURL: '/api/anthropic-proxy' },
-    local: [webllm], // from 'ai-router/webllm'
+    local: [webllm], // from 'local-first-ai/webllm'
   },
 });
 ```
@@ -53,13 +53,13 @@ candidate that was never going to work, and `candidates` shows a false-positive
 
 ```ts
 // ❌ "browser-direct" is not a key; anthropic joins the pool and 401s on use
-aiRouter({ providers: { anthropic: 'browser-direct', local: [webllm] } });
+createRouter({ providers: { anthropic: 'browser-direct', local: [webllm] } });
 ```
 
 ```ts
 // ✅ only add a provider when you actually have its credential
 const key = localStorage.getItem('anthropic-api-key') ?? '';
-aiRouter(key ? { providers: { anthropic: key, local: [webllm] } }
+createRouter(key ? { providers: { anthropic: key, local: [webllm] } }
              : { providers: { local: [webllm] } });
 ```
 
@@ -82,9 +82,9 @@ catch (e) { logger.error('router build failed', { providers: Object.keys(config.
 
 ## Construction & lifecycle
 
-### 4. Calling `aiRouter()` for local engines without awaiting `probeBrowser({ local })`
+### 4. Calling `createRouter()` for local engines without awaiting `probeBrowser({ local })`
 
-`aiRouter()` is **synchronous**. With no `availability` option it defaults to
+`createRouter()` is **synchronous**. With no `availability` option it defaults to
 `NO_AVAILABILITY` — no GPU, empty cache. Every local (webllm/transformers-js)
 candidate is therefore `available: false`, so the router silently behaves
 cloud-only and your "local-first" app never goes local. The probe is async and
@@ -92,23 +92,23 @@ cloud-only and your "local-first" app never goes local. The probe is async and
 
 ```ts
 // ❌ local candidates are invisible — snapshot defaults to NO_AVAILABILITY
-const local = [webllm, transformersJs, promptApi]; // from the ai-router/* engine subpaths
-const { model, control } = aiRouter({ providers: { local } });
+const local = [webllm, transformersJs, promptApi]; // from the local-first-ai/* engine subpaths
+const { model, control } = createRouter({ providers: { local } });
 ```
 
 ```ts
 // ✅ probe the same engines first, hand the snapshot in
 const availability = await probeBrowser({ local });
-const { model, control } = aiRouter({ providers: { local } }, { availability });
+const { model, control } = createRouter({ providers: { local } }, { availability });
 ```
 
 `probeBrowser({ local })` is server-safe (returns `NO_AVAILABILITY` off-browser), so you
 can call it unconditionally. A snapshot from `probeBrowser` that did not ask an
-engine of `providers.local` makes `aiRouter()` throw `InvalidProviderConfigError`. See `examples/antipatterns/01-missing-probe.ts`.
+engine of `providers.local` makes `createRouter()` throw `InvalidProviderConfigError`. See `examples/antipatterns/01-missing-probe.ts`.
 
 ### 5. Treating construction as infallible / deferring error handling to first call
 
-`aiRouter()` validates eagerly and throws at the construction line —
+`createRouter()` validates eagerly and throws at the construction line —
 `NoProvidersError`, `InvalidConfigError`, `InvalidProviderConfigError`, `MissingPinnedModelError`,
 `EmptyCandidatePoolError`. This is a feature: you see the bug where you made it,
 not as a mysterious first-call failure three screens away.
@@ -116,16 +116,16 @@ not as a mysterious first-call failure three screens away.
 ```ts
 // ❌ wrong shape — cloud providers need a key string, not `true`.
 // Throws InvalidProviderConfigError HERE, not at generateText().
-aiRouter({ providers: { anthropic: true } });
+createRouter({ providers: { anthropic: true } });
 
 // ❌ privacy:'local' with no local provider → EmptyCandidatePoolError at construct
-aiRouter({ providers: { anthropic: key }, privacy: 'local' });
+createRouter({ providers: { anthropic: key }, privacy: 'local' });
 ```
 
 ```ts
 // ✅ handle (or let bubble) at the construction site
 try {
-  return aiRouter(config, { availability });
+  return createRouter(config, { availability });
 } catch (e) {
   if (e instanceof EmptyCandidatePoolError) return showNoModelsUI();
   throw e;
@@ -143,7 +143,7 @@ server component / loader into client props.
 
 ```ts
 // ❌ returns dead closures / throws
-export const load = () => ({ router: aiRouter(config) });
+export const load = () => ({ router: createRouter(config) });
 ```
 
 ```ts
@@ -160,14 +160,14 @@ next call rediscovers the 503 you already paid for.
 ```tsx
 // ❌ new router (new health, new everything) every render
 function Chat() {
-  const { model } = aiRouter(config, { availability });
+  const { model } = createRouter(config, { availability });
   // ...
 }
 ```
 
 ```ts
 // ✅ build once, module scope or a ref/store; reuse the instance
-const { model, control } = aiRouter(config, { availability });
+const { model, control } = createRouter(config, { availability });
 ```
 
 And if you need *several* specialized routers, don't construct them
@@ -237,12 +237,12 @@ const status = useSyncExternalStore(control.status.subscribe, control.status.get
 ```
 
 For Svelte's fire-on-subscribe store ergonomics, use the shipped adapter —
-imported from **`ai-router/svelte`** (the package subpath), not a separate
-`@ai-router/svelte` package:
+imported from **`local-first-ai/svelte`** (the package subpath), not a separate
+`@local-first-ai/svelte` package:
 
 ```svelte
 <script>
-  import { svelteStore } from 'ai-router/svelte';
+  import { svelteStore } from 'local-first-ai/svelte';
   export let control;
   $: status = svelteStore(control.status);
 </script>
@@ -258,14 +258,14 @@ overriding config.
 
 ```ts
 // ❌ three separate health states; each eats the same outage independently
-const chat    = aiRouter({ providers, costCeiling: 'standard' }, { availability });
-const code    = aiRouter({ providers, costCeiling: 'high' },     { availability });
-const extract = aiRouter({ providers, costPreference: 'free' },  { availability });
+const chat    = createRouter({ providers, costCeiling: 'standard' }, { availability });
+const code    = createRouter({ providers, costCeiling: 'high' },     { availability });
+const extract = createRouter({ providers, costPreference: 'free' },  { availability });
 ```
 
 ```ts
 // ✅ one base, fork the variants — outage learned once, shared across all
-const base = aiRouter({ providers, costCeiling: 'standard' }, { availability });
+const base = createRouter({ providers, costCeiling: 'standard' }, { availability });
 const code    = base.control.with({ costCeiling: 'high' });
 const extract = base.control.with({ costPreference: 'free' });
 ```
@@ -287,12 +287,12 @@ picked.
 
 ```ts
 // ❌ pin to bias selection — now eligibility never runs; wrong-capability picks slip through
-aiRouter({ providers, pin: 'anthropic/claude-3-5-haiku' });
+createRouter({ providers, pin: 'anthropic/claude-3-5-haiku' });
 ```
 
 ```ts
 // ✅ soft, within-tier nudge that still respects eligibility + tiering
-aiRouter({ providers, quality: (entry, ctx) => myScores[entry.id] ?? null });
+createRouter({ providers, quality: (entry, ctx) => myScores[entry.id] ?? null });
 ```
 
 ### 13. Expecting a `quality` override to resurrect an unavailable candidate

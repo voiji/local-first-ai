@@ -17,7 +17,7 @@ import { createHealth, createSlowMarks } from '../src/health';
 import { moveOf, slowLast } from '../src/pipeline/ranking';
 import { warmUpLoader } from '../src/prep-trigger';
 import type { RegistryEntry } from '../src/registry';
-import { createRouter, estimateTokens, LOCAL_SPEED_MIN_TOKENS, routerFailure } from '../src/router';
+import { createRoutingModel, estimateTokens, LOCAL_SPEED_MIN_TOKENS, routerFailure } from '../src/router';
 import { resultOfParts } from '../src/streaming';
 import { settle } from './helpers/fake-clock';
 import { createFakeEngine, type FakeEngine } from './helpers/fake-engine';
@@ -397,7 +397,7 @@ describe('step B: the stall limit', () => {
       doGenerate: () => new Promise(() => undefined),
       doStream: () => new Promise(() => undefined),
     };
-    const router = createRouter({
+    const router = createRoutingModel({
       local: ALL_ENGINES,
       registry: registryOf([CLOUD]),
       health: createHealth(),
@@ -541,7 +541,7 @@ describe('step B: the engine of an abandoned call', () => {
     await Promise.all([h.router.doGenerate(call()), h.clock.advance(MINUTE)]);
     h.stalls.length = 0;
     h.attempts.length = 0;
-    const pinned = createRouter({ ...h.deps, config: { ...h.deps.config, pin: LOCAL.id } });
+    const pinned = createRoutingModel({ ...h.deps, config: { ...h.deps.config, pin: LOCAL.id } });
     const pending = pinned.doGenerate(call());
     await h.clock.advance(MINUTE);
     expect(await stateOf(pending)).toBe('pending');
@@ -612,14 +612,14 @@ describe('step B: the engine of an abandoned call', () => {
     expect(h.attempts[0]?.error).toBe(none.stalled);
     expect(none.stalled).toBeInstanceOf(LocalCallStalledError);
     expect(none.message).toBe(
-      "ai-router: no-eligible-candidates (0 attempts); a call on local model 'webllm/local-a' stalled and its engine is still held by a call that has not ended, so the models of that engine are not offered until it ends",
+      "local-first-ai: no-eligible-candidates (0 attempts); a call on local model 'webllm/local-a' stalled and its engine is still held by a call that has not ended, so the models of that engine are not offered until it ends",
     );
     // With the engine free again, the error has no such ending.
     h.engine.calls[0]?.finish();
     await settle();
     h.engine.calls[1]?.finish();
     await settle();
-    expect(routerFailure(h.deps, call(), []).message).toBe('ai-router: no-eligible-candidates (0 attempts)');
+    expect(routerFailure(h.deps, call(), []).message).toBe('local-first-ai: no-eligible-candidates (0 attempts)');
   });
 
   it('transformers.js: after a stall the model reads as unavailable, and as available again when the call ends', async () => {
@@ -672,7 +672,7 @@ describe('step B: the configuration key and the public names', () => {
   });
 
   it('a with() child takes the key, and the package exports the error class', () => {
-    const { control } = publicApi.aiRouter({ ...CLOUD_ONLY, localStallMs: 5_000 });
+    const { control } = publicApi.createRouter({ ...CLOUD_ONLY, localStallMs: 5_000 });
     expect(() => control.with({ localStallMs: -5 })).toThrow(InvalidConfigError);
     expect(() => control.with({ localStallMs: -5 })).toThrow("invalid config at 'localStallMs'");
     expect(() => control.with({ localStallMs: 1_000 })).not.toThrow();
@@ -875,7 +875,7 @@ describe('step C: the speed floor', () => {
     );
     expect(publicApi.DEFAULT_MIN_LOCAL_TOKENS_PER_SECOND).toBe(1);
     expect(publicApi.LocalCallSlowError).toBe(LocalCallSlowError);
-    const { control } = publicApi.aiRouter({ ...cloudOnly, minLocalTokensPerSecond: 3 });
+    const { control } = publicApi.createRouter({ ...cloudOnly, minLocalTokensPerSecond: 3 });
     expect(control.slow.get()).toEqual([]);
     expect(() => control.with({ minLocalTokensPerSecond: -2 })).toThrow(InvalidConfigError);
     expect(() => control.with({ minLocalTokensPerSecond: -2 })).toThrow("invalid config at 'minLocalTokensPerSecond'");
@@ -1517,7 +1517,7 @@ describe('review round three', () => {
     });
     const serves = (e: RegistryEntry, at: AvailabilitySnapshot): boolean =>
       adapter.isEntryAvailable(e, at) || adapter.canLoadEntry(e, at);
-    const router = createRouter({ ...h.deps, canServe: serves });
+    const router = createRoutingModel({ ...h.deps, canServe: serves });
 
     const pending = router.doGenerate(call());
     await settle();

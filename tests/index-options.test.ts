@@ -1,14 +1,14 @@
 import { afterEach, describe, expect, it, setSystemTime } from 'bun:test';
 import type { LanguageModelV4CallOptions } from '@ai-sdk/provider';
 import {
-  type AiRouterOptions,
-  aiRouter,
   type Config,
+  createRouter,
   LocalEnginePackageError,
   LocalWorkerHeldError,
   type PrepDeferredEvent,
   type PrepErrorEvent,
   type RegistryEntry,
+  type RouterOptions,
   type UpgradeEvent,
 } from '../src';
 import transformersJsCatalogJson from '../src/adapters/transformers-js-catalog.json';
@@ -33,7 +33,7 @@ const belowDefaultFloor = (id: string): boolean => {
 };
 
 /**
- * The options of `aiRouter()` and of `control.with()`, seen from outside:
+ * The options of `createRouter()` and of `control.with()`, seen from outside:
  * which connections switch background preparation off, what a `with()` child
  * keeps and what it replaces, what a pinned model reports, and what a failed
  * preparation leaves behind.
@@ -58,7 +58,7 @@ const roomyDevice: AvailabilitySnapshot = {
 const mixed = { providers: { anthropic: offlineAnthropic, local: [webllm] } };
 
 /** A loader that never finishes on its own; it rejects when the router aborts it. */
-function hangingLoader(): { readonly loadEngine: NonNullable<AiRouterOptions['loadEngine']>; aborted: boolean } {
+function hangingLoader(): { readonly loadEngine: NonNullable<RouterOptions['loadEngine']>; aborted: boolean } {
   const state = {
     aborted: false,
     loadEngine: (_id: ModelId, signal: AbortSignal): Promise<void> =>
@@ -98,9 +98,9 @@ describe('the connection decides whether a model is prepared in the background',
   }
 
   /** Builds a router, asks for the preparation explicitly, and says whether the loader ran. */
-  function loaderRuns(prep: AiRouterOptions['prep']): boolean {
+  function loaderRuns(prep: RouterOptions['prep']): boolean {
     let calls = 0;
-    const r = aiRouter(mixed, {
+    const r = createRouter(mixed, {
       availability: roomyDevice,
       ...(prep !== undefined && { prep }),
       loadEngine: async () => {
@@ -146,7 +146,7 @@ describe('the connection decides whether a model is prepared in the background',
     installConnection({ saveData: true });
     const best = [...webllmCatalogJson].sort((a, b) => b.quality - a.quality)[0];
     if (best === undefined) throw new Error('webllm catalog empty');
-    const r = aiRouter(mixed, { availability: roomyDevice, loadEngine: async () => {} });
+    const r = createRouter(mixed, { availability: roomyDevice, loadEngine: async () => {} });
     const deferred: PrepDeferredEvent[] = [];
     r.control.on('prep-deferred', (e) => deferred.push(e));
 
@@ -167,7 +167,7 @@ describe('the connection decides whether a model is prepared in the background',
 
   it('a slow connection at construction says nothing when preparation was switched off by the caller', async () => {
     installConnection({ saveData: true });
-    const r = aiRouter(mixed, { availability: roomyDevice, prep: 'off' });
+    const r = createRouter(mixed, { availability: roomyDevice, prep: 'off' });
     const deferred: PrepDeferredEvent[] = [];
     r.control.on('prep-deferred', (e) => deferred.push(e));
 
@@ -179,7 +179,7 @@ describe('the connection decides whether a model is prepared in the background',
   it('a connection that turns slow aborts the download in flight and says why', async () => {
     const connection = installConnection({ effectiveType: '4g' });
     const loader = hangingLoader();
-    const r = aiRouter(mixed, { availability: roomyDevice, loadEngine: loader.loadEngine });
+    const r = createRouter(mixed, { availability: roomyDevice, loadEngine: loader.loadEngine });
     const deferred: PrepDeferredEvent[] = [];
     r.control.on('prep-deferred', (e) => deferred.push(e));
     r.control.warm();
@@ -203,7 +203,7 @@ describe('the connection decides whether a model is prepared in the background',
     const connection = installConnection({ effectiveType: '4g' });
     const endpoint = anthropicEndpoint();
     const loader = hangingLoader();
-    const r = aiRouter(
+    const r = createRouter(
       {
         providers: { anthropic: { apiKey: 'sk-test', fetch: endpoint.fetch }, local: [webllm] },
         costCeiling: 'high',
@@ -242,7 +242,7 @@ describe('the connection decides whether a model is prepared in the background',
   it('a connection change that leaves the connection fast does not touch the download', () => {
     const connection = installConnection({ effectiveType: '4g' });
     const loader = hangingLoader();
-    const r = aiRouter(mixed, { availability: roomyDevice, loadEngine: loader.loadEngine });
+    const r = createRouter(mixed, { availability: roomyDevice, loadEngine: loader.loadEngine });
     const deferred: PrepDeferredEvent[] = [];
     r.control.on('prep-deferred', (e) => deferred.push(e));
     r.control.warm();
@@ -257,7 +257,7 @@ describe('the connection decides whether a model is prepared in the background',
   it('a slow connection is ignored when the consumer opted out of the connection check', () => {
     const connection = installConnection({ effectiveType: '4g' });
     const loader = hangingLoader();
-    const r = aiRouter(mixed, {
+    const r = createRouter(mixed, {
       availability: roomyDevice,
       loadEngine: loader.loadEngine,
       prep: { respectsConnection: false },
@@ -275,7 +275,7 @@ describe('the connection decides whether a model is prepared in the background',
 
   it('a connection that turns slow when nothing is downloading reports nothing', async () => {
     const connection = installConnection({ effectiveType: '4g' });
-    const r = aiRouter(mixed, { availability: roomyDevice, loadEngine: async () => {} });
+    const r = createRouter(mixed, { availability: roomyDevice, loadEngine: async () => {} });
     const deferred: PrepDeferredEvent[] = [];
     r.control.on('prep-deferred', (e) => deferred.push(e));
 
@@ -298,7 +298,7 @@ describe('control.with(): what a child keeps and what it replaces', () => {
   const cloud: Config = { providers: { anthropic: offlineAnthropic }, costCeiling: 'high' };
 
   it('a child takes its own quality override, and keeps the parent override when it gives none', () => {
-    const plain = aiRouter(cloud);
+    const plain = createRouter(cloud);
     const ids = plain.control.candidates.get().map((c) => c.id);
     const [top, , third] = ids;
     if (top === undefined || third === undefined) throw new Error('the anthropic catalog needs three entries');
@@ -312,7 +312,7 @@ describe('control.with(): what a child keeps and what it replaces', () => {
     expect(plain.control.with({}).control.candidates.get()).toEqual(plain.control.candidates.get());
 
     // A parent override reaches a child that gives none, and a grandchild.
-    const parent = aiRouter({ ...cloud, quality: { [third]: 1 } });
+    const parent = createRouter({ ...cloud, quality: { [third]: 1 } });
     expect(parent.control.current.get().id).toBe(third);
     const child = parent.control.with({});
     expect(child.control.candidates.get()).toEqual(parent.control.candidates.get());
@@ -329,14 +329,14 @@ describe('control.with(): what a child keeps and what it replaces', () => {
   it('a child can narrow privacy to local, and a local parent stays local in its children', () => {
     const cachedId = modelIdOrThrow(webllmCatalogJson[0]?.id ?? '');
     const availability: AvailabilitySnapshot = { ...roomyDevice, cachedModels: new Set([cachedId]) };
-    const any = aiRouter(mixed, { availability, prep: 'off' });
+    const any = createRouter(mixed, { availability, prep: 'off' });
     expect(any.control.candidates.get().some((c) => c.id.startsWith('anthropic/'))).toBe(true);
 
     const local = any.control.with({ privacy: 'local' });
     expect(local.control.candidates.get().length).toBeGreaterThan(0);
     for (const c of local.control.candidates.get()) expect(c.id.startsWith('webllm/')).toBe(true);
 
-    const localParent = aiRouter({ ...mixed, privacy: 'local' }, { availability, prep: 'off' });
+    const localParent = createRouter({ ...mixed, privacy: 'local' }, { availability, prep: 'off' });
     for (const c of localParent.control.with({}).control.candidates.get()) {
       expect(c.id.startsWith('webllm/')).toBe(true);
     }
@@ -344,7 +344,7 @@ describe('control.with(): what a child keeps and what it replaces', () => {
   });
 
   it('a pin on the best servable model is not degraded; a pin on a model that cannot be served is', () => {
-    const r = aiRouter(cloud);
+    const r = createRouter(cloud);
     const top = r.control.current.get().id;
     expect(r.control.with({ pin: top }).control.current.get()).toEqual({
       id: top,
@@ -355,7 +355,7 @@ describe('control.with(): what a child keeps and what it replaces', () => {
     });
 
     // No GPU, nothing cached: no webllm model can be served, pinned or not.
-    const localOnly = aiRouter({ providers: { local: [webllm] } }, { prep: 'off' });
+    const localOnly = createRouter({ providers: { local: [webllm] } }, { prep: 'off' });
     const pin = webllmCatalogJson[0]?.id ?? '';
     expect(localOnly.control.with({ pin }).control.current.get()).toEqual({
       id: pin,
@@ -374,7 +374,7 @@ describe('what a failed preparation leaves behind', () => {
     const tried: ModelId[] = [];
     // minLocalQuality: 0 because this test is about health after a failed
     // download. The default floor keeps the small models out of the candidates.
-    const r = aiRouter(
+    const r = createRouter(
       { providers: { anthropic: offlineAnthropic, local: [transformersJs] }, minLocalQuality: 0 },
       {
         availability,
@@ -408,7 +408,7 @@ describe('what a failed preparation leaves behind', () => {
     const smallest = [...webllmCatalogJson].sort((a, b) => (a.vramMB ?? 0) - (b.vramMB ?? 0))[0];
     if (smallest === undefined) throw new Error('webllm catalog empty — edit the catalog by hand');
     const upgrades: UpgradeEvent[] = [];
-    const r = aiRouter(
+    const r = createRouter(
       { providers: { local: [webllm] }, quality: { [smallest.id]: 1 } },
       {
         availability: {
@@ -460,7 +460,7 @@ describe('health survives into the next router of the same browser session', () 
     );
     const tried: ModelId[] = [];
     const prepErrors: PrepErrorEvent[] = [];
-    const r = aiRouter(
+    const r = createRouter(
       { providers: { anthropic: offlineAnthropic, local: [transformersJs] }, minLocalQuality: 0 },
       {
         availability: { ...roomyDevice, transformersJs: true },
@@ -496,7 +496,7 @@ describe('health survives into the next router of the same browser session', () 
   it('an unusable engine ends its own targets only: the targets of the other engine are still tried', async () => {
     const tried: ModelId[] = [];
     const prepErrors: PrepErrorEvent[] = [];
-    const r = aiRouter(
+    const r = createRouter(
       {
         providers: { anthropic: offlineAnthropic, local: [webllm, transformersJs] },
         minLocalQuality: 0,
@@ -525,7 +525,7 @@ describe('health survives into the next router of the same browser session', () 
 
   it('a Worker held by another model ends no engine: every other target is still tried', async () => {
     const tried: ModelId[] = [];
-    const r = aiRouter(
+    const r = createRouter(
       { providers: { anthropic: offlineAnthropic, local: [webllm] }, minLocalQuality: 0 },
       {
         availability: roomyDevice,
@@ -561,7 +561,7 @@ describe('health survives into the next router of the same browser session', () 
     );
     const config = { providers: { anthropic: { apiKey: 'sk-revoked', fetch: unauthorized } } };
 
-    const first = aiRouter(config);
+    const first = createRouter(config);
     const ids = first.control.candidates.get().map((c) => c.id);
     expect(first.control.candidates.get().every((c) => c.available)).toBe(true);
     await Promise.resolve(first.model.doGenerate(callOptions())).catch(() => {});
@@ -571,7 +571,7 @@ describe('health survives into the next router of the same browser session', () 
       .map((c) => c.id);
     expect(unhealthy.length).toBeGreaterThan(0);
 
-    const second = aiRouter(config);
+    const second = createRouter(config);
     expect(
       second.control.candidates
         .get()

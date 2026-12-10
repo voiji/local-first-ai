@@ -5,7 +5,7 @@ import { openrouterAdapter } from '../src/adapters/openrouter';
 import { RouterError } from '../src/errors';
 import { createHealth } from '../src/health';
 import type { Registry, RegistryEntry } from '../src/registry';
-import { createRouter, type RouterDeps } from '../src/router';
+import { createRoutingModel, type RouterDeps } from '../src/router';
 import { type ModelId, modelIdOrThrow } from '../src/types/branded';
 import { ALL_ENGINES } from './helpers/local-engines';
 
@@ -115,7 +115,7 @@ describe('OpenRouter failover scenario', () => {
       ]),
     );
 
-    const r = createRouter(makeDeps(ranked, models));
+    const r = createRoutingModel(makeDeps(ranked, models));
     const result = await r.doGenerate(callOptions());
     const part = result.content[0];
     expect(part?.type === 'text' && part.text).toBe(`from-${second.id}`);
@@ -164,7 +164,7 @@ describe('OpenRouter failover scenario', () => {
     );
 
     const deps = makeDeps(allEntries, models);
-    const r = createRouter(deps);
+    const r = createRoutingModel(deps);
     const result = await r.doGenerate(callOptions());
     const part = result.content[0];
     expect(part?.type === 'text' && part.text).toBe('from-anthropic');
@@ -180,7 +180,7 @@ describe('OpenRouter failover scenario', () => {
     const models = new Map<ModelId, LanguageModelV4>(
       ranked.map((e) => [e.id, fakeModel(() => Promise.reject(rateLimit()))]),
     );
-    const r = createRouter(makeDeps(ranked, models));
+    const r = createRoutingModel(makeDeps(ranked, models));
     try {
       await r.doGenerate(callOptions());
       throw new Error('expected RouterError');

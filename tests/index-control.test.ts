@@ -2,9 +2,9 @@ import { afterEach, describe, expect, it, setSystemTime } from 'bun:test';
 import type { LanguageModelV4CallOptions } from '@ai-sdk/provider';
 import * as v from 'valibot';
 import {
-  aiRouter,
   type Config,
   type ControlCurrent,
+  createRouter,
   EmptyCandidatePoolError,
   InvalidConfigError,
   MissingPinnedModelError,
@@ -26,7 +26,7 @@ import { offlineAnthropic, offlineFetch } from './helpers/offline-provider';
  * What `control` reports when the device, a pin or an override narrows the
  * choice: `current` and the `upgrade` event never name a model the device
  * cannot load while one that can load exists, a pinned model that serves is
- * not degraded, and `control.with()` refuses what `aiRouter()` refuses.
+ * not degraded, and `control.with()` refuses what `createRouter()` refuses.
  */
 
 const MIB = 1024 * 1024;
@@ -70,7 +70,7 @@ describe('a local-only router whose every download fails', () => {
 
   it('never announces an upgrade to a model the device cannot load, and current stays on one that can', async () => {
     const upgrades: UpgradeEvent[] = [];
-    const r = aiRouter({ providers: { local: [webllm] } }, { availability: midDevice, loadEngine: failingLoader });
+    const r = createRouter({ providers: { local: [webllm] } }, { availability: midDevice, loadEngine: failingLoader });
     const before = r.control.current.get();
     expect(before).toEqual({
       id: bestFitting.id,
@@ -90,7 +90,7 @@ describe('a local-only router whose every download fails', () => {
   });
 
   it('a child built after every download failed still names a model the device can load', async () => {
-    const r = aiRouter({ providers: { local: [webllm] } }, { availability: midDevice, loadEngine: failingLoader });
+    const r = createRouter({ providers: { local: [webllm] } }, { availability: midDevice, loadEngine: failingLoader });
     const exhausted = untilEvent(r.control, 'prep-error', (e) => e.final);
     r.control.warm();
     await exhausted;
@@ -115,7 +115,7 @@ describe('a local-only router whose every download fails', () => {
     };
     for (const e of webllmAdapter.catalog) expect(canLoad(e, noGpu, ALL_ENGINES)).toBe(false);
     const upgrades: UpgradeEvent[] = [];
-    const r = aiRouter({ providers: { local: [webllm] } }, { availability: noGpu, loadEngine: failingLoader });
+    const r = createRouter({ providers: { local: [webllm] } }, { availability: noGpu, loadEngine: failingLoader });
     r.control.on('upgrade', (e) => upgrades.push(e));
     r.control.warm();
     try {
@@ -140,7 +140,7 @@ describe('a pinned model and the degraded flag', () => {
 
   /** The ranked cloud candidates of the plain router: the first is its current model. */
   function rankedIds(): readonly string[] {
-    return aiRouter(cloud)
+    return createRouter(cloud)
       .control.candidates.get()
       .map((c) => c.id);
   }
@@ -148,7 +148,7 @@ describe('a pinned model and the degraded flag', () => {
   it('a healthy pinned model that is not the top-ranked one is not degraded: it is the model that serves', () => {
     const [top, second] = rankedIds();
     if (top === undefined || second === undefined) throw new Error('the anthropic catalog needs two eligible models');
-    const r = aiRouter(cloud);
+    const r = createRouter(cloud);
     expect(r.control.current.get().id).toBe(top);
 
     expect(r.control.with({ pin: second }).control.current.get()).toEqual({
@@ -159,7 +159,7 @@ describe('a pinned model and the degraded flag', () => {
       belowFloor: false,
     });
     // The same pin given at construction reads the same.
-    expect(aiRouter({ ...cloud, pin: second }).control.current.get()).toEqual({
+    expect(createRouter({ ...cloud, pin: second }).control.current.get()).toEqual({
       id: second,
       provider: 'anthropic',
       local: false,
@@ -173,7 +173,7 @@ describe('a pinned model and the degraded flag', () => {
     const excluded = anthropicAdapter.catalog.find((e) => !eligible.has(e.id));
     if (excluded === undefined) throw new Error('every anthropic model is eligible: no policy-excluded model to pin');
 
-    expect(aiRouter(cloud).control.with({ pin: excluded.id }).control.current.get()).toEqual({
+    expect(createRouter(cloud).control.with({ pin: excluded.id }).control.current.get()).toEqual({
       id: excluded.id,
       provider: 'anthropic',
       local: false,
@@ -185,7 +185,7 @@ describe('a pinned model and the degraded flag', () => {
   it('a pinned model in a health cooldown is degraded', async () => {
     const [, second] = rankedIds();
     if (second === undefined) throw new Error('the anthropic catalog needs two eligible models');
-    const r = aiRouter(cloud);
+    const r = createRouter(cloud);
     const pinned = r.control.with({ pin: second });
     expect(pinned.control.current.get().degraded).toBe(false);
 
@@ -228,7 +228,7 @@ describe('the degraded flag of a control that already exists follows the health 
       providers: { anthropic: { apiKey: 'sk-test', fetch: endpoint.fetch } },
       costCeiling: 'high',
     };
-    const [best, second, third] = aiRouter(config)
+    const [best, second, third] = createRouter(config)
       .control.candidates.get()
       .map((c) => c.id);
     if (best === undefined || second === undefined || third === undefined) {
@@ -240,7 +240,7 @@ describe('the degraded flag of a control that already exists follows the health 
   it('an unpinned control: degraded turns true when its model fails, false after the cooldown, one update each', async () => {
     setSystemTime(new Date(t0));
     const { config, failing, best, third } = threeModels();
-    const r = aiRouter(config);
+    const r = createRouter(config);
     const healthy: ControlCurrent = {
       id: best,
       provider: 'anthropic',
@@ -278,7 +278,7 @@ describe('the degraded flag of a control that already exists follows the health 
   it('a pinned control: degraded turns true when the pinned model fails, false after the cooldown, one update each', async () => {
     setSystemTime(new Date(t0));
     const { config, failing, second, third } = threeModels();
-    const r = aiRouter({ ...config, pin: second });
+    const r = createRouter({ ...config, pin: second });
     const healthy: ControlCurrent = {
       id: second,
       provider: 'anthropic',
@@ -328,7 +328,7 @@ describe('a pinned control and a preparation that finishes', () => {
   }
 
   function topCloudModel(): string {
-    const top = aiRouter({ providers }, { availability: roomy }).control.current.get();
+    const top = createRouter({ providers }, { availability: roomy }).control.current.get();
     if (top.local) throw new Error('the top model of a fresh cloud plus webllm router is no longer a cloud model');
     return top.id;
   }
@@ -336,7 +336,7 @@ describe('a pinned control and a preparation that finishes', () => {
   it('a control pinned at construction keeps its pin and announces no upgrade', async () => {
     const pin = topCloudModel();
     const download = heldDownload();
-    const r = aiRouter({ providers, pin }, { availability: roomy, loadEngine: download.loadEngine });
+    const r = createRouter({ providers, pin }, { availability: roomy, loadEngine: download.loadEngine });
     const pinned: ControlCurrent = { id: pin, provider: 'anthropic', local: false, degraded: false, belowFloor: false };
     expect(r.control.current.get()).toEqual(pinned);
     const upgrades: UpgradeEvent[] = [];
@@ -354,7 +354,7 @@ describe('a pinned control and a preparation that finishes', () => {
   it('a pinned child keeps its pin while its unpinned parent moves to the prepared model, with one upgrade', async () => {
     const pin = topCloudModel();
     const download = heldDownload();
-    const r = aiRouter({ providers }, { availability: roomy, loadEngine: download.loadEngine });
+    const r = createRouter({ providers }, { availability: roomy, loadEngine: download.loadEngine });
     const child = r.control.with({ pin });
     const pinned: ControlCurrent = { id: pin, provider: 'anthropic', local: false, degraded: false, belowFloor: false };
     expect(r.control.current.get()).toEqual(pinned);
@@ -381,7 +381,7 @@ describe('a pinned control and a preparation that finishes', () => {
   });
 });
 
-describe('a router depends on its configuration as it was when aiRouter() was called', () => {
+describe('a router depends on its configuration as it was when createRouter() was called', () => {
   const dev: AvailabilitySnapshot = {
     device: { hasGPU: true, gpuMaxBuffer: 64_000_000_000, memoryGB: 64, tabBudgetMB: 64_000 },
     cachedModels: new Set<ModelId>(),
@@ -389,7 +389,7 @@ describe('a router depends on its configuration as it was when aiRouter() was ca
 
   it('a top-level field set on the input object afterwards reaches neither the router nor a child', () => {
     const input: Config = { providers: { anthropic: offlineAnthropic, local: [webllm] } };
-    const r = aiRouter(input, { availability: dev });
+    const r = createRouter(input, { availability: dev });
     const before = r.control.current.get();
     expect(before.local).toBe(false);
     const candidatesBefore = r.control.candidates.get();
@@ -405,7 +405,7 @@ describe('a router depends on its configuration as it was when aiRouter() was ca
 
   it('a provider key removed from the input object afterwards is still there for a child', () => {
     const input: Config = { providers: { anthropic: offlineAnthropic } };
-    const r = aiRouter(input);
+    const r = createRouter(input);
     const before = r.control.current.get();
 
     delete input.providers.anthropic;
@@ -418,10 +418,10 @@ describe('a router depends on its configuration as it was when aiRouter() was ca
     const anthropic = { apiKey: 'sk-test', fetch: offlineFetch };
     const local: LocalEngine[] = [webllm];
     const input: Config = { providers: { anthropic, local } };
-    const r = aiRouter(input, { availability: dev });
+    const r = createRouter(input, { availability: dev });
     const before = r.control.current.get();
 
-    // An empty key is a configuration that aiRouter() refuses.
+    // An empty key is a configuration that createRouter() refuses.
     anthropic.apiKey = '';
     expect(r.control.with({}).control.current.get()).toEqual(before);
 
@@ -437,12 +437,12 @@ describe('a router depends on its configuration as it was when aiRouter() was ca
   });
 
   it('a score changed in the quality record afterwards moves no candidate of the router or of a child', () => {
-    const [top, second] = aiRouter({ providers: { anthropic: offlineAnthropic } })
+    const [top, second] = createRouter({ providers: { anthropic: offlineAnthropic } })
       .control.candidates.get()
       .map((c) => c.id);
     if (top === undefined || second === undefined) throw new Error('the anthropic catalog needs two eligible models');
     const quality: Record<string, number> = { [second]: 1 };
-    const r = aiRouter({ providers: { anthropic: offlineAnthropic }, quality });
+    const r = createRouter({ providers: { anthropic: offlineAnthropic }, quality });
     expect(r.control.current.get().id).toBe(second);
     const candidatesBefore = r.control.candidates.get();
 
@@ -454,7 +454,7 @@ describe('a router depends on its configuration as it was when aiRouter() was ca
   });
 
   it('an override object changed after with() returned is not read by a grandchild', () => {
-    const r = aiRouter({ providers: { anthropic: offlineAnthropic } });
+    const r = createRouter({ providers: { anthropic: offlineAnthropic } });
     const [top, second] = r.control.candidates.get().map((c) => c.id);
     if (top === undefined || second === undefined) throw new Error('the anthropic catalog needs two eligible models');
     const quality: Record<string, number> = { [second]: 1 };
@@ -470,13 +470,13 @@ describe('a router depends on its configuration as it was when aiRouter() was ca
   });
 });
 
-describe('control.with() refuses a configuration that aiRouter() refuses', () => {
+describe('control.with() refuses a configuration that createRouter() refuses', () => {
   const cloudOnly = { providers: { anthropic: offlineAnthropic } };
 
-  it("privacy: 'local' on a cloud-only router throws the error a fresh aiRouter() throws", () => {
-    expect(() => aiRouter({ ...cloudOnly, privacy: 'local' })).toThrow(EmptyCandidatePoolError);
+  it("privacy: 'local' on a cloud-only router throws the error a fresh createRouter() throws", () => {
+    expect(() => createRouter({ ...cloudOnly, privacy: 'local' })).toThrow(EmptyCandidatePoolError);
 
-    const r = aiRouter(cloudOnly);
+    const r = createRouter(cloudOnly);
     expect(() => r.control.with({ privacy: 'local' })).toThrow(EmptyCandidatePoolError);
     // A grandchild is checked against the whole chain, not only its own override.
     const child = r.control.with({ costCeiling: 'high' });
@@ -484,32 +484,32 @@ describe('control.with() refuses a configuration that aiRouter() refuses', () =>
   });
 
   it('a value that the configuration schema rejects is rejected by with() too', () => {
-    const r = aiRouter(cloudOnly);
+    const r = createRouter(cloudOnly);
     const bad: unknown = JSON.parse('{"privacy":"nowhere"}');
     const parsed = v.parse(v.looseObject({}), bad);
 
-    expect(() => aiRouter({ ...cloudOnly, ...parsed })).toThrow(InvalidConfigError);
-    expect(() => aiRouter({ ...cloudOnly, ...parsed })).toThrow("invalid config at 'privacy'");
+    expect(() => createRouter({ ...cloudOnly, ...parsed })).toThrow(InvalidConfigError);
+    expect(() => createRouter({ ...cloudOnly, ...parsed })).toThrow("invalid config at 'privacy'");
     expect(() => r.control.with(parsed)).toThrow(InvalidConfigError);
     expect(() => r.control.with(parsed)).toThrow("invalid config at 'privacy'");
   });
 
   it('a pin that no configured provider serves still throws MissingPinnedModelError', () => {
-    const r = aiRouter(cloudOnly);
-    expect(() => aiRouter({ ...cloudOnly, pin: 'openai/gpt-4o' })).toThrow(MissingPinnedModelError);
+    const r = createRouter(cloudOnly);
+    expect(() => createRouter({ ...cloudOnly, pin: 'openai/gpt-4o' })).toThrow(MissingPinnedModelError);
     expect(() => r.control.with({ pin: 'openai/gpt-4o' })).toThrow(MissingPinnedModelError);
     expect(() => r.control.with({ pin: 'not a model id' })).toThrow(MissingPinnedModelError);
   });
 
   it('a valid override leaves the router and its registry in place', () => {
-    const r = aiRouter(cloudOnly);
+    const r = createRouter(cloudOnly);
     const child = r.control.with({ costCeiling: 'high' });
-    const fresh = aiRouter({ ...cloudOnly, costCeiling: 'high' });
+    const fresh = createRouter({ ...cloudOnly, costCeiling: 'high' });
 
     expect(child.control.candidates.get()).toEqual(fresh.control.candidates.get());
     expect(child.control.current.get()).toEqual(fresh.control.current.get());
     // The parent is untouched.
-    expect(r.control.candidates.get()).toEqual(aiRouter(cloudOnly).control.candidates.get());
+    expect(r.control.candidates.get()).toEqual(createRouter(cloudOnly).control.candidates.get());
   });
 });
 
@@ -521,7 +521,7 @@ describe('current prefers a healthy model that needs a download over a better on
     // model is healthy, loadable and not yet cached.
     const loader = (target: ModelId): Promise<void> =>
       target === bestFitting.id ? Promise.reject(new Error('download failed')) : new Promise<void>(() => {});
-    const r = aiRouter({ providers: { local: [webllm] } }, { availability: midDevice, loadEngine: loader });
+    const r = createRouter({ providers: { local: [webllm] } }, { availability: midDevice, loadEngine: loader });
     const failed = untilEvent(r.control, 'prep-error', (e) => e.id === bestFitting.id);
     r.control.warm();
     expect((await failed).final).toBe(false);

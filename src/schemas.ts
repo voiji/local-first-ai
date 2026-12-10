@@ -78,7 +78,7 @@ const CloudProviderSchema = v.union([v.pipe(v.string(), v.minLength(1)), Provide
  * with this message, not ignored.
  */
 const LOCAL_ENGINE_MESSAGE =
-  "local takes the engines from the subpaths, for example: import { webllm } from 'ai-router/webllm'; then providers: { local: [webllm] }. The engines are webllm (ai-router/webllm), transformersJs (ai-router/transformers-js) and promptApi (ai-router/prompt-api).";
+  "local takes the engines from the subpaths, for example: import { webllm } from 'local-first-ai/webllm'; then providers: { local: [webllm] }. The engines are webllm (local-first-ai/webllm), transformersJs (local-first-ai/transformers-js) and promptApi (local-first-ai/prompt-api).";
 
 /**
  * The shape of a local engine, as far as a test can see it: the methods the
@@ -102,7 +102,7 @@ const LocalEngineShape = v.looseObject({
 /**
  * Whether `input` is a local engine: an object with `kind: 'local'`, a known
  * engine id, and the methods of `LocalEngine`. A structural test: the engines
- * of `ai-router/webllm`, `ai-router/transformers-js` and `ai-router/prompt-api`
+ * of `local-first-ai/webllm`, `local-first-ai/transformers-js` and `local-first-ai/prompt-api`
  * pass it, and so does an object built by hand with the same members.
  */
 export function isLocalEngine(input: unknown): input is LocalEngine {
@@ -160,7 +160,7 @@ export interface Config {
     mistral?: string | ProviderApiConfig;
     /**
      * The local engines the router can use, from the subpaths
-     * (`import { webllm } from 'ai-router/webllm'`). Absent or empty: no local
+     * (`import { webllm } from 'local-first-ai/webllm'`). Absent or empty: no local
      * model. An engine given twice counts once.
      */
     local?: readonly LocalEngine[];

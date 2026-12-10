@@ -36,7 +36,7 @@ export type LocalAdapterId = 'transformers-js' | 'webllm';
 export type LocalEngineId = 'webllm' | 'transformers-js' | 'prompt-api';
 
 /**
- * Each engine ai-router routes to ships as a single Adapter file. The
+ * Each engine local-first-ai routes to ships as a single Adapter file. The
  * adapter owns its catalog, knows how to construct the AI-SDK V4
  * provider, and (for local engines) knows how to probe its own cache.
  *
@@ -178,9 +178,9 @@ export type Adapter = CloudAdapter | LocalAdapter;
 
 /**
  * One local engine of this page. Get it from its subpath:
- *   import { webllm } from 'ai-router/webllm';
- *   import { transformersJs } from 'ai-router/transformers-js';
- *   import { promptApi } from 'ai-router/prompt-api';
+ *   import { webllm } from 'local-first-ai/webllm';
+ *   import { transformersJs } from 'local-first-ai/transformers-js';
+ *   import { promptApi } from 'local-first-ai/prompt-api';
  * Each subpath exports ONE instance for the page. Pass it in
  * `providers.local` and in `probeBrowser({ local })`. The members of this type
  * are internal and can change in a minor release.

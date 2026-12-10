@@ -11,7 +11,7 @@ import { sambanovaAdapter } from './sambanova';
 import type { CloudAdapter } from './types';
 
 /**
- * The cloud adapters ai-router knows about. Adding a new cloud transport = add
+ * The cloud adapters local-first-ai knows about. Adding a new cloud transport = add
  * an adapter file under src/adapters/ and append it here. Routing / ranking /
  * eligibility logic doesn't change.
  *

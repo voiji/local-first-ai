@@ -8,7 +8,7 @@ import {
   MissingPinnedModelError,
   NoProvidersError,
 } from '../src/errors';
-import { aiRouter } from '../src/index';
+import { createRouter } from '../src/index';
 import { PROVIDER_KEYS } from '../src/schemas';
 import { ALL_LOCAL, transformersJs, webllm } from './helpers/local-engines';
 import { offlineAnthropic } from './helpers/offline-provider';
@@ -96,9 +96,9 @@ describe('resolveConfig', () => {
     expect(run).toThrow("invalid config at '<root>': Invalid type");
   });
 
-  it('refuses an unknown provider key through aiRouter(), whose snapshot would strip it', () => {
+  it('refuses an unknown provider key through createRouter(), whose snapshot would strip it', () => {
     const written = { providers: { anthropic: offlineAnthropic, anthropc: 'k' } };
-    const run = () => aiRouter(written);
+    const run = () => createRouter(written);
     expect(run).toThrow(InvalidProviderConfigError);
     expect(run).toThrow("unknown key 'anthropc'");
   });

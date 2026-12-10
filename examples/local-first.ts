@@ -10,10 +10,10 @@
  * browser.
  */
 import { generateText } from 'ai';
-import { aiRouter, allWebllmSuffixes, probeBrowser } from 'ai-router';
-import { promptApi } from 'ai-router/prompt-api';
-import { transformersJs } from 'ai-router/transformers-js';
-import { webllm } from 'ai-router/webllm';
+import { createRouter, allWebllmSuffixes, probeBrowser } from 'local-first-ai';
+import { promptApi } from 'local-first-ai/prompt-api';
+import { transformersJs } from 'local-first-ai/transformers-js';
+import { webllm } from 'local-first-ai/webllm';
 import { env } from './env';
 
 // `allWebllmSuffixes()` lists every WebLLM model of the bundled catalog,
@@ -23,7 +23,7 @@ const webllmCandidates = allWebllmSuffixes().filter((suffix) => suffix.startsWit
 // The engines of the router. `probeBrowser` asks the same engines.
 const local = [webllm, transformersJs, promptApi];
 
-const { model, control } = aiRouter(
+const { model, control } = createRouter(
   { providers: { anthropic: env.ANTHROPIC_API_KEY, local } },
   { availability: await probeBrowser({ local, webllmCandidates }) },
 );

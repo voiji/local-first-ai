@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import type { LanguageModelV4, LanguageModelV4CallOptions } from '@ai-sdk/provider';
-import { aiRouter, NO_AVAILABILITY, probeBrowser, RouterError } from '../src';
+import { createRouter, NO_AVAILABILITY, probeBrowser, RouterError } from '../src';
 import { createPromptApiAdapter } from '../src/adapters/prompt-api';
 import type { LocalEngine } from '../src/adapters/types';
 import { BuiltInModelNotReadyError } from '../src/errors';
@@ -18,7 +18,7 @@ import { webllm } from './helpers/local-engines';
  * comes back goes to it.
  *
  * Each case builds its own engine: the memory is the engine's, and the
- * engine of `ai-router/prompt-api` is one object for the whole page.
+ * engine of `local-first-ai/prompt-api` is one object for the whole page.
  */
 
 const NANO = 'prompt-api/text';
@@ -92,7 +92,7 @@ async function chromePage(engine: LocalEngine = freshEngine()) {
   const availability = await probeBrowser({ local });
   expect(availability.promptApi).toBe(true);
   const endpoint = anthropicEndpoint();
-  const r = aiRouter(
+  const r = createRouter(
     { providers: { anthropic: { apiKey: 'sk-test', fetch: endpoint.fetch }, local } },
     { availability, prep: 'off' },
   );
@@ -102,7 +102,7 @@ async function chromePage(engine: LocalEngine = freshEngine()) {
 }
 
 /** The ids that one call tried, in order. */
-async function attempts(r: { model: LanguageModelV4; control: ReturnType<typeof aiRouter>['control'] }) {
+async function attempts(r: { model: LanguageModelV4; control: ReturnType<typeof createRouter>['control'] }) {
   const starts: string[] = [];
   const off = r.control.on('attempt-start', (e) => starts.push(e.id));
   try {
@@ -177,7 +177,7 @@ describe('the built-in model goes away after the probe', () => {
 
     // The probe now sees `downloading` and says `false`. A snapshot built by
     // hand says `true`, so only the memory of the engine keeps the model out.
-    const handMade = aiRouter(
+    const handMade = createRouter(
       { providers: { local: [engine] } },
       {
         availability: { ...(await probeBrowser({ local: [engine] })), promptApi: true },
@@ -215,7 +215,7 @@ describe('the built-in model comes back', () => {
     const stub = stubLanguageModel('available');
     const engine = freshEngine();
     asGoogleChrome();
-    const r = aiRouter(
+    const r = createRouter(
       { providers: { local: [engine] } },
       { availability: await probeBrowser({ local: [engine] }), prep: 'off' },
     );
@@ -268,7 +268,7 @@ describe('what the engine remembers', () => {
     const availability = await probeBrowser({ local });
     expect(availability.promptApi).toBe(false);
     const endpoint = anthropicEndpoint();
-    const r = aiRouter(
+    const r = createRouter(
       { providers: { anthropic: { apiKey: 'sk-test', fetch: endpoint.fetch }, local } },
       { availability, prep: 'off' },
     );
@@ -291,7 +291,7 @@ describe('what the engine remembers', () => {
       },
     };
     const local = [freshEngine(), counted];
-    const r = aiRouter({ providers: { local } }, { availability: await probeBrowser({ local }), prep: 'off' });
+    const r = createRouter({ providers: { local } }, { availability: await probeBrowser({ local }), prep: 'off' });
     asked = 0;
     expect(await attempts(r)).toEqual([NANO]);
     expect(asked).toBe(0);
@@ -325,7 +325,7 @@ describe('what the engine remembers', () => {
     };
     asGoogleChrome();
     const endpoint = anthropicEndpoint();
-    const other = aiRouter(
+    const other = createRouter(
       { providers: { anthropic: { apiKey: 'sk-test', fetch: endpoint.fetch }, local: [rejecting] } },
       { availability: { ...(await probeBrowser({ local: [engine] })), promptApi: true }, prep: 'off' },
     );
@@ -351,7 +351,7 @@ describe('what the engine remembers', () => {
     };
     asGoogleChrome();
     const endpoint = anthropicEndpoint();
-    const other = aiRouter(
+    const other = createRouter(
       { providers: { anthropic: { apiKey: 'sk-test', fetch: endpoint.fetch }, local: [throwing] } },
       { availability: { ...(await probeBrowser({ local: [engine] })), promptApi: true }, prep: 'off' },
     );

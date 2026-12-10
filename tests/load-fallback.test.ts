@@ -23,7 +23,7 @@ import { webllm as webllmAdapter } from '../src/engines/webllm';
 import { classifyError, RouterError } from '../src/errors';
 import { type AttemptEvent, createEvents, type EventEmitter } from '../src/events';
 import { createHealth } from '../src/health';
-import { createRouter } from '../src/router';
+import { createRoutingModel } from '../src/router';
 import type { ModelId } from '../src/types/branded';
 import { ALL_ENGINES, ALL_LOCAL } from './helpers/local-engines';
 
@@ -96,7 +96,7 @@ describe('a local model that fails to load', () => {
     doStream: () => Promise.reject(loadFailure(id)),
   });
   const router = (events: EventEmitter) =>
-    createRouter({
+    createRoutingModel({
       local: ALL_ENGINES,
       registry: resolved.registry,
       health: createHealth(),
@@ -156,7 +156,7 @@ describe('RouterError.detail', () => {
 
   it('leaves the message as it was', () => {
     const e = new RouterError([attempt('a/one', new Error('boom'))], 'all-exhausted');
-    expect(e.message).toBe('ai-router: all-exhausted (1 attempts)');
+    expect(e.message).toBe('local-first-ai: all-exhausted (1 attempts)');
     expect(e.cause).toBeInstanceOf(Error);
   });
 });

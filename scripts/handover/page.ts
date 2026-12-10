@@ -3,7 +3,7 @@
  * builds this file into a scratch directory and serves it.
  *
  * The page uses the library as an application does: `probeBrowser`, then
- * `aiRouter` with one cloud provider and the three local engines, then
+ * `createRouter` with one cloud provider and the three local engines, then
  * `streamText` from `ai`. The cloud provider goes through the proxy of the
  * driver (pattern C of docs/DEPLOYMENT.md): the page holds a session token and
  * the `baseURL` of the proxy, never a provider key.
@@ -19,7 +19,7 @@ import * as v from 'valibot';
 import { promptApi } from '../../src/engines/prompt-api';
 import { transformersJs } from '../../src/engines/transformers-js';
 import { webllm } from '../../src/engines/webllm';
-import { type AvailabilitySnapshot, aiRouter, type Control, probeBrowser } from '../../src/index';
+import { type AvailabilitySnapshot, type Control, createRouter, probeBrowser } from '../../src/index';
 import { classifyTabBudgetMB } from '../../src/probes/device';
 
 const local = [webllm, transformersJs, promptApi];
@@ -203,7 +203,7 @@ window.__handover = {
       ...(opts.promptApi === false && { promptApi: false }),
     };
     record('snapshot', toJson(availability));
-    const made = aiRouter(
+    const made = createRouter(
       {
         providers: { [opts.provider]: { apiKey: opts.token, baseURL: opts.baseURL }, local },
         ...(opts.localPreference !== undefined && { localPreference: opts.localPreference }),

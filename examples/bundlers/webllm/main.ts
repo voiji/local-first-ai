@@ -1,5 +1,5 @@
 /**
- * A browser application that imports `ai-router` and `ai-router/webllm` the
+ * A browser application that imports `local-first-ai` and `local-first-ai/webllm` the
  * way README.md shows, with no cloud key. `scripts/check-bundlers.mjs` bundles
  * it with esbuild and with Vite in `bun run ci`. A person runs it in Google
  * Chrome with `scripts/measure/bundle-page.mjs`.
@@ -8,8 +8,8 @@
  * downloads 198 MB once and answers from the device.
  */
 import { generateText } from 'ai';
-import { aiRouter, probeBrowser } from 'ai-router';
-import { webllm } from 'ai-router/webllm';
+import { createRouter, probeBrowser } from 'local-first-ai';
+import { webllm } from 'local-first-ai/webllm';
 
 const PIN = 'webllm/SmolLM2-360M-Instruct-q4f16_1-MLC';
 
@@ -23,7 +23,7 @@ function show(state: string, text: string): void {
 async function main(): Promise<void> {
   const local = [webllm];
   const availability = await probeBrowser({ local });
-  const { model, control } = aiRouter({ providers: { local }, pin: PIN }, { availability });
+  const { model, control } = createRouter({ providers: { local }, pin: PIN }, { availability });
   show('router', `router built, pinned to ${PIN}`);
   let served = 'none';
   control.on('attempt', (e) => {

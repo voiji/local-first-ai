@@ -39,7 +39,7 @@ const EXPORTS = {
 function fixture(files: Record<string, string> = {}, exports: unknown = EXPORTS): string {
   const root = tempDir('engine-reach-');
   const all: Record<string, string> = {
-    'package.json': JSON.stringify({ name: 'ai-router', exports }),
+    'package.json': JSON.stringify({ name: 'local-first-ai', exports }),
     'dist/index.js': "import { a } from './chunk.js';\nexport { a };\n",
     'dist/index.d.ts': 'export declare const a: number;\n',
     'dist/chunk.js': "import './state.js';\nexport const a = 1;\n",
@@ -178,10 +178,10 @@ describe('check-engine-reach', () => {
   );
 
   it(
-    'follows an ai-router/* specifier through the exports: a core chunk that imports an engine entry fails',
+    'follows an local-first-ai/* specifier through the exports: a core chunk that imports an engine entry fails',
     async () => {
       const r = await run(
-        fixture({ 'dist/chunk.js': "import './state.js';\nexport const a = () => import('ai-router/webllm');\n" }),
+        fixture({ 'dist/chunk.js': "import './state.js';\nexport const a = () => import('local-first-ai/webllm');\n" }),
       );
       expect(r.exitCode).toBe(1);
       expect(r.stderr).toContain('FAIL . reaches @browser-ai/web-llm in dist/webllm/index.js');
@@ -195,7 +195,7 @@ describe('check-engine-reach', () => {
       const r = await run(
         fixture({
           'dist/chunk.js':
-            "import './state.js';\nexport const a = \"import { webllm } from 'ai-router/webllm'; then providers: { local: [webllm] }\";\n",
+            "import './state.js';\nexport const a = \"import { webllm } from 'local-first-ai/webllm'; then providers: { local: [webllm] }\";\n",
         }),
       );
       expect(r.stderr).toBe('');
@@ -208,11 +208,11 @@ describe('check-engine-reach', () => {
     'fails on a self-reference to a subpath that the exports do not name',
     async () => {
       const r = await run(
-        fixture({ 'dist/chunk.js': "import './state.js';\nexport const a = () => import('ai-router/gone');\n" }),
+        fixture({ 'dist/chunk.js': "import './state.js';\nexport const a = () => import('local-first-ai/gone');\n" }),
       );
       expect(r.exitCode).toBe(1);
       expect(r.stderr).toContain(
-        "ai-router/gone in dist/chunk.js names the subpath './gone', which the exports do not name",
+        "local-first-ai/gone in dist/chunk.js names the subpath './gone', which the exports do not name",
       );
     },
     SUBPROCESS_LIMIT_MS,

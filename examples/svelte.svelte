@@ -1,9 +1,9 @@
 <script lang="ts">
   // Svelte integration via the bundled adapter. `svelteStore` wraps a
-  // ai-router Signal in Svelte's $store contract (synchronous fire on
+  // local-first-ai Signal in Svelte's $store contract (synchronous fire on
   // subscribe), letting you use Signals directly in templates.
-  import type { Control } from 'ai-router';
-  import { svelteStore } from 'ai-router/svelte';
+  import type { Control } from 'local-first-ai';
+  import { svelteStore } from 'local-first-ai/svelte';
 
   export let control: Control;
 

@@ -7,14 +7,14 @@
  * A pinned call has one candidate and does not fail over. If the model
  * fails, the call fails with `RouterError`.
  *
- * If no configured provider serves the id, `aiRouter()` throws
+ * If no configured provider serves the id, `createRouter()` throws
  * `MissingPinnedModelError`.
  */
 import { generateText } from 'ai';
-import { aiRouter } from 'ai-router';
+import { createRouter } from 'local-first-ai';
 import { env } from './env';
 
-const { model } = aiRouter({
+const { model } = createRouter({
   providers: { anthropic: env.ANTHROPIC_API_KEY },
   pin: 'anthropic/claude-sonnet-5-5',
 });

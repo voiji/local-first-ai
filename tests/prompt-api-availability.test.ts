@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import type { LanguageModelV4CallOptions } from '@ai-sdk/provider';
-import { aiRouter, probeBrowser, RouterError } from '../src';
+import { createRouter, probeBrowser, RouterError } from '../src';
 import { createPromptApiAdapter } from '../src/adapters/prompt-api';
 import { getBuiltInModelState } from '../src/dom-glue';
 import { BuiltInModelNotReadyError, LocalEnginePackageError } from '../src/errors';
@@ -63,7 +63,7 @@ afterEach(() => {
 /**
  * An engine of its own for each case. The engine remembers a model that a
  * call found not ready, for the whole page, and the engine of
- * `ai-router/prompt-api` is one object for every test file.
+ * `local-first-ai/prompt-api` is one object for every test file.
  */
 const freshEngine = () => createPromptApiAdapter(() => import('@browser-ai/core'));
 
@@ -172,7 +172,7 @@ describe('a Chrome page whose model is `downloadable`, with a cloud key', () => 
     const endpoint = anthropicEndpoint();
     const local = [freshEngine()];
     const availability = await probeBrowser({ local });
-    const r = aiRouter(
+    const r = createRouter(
       { providers: { anthropic: { apiKey: 'sk-test', fetch: endpoint.fetch }, local } },
       { availability, prep: 'off' },
     );
@@ -189,7 +189,7 @@ describe('a Chrome page whose model is `downloadable`, with a cloud key', () => 
     const stub = stubLanguageModel(() => Promise.resolve('downloadable'));
     const local = [freshEngine()];
     const availability = await probeBrowser({ local });
-    const r = aiRouter({ providers: { local } }, { availability, prep: 'off' });
+    const r = createRouter({ providers: { local } }, { availability, prep: 'off' });
 
     await expect(r.model.doGenerate(call)).rejects.toThrow(RouterError);
     expect(stub.asked.create).toBe(0);
@@ -203,7 +203,7 @@ describe('a Chrome page whose model is `available`, with a cloud key', () => {
     const endpoint = anthropicEndpoint();
     const local = [freshEngine()];
     const availability = await probeBrowser({ local });
-    const r = aiRouter(
+    const r = createRouter(
       { providers: { anthropic: { apiKey: 'sk-test', fetch: endpoint.fetch }, local } },
       { availability, prep: 'off' },
     );
@@ -228,7 +228,7 @@ describe('a call that reaches the built-in model while Chrome reports it not `av
       const stub = stubLanguageModel(() => Promise.resolve(state));
       const local = [freshEngine()];
       const availability = await probeBrowser({ local });
-      const r = aiRouter({ providers: { local }, pin: NANO }, { availability, prep: 'off' });
+      const r = createRouter({ providers: { local }, pin: NANO }, { availability, prep: 'off' });
 
       const err = await withinASecond(r.model.doGenerate(call)).catch((e: unknown) => e);
       expect(err).toBeInstanceOf(RouterError);
@@ -249,7 +249,7 @@ describe('a call that reaches the built-in model while Chrome reports it not `av
     const local = [freshEngine()];
     const probed = await probeBrowser({ local });
     const availability = { ...probed, promptApi: true };
-    const r = aiRouter({ providers: { local } }, { availability, prep: 'off' });
+    const r = createRouter({ providers: { local } }, { availability, prep: 'off' });
 
     const err = await withinASecond(r.model.doStream(call)).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(RouterError);
@@ -264,7 +264,7 @@ describe('a call that reaches the built-in model while Chrome reports it not `av
     const local = [freshEngine()];
     const probed = await probeBrowser({ local });
     expect(probed.promptApi).toBe(false);
-    const r = aiRouter({ providers: { local } }, { availability: { ...probed, promptApi: true }, prep: 'off' });
+    const r = createRouter({ providers: { local } }, { availability: { ...probed, promptApi: true }, prep: 'off' });
 
     const err = await withinASecond(r.model.doGenerate(call)).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(RouterError);
@@ -288,7 +288,7 @@ describe('a call that reaches the built-in model while Chrome reports it not `av
     };
     Object.defineProperty(globalThis, 'LanguageModel', { configurable: true, value: LanguageModel });
     const local = [freshEngine()];
-    const r = aiRouter(
+    const r = createRouter(
       { providers: { local }, pin: NANO },
       { availability: await probeBrowser({ local }), prep: 'off' },
     );
@@ -347,7 +347,7 @@ describe('the call-time check asks with the inputs of the call', () => {
   it('text `available`, image `downloadable`: a pinned call with an image fails at once and opens no session', async () => {
     const stub = recordingStub(imageDownloadable);
     const local = [createPromptApiAdapter(() => import('@browser-ai/core'))];
-    const r = aiRouter(
+    const r = createRouter(
       { providers: { local }, pin: NANO },
       { availability: await probeBrowser({ local }), prep: 'off' },
     );
@@ -363,7 +363,7 @@ describe('the call-time check asks with the inputs of the call', () => {
   it('the same stub: a stream with an image fails at once and opens no session', async () => {
     const stub = recordingStub(imageDownloadable);
     const local = [createPromptApiAdapter(() => import('@browser-ai/core'))];
-    const r = aiRouter(
+    const r = createRouter(
       { providers: { local }, pin: NANO },
       { availability: await probeBrowser({ local }), prep: 'off' },
     );
@@ -378,7 +378,7 @@ describe('the call-time check asks with the inputs of the call', () => {
   it('the engine asks with the options that the package asks with, for an image, an audio clip and sampling settings', async () => {
     const stub = recordingStub(() => 'available');
     const local = [createPromptApiAdapter(() => import('@browser-ai/core'))];
-    const r = aiRouter(
+    const r = createRouter(
       { providers: { local }, pin: NANO },
       { availability: await probeBrowser({ local }), prep: 'off' },
     );
@@ -409,7 +409,7 @@ describe('the call-time check asks with the inputs of the call', () => {
   it('a text call: the engine asks with the options that the package asks with', async () => {
     const stub = recordingStub(() => 'available');
     const local = [createPromptApiAdapter(() => import('@browser-ai/core'))];
-    const r = aiRouter(
+    const r = createRouter(
       { providers: { local }, pin: NANO },
       { availability: await probeBrowser({ local }), prep: 'off' },
     );
@@ -426,7 +426,7 @@ describe('the call-time check asks with the inputs of the call', () => {
     // Chrome, so only the engine asks here.
     const stub = recordingStub(() => 'available');
     const local = [createPromptApiAdapter(() => import('@browser-ai/core'))];
-    const r = aiRouter(
+    const r = createRouter(
       { providers: { local }, pin: NANO },
       { availability: await probeBrowser({ local }), prep: 'off' },
     );
@@ -453,7 +453,7 @@ describe('the call-time check asks with the inputs of the call', () => {
     // engine asks here.
     const stub = recordingStub(() => 'available');
     const local = [createPromptApiAdapter(() => import('@browser-ai/core'))];
-    const r = aiRouter(
+    const r = createRouter(
       { providers: { local }, pin: NANO },
       { availability: await probeBrowser({ local }), prep: 'off' },
     );
