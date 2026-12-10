@@ -127,7 +127,7 @@ In three runs, call 1 took 431 ms to 861 ms. The handover runs of `lane/handover
 ## Deviations from the brief
 
 - The brief asks that each unit test fail before the change. Two cases of `tests/nano-warm.test.ts` are guards of what must not change, and they pass before it: a page with no cloud provider, and a model in `downloadable`.
-- `examples/quickstart.ts` says twice that the built-in model answers the first call. The file is outside the file list, so it is not changed. See "Board changes owed".
+- `examples/quickstart.ts` said twice that the built-in model answers the first call. The file was outside the file list of round 1. Round 2 changed it. See "Round 2".
 - The handover check ran the `nano` case only. The `cloud-first` and `small-device` cases have no built-in model, so this change does not reach them. The `nano-quality` case downloads 2.3 GB, and its checks changed (call 1 now from the cloud, then `waitForWarm`, then the download). It was not run.
 
 ## Needs a human
@@ -136,32 +136,24 @@ In three runs, call 1 took 431 ms to 861 ms. The handover runs of `lane/handover
 - The probe's first `LanguageModel.availability()` took 2 s to 28 s in a Chrome that had just started. A page awaits `probeBrowser` before it builds the router, so call 1 waits for the probe, before any cloud call. This lane did not change the probe.
 - The session of the warm-up keeps Gemini Nano loaded for the life of the router. The page can stop calling, and the model stays loaded. Its memory belongs to Chrome, and the router does not count it.
 
-## Owed before the merge: one Playwright case
+## Round 2: the Playwright case and the examples
 
-The sweep fails one case, and this change is the cause. `playwright/tests/prompt-api-states.pwtest.ts`, "Google Chrome › \`available\`: the probe counts the built-in model, and it is the first candidate", expects `prompt-api/text` as `control.current` at once with a cloud key. Now the cloud is current until the warm-up ends. The stub's `create()` never ends, so the cloud stays current.
+Round 1 left one sweep case red and `examples/quickstart.ts` unchanged, because both files were outside its file list. Round 2 had them in its list.
 
-The file is outside the file list of this lane, so this lane does not change it. The patch below makes the case pass. It ran under the e2e lease at `25fd99a`, and the spec gave 8 passed of 8. On the base the patched case fails, because Nano is current at once there. The count of `create()` waits for the page: the adapter imports its package before it opens a session, and a direct read got 0. The patch is also at `/private/tmp/claude-501/-Users-wporoslo-my-dev-apps-smart-llm/8b0251ff-03dd-4646-9d87-84f89ecc011f/scratchpad/prompt-api-states.patch`, which a reboot can clear.
-
-```diff
--  test('`available`: the probe counts the built-in model, and it is the first candidate', async ({ page }) => {
-+  test('`available` with a cloud key: the built-in model ranks at 0.67, its warm-up starts, and the cloud is current while it warms up', async ({ page }) => {
-     await stubLanguageModel(page, 'available', GOOGLE_CHROME);
-     const out = await route(page, { cloud: true, call: false });
-     expect(out.promptApi).toBe(true);
-     expect(out.browserBrand).toBe('chrome');
--    expect([out.current.id, out.current.belowFloor]).toEqual([NANO, false]);
-+    // The stub's create() never resolves, so the warm-up never ends.
-+    expect([out.current.id, out.current.belowFloor]).toEqual([SONNET, false]);
-     expect(out.nanoScore).toBe(0.67);
-+    // The adapter imports its package before it opens a session, so the count waits for it.
-+    await page.waitForFunction(() => window.__promptApiAsked?.create === 1, undefined, { timeout: 5_000 });
-   });
-```
+- `playwright/tests/prompt-api-states.pwtest.ts`, "Google Chrome › \`available\` with a cloud key: the built-in model ranks at 0.67, its warm-up starts, and the cloud is current while it warms up". This is the patch of round 1. The stub's `create()` never ends, so the case expects `anthropic/claude-sonnet-5-5` as `control.current`, the score 0.67, and one `create()`. The count waits for the page, because the adapter imports its package before it opens a session.
+- A new case in the same file: "... when the warm-up ends, the built-in model takes over with one \`upgrade\`, and it answers the next call". The stub holds `create()` until the page fires an event. Before the event, the case expects the cloud as `control.current` and no `upgrade`. After it, the case expects `prompt-api/text` as `control.current`, exactly one `upgrade` (`anthropic/claude-sonnet-5-5 -> prompt-api/text`), and the next call on `prompt-api/text` only. The count of `create()` is then 2: the session of the warm-up and the session of the call.
+- The spec now keeps the router in the page through a Playwright handle (`buildRouter`, `callOnce`). The old cases read the same values as before through `route`.
+- With `ctx.warmUp?.onWarm(refresh)` removed from `src/index.ts`, the new case failed: `control.current` stayed `anthropic/claude-sonnet-5-5` for 5 s. `src/index.ts` was restored, and `git diff --stat src` was empty.
+- `examples/quickstart.ts`: both comments now say that the cloud answers while the router warms the built-in model up, and that one `upgrade` fires when the warm-up ends. They no longer say that the built-in model answers the first call. No other file under `examples/` made the claim.
+- `README.md`: the limit for a device that reports 8 GB now says that the built-in model answers once its warm-up ends. The other sections of the README were changed in round 1.
 
 ## Verification
 
 - `bun run ci` at `25fd99a`: exit 0. 1987 pass, 0 fail, of 1987 tests in 100 files.
-- `bash scripts/e2e-full.sh` at `25fd99a`: exit 1. 13 passed, 1 failed, 8 skipped, of 22. The failed case is the one in "Owed before the merge". With the patch the spec passes, and the sweep was not run again with it.
+- `bash scripts/e2e-full.sh` at `25fd99a`: exit 1. 13 passed, 1 failed, 8 skipped, of 22. The failed case is the first case of "Round 2", before its change.
+- `bun run ci` at `dbd0dbe` (round 2): exit 0. 1987 pass, 0 fail, of 1987 tests in 100 files.
+- `bash scripts/e2e-full.sh` at `dbd0dbe` (round 2): exit 0. 15 passed, 0 failed, 8 skipped, of 23. The run stamped `dbd0dbe`.
+- `prompt-api-states.pwtest.ts` alone, under the e2e lease, at `73bc9a5`: 9 passed of 9.
 - Stryker, `src/router.ts`, at `3e4a336`: 245 mutants, 242 killed, 3 survived. The baseline is 3.
 - Stryker, `src/index.ts`, with the tests of `925cced` (`src/` is the same from `3e4a336` on): 688 mutants, 639 killed, 49 survived. The baseline is 49. The first run gave 50. The survivor was the stream wait of `waitForWarmUpOfPin`, and the pinned stream case kills it.
 - The real run: three runs of the `nano` case, all 7 checks passed in each. See "Measurements".
@@ -180,6 +172,5 @@ This lane writes no board row.
 - New row: a failed warm-up is not tried again. Default: as today, the cloud answers until the page reloads. Cost: a page whose warm-up failed once never uses Nano in that page load. Condition: `human` (the owner decides whether the router tries the warm-up again, and when).
 - New row: the first `availability()` of the probe takes up to 28 s in a Chrome that just started, and call 1 waits behind it. Default: as today. Cost: the first answer of the page can wait as long as before this lane, in the probe and not in the call. Condition: `human` (the owner decides whether the probe gets a time limit for the Prompt API).
 - New row: the session of the warm-up holds Nano in memory for the life of the router. Default: as today. Cost: GPU memory of Chrome's model while the page does not call. Condition: `human`.
-- New row: `examples/quickstart.ts` says the built-in model answers the first call. Default: the comment stays until someone edits the file. Cost: a reader of the reference example expects Nano on call 1 and sees the cloud. Condition: `gone:examples/quickstart.ts|the first call included`.
 - New row: the warm-up shows in no status signal (`control.status`, `control.progress`). Default: as today. Cost: a page cannot show that Nano is warming up. Condition: `human`.
 - New row: the `nano-quality` case of `scripts/handover/run.ts` was not run after its checks changed. Default: as today. Cost: the case can fail the next time someone runs it. Condition: `human`.
