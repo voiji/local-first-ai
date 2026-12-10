@@ -64,8 +64,8 @@ describe('which device gets a local model above the default floor', () => {
 
   it('a device that reports 8 GB (4096 MB) is offered nothing: the measured peak of Qwen3.5-2B is above it', () => {
     expect(targets(4096)).toEqual([]);
-    expect(targets(4323)).toEqual([]);
-    expect(targets(4324)).toEqual([QWEN_2B]);
+    expect(targets(5934)).toEqual([]);
+    expect(targets(5935)).toEqual([QWEN_2B]);
   });
 
   it('Qwen3.5-2B passes the gate of a 16 GB device at its whole context window', () => {

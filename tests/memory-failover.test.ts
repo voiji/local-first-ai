@@ -19,17 +19,17 @@ import { ALL_ENGINES, RESOLVED_WEBLLM_PACKAGES, webllmAdapter } from './helpers/
 
 /**
  * Review finding F1 (row ai-router-05f). `pickCandidates` gates every
- * candidate of a call when the call begins, before any load. In a 6144 MB tab
- * with nothing loaded, Qwen3.5-2B (4324 MB) and Qwen3.5-0.8B (2884 MB) both
+ * candidate of a call when the call begins, before any load. In an 8192 MB tab
+ * with nothing loaded, Qwen3.5-2B (5935 MB) and Qwen3.5-0.8B (2884 MB) both
  * pass. 2B ranks first, loads, and then its generation fails. 2B stays in the
  * page. Without a second check the call went on to load 0.8B beside it, and
- * the page held 7208 MB. The router now asks the gate again before each
+ * the page held 8819 MB. The router now asks the gate again before each
  * candidate after the first, and refuses 0.8B as a refusal: no load, no health
  * mark, and the refusal is in the attempts of the exhausted error.
  *
- * The finding was seen at 8192 MB, when the 0.8B row held 4126 MB. With the
- * measured 2884 MB, 0.8B fits beside 2B at 8192 MB. 6144 MB (a device that
- * reports 12 GB) keeps the case where it does not.
+ * The finding was seen at 8192 MB (a device that reports 16 GB). The 2B row
+ * holds its load spike (5935 MB), so 8192 MB is again the case where 0.8B does
+ * not fit beside 2B. 12288 MB keeps the case where it does.
  */
 
 const Q08 = 'Qwen3.5-0.8B-q4f16_1-MLC';
@@ -42,8 +42,10 @@ const webllmRow = (suffix: string): RegistryEntry => {
 };
 
 const MIB = 1024 * 1024;
-/** 6144 - 4324 = 1820 MB is left beside 2B, under the 2884 MB of 0.8B. */
-const TIGHT_MB = 6144;
+/** 8192 - 5935 = 2257 MB is left beside 2B, under the 2884 MB of 0.8B. */
+const TIGHT_MB = 8192;
+/** 12288 - 5935 = 6353 MB is left beside 2B, which holds the 2884 MB of 0.8B. */
+const ROOMY_MB = 12288;
 const call: LanguageModelV4CallOptions = { prompt: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }] };
 const okResult: LanguageModelV4GenerateResult = {
   content: [{ type: 'text', text: 'ok' }],
@@ -134,7 +136,7 @@ async function routerErrorOf(run: () => PromiseLike<unknown>): Promise<RouterErr
 
 for (const path of ['doGenerate', 'doStream'] as const) {
   describe(`${path}: failover asks the memory gate again before the next local candidate`, () => {
-    it('6144 MB: 2B loads and fails, and 0.8B is refused, not loaded and not marked', async () => {
+    it('8192 MB: 2B loads and fails, and 0.8B is refused, not loaded and not marked', async () => {
       const { router, loads, record, health } = setup(TIGHT_MB);
       const err = await routerErrorOf(() => router[path](call));
       expect(err.reason).toBe('all-exhausted');
@@ -148,8 +150,8 @@ for (const path of ['doGenerate', 'doStream'] as const) {
       expect(health.isHealthy(webllmRow(Q2).id, 0)).toBe(false);
     });
 
-    it('8192 MB: 0.8B fits beside 2B (7208 MB), so it loads and answers', async () => {
-      const { router, loads } = setup(8192);
+    it('12288 MB: 0.8B fits beside 2B (8819 MB), so it loads and answers', async () => {
+      const { router, loads } = setup(ROOMY_MB);
       await router[path](call);
       expect(loads).toEqual([Q2, Q08]);
     });
@@ -157,7 +159,7 @@ for (const path of ['doGenerate', 'doStream'] as const) {
 }
 
 describe('the first candidate is not asked again', () => {
-  it('a pinned call has no gate: pinned 0.8B loads beside a loaded 2B at 6144 MB', async () => {
+  it('a pinned call has no gate: pinned 0.8B loads beside a loaded 2B at 8192 MB', async () => {
     const { router, loads, record } = setup(TIGHT_MB, webllmRow(Q08).id);
     record.started(webllmRow(Q2), false);
     await router.doGenerate(call);

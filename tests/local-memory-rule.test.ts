@@ -254,7 +254,7 @@ describe('webllmMemory reproduces the catalog', () => {
     }
   });
 
-  it('the two measured WebLLM rows keep the rule for GPU memory and cache bytes, and their peak is below the rule', () => {
+  it('the two measured WebLLM rows keep the rule for GPU memory and cache bytes', () => {
     const measured = webllmRows.filter((r) => r.peakMemoryConfidence !== 'extrapolated');
     expect(measured.map((r) => [r.id, r.peakMemoryConfidence])).toEqual([
       ['webllm/Qwen3.5-0.8B-q4f16_1-MLC', 'measured'],
@@ -263,15 +263,30 @@ describe('webllmMemory reproduces the catalog', () => {
     for (const row of measured) {
       const rule = webllmMemory(vramOf(row.id), archOf(modelOf(row.id)));
       expect([rule.vramMB, rule.kvBytesPerCtxToken]).toStrictEqual([row.vramMB, row.kvBytesPerCtxToken]);
-      expect(row.peakMemoryMB).toBeLessThan(rule.peakMemoryMB ?? 0);
     }
   });
 
-  it('the peak memory of each WebLLM row: the rule, and measured in Chrome for Qwen3.5-0.8B (2884) and Qwen3.5-2B (4324)', () => {
+  it('the measured peak, load spike included, is below the rule for 0.8B and above the rule for 2B', () => {
+    // The rule has no term for the load spike. The highest sample of the 2B
+    // load (5935 MB) is above the rule, so the rule does not cover that spike
+    // for 2B. The 0.8B spike stays under its prompt phase.
+    const measured = webllmRows.filter((r) => r.peakMemoryConfidence === 'measured');
+    expect(
+      measured.map((row) => {
+        const rule = webllmMemory(vramOf(row.id), archOf(modelOf(row.id))).peakMemoryMB ?? Number.NaN;
+        return [modelOf(row.id), row.peakMemoryMB, rule, (row.peakMemoryMB ?? Number.NaN) < rule ? 'below' : 'above'];
+      }),
+    ).toEqual([
+      ['Qwen3.5-0.8B', 2884, 4126, 'below'],
+      ['Qwen3.5-2B', 5935, 5593, 'above'],
+    ]);
+  });
+
+  it('the peak memory of each WebLLM row: the rule, and measured in Chrome for Qwen3.5-0.8B (2884) and Qwen3.5-2B (5935, the load spike)', () => {
     expect(webllmRows.map((row) => [modelOf(row.id), row.vramMB, row.peakMemoryMB, row.kvBytesPerCtxToken])).toEqual([
       ['SmolLM2-360M', 376, 1256, 40960],
       ['Qwen3.5-0.8B', 1629, 2884, 12288],
-      ['Qwen3.5-2B', 2245, 4324, 12288],
+      ['Qwen3.5-2B', 2245, 5935, 12288],
       ['Qwen3.5-4B', 3868, 9534, 32768],
       ['Phi-4-mini', 3438, 8894, 131072],
       ['Qwen3.5-9B', 6433, 15638, 32768],

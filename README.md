@@ -63,7 +63,7 @@ With this configuration, the result depends on the browser and the device:
 The conditions:
 
 - To replace the cloud, a local model needs a quality number that passes the quality floor, `minLocalQuality`. The default floor is 0.5.
-- Five local models pass the default floor today: the built-in model and four WebLLM models. Of the WebLLM models, `webllm/Qwen3.5-2B-q4f16_1-MLC` needs the least memory: 4324 MB, measured in Chrome 158 on one machine.
+- Five local models pass the default floor today: the built-in model and four WebLLM models. Of the WebLLM models, `webllm/Qwen3.5-2B-q4f16_1-MLC` needs the least memory: 5935 MB, measured in Chrome 158 on one machine. That number is the peak of its load, which is above the peak of a prompt. A page that already holds another local model has less room for it.
 - The router gives a page half of the device memory that the browser reports. A device that reports 16 GB gets 8192 MB, and the model fits. A device that reports 8 GB gets 4096 MB, and so does a desktop browser that reports no memory. The model does not fit there. Safari on a Mac gets 1500 MB at most.
 - The router does not count memory for the built-in model. Chrome decides on which device it runs.
 - The number 0.67 is for Google Chrome only. The device probe must identify Google Chrome, from the brand list of `navigator.userAgentData`, or from the user agent where the browser has no brand list. Every other case gets 0.4: Edge, Opera, Brave, Vivaldi, Samsung Internet, a plain Chromium, and an `availability` snapshot that you build by hand with no `browserBrand`. Without a brand list, Brave and Vivaldi read as Chrome, because they send the user agent of Chrome. [`docs/LADDER.md`](docs/LADDER.md) gives the rule.

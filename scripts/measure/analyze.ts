@@ -202,6 +202,18 @@ for (const { name, f } of fits) {
   );
 }
 
+// The row today: the `peakMemoryMB` of the 2B row in the WebLLM catalog. The report of
+// 2026-12-09 printed 4324 here, the row of that day. The row now holds the load spike.
+const QWEN_2B = 'webllm/Qwen3.5-2B-q4f16_1-MLC';
+const CatalogSchema = v.array(v.looseObject({ id: v.string(), peakMemoryMB: v.optional(v.number()) }));
+function catalogPeakMB(id: string): number {
+  const path = new URL('../../src/adapters/webllm-catalog.json', import.meta.url);
+  const rows = v.parse(CatalogSchema, JSON.parse(readFileSync(path, 'utf8')));
+  const peak = rows.find((r) => r.id === id)?.peakMemoryMB;
+  if (peak === undefined) throw new Error(`the WebLLM catalog states no peakMemoryMB for ${id}`);
+  return peak;
+}
+
 // The gate as the router calls it: ctxTokens = ceil(prompt chars / 4) + maxOutputTokens (src/router.ts).
 const KV = 12288 / 1024 / 1024;
 const sentencesFor = (t: number): number => Math.max(0, Math.round((t - 47) / 18));
@@ -214,7 +226,7 @@ for (const t of [496, 2044, 4096, 6004]) {
     `prompt ${t} tokens: router estimate ${estimate(t, 16)} (maxOutputTokens 16), ${estimate(t, 1024)} (default 1024)`,
   );
 }
-for (const row of [4324, Math.round(measuredMB(4096))]) {
+for (const row of [catalogPeakMB(QWEN_2B), Math.round(measuredMB(4096))]) {
   for (const out of [16, 1024]) {
     let cross: number | null = null;
     for (let t = 100; t <= 8192; t += 1) {

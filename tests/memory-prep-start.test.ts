@@ -17,10 +17,10 @@ import { RESOLVED_WEBLLM_PACKAGES, webllm, withBuilder } from './helpers/local-e
  * `reason: 'memory'`.
  *
  * What this does NOT close: the gate lets 4B (9534 MB) load beside 2B
- * (4324 MB) whenever the budget is at least their sum, 13858 MB, because the
+ * (5935 MB) whenever the budget is at least their sum, 15469 MB, because the
  * budget then says that both fit. The Chrome 158 run forced a very large budget
  * (row ai-router-05f), so that run would load the pair again. Only a budget
- * below 13858 MB prevents it.
+ * below 15469 MB prevents it.
  *
  * Every case: a local-only WebLLM router, 2B cached, nothing loaded. The first
  * call loads 2B and answers. Sequential preparation starts when it settles.
@@ -86,28 +86,28 @@ async function firstCallThenPrep(tabBudgetMB: number) {
 
 describe('the start of a preparation asks the memory gate with the loaded models', () => {
   it('6144 MB: 0.8B (0.30) ranks below the cached 2B (0.55), so it is no target, and nothing more loads', async () => {
-    // Before targets had to win, 0.8B was the target here, and the start gate
-    // deferred it for memory (it does not fit the 1820 MB that 2B leaves). No
-    // model that ranks above 2B fits 6144 MB, so no preparation starts at all.
+    // 0.8B ranks below 2B, so it is no target. It also does not fit the 209 MB
+    // that 2B leaves. No model that ranks above 2B fits 6144 MB, so no
+    // preparation starts at all.
     const { loads, deferred } = await firstCallThenPrep(6144);
     expect(loads).toEqual([Q2]);
     expect(deferred).toEqual([]);
   });
 
-  it('12288 MB: the target 4B (9534) does not fit the 7964 MB that 2B leaves, and is not loaded', async () => {
+  it('12288 MB: the target 4B (9534) does not fit the 6353 MB that 2B leaves, and is not loaded', async () => {
     const { loads, deferred } = await firstCallThenPrep(12288);
     expect(loads).toEqual([Q2]);
     expect(deferred).toEqual([{ target: id(Q4), reason: 'memory' }]);
   });
 
-  it('13857 MB: one MB below the sum of the pair, 4B is still not loaded', async () => {
-    const { loads, deferred } = await firstCallThenPrep(13857);
+  it('15468 MB: one MB below the sum of the pair, 4B is still not loaded', async () => {
+    const { loads, deferred } = await firstCallThenPrep(15468);
     expect(loads).toEqual([Q2]);
     expect(deferred).toEqual([{ target: id(Q4), reason: 'memory' }]);
   });
 
-  it('13858 MB, the sum of the pair: 4B fits beside 2B and loads, as the budget allows', async () => {
-    const { loads, deferred } = await firstCallThenPrep(13858);
+  it('15469 MB, the sum of the pair: 4B fits beside 2B and loads, as the budget allows', async () => {
+    const { loads, deferred } = await firstCallThenPrep(15469);
     expect(loads).toEqual([Q2, Q4]);
     expect(deferred).toEqual([]);
   });
