@@ -272,7 +272,7 @@ Each row was run on the source before its fix (`git show HEAD:<file>` for 2 and 
 
 - `bun run ci` at `b55778e`: exit 0. 2004 pass, 0 fail, of 2004 tests in 100 files. An earlier run at `02002a6` had the same counts.
 - `bash scripts/e2e-full.sh` at `02002a6`, port 3205: exit 0. 15 passed, 0 failed, 8 skipped, of 23. The run stamped `02002a6`.
-SWEEP_LINE
+- `bash scripts/e2e-full.sh` at `88eabc1` (the source of `b55778e`), port 3205: exit 0. 15 passed, 0 failed, 8 skipped, of 23. The run stamped `88eabc1`.
 - Stryker at `b55778e`, one run with `--mutate src/index.ts,src/signal.ts,src/events.ts`:
   - `src/index.ts`: 737 mutants, 688 killed, 49 survived. The baseline is 49.
   - `src/signal.ts`: 24 mutants, 24 killed, 0 survived. The baseline is 0.
