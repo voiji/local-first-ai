@@ -400,7 +400,8 @@ describe('the call-time check asks with the inputs of the call', () => {
     await r.model.doGenerate(withAudio);
     expect(stub.asked).toHaveLength(2);
     const [engine, providerPackage] = stub.asked;
-    expect(engine).toEqual(providerPackage);
+    // Strict: a key that holds `undefined` is a different question.
+    expect(engine).toStrictEqual(providerPackage);
     expect(engine).toEqual({ temperature: 0.5, topK: 3, expectedInputs: [{ type: 'image' }, { type: 'audio' }] });
     expect(stub.created).toHaveLength(1);
   });
@@ -416,7 +417,8 @@ describe('the call-time check asks with the inputs of the call', () => {
 
     await r.model.doGenerate(call);
     expect(stub.asked).toHaveLength(2);
-    expect(stub.asked[0]).toEqual(stub.asked[1]);
+    expect(stub.asked[0]).toStrictEqual(stub.asked[1]);
+    expect(stub.asked[0]).toStrictEqual({});
   });
 
   it('an image in an assistant message is no expected input', async () => {

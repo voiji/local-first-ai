@@ -5,6 +5,7 @@ import { createPromptApiAdapter } from '../src/adapters/prompt-api';
 import type { LocalEngine } from '../src/adapters/types';
 import { BuiltInModelNotReadyError } from '../src/errors';
 import { anthropicEndpoint } from './helpers/anthropic-endpoint';
+import { webllm } from './helpers/local-engines';
 
 /**
  * The built-in model can stop being ready after the probe: Chrome evicts it,
@@ -237,7 +238,12 @@ describe('what the engine remembers', () => {
     };
     const err = await Promise.resolve(pinned.model.doGenerate(image)).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(RouterError);
+    expect(r.control.current.get().id).toBe(NANO);
+    // The text call asks Chrome nothing before it routes: one question at the
+    // call, one in the package.
+    const before = stub.asked.availability;
     expect(await attempts(r)).toEqual([NANO]);
+    expect(stub.asked.availability - before).toBe(2);
   });
 
   it('a snapshot that says `false` stays `false`: the model coming back is not asked about', async () => {
@@ -256,6 +262,24 @@ describe('what the engine remembers', () => {
     const before = stub.asked.availability;
     expect(await attempts(r)).toEqual([SONNET]);
     expect(stub.asked.availability).toBe(before);
+  });
+
+  it('an engine that is not built in is not asked before the call, though its row cannot serve', async () => {
+    stubLanguageModel('available');
+    asGoogleChrome();
+    let asked = 0;
+    const counted: LocalEngine = {
+      ...webllm,
+      isSupported: () => {
+        asked++;
+        return true;
+      },
+    };
+    const local = [freshEngine(), counted];
+    const r = aiRouter({ providers: { local } }, { availability: await probeBrowser({ local }), prep: 'off' });
+    asked = 0;
+    expect(await attempts(r)).toEqual([NANO]);
+    expect(asked).toBe(0);
   });
 
   it('a pinned control keeps naming its pin while the model is away', async () => {

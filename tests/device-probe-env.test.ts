@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from 'bun:test';
+import { getUserAgentBrands } from '../src/dom-glue';
 import {
   classifyBrandList,
   classifyBrowserBrand,
@@ -253,6 +254,24 @@ describe('classifyBrandList: the brands of `navigator.userAgentData`', () => {
   it('a brand that only contains the words is not Google Chrome', () => {
     expect(classifyBrandList(['Google Chrome Beta Fork'])).toBeUndefined();
     expect(classifyBrandList(['google chrome'])).toBeUndefined();
+  });
+});
+
+describe('getUserAgentBrands reads the brand names', () => {
+  it('a list of brands: their names, in order', () => {
+    setNavigator({ userAgentData: { brands: [{ brand: 'Chromium', version: '1' }, { brand: 'Google Chrome' }] } });
+    expect(getUserAgentBrands().unwrapOr([])).toEqual(['Chromium', 'Google Chrome']);
+  });
+
+  it('no list, or a list that is no list of brands: unavailable', () => {
+    const reason = () => {
+      const brands = getUserAgentBrands();
+      return brands.isErr() ? brands.error : null;
+    };
+    setNavigator({ userAgentData: undefined });
+    expect(reason()).toBe('unavailable');
+    setNavigator({ userAgentData: { brands: [{ name: 'Google Chrome' }] } });
+    expect(reason()).toBe('unavailable');
   });
 });
 
