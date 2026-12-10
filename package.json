@@ -69,7 +69,7 @@
     "@browser-ai/transformers-js": "^3",
     "@browser-ai/web-llm": "^3",
     "@huggingface/transformers": "^3 || ^4",
-    "@mlc-ai/web-llm": "^0.2.83"
+    "@mlc-ai/web-llm": "^0.2.89"
   },
   "peerDependenciesMeta": {
     "@browser-ai/core": {
@@ -99,9 +99,10 @@
     "lint": "biome check . && bun run lint:no-cast",
     "lint:fix": "biome check --write .",
     "lint:no-cast": "bun run scripts/check-no-cast.ts",
+    "check:bundlers": "node scripts/check-bundlers.mjs",
     "verify-catalogs": "bun run scripts/verify-catalogs.ts",
     "verify-local-catalogs": "bun run scripts/verify-local-catalogs.ts",
-    "ci": "bun run lint && bun run typecheck && bun run typecheck:examples && bun run test && bun run build",
+    "ci": "bun run lint && bun run typecheck && bun run typecheck:examples && bun run test && bun run build && bun run check:bundlers",
     "prepublishOnly": "bun run ci && bun run test:install",
     "gates": "bash scripts/gates.sh",
     "mutation": "bash scripts/mutation.sh"
@@ -112,18 +113,20 @@
     "@browser-ai/transformers-js": "^3.0.5",
     "@browser-ai/web-llm": "^3.0.4",
     "@huggingface/transformers": "^4.2.0",
-    "@mlc-ai/web-llm": "^0.2.83",
+    "@mlc-ai/web-llm": "^0.2.89",
     "@oxlint/plugins": "^1.96.0",
     "@playwright/test": "^1.59.1",
     "@stryker-mutator/core": "10.1.1",
     "@types/bun": "^1.3.13",
     "@typescript/native-preview": "^7.0.0-dev.20260506.1",
     "ai": "^7.0.188",
+    "esbuild": "0.27.7",
     "fast-check": "^4.7.0",
     "lefthook": "^2.2.4",
     "oxlint": "^1.96.0",
     "tsup": "^8.5.1",
     "typescript": "^6.0.3",
+    "vite": "8.4.1",
     "vitest": "^5.1.2"
   },
   "dependencies": {
