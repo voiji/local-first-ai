@@ -25,8 +25,10 @@ const config = {
 //
 // A download also needs a download target: a local model that fits the
 // device and that passes the floor (`minLocalQuality`). With a cloud key
-// and the default floor, a typical browser has no target today, and no
-// download starts.
+// and the default floor, a device that reports 16 GB or more has a target.
+// A device that reports 8 GB, a browser that reports no memory, and Safari
+// have none, and no download starts there. Where Chrome's built-in model
+// answers, nothing downloads with the default `localPreference`.
 // See "What happens today" in README.md.
 const availability = await probeBrowser({ local });
 

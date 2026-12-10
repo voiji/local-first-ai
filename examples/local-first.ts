@@ -36,6 +36,9 @@ control.on('upgrade', ({ from, to }) => {
 // With no local model in the cache, the cloud answers this call. If the
 // device has a download target, the call ends and then the download of a
 // local model starts. With a cloud key and the default floor
-// (`minLocalQuality`), a typical browser has no download target today.
+// (`minLocalQuality`), a device that reports 16 GB or more has a target: the
+// 2B model on 16 GB, the 4B model on 32 GB. A device that reports 8 GB, a
+// browser that reports no memory, and Safari have none. Where Chrome's
+// built-in model answers, nothing downloads with the default `localPreference`.
 const first = await generateText({ model, prompt: 'Hello' });
 console.log(first.text);
