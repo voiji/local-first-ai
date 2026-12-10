@@ -433,3 +433,78 @@ No board row was written.
 - The row of the first round "Chromium browsers other than Edge get 0.67" is no longer owed. Fix 5 closes it.
 - New row: a router whose built-in model goes away starts no background download. Default: the cloud answers until the model comes back. Condition: a test in which a Chrome page of 16 GB, whose Nano goes away after the probe, loads `webllm/Qwen3.5-2B-q4f16_1-MLC` with `control.warm()`.
 - New row: without a brand list, Brave, Vivaldi and many Chromium builds read as Google Chrome. Default: 0.67 for them. Condition: `human` (the owner decides whether a browser without a brand list gets 0.4).
+
+## Second review fixes
+
+A second review found two problems in the change of the first "Review fixes" round that moves `control.current` off a model that can neither serve nor load. The work was done on 2026-12-10, on branch `lane/ladder-nano`, from `8bb8a12`, in commits `fdea805` to the last commit of this section.
+
+### Seam-scan surprises
+
+- After a stall, WebLLM clears the interrupt with a call of its own, in the same turn (`clearedAfterInterrupt` in `src/adapters/webllm.ts`). The stall ends only when that call ends too. The reviewer's script answered every later call of the engine, so it did not show this. The first version of the WebLLM test did not answer that call, and the stall never ended. Commit `77cc26d` fixes the test.
+- A transformers.js model ranks above the cloud only when its id is in `cachedModels` (tier 1, `tierOf` in `src/pipeline/ranking.ts`). With no id there, it is tier 4, and the cloud ranks first even with `minLocalQuality: 0`. The transformers.js cases put the model in the snapshot's cache.
+- In a page with only local engines, a WebLLM model that is not in the cache is no fallback for a stalled transformers.js call. The stall rule moves on only to a model that serves now (`laterServes` in `src/router.ts`). So the transformers.js cases use a cloud fallback.
+- No test builds an engine object by hand. Every test engine spreads a real engine (`withBuilder`). So a new required member of `LocalAdapter` changed no test fake.
+- `src/schemas.ts` checks an engine in `providers.local` by its members (`LocalEngineShape`). `isOff` is not among them. That file is outside the file list. See "Needs a human".
+
+### The fixes
+
+1. A stall keeps `control.current`. Each engine now says whether it is off (`LocalAdapter.isOff` in `src/adapters/types.ts`): it can serve no model, and no call of the router ends that. WebLLM is off when a package was refused. transformers.js is off when a package was refused or the engine is marked broken. The Prompt API engine is off when its package was refused or Chrome reported the model away (`away`), until Chrome reports it `available` again. No engine reads the snapshot, the stall state or the Worker owners for it. `refresh` in `src/index.ts` moves `current` off its model, with no `upgrade`, only when the engine of that model is off (`isEngineOff`). It no longer infers this from `canLoad`. A stall, a held Worker and a health cooldown each end, so `current` keeps its model, marked `degraded`, and the return of that model fires no `upgrade`. This is the behavior at `008e29d` for a stall. Commits `fdea805` and `77cc26d` (tests), `3137dbe` and `0380b09` (source).
+   - The method takes no entry. The three states it reports hold for the whole engine.
+2. The docs. `README.md` (the paragraph on the built-in model that goes away, the row of `upgrade` in the event table, and the limit on shared events) and `docs/DESIGN.md` now name the four reads of the ranking (an attempt, a health change, a slow mark, the end of a preparation), the return of the built-in model as a source of `upgrade`, the `isOff` rule, and that each control fires its own `upgrade` on the shared events. `CHANGELOG.md` has one new line. Commit `ef66f0d`.
+
+### The cost of `recompute()` per child
+
+Every `with()` child subscribes to `attempt` and is never unsubscribed, so each attempt runs `refresh()` (which runs `recompute()`) once for the root and once for each child. Measured with a scratch test (not committed) in bun 1.4.4 on this machine: a router with eight cloud providers and the three local engines (23 candidates), the cloud answering from an in-memory endpoint, the mean time of one `doGenerate` call after 50 warm-up calls.
+
+| `with()` children | time per call |
+|---|---|
+| 0 | 43 µs |
+| 10 | 70 µs |
+| 100 | 385 µs |
+| 1000 | 3953 µs |
+
+An earlier run of 2000 calls gave 27 µs to 38 µs with no child and 61 µs to 80 µs with 10. So one `refresh()` with `recompute()` costs about 3.5 µs to 4 µs, and the cost grows linearly with the number of children. With 10 children that is about 35 µs per attempt, which is small next to a network call or a local generation. Nothing was changed for it. A page that calls `with()` per request keeps every child, and after 1000 requests each attempt costs about 4 ms more. That is a board row below.
+
+### Changed test assertions
+
+No existing assertion changed. New assertions in existing tests:
+
+- `tests/local-engine-packages.test.ts`, "the engine is a candidate until a call was refused, and not after", for each of the four packages: `isOff()` is `false` before the refused call and `true` after it.
+- `tests/transformers-engine.test.ts`: in "isSupported, canLoadEntry and isEntryAvailable all turn false", `isOff()` is `false` before the failed load and `true` after it. In the Worker case "the holder serves and reads as loadable", `isOff()` is `false` while another model holds the Worker.
+- `tests/webllm-engine.test.ts`: the same Worker case, `isOff()` is `false`.
+- `tests/built-in-goes-away.test.ts`: one new case. `isOff()` is `false` while the model is ready, `true` after the refused call, and `false` after `isSupported()` sees `available`. The existing cases of that file are unchanged and pass.
+
+New file: `tests/current-off-engine.test.ts` (4 cases), with the real `createWebllmAdapter` and `createTransformersJsAdapter` around test models.
+
+- A WebLLM stall, and a transformers.js stall: `current` stays on the stalled model with `degraded: true`, the engine reads as not loadable and not off, the end of the abandoned call makes it loadable again, and three later calls go to the model with no `upgrade`. Both cases fail at `8bb8a12`: `current` names the fallback model.
+- A transformers.js engine marked broken moves `current` to the cloud, and a refused WebLLM package moves `current` to transformers.js. Later calls do not try the model, and no `upgrade` fires. Both cases passed at `8bb8a12` too: they guard the cases that must keep moving.
+
+### Verification
+
+- `bun run ci` at `3137dbe`: exit 0. Lint checked 259 files with no error, both typechecks exit 0, tests 1906 pass and 0 fail across 97 files, and the build succeeded. At `8bb8a12` the tests were 1901.
+- The two stall cases fail on the source of `8bb8a12` and pass on `3137dbe`. Checked by putting the old source files in place with the new tests.
+- A filtered mutation run on the changed lines (`src/adapters/prompt-api.ts` 221 to 223, `src/adapters/transformers-js.ts` 392, `src/adapters/webllm.ts` 482, `src/index.ts` 948 to 952 and 1100 to 1111): 32 mutants, 30 killed, 2 survived. Line 482 of WebLLM gave no mutant: `isOff: packagesRefused` holds only a name. Its two disjuncts are killed through the four package cases.
+  - `src/index.ts` 951, `?.isOff()` made `.isOff()`: equivalent. A local entry of the registry always has its engine in `resolved.localEngines`, because the registry is built from those engines. The `?.` is there for the type of `Map.get`.
+  - `src/index.ts` 1106, `if (keptEntry === undefined) return;` made `false`: the line is older than this round, and the first round gave its reason: `prev.id` always comes from `allEntries`.
+- The browser sweep: see below.
+
+### Needs a human
+
+- `src/schemas.ts` is outside the file list. `LocalEngineShape` lists the methods of an engine and does not list `isOff`. So an engine object built by hand without `isOff` passes `isLocalEngine` and the parse of `providers.local`, and `refresh` throws a `TypeError` the first time it keeps a model of that engine. The fix is one line, `isOff: v.function()`, in `LocalEngineShape`. The members of `LocalEngine` are documented as internal, and the three shipped engines have the method. Default on silence: the line is missing. Cost: a hand-built engine fails late, with a `TypeError`, not at the parse.
+- Supersedes the second item of "Needs a human" in "Review fixes": `current` no longer moves off every model that can neither serve nor load. It moves only when the engine is off, so a stall and a held Worker keep `current` on the model, marked `degraded`, as at `008e29d`. A refused package, a broken transformers.js engine and a built-in model that went away still move it. Default on silence: as now. Cost: a page that reads `current.id` to show the model sees the next model after a refused package or a broken engine, not the model that failed.
+- The brief's "Fix:" paragraph reads, in its edited form, as if a refused package, a broken engine and a built-in model that went away keep `current`. Its list of tests says that they move it and that a stall keeps it. This work follows the list of tests.
+
+### Left undone
+
+- `ai-router-n1m`, one `upgrade` per control, now also fires on the return of the built-in model and on any upgrade that a read after an attempt finds. -> dismissed: owed under ## Board changes owed (docs/lanes/ladder-nano.md)
+- `with()` children are never unsubscribed, so the cost per attempt grows with each child. -> dismissed: owed under ## Board changes owed (docs/lanes/ladder-nano.md)
+- `LocalEngineShape` in `src/schemas.ts` does not check `isOff`. -> dismissed: owed under ## Board changes owed (docs/lanes/ladder-nano.md)
+- A stall moved `control.current` and its end fired a false `upgrade`. -> fixed: src/index.ts "if (isEngineOff(keptEntry)) {"
+
+### Board changes owed
+
+No board row was written.
+
+- `ai-router-n1m` changes its text. Each control, the root and every `with()` child, fires its own `upgrade` on the emitter they share, at every read of the ranking: after an attempt, a health change, a slow mark and the end of a preparation. So a finished preparation, the return of the built-in model, and any other upgrade that a read finds, fire once for each control that is not pinned and whose policy keeps the new model. Every listener gets each event. Default and condition unchanged (`human`).
+- New row: `with()` children are never unsubscribed from the events of the router. Each attempt runs `recompute()` once per child, about 3.5 µs to 4 µs each, and a page that calls `with()` per request grows that cost without limit (about 4 ms per attempt after 1000 children). Default: children stay subscribed. Cost if wrong: a page that makes many children pays a growing cost per attempt and keeps the children in memory. Condition: `human`.
+- New row: `LocalEngineShape` in `src/schemas.ts` does not check `isOff`. Default: a hand-built engine without `isOff` passes the parse and fails at the first `refresh` that keeps its model. Cost if wrong: a late `TypeError` in place of a parse error. Condition: `human` (the grammar has no form for a line that appears).
