@@ -150,7 +150,7 @@ export interface RouterDeps {
   canServe?(entry: RegistryEntry, availability: AvailabilitySnapshot): boolean;
   /**
    * Whether a model serves now but is cold: a built-in model whose warm-up
-   * has not ended well. `pickCandidates` puts it after every other model
+   * has not ended, well or not. `pickCandidates` puts it after every other model
    * that serves now, so a cloud model answers while it warms up. Default:
    * no model is cold.
    */
