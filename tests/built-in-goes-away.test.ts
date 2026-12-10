@@ -120,7 +120,10 @@ describe('the built-in model goes away after the probe', () => {
     expect(r.control.current.get().id).toBe(NANO);
 
     stub.state = 'downloadable';
+    const before = stub.asked.availability;
     expect(await attempts(r)).toEqual([NANO, SONNET]);
+    // The refused call asked Chrome once: the plain question, at the call.
+    expect(stub.asked.availability - before).toBe(1);
     expect(await attempts(r)).toEqual([SONNET]);
     expect(await attempts(r)).toEqual([SONNET]);
     expect(stub.asked.create).toBe(0);
