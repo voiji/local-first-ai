@@ -230,7 +230,7 @@ The brief said: use `globalThis.reportError` where it exists, and `console.error
 | Deno 2.1.5 | a function | `error: Uncaught Error: x`, exit code 1. |
 | Node 24.22.1 | `undefined` | Not called. |
 
-So the router gives the error to `reportError` only in a browser page, where a `document` exists (`getPageReportError` in `src/dom-glue/index.ts`). Everywhere else, Bun, Deno, Node and Web Workers included, it writes the error with `console.error`. A worker of a browser could use `reportError`, but no run showed that a worker of each runtime survives the call, so the rule does not count on it.
+So the router gives the error to `reportError` only in a browser page, where a `document` exists (`getPageReportError` in `src/dom-glue/index.ts`). Where no `document` exists, Bun, Deno, Node and Web Workers included, it writes the error with `console.error`. A runtime with a global `document` and a `reportError` that ends the process (Bun with happy-dom registered, for example) would still end. A worker of a browser could use `reportError`, but no run showed that a worker of each runtime survives the call, so the rule does not count on it.
 
 ### What changed
 
@@ -239,6 +239,7 @@ So the router gives the error to `reportError` only in a browser page, where a `
    - The 30 s case of `tests/nano-above-floor.test.ts`: call 1 now goes to the cloud only, and the first call after 30 001 ms tries the built-in model and then the cloud. The reason, written in the case too: the warm-up is now the first attempt on the built-in model, and it fails with the same error and marks the cooldown. So the oracle moves by one call.
    - The failed-warm-up case of `tests/nano-warm.test.ts` is rewritten, with a fake clock. It asserts that `prep-error` fires with `final: true`, that no `upgrade` fires, that `current` stays on the cloud, that calls at 0 ms and 29 999 ms go to the cloud, and that the call at 30 001 ms tries the built-in model and gets its answer.
    - Observed, not presumed: the end of the cooldown alone moves nothing. `current` stays on the cloud until a call. The call at 30 001 ms tries the built-in model, and when it answers, `current` moves and `upgrade` fires once. The case asserts both.
+   - A health cooldown is 30 s for most errors. An error whose message names `unauthorized` or `forbidden` classifies as `auth`, which `createHealth` marks with no end, as for a failed download.
    - Observed with a pin (a probe, not kept): a router pinned to the built-in model whose warm-up fails. The call that waited for the warm-up tried the built-in model and got its answer, with no wait past the failure. The next call did the same. `control.current` read the built-in model with `degraded: true` during the cooldown, because a pin stays subject to health. Neither call hung or went to the cloud.
    - The refusal path: the case "a built-in model that is away during the warm-up" already holds it. Chrome answers `available` again with no time passed, and the next call goes to the built-in model. A health mark at a refusal would send that call to the cloud. Its comment now says so.
    - Docs: README (the warm-up paragraph and the `prep-error` row), CHANGELOG, `docs/DESIGN.md` and the comment of the warm-up in `src/index.ts` no longer say that a failed warm-up leaves the router "as it does with no warm-up". `docs/DESIGN.md` said "Until the warm-up ends well, the model is cold". The model stops being cold at any end, so it now says "Until the warm-up ends", and `upgrade` fires only if the warm-up ended well.
@@ -279,7 +280,7 @@ Each row was run on the source before its fix (`git show HEAD:<file>` for 2 and 
   - `src/events.ts`: 29 mutants, 29 killed, 0 survived. The baseline is 0.
 - Stryker at `02002a6`, before the guard: `src/index.ts` 51 survived (above the baseline), `src/signal.ts` 0 of 23, `src/events.ts` 0 of 29. Stryker on the source and tests of `37b4312`: `src/index.ts`, 729 mutants, 680 killed, 49 survived.
 - `src/dom-glue/index.ts` changed too. It is not in the `mutate` list of `stryker.config.json`, so it has no count.
-- No real Chrome run: the success path of the warm-up did not change.
+- No real Chrome run. On the success path of the warm-up, only the listener loop changed: each `refresh` now runs in a `try`. With no listener that throws, it does the same as before.
 
 ## Verification
 
@@ -314,5 +315,7 @@ This lane writes no board row.
 - New row: the session of the warm-up holds Nano in memory for the life of the router. Default: as today. Cost: GPU memory of Chrome's model while the page does not call. Condition: `human`.
 - New row: the warm-up shows in no status signal (`control.status`, `control.progress`). Default: as today. Cost: a page cannot show that Nano is warming up. Condition: `human`.
 - New row: the `nano-quality` case of `scripts/handover/run.ts` was not run after its checks changed. Default: as today. Cost: the case can fail the next time someone runs it. Condition: `human`.
-- New row: `createHealth` and `createSlowMarks` in `src/health.ts` drop a listener error with no report. Default: as today. Cost: a `refresh` that throws in a health or slow-mark change, for example from a `quality` function, is lost, and that control's `current` does not move. Condition: `atmost:src/health.ts|one bad subscriber shouldn't break others|0` (the comment in both listener catches that drop the error).
+- New row: `createHealth` and `createSlowMarks` in `src/health.ts` drop a listener error with no report. Default: as today. Cost: a `refresh` that throws in a health or slow-mark change, for example from a `quality` function, is lost, and that control's `current` does not move. Condition: `atmost:src/health.ts|catch \{|2` (four bare `catch {` today: two listener catches that drop the error and two of the session storage).
 - New row: a listener error in a Web Worker goes to `console.error`, not to `reportError`. Default: as today. Cost: a worker's `error` event does not see it, so an error monitor that listens there misses it. Condition: `human` (a run in a worker of each target runtime shows whether `reportError` ends it).
+- New row: after a failed warm-up, a control pinned to the built-in model reads `degraded: true` for the cooldown, while the model answers its calls. Round 3 (defect 6) treated such a reading as a defect. Default: as today, because option B marks health and a pin stays subject to health. Cost: a page that shows `degraded` shows the built-in model as unhealthy for 30 s while it answers. Condition: `human` (the owner decides whether a pinned control reads a model in a cooldown as degraded).
+- New row: a runtime with a global `document` and a `reportError` that ends the process (Bun with happy-dom registered) ends at a listener error. Default: as today. Cost: a test suite or server in such a runtime ends at a listener error. Condition: `human`.
