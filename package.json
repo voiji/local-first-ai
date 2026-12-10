@@ -69,7 +69,7 @@
     "@browser-ai/transformers-js": "^3",
     "@browser-ai/web-llm": "^3",
     "@huggingface/transformers": "^3 || ^4",
-    "@mlc-ai/web-llm": "^0.2.83"
+    "@mlc-ai/web-llm": "^0.2.89"
   },
   "peerDependenciesMeta": {
     "@browser-ai/core": {
@@ -113,7 +113,7 @@
     "@browser-ai/transformers-js": "^3.0.5",
     "@browser-ai/web-llm": "^3.0.4",
     "@huggingface/transformers": "^4.2.0",
-    "@mlc-ai/web-llm": "^0.2.83",
+    "@mlc-ai/web-llm": "^0.2.89",
     "@oxlint/plugins": "^1.96.0",
     "@playwright/test": "^1.59.1",
     "@stryker-mutator/core": "10.1.1",
