@@ -1,8 +1,8 @@
 {
   "_": "Per-file RATCHET on SURVIVING MUTANTS (a mutant is one small deliberate bug that Stryker writes into a source file; it survives when no test fails). The count per file may FALL and may not RISE, and a file not named here fails. See scripts/check-mutation.mjs and docs/MUTATION.md. The numbers come from a full `bun run mutation` on a clean tree, never from a hand edit: commit first, run `bun run mutation`, then `node scripts/check-mutation.mjs --write` (the first seed needs `--write --raise-baseline`, because against an empty file every count reads as an ADD).",
-  "baselineTotal": 205,
-  "mutants": 3720,
-  "baselineCommit": "717cc4b",
+  "baselineTotal": 200,
+  "mutants": 3909,
+  "baselineCommit": "a22aa49",
   "perFile": {
     "src/adapters/anthropic.ts": 3,
     "src/adapters/catalog.ts": 0,
@@ -17,7 +17,7 @@
     "src/adapters/openai-compatible.ts": 2,
     "src/adapters/openai.ts": 3,
     "src/adapters/openrouter.ts": 0,
-    "src/adapters/prompt-api.ts": 9,
+    "src/adapters/prompt-api.ts": 4,
     "src/adapters/sambanova.ts": 2,
     "src/adapters/serial-model.ts": 16,
     "src/availability.ts": 2,
