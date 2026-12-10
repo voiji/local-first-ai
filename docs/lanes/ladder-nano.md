@@ -256,7 +256,7 @@ Fix 3:
 
 The call-time check of fix 1 changed no existing assertion. Its cases are new, in `tests/prompt-api-availability.test.ts`.
 
-New files: `tests/prompt-api-availability.test.ts`, `tests/context-window.test.ts`, `tests/edge-built-in.test.ts`, `playwright/tests/prompt-api-states.pwtest.ts`. New cases in `tests/device-probe-env.test.ts`, and two progressive-path cases in `tests/nano-above-floor.test.ts` (Chrome with no built-in model, and Edge, at 16 GB: the cloud answers, 2B downloads and takes over). Those two passed before the fix of fix 3 and after it.
+New files: `tests/prompt-api-availability.test.ts`, `tests/context-window.test.ts`, `tests/built-in-row-per-browser.test.ts` (named `edge-built-in` until the review fixes), `playwright/tests/prompt-api-states.pwtest.ts`. New cases in `tests/device-probe-env.test.ts`, and two progressive-path cases in `tests/nano-above-floor.test.ts` (Chrome with no built-in model, and Edge, at 16 GB: the cloud answers, 2B downloads and takes over). Those two passed before the fix of fix 3 and after it.
 
 ### Verification
 

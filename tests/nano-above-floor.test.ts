@@ -29,7 +29,7 @@ const NANO = 'prompt-api/text';
 
 /** Chrome with the `LanguageModel` global, WebGPU with a largest buffer of 4096 MiB, nothing cached. */
 const chromeWithNano = (tabBudgetMB: number, promptApi = true): AvailabilitySnapshot => ({
-  device: { hasGPU: true, gpuMaxBuffer: 4096 * MIB, memoryGB: tabBudgetMB / 512, tabBudgetMB },
+  device: { hasGPU: true, gpuMaxBuffer: 4096 * MIB, memoryGB: tabBudgetMB / 512, tabBudgetMB, browserBrand: 'chrome' },
   cachedModels: new Set<ModelId>(),
   promptApi,
 });
@@ -114,12 +114,10 @@ describe('the progressive path on a device where no built-in model answers, unch
     expect(r.control.current.get().id).toBe('webllm/Qwen3.5-2B-q4f16_1-MLC');
   });
 
-  it('Edge with its built-in model (0.4, below the floor), 16 GB: the cloud answers, Qwen3.5-2B downloads and takes over', async () => {
-    const edge: AvailabilitySnapshot = {
-      ...chromeWithNano(8192),
-      device: { ...chromeWithNano(8192).device, browserBrand: 'edge' },
-    };
-    const { r, loaded, upgrades } = await prepared(8192, config, edge);
+  it('a browser that is not Google Chrome, with its built-in model (0.4, below the floor), 16 GB: the cloud answers, Qwen3.5-2B downloads and takes over', async () => {
+    const { browserBrand: _chrome, ...device } = chromeWithNano(8192).device;
+    const notChrome: AvailabilitySnapshot = { ...chromeWithNano(8192), device };
+    const { r, loaded, upgrades } = await prepared(8192, config, notChrome);
     expect(loaded).toEqual(['webllm/Qwen3.5-2B-q4f16_1-MLC']);
     expect(upgrades).toEqual([{ from: 'anthropic/claude-sonnet-5-5', to: 'webllm/Qwen3.5-2B-q4f16_1-MLC' }]);
     expect(r.control.current.get().id).toBe('webllm/Qwen3.5-2B-q4f16_1-MLC');

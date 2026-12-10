@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import * as v from 'valibot';
 import { aiRouter } from '../src';
 import { type CatalogJsonEntry, CatalogJsonSchema, type CatalogStep } from '../src/adapters/catalog';
+import { promptApiRowFor } from '../src/adapters/local-catalogs';
 import { EmptyCandidatePoolError } from '../src/errors';
 import { DEFAULT_MIN_LOCAL_QUALITY } from '../src/pipeline/constants';
 import { ADAPTERS } from './helpers/local-engines';
@@ -151,17 +152,21 @@ describe('the ladder: local rows', () => {
     }
   });
 
-  it('the built-in Prompt API entry is an estimate at or above the default floor', () => {
+  it('the built-in Prompt API entry is an estimate below the default floor; in Google Chrome it is at or above it', () => {
     const promptApi = ADAPTERS.find((a) => a.id === 'prompt-api');
     if (promptApi === undefined) throw new Error('prompt-api adapter not found');
     expect(promptApi.catalog.length).toBe(1);
     const [entry] = promptApi.catalog;
-    expect(entry?.quality).toBe(0.67);
+    expect(entry?.quality).toBe(0.4);
     expect(entry?.qualitySource).toBe('estimated');
-    expect(entry?.qualityRef).toBe(
-      'estimated: Gemini Nano in Chrome, MMLU-Pro, 280 questions, two calibration models, 2026-12-09, docs/lanes/nano-eval.md. Edge (Phi Silica) is not measured and keeps 0.4',
+    expect(entry?.quality).toBeLessThan(DEFAULT_MIN_LOCAL_QUALITY);
+    const chrome = promptApiRowFor('chrome');
+    expect(chrome.quality).toBe(0.67);
+    expect(chrome.qualitySource).toBe('estimated');
+    expect(chrome.qualityRef).toBe(
+      'estimated: Gemini Nano in Google Chrome, MMLU-Pro, 280 questions, two calibration models, 2026-12-09, docs/lanes/nano-eval.md',
     );
-    expect(entry?.quality).toBeGreaterThanOrEqual(DEFAULT_MIN_LOCAL_QUALITY);
+    expect(chrome.quality).toBeGreaterThanOrEqual(DEFAULT_MIN_LOCAL_QUALITY);
   });
 });
 

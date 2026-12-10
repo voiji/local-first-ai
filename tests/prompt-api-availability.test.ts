@@ -44,8 +44,21 @@ function stubLanguageModel(answer: () => Promise<unknown>): Stub {
   return { asked };
 }
 
+/**
+ * Makes the page read as Google Chrome: the probe gives the built-in row its
+ * measured number only then (`promptApiRowFor`). bun's own user agent names
+ * no browser.
+ */
+function asGoogleChrome(): void {
+  Object.defineProperty(globalThis.navigator, 'userAgentData', {
+    configurable: true,
+    value: { brands: [{ brand: 'Google Chrome', version: '158' }] },
+  });
+}
+
 afterEach(() => {
   Reflect.deleteProperty(globalThis, 'LanguageModel');
+  Reflect.deleteProperty(globalThis.navigator, 'userAgentData');
 });
 
 /** The package is never needed: the probe reads the global, and no case calls the model. */
@@ -180,6 +193,7 @@ describe('a Chrome page whose model is `downloadable`, with a cloud key', () => 
 describe('a Chrome page whose model is `available`, with a cloud key', () => {
   it('the built-in model is the first candidate, as before', async () => {
     stubLanguageModel(() => Promise.resolve('available'));
+    asGoogleChrome();
     const endpoint = anthropicEndpoint();
     const local = [promptApi];
     const availability = await probeBrowser({ local });

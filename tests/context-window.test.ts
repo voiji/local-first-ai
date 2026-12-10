@@ -68,7 +68,7 @@ async function attempts(model: LanguageModelV4, control: ReturnType<typeof aiRou
 
 describe('Chrome with Nano available and a cloud key: the Nano row states 4000 tokens', () => {
   const chrome: AvailabilitySnapshot = {
-    device: { hasGPU: true, gpuMaxBuffer: 4096 * MIB, memoryGB: 16, tabBudgetMB: 8192 },
+    device: { hasGPU: true, gpuMaxBuffer: 4096 * MIB, memoryGB: 16, tabBudgetMB: 8192, browserBrand: 'chrome' },
     cachedModels: new Set<ModelId>(),
     promptApi: true,
   };
