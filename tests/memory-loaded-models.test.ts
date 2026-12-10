@@ -235,6 +235,13 @@ describe('4B beside a loaded 2B, at budgets where only the subtraction decides',
 });
 
 describe('what stays loaded and counts', () => {
+  it('2B (5935) fits 8192 MB alone, not the 5308 MB that a loaded 0.8B leaves', () => {
+    expect(canLoad(webllmRow(Q2), snapshot(8192), ALL_ENGINES)).toBe(true);
+    const record = createLoadedModelsRecord();
+    record.started(webllmRow(Q08), false);
+    expect(canLoad(webllmRow(Q2), snapshot(8192, record.view), ALL_ENGINES)).toBe(false);
+  });
+
   it('2B on a Worker does not count against another WebLLM model: a load there would replace it', async () => {
     const av = snapshot(TIGHT_MB, await webllmLoad([Q2], { worker: fakeWorker() }));
     expect(prepIds(av)).toContain(webllmRow(Q08).id);
