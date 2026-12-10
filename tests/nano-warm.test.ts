@@ -257,6 +257,35 @@ describe('a call pinned to the built-in model during the warm-up', () => {
     expect(result.tried).toEqual([NANO]);
     expect(result.text).toBe('from the built-in model');
   });
+
+  it('after a failed warm-up that is not a refusal, the built-in model serves the pinned call, and current reads degraded during the cooldown', async () => {
+    const clock = createFakeClock(1_000_000);
+    const stub = slowFirstSession();
+    const page = await chromePage({ pin: NANO, clock });
+    await settle();
+    stub.fail(new Error('the GPU process crashed'));
+    await settle();
+    expect(page.prepErrors.map((e) => [e.id, e.final])).toEqual([[NANO, true]]);
+    // The failure marks the health of the model for 30 s. A pin keeps the
+    // model, so `current` stays on it and says that it is degraded.
+    expect(page.r.control.current.get()).toMatchObject({ id: NANO, degraded: true });
+    await clock.advance(29_999);
+    expect(page.r.control.current.get()).toMatchObject({ id: NANO, degraded: true });
+
+    // Still in the cooldown: the pinned call opens a session of its own and
+    // does not go to the cloud.
+    const result = await generate(page);
+    expect(result.tried).toEqual([NANO]);
+    expect(result.text).toBe('from the built-in model');
+    expect(stub.asked.create).toBe(2);
+    // The cooldown is timed: an answer inside it does not end it.
+    expect(page.r.control.current.get()).toMatchObject({ id: NANO, degraded: true });
+    // The end of the cooldown alone moves nothing. The next call reads it.
+    await clock.advance(2);
+    expect(page.r.control.current.get()).toMatchObject({ id: NANO, degraded: true });
+    expect((await generate(page)).tried).toEqual([NANO]);
+    expect(page.r.control.current.get()).toMatchObject({ id: NANO, degraded: false });
+  });
 });
 
 describe('a stream pinned to the built-in model during the warm-up', () => {
