@@ -486,7 +486,7 @@ New file: `tests/current-off-engine.test.ts` (4 cases), with the real `createWeb
 - A filtered mutation run on the changed lines (`src/adapters/prompt-api.ts` 221 to 223, `src/adapters/transformers-js.ts` 392, `src/adapters/webllm.ts` 482, `src/index.ts` 948 to 952 and 1100 to 1111): 32 mutants, 30 killed, 2 survived. Line 482 of WebLLM gave no mutant: `isOff: packagesRefused` holds only a name. Its two disjuncts are killed through the four package cases.
   - `src/index.ts` 951, `?.isOff()` made `.isOff()`: equivalent. A local entry of the registry always has its engine in `resolved.localEngines`, because the registry is built from those engines. The `?.` is there for the type of `Map.get`.
   - `src/index.ts` 1106, `if (keptEntry === undefined) return;` made `false`: the line is older than this round, and the first round gave its reason: `prev.id` always comes from `allEntries`.
-- The browser sweep: see below.
+- `bash scripts/e2e-full.sh` on the clean tree at `6e15536`, on port 3224: 14 passed, 0 failed, 8 skipped. The stamp names `6e15536`. The commit after it changes this report only, which is not in `scripts/lib/browser-reach.mjs`. The sweep covers the 6 smoke specs and the 8 cases of `prompt-api-states.pwtest.ts`. No browser case drives a stall: the stall cases run in bun with the real adapter queues.
 
 ### Needs a human
 
