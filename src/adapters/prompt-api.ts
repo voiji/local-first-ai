@@ -218,6 +218,9 @@ export function createPromptApiAdapter(importer: () => Promise<PromptApiPackage>
     isEntryAvailable(_entry, av): boolean {
       return canServe(av.promptApi);
     },
+    isOff(): boolean {
+      return enginePackage.refused() || away !== null;
+    },
     /**
      * Gemini Nano isn't on HF leaderboards or LMSYS Arena. Returns null;
      * quality stays hand-curated.

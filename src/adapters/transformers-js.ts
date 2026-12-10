@@ -389,6 +389,7 @@ export function createTransformersJsAdapter(
      * webllm). So `isEntryAvailable` is `canLoadEntry`.
      */
     isEntryAvailable: canLoad,
+    isOff: () => broken !== null || enginePackage.refused(),
     baseModelIdFor(catalogId: ModelId): string | null {
       return BASE_MODEL_BY_CATALOG_ID.get(catalogId) ?? null;
     },

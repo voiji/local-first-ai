@@ -479,6 +479,7 @@ export function createWebllmAdapter(
     },
     canLoadEntry: canLoad,
     isEntryAvailable: (entry, av) => canLoad(entry, av) && av.cachedModels.has(entry.id),
+    isOff: packagesRefused,
     baseModelIdFor(catalogId: ModelId): string | null {
       return BASE_MODEL_BY_CATALOG_ID.get(catalogId) ?? null;
     },

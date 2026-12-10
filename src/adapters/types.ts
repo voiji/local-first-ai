@@ -147,6 +147,16 @@ export interface LocalAdapter extends AdapterBase {
    */
   isEntryAvailable(entry: RegistryEntry, av: AvailabilitySnapshot): boolean;
   /**
+   * Whether the engine can serve no model again in this page: a package that
+   * failed its import, a transformers.js engine marked broken, a built-in
+   * model that Chrome reported away. The router then moves `control.current`
+   * off the engine's model. A state that ends when a call ends is not this:
+   * a stall (`CallQueue.stalled`) and a Worker held by another model
+   * (`createWorkerOwners`) leave the engine on. The built-in model comes back
+   * when Chrome reports it `available` (`isSupported`), and this turns false.
+   */
+  isOff(): boolean;
+  /**
    * Map a catalog id to the underlying base model id on HuggingFace.
    * Returns null when the adapter has no such model (e.g. prompt-api:
    * Gemini Nano is not on HuggingFace).

@@ -945,6 +945,11 @@ function buildControl(deps: BuildControlDeps): Control {
   const servesAt = (e: RegistryEntry, now: number): boolean =>
     health.isHealthy(e.id, now) && isAvailable(e, availability, resolved.localEngines);
 
+  // Whether the engine of a local entry can serve no model again in this page
+  // (`LocalAdapter.isOff`). A cloud entry has no engine to turn off.
+  const isEngineOff = (e: RegistryEntry): boolean =>
+    isLocalEngineId(e.provider) && resolved.localEngines.get(e.provider)?.isOff() === true;
+
   // The default view of the scores: the override resolved against NO_CAPS
   // (no specific call). `candidates[].score` and the `minLocalQuality` floor
   // both read it here. Per-call ranking may differ when the consumer's
@@ -1092,18 +1097,18 @@ function buildControl(deps: BuildControlDeps): Control {
     }
     // `recompute` named another model that is no improvement. `current`
     // keeps its model, and says what is true of that model now, unless the
-    // model can neither serve nor load: a built-in model that went away, an
-    // engine whose package failed. A cooldown ends, and that does not, so
-    // `current` moves to what `recompute` named, as its step (4) never names
-    // such a model while another can load. That move is no upgrade.
+    // engine of that model is off (`LocalAdapter.isOff`): it can serve no
+    // model again in this page. Then `current` moves to what `recompute`
+    // named, and that move is no upgrade. A cooldown, a stall and a held
+    // Worker each end, so `current` keeps its model, marked `degraded`, and
+    // its return is no upgrade either.
     const keptEntry = allEntries.find((e) => e.id === prev.id);
     if (keptEntry === undefined) return;
-    const now = ctx.clock.now();
-    if (!servesAt(keptEntry, now) && !canLoad(keptEntry, availability, resolved.localEngines)) {
+    if (isEngineOff(keptEntry)) {
       current.set(next.current);
       return;
     }
-    current.set(describe(keptEntry, now));
+    current.set(describe(keptEntry, ctx.clock.now()));
   };
   health.onChange(refresh);
   // An attempt can change what an engine answers: a refusal takes its model
