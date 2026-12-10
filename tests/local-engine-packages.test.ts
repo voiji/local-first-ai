@@ -364,9 +364,12 @@ for (const testCase of absentCases) {
     it('the engine is a candidate until a call was refused, and not after', async () => {
       const { adapter, entry, model } = setup();
       expect(adapter.canLoadEntry(entry, capable)).toBe(true);
+      expect(adapter.isOff()).toBe(false);
 
       await rejection(model().doGenerate(call()));
 
+      // A refused package stays refused for the page (`createEnginePackage`).
+      expect(adapter.isOff()).toBe(true);
       expect(adapter.canLoadEntry(entry, capable)).toBe(false);
       expect(adapter.isEntryAvailable(entry, { ...capable, cachedModels: new Set([entry.id]) })).toBe(false);
       for (const other of adapter.catalog) expect(adapter.canLoadEntry(other, capable)).toBe(false);

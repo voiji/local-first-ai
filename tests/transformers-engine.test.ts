@@ -678,6 +678,8 @@ describe('transformers-js: a Worker from the caller runs one model', () => {
 
         const other = await outcome(model(NEXT, false, worker).doGenerate(callOptions()));
         expect([name, adapter.canLoadEntry(entryOf(NEXT), usable)]).toEqual([name, other.ok]);
+        // A held Worker is given back when its model goes, so the engine is not off.
+        expect([name, adapter.isOff()]).toEqual([name, false]);
         expect([name, other.ok === false && other.reason instanceof LocalWorkerHeldError]).toEqual([name, true]);
         expect(second.counts).toEqual({ loads: 0, generates: 0, streams: 0 });
 
@@ -751,6 +753,7 @@ describe('transformers-js: an unusable engine reads as not available', () => {
     const { adapter, model } = adapterWith({ 'org/a': a });
 
     expect(await asBrowser(() => Promise.resolve(adapter.isSupported()))).toBe(true);
+    expect(adapter.isOff()).toBe(false);
     expect(adapter.catalog.map((e) => adapter.canLoadEntry(e, usable))).toEqual(adapter.catalog.map(() => true));
     expect(adapter.catalog.map((e) => adapter.isEntryAvailable(e, usable))).toEqual(adapter.catalog.map(() => true));
 
@@ -762,6 +765,8 @@ describe('transformers-js: an unusable engine reads as not available', () => {
     expect(call.ok ? null : call.reason).not.toBeInstanceOf(LocalEnginePackageError);
 
     expect(await asBrowser(() => Promise.resolve(adapter.isSupported()))).toBe(false);
+    // The engine stays off for the page: no state of its own ends this.
+    expect(adapter.isOff()).toBe(true);
     expect(adapter.catalog.map((e) => adapter.canLoadEntry(e, usable))).toEqual(adapter.catalog.map(() => false));
     expect(adapter.catalog.map((e) => adapter.isEntryAvailable(e, usable))).toEqual(adapter.catalog.map(() => false));
   });

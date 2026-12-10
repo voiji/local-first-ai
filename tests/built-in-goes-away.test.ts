@@ -343,3 +343,20 @@ describe('what the engine remembers', () => {
     expect(pinned.control.current.get()).toMatchObject({ id: NANO, degraded: true });
   });
 });
+
+describe('the engine says it is off while the model is away', () => {
+  it('isOff turns true at the refused call and false when Chrome reports `available` again', async () => {
+    const stub = stubLanguageModel('available');
+    const engine = freshEngine();
+    const { r } = await chromePage(engine);
+    expect(engine.isOff()).toBe(false);
+
+    stub.state = 'downloadable';
+    await attempts(r);
+    expect(engine.isOff()).toBe(true);
+
+    stub.state = 'available';
+    expect(await engine.isSupported()).toBe(true);
+    expect(engine.isOff()).toBe(false);
+  });
+});

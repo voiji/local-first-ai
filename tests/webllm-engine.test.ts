@@ -818,6 +818,8 @@ describe('webllm: a Worker from the caller runs one model', () => {
 
         const other = await failure(model(NEXT, worker).doGenerate(callOptions('pear')));
         expect([name, adapter.canLoadEntry(entryOf(adapter, NEXT), gpu)]).toEqual([name, other === null]);
+        // A held Worker is given back when its model goes, so the engine is not off.
+        expect([name, adapter.isOff()]).toEqual([name, false]);
         expect([name, other instanceof LocalWorkerHeldError]).toEqual([name, true]);
         expect(second.counts).toEqual({ generates: 0, streams: 0, loads: 0 });
 
