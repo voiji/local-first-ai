@@ -57,6 +57,7 @@ No test is a pure fixture with no tie to the catalog. Every pin of 4324 under `t
 - `bun run ci` after the docs and the new case: exit 0, 1975 pass, 0 fail, of 1975 tests in 99 files.
 - `bun test` with only the catalog edit, before any test edit: 1962 pass, 11 fail, of 1973. The 11 failures were the pins listed above. This shows that the tests read the catalog.
 - `node scripts/measure/analyze.ts` on an empty directory: prints `row 5935` from the catalog.
+- `bun run gates` at `320b0fa`: exit 1. Of 23 rows, 20 ran: 15 ok, 4 skip, 1 fail. The failed row is `mutation-score`. It has no mutation stamp, and 10 files in its scope changed since its baseline at `717cc4b`. This lane changed none of those 10 files, so the row fails at the base `0c3598f` too. The three rows after it (`type-check`, `test`, `build`) did not run. `bun run ci` covers all three, and it passed. The rows `e2e-freshness`, `review-undone`, `lane-pending` and `parked-items` passed.
 - `bun run verify-local-catalogs` was not run. It needs the network. By the rule it still flags `peakMemoryMB` of the 2B row (5935 against 5593 is more than 2%), as it flagged 4324.
 
 ## The browser sweep
