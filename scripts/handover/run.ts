@@ -33,8 +33,11 @@
  *                             reads it; the page never sees the key (pattern C of
  *                             docs/DEPLOYMENT.md). The key is never printed.
  *   HANDOVER_PROVIDER=<name>  groq (default), cerebras or openrouter.
- *   HANDOVER_HEADED=1         headed Chrome. Headless Chrome does not read as Google Chrome to
- *                             the probe, so the `nano` cases need it.
+ *   HANDOVER_HEADED=1         headed Chrome. Headless Chrome 158 names `Google Chrome` in its
+ *                             brand list, and the probe reads the list first, so headless runs
+ *                             read `browserBrand: 'chrome'` (all six runs of 2026-12-10 were
+ *                             headless). This switch matters only where the probe falls back to
+ *                             the user agent, which says `HeadlessChrome` in headless mode.
  *   HANDOVER_OUT=<file>       also append the report as one JSON line.
  *   HANDOVER_DOWNLOAD_TIMEOUT_S  the longest wait for the download (default 1800).
  *   HANDOVER_IDLE_S           the wait that shows that no download starts (default 30).
