@@ -312,6 +312,8 @@ Outside the list of files: `README.md` line 66 states the 4324 MB peak with no w
 - `bun run ci` at `a60444a`: exit 0. `biome` checked 263 files. Unit tests: 1973 pass, 0 fail, of 1973, in 99 files. `check-bundlers`: 6 of 6 lines `ok`.
 - `node scripts/check-bundlers.mjs` at `a60444a`: exit 0, 6 of 6 lines `ok`, with web-llm 0.2.89.
 - `bash scripts/e2e-full.sh` at `7d32e99`, port 3210, on a clean tree: exit 0, 14 passed, 0 failed, 8 skipped, of 22. The stamp names `7d32e99`. The sweep ran because `package.json` and `bun.lock` are in `scripts/lib/browser-reach.mjs`.
+- `bun run ci` again at `bc7ad00`, after the commits that change only text: exit 0. `biome` checked 263 files. Unit tests: 1973 pass, 0 fail, of 1973, in 99 files. `check-bundlers`: 6 of 6 lines `ok`.
+- `bun run gates` at `bc7ad00`: 20 of 24 rows ran before the run stopped. 15 were `ok`, 4 were `skip` (nothing to hold), and `mutation-score` failed. It fails for the reason in "Needs a human": ten files that main changed are in the mutation scope. This lane changes no file in `src/`. `e2e-freshness`, `parked-items` and `review-undone` were `ok`. The rows after `mutation-score` did not run, and `bun run ci` covers them.
 
 ## Needs a human
 
