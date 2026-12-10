@@ -310,6 +310,32 @@ describe('a Worker runs one model', () => {
     expect(owners.blocks(A.key)).toBe(false);
     expect(owners.blocks(B.key)).toBe(false);
   });
+
+  it('a kept hold blocks for good, and a release no longer ends it', () => {
+    const owners = createWorkerOwners('engine');
+    const held = worker();
+    owners.claim(held, A);
+    // While the load of the holder runs, the hold can still end.
+    expect([owners.blocks(B.key), owners.blocksForGood(B.key)]).toEqual([true, false]);
+    owners.keep(held, A);
+    expect([owners.blocks(B.key), owners.blocksForGood(B.key)]).toEqual([true, true]);
+    expect([owners.blocks(A.key), owners.blocksForGood(A.key)]).toEqual([false, false]);
+    owners.release(held, A);
+    expect([owners.blocks(B.key), owners.blocksForGood(B.key)]).toEqual([true, true]);
+  });
+
+  it('a keep by a model that is not the holder, or with no Worker, keeps nothing', () => {
+    const owners = createWorkerOwners('engine');
+    const held = worker();
+    owners.keep(held, A);
+    expect(owners.blocksForGood(B.key)).toBe(false);
+    owners.claim(held, A);
+    owners.keep(held, B);
+    owners.keep(undefined, A);
+    expect(owners.blocksForGood(B.key)).toBe(false);
+    owners.release(held, A);
+    expect(owners.blocks(B.key)).toBe(false);
+  });
 });
 
 describe('the small ones: the errors, the configuration, the router and the ranking', () => {
