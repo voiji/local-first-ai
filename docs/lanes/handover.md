@@ -147,6 +147,15 @@ No case failed, so the lane made no change in `src/`.
 - `docs/DEPLOYMENT.md`: two lines said that a typical browser downloads no local model with a cloud key. The runs show a download on a device that reports 32 GB. The lines now name the devices that download. A new line gives the disk use of a download. A new section says how to run the check.
 - `README.md`: the times of the first call of Nano and of the `upgrade`, from these runs.
 
+## Verification
+
+- The skip path, in three runs. Run 1 had no `HANDOVER_E2E`. Run 2 had `HANDOVER_E2E=1` and no `HANDOVER_ENV_FILE`. Run 3 had an env file with no `GROQ_API_KEY`. Each run printed `handover: skipped: <reason>` and exited 0. No run made a profile.
+- The cleanup of the bundle directory: one `probe` run after the change left no new `handover-*` directory in the temp directory.
+- The key: a search for the value of the key in the run log, the scratch files and the commits of the lane found it nowhere.
+- `bun run ci` at `09b3902`: 1973 pass, 0 fail, of 1973 tests across 99 files. Lint, type checks and the build passed.
+- `bash scripts/e2e-full.sh` with `E2E_PORT=3242`: 14 passed, 0 failed, 8 skipped, of 22. The 8 skipped specs download a model and run only on request.
+- `bun run gates` at `725ab79`: of 23 rows, 15 ok, 4 skip, 1 fail. The failed row is `mutation-score`, a stale baseline (see "Board changes owed"). The run stopped there, so `type-check`, `test` and `build` did not run as gate rows. `bun run ci` ran all three. No gate stamp was written.
+
 ## Seen, and not changed
 
 - The cold first call of the built-in model. In two runs, the first call after Chrome started waited 21.3 s and 15.9 s for its first text. The cloud answered in 0.3 s. With the defaults, Chrome with Nano gives call 1 to Nano. The docs promise that Nano answers the first call, and it does. They did not say how long it takes. Whether the router keeps call 1 on Nano is a product decision, so it is a board row below.
