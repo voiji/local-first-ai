@@ -170,14 +170,14 @@ No case failed, so the lane made no change in `src/`.
 The first five items and the item on `probe.languageModel` are rows under "Board changes owed". The first and the third are also items under "Seen, and not changed". The next three are the other items of that section. The last two come from the runs of the review fixes.
 
 - The first call of the built-in model waits 16 to 21 s in a newly started Chrome. -> dismissed: owed under ## Board changes owed (docs/lanes/handover.md)
-- Chrome 158 warns `No output language was specified` on each page of the runs. -> dismissed: owed under ## Board changes owed (docs/lanes/handover.md)
-- `examples/local-first.ts:39` and `examples/prep-policies.ts:28` say that a typical browser has no download target with a cloud key. -> dismissed: owed under ## Board changes owed (docs/lanes/handover.md)
-- The router does not read the free disk or the quota before a download. -> dismissed: owed under ## Board changes owed (docs/lanes/handover.md)
+- Chrome 158 warns `No output language was specified` on each page of the runs. -> board: "No output language was specified on each page"
+- `examples/local-first.ts:39` and `examples/prep-policies.ts:28` say that a typical browser has no download target with a cloud key. -> fixed: f84426e
+- The router does not read the free disk or the quota before a download. -> board: "does not read the free disk or the storage quota"
 - The `mutation-score` gate fails on main with a baseline from `717cc4b`. -> dismissed: owed under ## Board changes owed (docs/lanes/handover.md)
 - `docs/lanes/ladder-nano.md:360` says that headless Chrome does not read as Chrome. -> dismissed: the sentence is under the heading of the user-agent fallback and is true for it; the header of scripts/handover/run.ts now says that headless Chrome 158 reads as Google Chrome through its brand list
 - `AGENTS.md` is not in the lane worktree, though `CLAUDE.md` names it first. -> dismissed: AGENTS.md is gitignored on purpose since commit ee744aa, and the main checkout holds it; a new worktree does not get it
 - `scripts/lane.sh list` shows this lane as `(main)` with no port. -> dismissed: the dispatch named port 3242, and every run of this lane used that port, so the listing changed no result
-- `probe.languageModel` in the driver report reads `null` in every run except the first two `probe` runs, also in `nano`, where the router's snapshot has `promptApi: true`. -> dismissed: owed under ## Board changes owed (docs/lanes/handover.md)
+- `probe.languageModel` in the driver report reads `null` in every run except the first two `probe` runs, also in `nano`, where the router's snapshot has `promptApi: true`. -> board: "reads probe.languageModel through v.looseObject"
 - Chrome 158 warned `The model was available but there was not an execution config available for the feature` twice in the first `cloud-first` run of the review fixes, and in no other run. -> dismissed: that case turns the built-in model off with `promptApi: false`, all five checks passed, and one run is not enough to name a cause; the run log holds the console lines
 
 ## Board changes owed

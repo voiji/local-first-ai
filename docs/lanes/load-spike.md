@@ -81,10 +81,10 @@ These are reported, not changed:
 
 ## Left undone
 
-- Whether the extrapolated rows cover a load spike. -> dismissed: owed under ## Board changes owed (docs/lanes/load-spike.md)
-- The stale text of board row `ai-router-fvt` (4324 against 5593). -> dismissed: owed under ## Board changes owed (docs/lanes/load-spike.md)
-- The close of board row `ai-router-4em`. -> dismissed: owed under ## Board changes owed (docs/lanes/load-spike.md)
-- The stale pair sum of board row `ai-router-05f` (13858 MB). -> dismissed: owed under ## Board changes owed (docs/lanes/load-spike.md)
+- Whether the extrapolated rows cover a load spike. -> board: "comes from a rule with no term for a load spike"
+- The stale text of board row `ai-router-fvt` (4324 against 5593). -> board: "5935 MB, its load spike, against 5593"
+- The close of board row `ai-router-4em`. -> fixed: aa976f9
+- The stale pair sum of board row `ai-router-05f` (13858 MB). -> board: "At a budget of 15469 MB or more"
 
 ## Board changes owed
 

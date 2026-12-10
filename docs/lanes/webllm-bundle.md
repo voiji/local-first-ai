@@ -333,9 +333,9 @@ Outside the list of files: `README.md` line 66 states the 4324 MB peak with no w
 
 - `mutation-score` is red on main. -> dismissed: owed under ## Board changes owed (docs/lanes/webllm-bundle.md)
 - `CLAUDE.md` describes `bun run ci` without the new check. -> fixed: CLAUDE.md "build + check:bundlers"
-- The Qwen3.5 peaks were measured with the model libraries of 0.2.83. -> dismissed: owed under ## Board changes owed (docs/lanes/webllm-bundle.md)
+- The Qwen3.5 peaks were measured with the model libraries of 0.2.83. -> board: "were measured with web-llm 0.2.83 and its v0_2_83 model libraries"
 - No Playwright spec loads the example. -> dismissed: a call needs a model download, a load with no call adds little to check-bundlers, and the manual check is in this report
-- The gap of 58.5 s in the streamed Qwen3.5 call of the cold run is not explained. -> dismissed: owed under ## Board changes owed (docs/lanes/webllm-bundle.md)
+- The gap of 58.5 s in the streamed Qwen3.5 call of the cold run is not explained. -> board: "ended 58.5 s after the first answer"
 
 ## Board changes owed
 

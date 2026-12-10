@@ -96,8 +96,8 @@ So the key works and the request is valid. The three failures are about these mo
 
 ## Left undone
 
-- Function calling of `google/gemini-4-hydrogen` and `google/gemini-3.8-flash` is not verified. Both answered 503 (high demand) on all five attempts on 2026-12-10, as on 2026-12-08. -> dismissed: owed under ## Board changes owed (docs/lanes/cloud-flags.md)
-- Function calling of `google/gemini-4-carbon` is not verified. The key has a free-tier quota of 0 for it (429 on all five attempts). -> dismissed: owed under ## Board changes owed (docs/lanes/cloud-flags.md)
+- Function calling of `google/gemini-4-hydrogen` and `google/gemini-3.8-flash` is not verified. Both answered 503 (high demand) on all five attempts on 2026-12-10, as on 2026-12-08. -> board: "Function calling of gemini-4-hydrogen, gemini-3.8-flash and gemini-4-carbon is not verified"
+- Function calling of `google/gemini-4-carbon` is not verified. The key has a free-tier quota of 0 for it (429 on all five attempts). -> board: "Function calling of gemini-4-hydrogen, gemini-3.8-flash and gemini-4-carbon is not verified"
 
 ## Board changes owed
 
