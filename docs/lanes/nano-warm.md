@@ -230,7 +230,7 @@ The brief said: use `globalThis.reportError` where it exists, and `console.error
 | Deno 2.1.5 | a function | `error: Uncaught Error: x`, exit code 1. |
 | Node 24.22.1 | `undefined` | Not called. |
 
-So the router gives the error to `reportError` only in a browser page, where a `document` exists (`getPageReportError` in `src/dom-glue/index.ts`). Where no `document` exists, Bun, Deno, Node and Web Workers included, it writes the error with `console.error`. A runtime with a global `document` and a `reportError` that ends the process (Bun with happy-dom registered, for example) would still end. A worker of a browser could use `reportError`, but no run showed that a worker of each runtime survives the call, so the rule does not count on it.
+So the router gives the error to `reportError` only in a browser page, where a `document` exists (`getPageReportError` in `src/dom-glue/index.ts`). Where no `document` exists, Bun, Deno, Node and Web Workers included, it writes the error with `console.error`. A runtime with a global `document` and a `reportError` that ends the process (Bun with happy-dom registered, for example) would still end. (Round 5 fixed this: a server runtime is refused too.) A worker of a browser could use `reportError`, but no run showed that a worker of each runtime survives the call, so the rule does not count on it.
 
 ### What changed
 
@@ -282,6 +282,38 @@ Each row was run on the source before its fix (`git show HEAD:<file>` for 2 and 
 - `src/dom-glue/index.ts` changed too. It is not in the `mutate` list of `stryker.config.json`, so it has no count.
 - No real Chrome run. On the success path of the warm-up, only the listener loop changed: each `refresh` now runs in a `try`. With no listener that throws, it does the same as before.
 
+## Round 5: third review fixes
+
+A third review found no Critical or Important defect. The brief of round 5 named four small items, each with its own commit.
+
+### What changed
+
+1. A server runtime with a `document` stub gets no `reportError` (`c0bbfee`).
+   - Fix: `getPageReportError` in `src/dom-glue/index.ts` also returns `'unavailable'` when a sign of a server runtime is present: a global `Bun`, a global `Deno` (each an object or a function), or a `process.versions.node` that is a string. Each is read through `v.is` with `v.object`, which reads only the keys it names.
+   - Bun's own `Bun` global is not configurable and not writable, so no test can remove it from `globalThis`. Thus `getPageReportError` and `reportListenerError` (`src/signal.ts`) take a `scope` of the named type `ReportErrorScope`, which is `globalThis`. A test gives a plain object. The callers in `src/` give one argument, and neither function is exported from `src/index.ts`. The slop hook refused the type `object` for `scope`, so the type is named.
+   - Tests: `tests/dom-glue.test.ts` reads each sign on its own (`Bun` as an object and as a function, `Deno`, `process.versions.node`), and also a page with none, a page with no `document` or no `reportError` function, and shims that are no server runtime (`process` with no `versions.node`, `Bun: null`, `Deno: undefined`). `tests/signal.test.ts` has three cases: a page scope sends the error to its `reportError`, called on the scope; a page scope with a fake `Bun` sends it to `console.error`; and the real `globalThis` of Bun with a `document` stub and a recording `reportError` sends it to `console.error`, and the stub gets nothing. `tests/helpers/reported.ts` replaces `asBrowserPage` with `browserPageScope` (a plain object) and `withDocumentStub` (the real `globalThis`).
+   - Which test fails without the fix: with the `src/dom-glue/index.ts` of `ecfa715` and the new tests, 4 of 20 fail. The case of the real `globalThis` with a `document` stub is the one that does not depend on the new `scope` parameter: the old code gave the error to the stub `reportError`.
+   - README and CHANGELOG: the clause "so a server process does not end" now has the case that makes it true: "Where no `document` exists, or where a server runtime runs (Bun, Deno or Node, also with a `document` stub such as happy-dom)".
+2. The listener-error guard (`96fc237`).
+   - `tests/helpers/unexpected-listener-errors.ts` says that an error reported after its test ended (from a timer or a promise that the test left running) fails the next test, or `afterAll` after the last one. The failure message keeps the stack of each reported Error (else the value as text), and says that an earlier test can be the source. The `afterEach` message is "during this test, or after the previous test ended".
+3. A router pinned to Nano after a failed warm-up that is not a refusal (`990d1a3`). The new case in `tests/nano-warm.test.ts`, with a fake clock:
+   - `prep-error` fires with `final: true`. `current` reads `{ id: 'prompt-api/text', degraded: true }` at once and at 29 999 ms.
+   - A pinned call at 29 999 ms tries only `prompt-api/text`, gets its answer, and opens the second session (`create` was called twice).
+   - Observed: an answer inside the cooldown does not end it, and `current` still reads `degraded: true`. At 30 001 ms with no call, it still reads `degraded: true`. After the next call, it reads `degraded: false`. The case asserts each. This matches the round-4 board row about a pinned control that reads `degraded`.
+   - The case passed on the first run. No source change was needed.
+4. `tests/nano-above-floor.test.ts:157` is now "the warm-up fails on the built-in model, the cloud answers, and the built-in model is tried again after 30 s" (`6c2a9fd`). The old title is kept in the round-4 table above, because that table names the test as it was then.
+
+### Verification of round 5
+
+- The review's probe `re.ts` (a `document` stub, then a subscriber that throws), with real `bun` 1.4.4: at `ecfa715`, `error: sub bug` and exit code 1, with "alive after set" printed before the end. At `c0bbfee`, the `console.error` line, "alive after set" and exit code 0.
+- The same probe, with `src/signal.ts` bundled by `bun build --target browser`, in Deno 2.1.5: the source of `ecfa715` gave `error: Uncaught Error: sub bug` and exit code 1. The source of `c0bbfee` gave the `console.error` line, "alive after set" and exit code 0.
+- In Node 24.22.1 the bundled probe printed the `console.error` line and "alive after set". Node has no `reportError`, so this proves only that nothing changed there.
+- The review's probe `guard.test.ts`, copied into `tests/` for one run and removed, with the preload: A fails, B passes, C fails. The message of C holds the stack `Error: late` at `zz-guard-probe.test.ts:11:33`, which is the subscriber of B.
+- `bun run ci` at `6c2a9fd`: exit 0. 2012 pass, 0 fail, of 2012 tests in 100 files. Again at `07dcf74`: exit 0, with the same counts.
+- Stryker at `6c2a9fd`, `--mutate src/signal.ts`: 24 mutants, 24 killed, 0 survived. The baseline is 0.
+- `src/dom-glue/index.ts` is not in `scripts/mutation-baseline.json`, so the brief's condition for Stryker on it was not met. A run anyway, on the new lines only (`--mutate src/dom-glue/index.ts:277-310`), at `6c2a9fd`: 21 mutants, 20 killed, 1 survived. The survivor made the first `Result.err('unavailable')` into `Result.err("")`, because the case with no `document` checked only `isErr()`. `07dcf74` checks the value, and the run after it gave 21 killed, 0 survived. No baseline was written.
+- No e2e sweep ran in this round, as the brief asked. The e2e stamp names a commit before `c0bbfee`, and `src/` changed after it, so the `e2e-freshness` gate is stale until a sweep runs at the head of this lane.
+
 ## Verification
 
 - `bun run ci` at `25fd99a`: exit 0. 1987 pass, 0 fail, of 1987 tests in 100 files.
@@ -318,4 +350,4 @@ This lane writes no board row.
 - New row: `createHealth` and `createSlowMarks` in `src/health.ts` drop a listener error with no report. Default: as today. Cost: a `refresh` that throws in a health or slow-mark change, for example from a `quality` function, is lost, and that control's `current` does not move. Condition: `atmost:src/health.ts|catch \{|2` (four bare `catch {` today: two listener catches that drop the error and two of the session storage).
 - New row: a listener error in a Web Worker goes to `console.error`, not to `reportError`. Default: as today. Cost: a worker's `error` event does not see it, so an error monitor that listens there misses it. Condition: `human` (a run in a worker of each target runtime shows whether `reportError` ends it).
 - New row: after a failed warm-up, a control pinned to the built-in model reads `degraded: true` for the cooldown, while the model answers its calls. Round 3 (defect 6) treated such a reading as a defect. Default: as today, because option B marks health and a pin stays subject to health. Cost: a page that shows `degraded` shows the built-in model as unhealthy for 30 s while it answers. Condition: `human` (the owner decides whether a pinned control reads a model in a cooldown as degraded).
-- New row: a runtime with a global `document` and a `reportError` that ends the process (Bun with happy-dom registered) ends at a listener error. Default: as today. Cost: a test suite or server in such a runtime ends at a listener error. Condition: `human`.
+- (Round 4 owed a row for "a runtime with a global `document` and a `reportError` that ends the process (Bun with happy-dom registered) ends at a listener error". Round 5 refuses `reportError` where a server runtime is present, and a real Bun and a real Deno with a `document` stub survived the probe. The row is no longer owed.)
