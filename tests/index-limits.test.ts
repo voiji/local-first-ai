@@ -39,7 +39,7 @@ import { webllm, withBuilder } from './helpers/local-engines';
  * - The Anthropic endpoint is in memory (`tests/helpers/anthropic-endpoint.ts`).
  *
  * The models are rows of the real catalogs. `tests/call-limits.test.ts` holds
- * the rules of the two limits on `createRouter`. This file holds what
+ * the rules of the two limits on `createRoutingModel`. This file holds what
  * `aiRouter()` does with them.
  */
 

@@ -38,7 +38,7 @@ import { warmUpLoader, wrapWithPrepTrigger } from './prep-trigger';
 import { createPrepare, type Prepare, type PrepareDeps, type PrepareStatus } from './prepare';
 import { type RankContext, resolveScore } from './quality';
 import type { Registry, RegistryEntry } from './registry';
-import { createRouter, DEFAULT_LOCAL_STALL_MS, type RouterConfig, type RouterDeps } from './router';
+import { createRoutingModel, DEFAULT_LOCAL_STALL_MS, type RouterConfig, type RouterDeps } from './router';
 import { CONFIG_KEYS, type Config } from './schemas';
 import { createSignal, reportListenerError, type Signal } from './signal';
 import { timerOf } from './streaming';
@@ -721,7 +721,7 @@ function buildModelAndControl(
   raw: Config,
 ): { model: LanguageModelV4; control: Control } {
   const buildCtx = buildContextOf(ctx.availability.device, ctx.workers);
-  const baseModel = createRouter({
+  const baseModel = createRoutingModel({
     registry: ctx.resolved.registry,
     health: ctx.health,
     slow: ctx.slow,

@@ -6,7 +6,7 @@ import { FailedFinishError, RouterError } from '../src/errors';
 import { type AttemptEvent, createEvents } from '../src/events';
 import { createHealth } from '../src/health';
 import type { Registry, RegistryEntry } from '../src/registry';
-import { createRouter, type RouterDeps } from '../src/router';
+import { createRoutingModel, type RouterDeps } from '../src/router';
 import type { ModelId } from '../src/types/branded';
 import { ALL_ENGINES } from './helpers/local-engines';
 import { entry } from './helpers/registry-entry';
@@ -76,9 +76,9 @@ const callOptions = (): LanguageModelV4CallOptions => ({
   prompt: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }],
 });
 
-describe('createRouter', () => {
+describe('createRoutingModel', () => {
   it('returns a v4-spec model with stable identity fields', () => {
-    const r = createRouter(baseDeps({ registry: buildRegistry([entry('anthropic/x')]) }));
+    const r = createRoutingModel(baseDeps({ registry: buildRegistry([entry('anthropic/x')]) }));
     expect(r.specificationVersion).toBe('v4');
     expect(r.provider).toBe('local-first-ai');
     expect(typeof r.modelId).toBe('string');
@@ -92,7 +92,7 @@ describe('createRouter', () => {
         [a.id, fakeModel(() => Promise.resolve(okResult('from-a')))],
         [b.id, fakeModel(() => Promise.resolve(okResult('from-b')))],
       ]);
-      const r = createRouter(baseDeps({ registry: buildRegistry([a, b]), models }));
+      const r = createRoutingModel(baseDeps({ registry: buildRegistry([a, b]), models }));
       const result = await r.doGenerate(callOptions());
       const part = result.content[0];
       expect(part?.type === 'text' && part.text).toBe('from-a');
@@ -106,7 +106,7 @@ describe('createRouter', () => {
         [b.id, fakeModel(() => Promise.resolve(okResult('from-b')))],
       ]);
       const health = createHealth();
-      const r = createRouter(baseDeps({ registry: buildRegistry([a, b]), models, health }));
+      const r = createRoutingModel(baseDeps({ registry: buildRegistry([a, b]), models, health }));
       const result = await r.doGenerate(callOptions());
       const part = result.content[0];
       expect(part?.type === 'text' && part.text).toBe('from-b');
@@ -121,7 +121,7 @@ describe('createRouter', () => {
         [a.id, fakeModel(() => Promise.reject(apiCallError(503)))],
         [b.id, fakeModel(() => Promise.reject(apiCallError(429)))],
       ]);
-      const r = createRouter(baseDeps({ registry: buildRegistry([a, b]), models }));
+      const r = createRoutingModel(baseDeps({ registry: buildRegistry([a, b]), models }));
       try {
         await r.doGenerate(callOptions());
         throw new Error('expected RouterError');
@@ -148,7 +148,7 @@ describe('createRouter', () => {
         [b.id, fakeModel(() => Promise.resolve(okResult('from-b')))],
       ]);
       const health = createHealth();
-      const r = createRouter(baseDeps({ registry: buildRegistry([a, b]), models, health }));
+      const r = createRoutingModel(baseDeps({ registry: buildRegistry([a, b]), models, health }));
       await r.doGenerate(callOptions());
       expect(health.isHealthy(a.id, tenMinutes - 1)).toBe(false);
       expect(health.isHealthy(a.id, tenMinutes + 1)).toBe(true);
@@ -159,7 +159,7 @@ describe('createRouter', () => {
       const abortError = new DOMException('aborted', 'AbortError');
       const models = new Map<ModelId, LanguageModelV4>([[a.id, fakeModel(() => Promise.reject(abortError))]]);
       const health = createHealth();
-      const r = createRouter(baseDeps({ registry: buildRegistry([a]), models, health }));
+      const r = createRoutingModel(baseDeps({ registry: buildRegistry([a]), models, health }));
       try {
         await r.doGenerate(callOptions());
         throw new Error('expected AbortError');
@@ -194,7 +194,7 @@ describe('createRouter', () => {
         ],
       ]);
       const health = createHealth();
-      const router = createRouter(baseDeps({ registry: buildRegistry([a, b]), models, health }));
+      const router = createRoutingModel(baseDeps({ registry: buildRegistry([a, b]), models, health }));
       return { a, b, calls, health, router };
     };
 
@@ -286,7 +286,7 @@ describe('createRouter', () => {
       const events = createEvents();
       const log: AttemptEvent[] = [];
       events.on('attempt', (e) => log.push(e));
-      const router = createRouter(baseDeps({ registry: buildRegistry([a, b]), models, health, events }));
+      const router = createRoutingModel(baseDeps({ registry: buildRegistry([a, b]), models, health, events }));
       return { a, b, calls, health, log, router };
     };
 
@@ -393,7 +393,7 @@ describe('createRouter', () => {
         [b.id, fakeModel(() => Promise.resolve(finished('error', 'overloaded')))],
       ]);
       const e = await rejected(
-        createRouter(baseDeps({ registry: buildRegistry([a, b]), models })).doGenerate(callOptions()),
+        createRoutingModel(baseDeps({ registry: buildRegistry([a, b]), models })).doGenerate(callOptions()),
       );
       expect(e).toBeInstanceOf(RouterError);
       if (!(e instanceof RouterError)) return;
@@ -439,7 +439,7 @@ describe('createRouter', () => {
   describe('eligibility', () => {
     it('throws RouterError no-eligible-candidates when filters exclude all', async () => {
       const a = entry('anthropic/a', { frontier: true });
-      const r = createRouter(
+      const r = createRoutingModel(
         baseDeps({
           registry: buildRegistry([a]),
           config: { privacy: 'any', costCeiling: 'standard' },
@@ -464,7 +464,7 @@ describe('createRouter', () => {
         [a.id, fakeModel(() => Promise.resolve(okResult('a')))],
         [b.id, fakeModel(() => Promise.resolve(okResult('b')))],
       ]);
-      const r = createRouter(baseDeps({ registry: buildRegistry([a, b]), models }));
+      const r = createRoutingModel(baseDeps({ registry: buildRegistry([a, b]), models }));
       const opts: LanguageModelV4CallOptions = {
         ...callOptions(),
         tools: [{ type: 'function', name: 'noop', inputSchema: { type: 'object' } }],
@@ -485,7 +485,7 @@ describe('createRouter', () => {
         [a.id, fakeModel(() => Promise.resolve(okResult('a')))],
         [b.id, fakeModel(() => Promise.resolve(okResult('b')))],
       ]);
-      const r = createRouter(baseDeps({ registry: buildRegistry([a, b]), models, health }));
+      const r = createRoutingModel(baseDeps({ registry: buildRegistry([a, b]), models, health }));
       const result = await r.doGenerate(callOptions());
       const part = result.content[0];
       expect(part?.type === 'text' && part.text).toBe('b');
@@ -500,7 +500,7 @@ describe('createRouter', () => {
         [a.id, fakeModel(() => Promise.resolve(okResult('a')))],
         [b.id, fakeModel(() => Promise.resolve(okResult('b')))],
       ]);
-      const r = createRouter(
+      const r = createRoutingModel(
         baseDeps({
           registry: buildRegistry([a, b]),
           models,
@@ -517,7 +517,7 @@ describe('createRouter', () => {
       const health = createHealth();
       health.mark(a.id, 'auth', 0);
       const models = new Map<ModelId, LanguageModelV4>([[a.id, fakeModel(() => Promise.reject(apiCallError(429)))]]);
-      const r = createRouter(
+      const r = createRoutingModel(
         baseDeps({
           registry: buildRegistry([a]),
           models,
@@ -538,7 +538,7 @@ describe('createRouter', () => {
 
   describe('doStream', () => {
     it('throws "not implemented" until S1.7 lands', async () => {
-      const r = createRouter(baseDeps({ registry: buildRegistry([entry('anthropic/x')]) }));
+      const r = createRoutingModel(baseDeps({ registry: buildRegistry([entry('anthropic/x')]) }));
       await expect(r.doStream(callOptions())).rejects.toThrow();
     });
   });
@@ -574,7 +574,7 @@ describe('createRouter', () => {
         },
       };
 
-      const r = createRouter(
+      const r = createRoutingModel(
         baseDeps({
           registry: buildRegistry([small, tiny]),
           // Trigger longContext: 33k-char prompt → > LONG_CONTEXT_CHARS.
@@ -619,7 +619,7 @@ describe('createRouter', () => {
         transformersJs: false,
         promptApi: false,
       };
-      const r = createRouter(
+      const r = createRoutingModel(
         baseDeps({
           registry: buildRegistry([webllmEntry]),
           models,
@@ -659,7 +659,7 @@ describe('createRouter', () => {
         transformersJs: false,
         promptApi: false,
       };
-      const r = createRouter(
+      const r = createRoutingModel(
         baseDeps({
           registry: buildRegistry([cached, uncached]),
           models,
@@ -723,7 +723,7 @@ describe('createRouter', () => {
         cloud.id,
         fakeModel(() => Promise.resolve(okResult('cloud'))),
       );
-      return createRouter(
+      return createRoutingModel(
         baseDeps({
           registry: buildRegistry([tjsTight, cloud]),
           models,
@@ -784,7 +784,7 @@ describe('createRouter', () => {
         cloud.id,
         fakeModel(() => Promise.resolve(okResult('cloud'))),
       );
-      return createRouter(
+      return createRoutingModel(
         baseDeps({
           registry: buildRegistry([webllmLike, cloud]),
           models,

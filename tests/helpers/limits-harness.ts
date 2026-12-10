@@ -8,7 +8,7 @@ import type { AvailabilitySnapshot } from '../../src/availability';
 import { createEvents, type EventMap } from '../../src/events';
 import { createHealth, createSlowMarks, type Health, type SlowMarks } from '../../src/health';
 import type { Registry, RegistryEntry } from '../../src/registry';
-import { createRouter, type RouterConfig, type RouterDeps } from '../../src/router';
+import { createRoutingModel, type RouterConfig, type RouterDeps } from '../../src/router';
 import type { ModelId } from '../../src/types/branded';
 import { createFakeClock, type FakeClock, settle } from './fake-clock';
 import { createFakeEngine, type FakeEngine } from './fake-engine';
@@ -164,7 +164,7 @@ export const harness = (
       return model;
     },
   };
-  const router = createRouter(deps);
+  const router = createRoutingModel(deps);
   return {
     router,
     deps,

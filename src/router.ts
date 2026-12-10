@@ -157,7 +157,7 @@ export interface RouterDeps {
   cold?(entry: RegistryEntry): boolean;
 }
 
-export function createRouter(deps: RouterDeps): LanguageModelV4 {
+export function createRoutingModel(deps: RouterDeps): LanguageModelV4 {
   return {
     specificationVersion: 'v4',
     provider: 'local-first-ai',

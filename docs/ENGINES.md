@@ -605,7 +605,7 @@ tests/router.test.ts
 tests/schemas.test.ts
 ```
 
-B. Test files that call `canLoad`, `isAvailable`, `pickPrepTargets`, `createRouter`, `resolveConfig` or `probeBrowser` (T4 signatures):
+B. Test files that call `canLoad`, `isAvailable`, `pickPrepTargets`, `createRoutingModel`, `resolveConfig` or `probeBrowser` (T4 signatures):
 
 ```
 tests/ai-sdk-runtime.test.ts

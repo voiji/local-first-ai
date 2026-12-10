@@ -20,7 +20,7 @@ import { DEFAULT_MIN_LOCAL_QUALITY } from '../src/pipeline/constants';
 import { diagnoseEligibility, filterEligible, isBelowLocalFloor, type PolicyConfig } from '../src/pipeline/policy';
 import { pickPrepTargets } from '../src/prep-targets';
 import type { Registry, RegistryEntry } from '../src/registry';
-import { createRouter, pickCandidates, type RouterDeps } from '../src/router';
+import { createRoutingModel, pickCandidates, type RouterDeps } from '../src/router';
 import type { ModelId } from '../src/types/branded';
 import { arbitraryAvailabilityWithCache, arbitraryEntry } from './arbitraries';
 import { untilEvent, untilSignal } from './helpers/await-signal';
@@ -327,7 +327,7 @@ describe('the floor in the router', () => {
     const events = createEvents();
     const mismatches: CapabilityMismatchEvent[] = [];
     events.on('capability-mismatch', (e) => mismatches.push(e));
-    const router = createRouter(
+    const router = createRoutingModel(
       deps({
         registry: buildRegistry([weak, c]),
         availability: cached(weak),
@@ -364,7 +364,7 @@ describe('the floor in the router', () => {
     const events = createEvents();
     const mismatches: CapabilityMismatchEvent[] = [];
     events.on('capability-mismatch', (e) => mismatches.push(e));
-    const router = createRouter(
+    const router = createRoutingModel(
       deps({
         registry: buildRegistry([weak, c]),
         availability: cached(weak),
@@ -386,7 +386,7 @@ describe('the floor in the router', () => {
     const events = createEvents();
     const mismatches: CapabilityMismatchEvent[] = [];
     events.on('capability-mismatch', (e) => mismatches.push(e));
-    const router = createRouter(
+    const router = createRoutingModel(
       deps({
         registry: buildRegistry([weak, c]),
         availability: cached(weak),
@@ -408,7 +408,7 @@ describe('the floor in the router', () => {
     const events = createEvents();
     const mismatches: CapabilityMismatchEvent[] = [];
     events.on('capability-mismatch', (e) => mismatches.push(e));
-    const router = createRouter(
+    const router = createRoutingModel(
       deps({
         registry: buildRegistry([c, frontier]),
         events,
@@ -435,7 +435,7 @@ describe('the floor in the router', () => {
     for (const path of ['doGenerate', 'doStream'] as const) {
       it(`${path}: the cloud in a cooldown and one local model below the floor`, async () => {
         // No `events`: the message does not depend on a subscriber.
-        const router = createRouter(
+        const router = createRoutingModel(
           deps({
             registry: buildRegistry([weak, c]),
             availability: cached(weak),
@@ -454,7 +454,7 @@ describe('the floor in the router', () => {
 
       it(`${path}: the cloud fails and two local models are below the floor`, async () => {
         const weaker = local('webllm/weaker', 0.1);
-        const router = createRouter(
+        const router = createRoutingModel(
           deps({
             registry: buildRegistry([weak, weaker, strong, c]),
             availability: cached(weak, weaker),
@@ -476,7 +476,7 @@ describe('the floor in the router', () => {
 
       it(`${path}: with no local model held back, the message is as it was`, async () => {
         // The floor is off, so the weak model is tried too.
-        const off = createRouter(
+        const off = createRoutingModel(
           deps({
             registry: buildRegistry([weak, c]),
             availability: cached(weak),
@@ -489,7 +489,7 @@ describe('the floor in the router', () => {
         );
 
         // The floor is on and no local model is below it.
-        const none = createRouter(
+        const none = createRoutingModel(
           deps({
             registry: buildRegistry([strong, c]),
             availability: cached(strong),
@@ -501,7 +501,7 @@ describe('the floor in the router', () => {
         );
 
         // No cloud model is eligible, so the floor holds nothing back.
-        const localOnly = createRouter(
+        const localOnly = createRoutingModel(
           deps({
             registry: buildRegistry([weak]),
             availability: cached(weak),
@@ -514,7 +514,7 @@ describe('the floor in the router', () => {
       });
 
       it(`${path}: a pinned call that fails does not name the floor`, async () => {
-        const router = createRouter(
+        const router = createRoutingModel(
           deps({
             registry: buildRegistry([weak, c]),
             availability: cached(weak),
@@ -533,7 +533,7 @@ describe('the floor in the router', () => {
     const events = createEvents();
     const mismatches: CapabilityMismatchEvent[] = [];
     events.on('capability-mismatch', (e) => mismatches.push(e));
-    const router = createRouter(
+    const router = createRoutingModel(
       deps({
         config: { privacy: 'any', costCeiling: 'standard', minLocalQuality: 0.5, pin: c.id },
         events,
@@ -554,7 +554,7 @@ describe('the floor in the router', () => {
     const events = createEvents();
     const mismatches: CapabilityMismatchEvent[] = [];
     events.on('capability-mismatch', (e) => mismatches.push(e));
-    const router = createRouter(
+    const router = createRoutingModel(
       deps({
         registry: buildRegistry([good, c]),
         availability: cached(good),

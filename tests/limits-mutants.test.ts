@@ -3,7 +3,7 @@ import type { LanguageModelV4GenerateResult, LanguageModelV4StreamPart, Language
 import { engineCallsOf } from '../src/adapters/serial-model';
 import type { AvailabilitySnapshot } from '../src/availability';
 import { FailedFinishError } from '../src/errors';
-import { createRouter } from '../src/router';
+import { createRoutingModel } from '../src/router';
 import { resultOfParts } from '../src/streaming';
 import { settle } from './helpers/fake-clock';
 import { createFakeEngine, type FakeCall, type FakeEngine } from './helpers/fake-engine';
@@ -983,7 +983,7 @@ describe('two models of one engine share the start of a generation that shows no
       more: [{ entry: SECOND_MODEL, model: b.model }],
     });
     // A router of the same page that holds the second model and the cloud model.
-    const other = createRouter({ ...h.deps, registry: registryOf([SECOND_MODEL, CLOUD]) });
+    const other = createRoutingModel({ ...h.deps, registry: registryOf([SECOND_MODEL, CLOUD]) });
     // The generation of the first model begins now and never ends.
     void h.router.doGenerate(call());
     await settle();

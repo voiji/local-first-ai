@@ -17,7 +17,7 @@ import { createHealth, createSlowMarks } from '../src/health';
 import { moveOf, slowLast } from '../src/pipeline/ranking';
 import { warmUpLoader } from '../src/prep-trigger';
 import type { RegistryEntry } from '../src/registry';
-import { createRouter, estimateTokens, LOCAL_SPEED_MIN_TOKENS, routerFailure } from '../src/router';
+import { createRoutingModel, estimateTokens, LOCAL_SPEED_MIN_TOKENS, routerFailure } from '../src/router';
 import { resultOfParts } from '../src/streaming';
 import { settle } from './helpers/fake-clock';
 import { createFakeEngine, type FakeEngine } from './helpers/fake-engine';
@@ -397,7 +397,7 @@ describe('step B: the stall limit', () => {
       doGenerate: () => new Promise(() => undefined),
       doStream: () => new Promise(() => undefined),
     };
-    const router = createRouter({
+    const router = createRoutingModel({
       local: ALL_ENGINES,
       registry: registryOf([CLOUD]),
       health: createHealth(),
@@ -541,7 +541,7 @@ describe('step B: the engine of an abandoned call', () => {
     await Promise.all([h.router.doGenerate(call()), h.clock.advance(MINUTE)]);
     h.stalls.length = 0;
     h.attempts.length = 0;
-    const pinned = createRouter({ ...h.deps, config: { ...h.deps.config, pin: LOCAL.id } });
+    const pinned = createRoutingModel({ ...h.deps, config: { ...h.deps.config, pin: LOCAL.id } });
     const pending = pinned.doGenerate(call());
     await h.clock.advance(MINUTE);
     expect(await stateOf(pending)).toBe('pending');
@@ -1517,7 +1517,7 @@ describe('review round three', () => {
     });
     const serves = (e: RegistryEntry, at: AvailabilitySnapshot): boolean =>
       adapter.isEntryAvailable(e, at) || adapter.canLoadEntry(e, at);
-    const router = createRouter({ ...h.deps, canServe: serves });
+    const router = createRoutingModel({ ...h.deps, canServe: serves });
 
     const pending = router.doGenerate(call());
     await settle();

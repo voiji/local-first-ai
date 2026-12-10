@@ -24,7 +24,7 @@ import {
 import { type AttemptEvent, createEvents } from '../src/events';
 import { createHealth, type SerializedHealth } from '../src/health';
 import type { Registry, RegistryEntry } from '../src/registry';
-import { createRouter } from '../src/router';
+import { createRoutingModel } from '../src/router';
 import { ALL_ENGINES } from './helpers/local-engines';
 import { entry } from './helpers/registry-entry';
 
@@ -110,7 +110,7 @@ function routerWith(reason: unknown, next: LanguageModelV4) {
   const events = createEvents();
   const attempts: AttemptEvent[] = [];
   events.on('attempt', (e) => attempts.push(e));
-  const router = createRouter({
+  const router = createRoutingModel({
     local: ALL_ENGINES,
     registry,
     health,

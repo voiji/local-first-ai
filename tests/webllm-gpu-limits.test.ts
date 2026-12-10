@@ -6,7 +6,7 @@ import { createHealth } from '../src/health';
 import { pickPrepTargets } from '../src/prep-targets';
 import { type DeviceCapabilities, probeDevice, WEBLLM_GPU_REQUIREMENTS } from '../src/probes/device';
 import type { Registry, RegistryEntry } from '../src/registry';
-import { createRouter, pickCandidates, type RouterDeps } from '../src/router';
+import { createRoutingModel, pickCandidates, type RouterDeps } from '../src/router';
 import { ALL_ENGINES, webllmAdapter } from './helpers/local-engines';
 import { entry } from './helpers/registry-entry';
 
@@ -189,7 +189,7 @@ describe('the router with a blocked adapter', () => {
 
   it('with WebLLM only, the call fails with an error that names the limit, the required and the actual value', async () => {
     resolved.length = 0;
-    const router = createRouter(deps([small]));
+    const router = createRoutingModel(deps([small]));
     let caught: unknown;
     try {
       await router.doGenerate(callOptions());
@@ -210,7 +210,7 @@ describe('the router with a blocked adapter', () => {
 
   it('the same router on an unblocked adapter attempts the WebLLM model', async () => {
     resolved.length = 0;
-    const router = createRouter(deps([small], { availability: snapshot(roomy) }));
+    const router = createRoutingModel(deps([small], { availability: snapshot(roomy) }));
     await router.doGenerate(callOptions());
     expect(resolved).toEqual([small.id]);
   });
@@ -219,7 +219,7 @@ describe('the router with a blocked adapter', () => {
     resolved.length = 0;
     const d = deps([small, cloud]);
     expect(pickCandidates(d, callOptions()).map((e) => e.id)).toEqual([cloud.id]);
-    const result = await createRouter(d).doGenerate(callOptions());
+    const result = await createRoutingModel(d).doGenerate(callOptions());
     expect(result.content).toEqual([{ type: 'text', text: `from ${cloud.id}` }]);
     expect(resolved).toEqual([cloud.id]);
   });
@@ -230,7 +230,7 @@ describe('the router with a blocked adapter', () => {
     });
     let message = '';
     try {
-      await createRouter(d).doGenerate(callOptions());
+      await createRoutingModel(d).doGenerate(callOptions());
     } catch (err) {
       message = err instanceof Error ? err.message : '';
     }
@@ -255,7 +255,7 @@ describe('the router with a blocked adapter', () => {
     };
     let message = 'not thrown';
     try {
-      await createRouter(d).doGenerate(imageCall);
+      await createRoutingModel(d).doGenerate(imageCall);
     } catch (err) {
       message = err instanceof Error ? err.message : '';
     }
@@ -269,7 +269,7 @@ describe('the router with a blocked adapter', () => {
     });
     let message = '';
     try {
-      await createRouter(d).doGenerate(callOptions());
+      await createRoutingModel(d).doGenerate(callOptions());
     } catch (err) {
       message = err instanceof Error ? err.message : '';
     }
