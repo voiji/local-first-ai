@@ -10,12 +10,13 @@ Stryker on `src/index.ts` alone, with the configuration of `stryker.config.json`
 |---|---|---|---|---|
 | before | `0c3598f` | 641 | 584 | 57 |
 | after | `3e78289` | 638 | 587 | 51 |
+| final | `993bf56` | 630 | 582 | 48 |
 
-Six of the eight survivors are gone. No new survivor came in. The comparison is by mutator and source text, not by line number. The target was 49 or less. The count is 51, because survivors 5 and 6 stay. Their guards are on paths that the router cannot reach, and this lane found no change inside its allowlist that removes them and reads well. The section "Board changes owed" names the fix for each.
+Six of the eight survivors are gone. No new survivor came in. The comparison is by mutator and source text, not by line number. The target was 49 or less. At `3e78289` the count was 51. Commit `993bf56` makes `recompute` return the entry it chose, so `refresh` needs no second lookup by id. That removed the guard at base line 1116 and its two survivors, and one more, so the final count is 48. The orchestrator wrote the final row from the report of that run (the Stryker JSON report that this run wrote in the lane at 11:24, which is not committed). Survivors 5 and 6 stay. Their guards are on paths that the router cannot reach. They are equivalent mutants, and the ratchet counts them.
 
 The baseline (`scripts/mutation-baseline.json`) records 49 for `src/index.ts`. This lane did not write the baseline.
 
-`bun run ci` at `3e78289` exited 0. Biome checked 261 files, and tsgo passed for `src/` and `examples/`. 1976 tests passed and 0 failed, across 99 files with 27548 `expect()` calls. The build succeeded.
+`bun run ci` at `993bf56` exited 0, with 1976 tests passed and 0 failed across 99 files. At `3e78289` it also exited 0. Biome checked 261 files, and tsgo passed for `src/` and `examples/`. 1976 tests passed and 0 failed, across 99 files with 27548 `expect()` calls. The build succeeded.
 
 ## Each survivor
 
@@ -59,8 +60,7 @@ No other file changed. `reports/` and `scripts/mutation-baseline.json` are not c
 
 ## Board changes owed
 
-This lane writes no board row. Three candidates for the orchestrator:
+None. The final count (48) is under the baseline (49), so the ratchet holds. Survivors 5 and 6 are equivalent mutants with no effect on behavior, so they are no board row. Two refactors would remove them, and a person can make either one when the code there changes for another reason:
 
-1. The ratchet: the next full `bun run mutation` on main will count 51 for `src/index.ts` against a baseline of 49, unless rows 2 and 3 below land first. The orchestrator raises the baseline with this report as the reason, or kills two more. Default on silence: the `mutation-score` gate reports RATCHET BROKEN at the next stamped full run. If that default is wrong, the cost is: a red gate on main with no row that explains it.
-2. Survivor 5 (line 977). Move `isOff` to `src/availability.ts` as `isOff(entry, av, local)`, beside `canLoad` and `isAvailable`, so that it uses `engineOf`. There, a missing engine is a branch that a unit test can reach. Condition: `gone:src/index.ts|localEngines\.get\(e\.provider\)\?\.isOff`. Default on silence: one equivalent survivor stays in the count. If that default is wrong, the cost is: none to behavior, one in the ratchet.
-3. Survivor 6 (line 1135), and the same pattern at lines 1081 and 1116. If `current` carries its registry entry, `refresh` and `moveToward` need no lookup by id. That change touches every `current.set`. Condition: `gone:src/index.ts|keptEntry === undefined`. Default on silence: three equivalent survivors stay. If that default is wrong, the cost is: none to behavior, three in the ratchet.
+- Survivor 5 (line 975): move `isOff` to `src/availability.ts` beside `canLoad` and `isAvailable`, so that it uses `engineOf`.
+- Survivor 6 (line 1138) and the guard at line 1085: let `current` carry its registry entry, so that `refresh` and `moveToward` need no lookup by id.
