@@ -107,7 +107,7 @@ The public factory `aiRouter()` becomes `createRouter()`, and `AiRouterOptions` 
 
 ### Seam scan
 
-- `src/router.ts` already exported an internal `createRouter(deps: RouterDeps)`. `src/index.ts` and 19 test files and helpers called it, and `docs/ENGINES.md:608` named it. It is not part of the public surface. Commit 1 renames it to `createRoutingModel`, before the public factory takes the name.
+- `src/router.ts` already exported an internal `createRouter(deps: RouterDeps)`. `src/index.ts` called it. 18 files under `tests/` named it: 17 call it, and `tests/index-limits.test.ts` names it in a comment only. `docs/ENGINES.md:608` named it too. It is not part of the public surface. Commit 1 renames it to `createRoutingModel`, before the public factory takes the name.
 - Before the rename, no file held `RouterOptions` (other than inside `AiRouterOptions`), `RouterModule`, `ROUTER_OPTION_`, `__routerError` or `createRoutingModel`. So no new name collides with an old one.
 - The old names occur as six tokens only: `aiRouter`, `AiRouterOptions`, `__aiRouterError`, `AiRouterModule`, `AI_ROUTER_OPTION_KEYS` and `AI_ROUTER_OPTION_ENTRIES`. One replace rule by word boundary covers them.
 - `tests/examples-model-ids.test.ts:126` has `aiRouter(` in the input of an assertion. Its usage rule matches `pin:`, not the name of the factory. So the renamed input gives the same result.
@@ -120,12 +120,13 @@ The public factory `aiRouter()` becomes `createRouter()`, and `AiRouterOptions` 
 3. `2bfa633` docs: `README.md`, `CHANGELOG.md`, `docs/DESIGN.md`, `docs/DEPLOYMENT.md`, `docs/ENGINES.md`, `docs/LADDER.md` and `docs/ANTIPATTERNS.md`. The CHANGELOG entry of part 1 said that the factory keeps its name. It now says that `aiRouter()` is now `createRouter()` and `AiRouterOptions` is now `RouterOptions`, with no alias. 7 files.
 4. Later commits change only this report.
 
-Proof that commit 2 changes only the names: I copied the 73 files at `c664a6c` and at `5797dc2`. I mapped the new names back to the old names in the `5797dc2` copies, and I formatted both copies with biome. Then `diff -r` showed differences in 10 files, and no others:
+Proof that commit 2 changes only the names: for each of the 73 files, I took the text at `c664a6c` and the text at `5797dc2` from git. In the `5797dc2` text, I mapped the new names back to the old names. Then I compared the two texts:
 
-- In 7 files, biome sorted the imports again, because `createRouter` sorts after other names where `aiRouter` sorted first.
-- In 5 files, the longer name pushed a line over the width, and biome wrapped it. With the whitespace and the commas removed, the characters of each of these 5 files are the same before and after.
+- 63 files are equal, byte for byte.
+- 3 files (`scripts/measure/nano-eval.ts`, `tests/examples.test.ts`, `tests/interactions.test.ts`) are equal after I removed all whitespace and commas. Biome wrapped lines that the longer name pushed over the width.
+- 7 files are equal after I sorted the names inside each `import { ... }` and removed all whitespace and commas. Biome sorted the imports again, because `createRouter` sorts in a different place than `aiRouter`. Two of these files also have a wrapped line. The 7 files are `scripts/handover/page.ts`, `tests/contract.test.ts`, `tests/index-control.test.ts`, `tests/index-limits.test.ts`, `tests/index-options.test.ts`, `tests/local-floor.test.ts` and `tests/nano-warm.test.ts`.
 
-Two files have both kinds. No test assertion changed unless it contained a renamed name. `describe` and `it` titles that named `aiRouter` now name `createRouter`.
+The comparison ignores commas, so it does not see a comma that moved. When biome wraps a line, it adds a trailing comma. This check cannot tell that comma apart from other comma changes. No test assertion changed unless it contained a renamed name. `describe` and `it` titles that named `aiRouter` now name `createRouter`.
 
 ### Unclear sites of part 2
 
@@ -136,23 +137,26 @@ Two files have both kinds. No test assertion changed unless it contained a renam
 
 ### Remaining hits of part 2
 
-`grep -rIn "aiRouter\|AiRouter\|AI_ROUTER"` at `2bfa633`, before this section:
+`grep -rIn "aiRouter\|AiRouter\|AI_ROUTER"` at `2f0f148`:
 
 | Place | Lines | Files |
 |---|---|---|
-| Maintained files: `CHANGELOG.md:18`, the sentence that names the old names, as the brief asks | 1 | 1 |
+| `CHANGELOG.md:18`, the sentence that names the old names, as item 7 of the brief asks | 1 | 1 |
 | `docs/board.jsonl` (bd snapshot, owed below) | 3 | 1 |
-| `docs/lanes/*.md` (frozen lane reports, with 3 lines of this report) | 86 | 22 |
+| `docs/lanes/rename.md`, this report, which names the old names | 15 | 1 |
+| `docs/lanes/*.md` other than this report (frozen lane reports) | 83 | 21 |
 | `docs/specs/` (`2026-12-04-curated-ladder-plan.md:93`) | 1 | 1 |
 | `docs/reviews/` | 0 | 0 |
 | `.archive/` | 0 | 0 |
 | `scripts/handover/*.jsonl` | 0 | 0 |
 
-This section adds its own lines to the `docs/lanes/` count, because it names the old names.
+No other tracked file hits. The commit that adds this table changes the count of this report.
+
+Three frozen lane reports (`call-time-limit.md`, `load-proof-tests.md` and `router-wiring-tests.md`) name `createRouter` and mean the internal function, which is now `createRoutingModel`. They stay as they are.
 
 ### Verification of part 2
 
-- `bun run ci` at `2bfa633`: exit 0. Lint checked 270 files with no fix. `tsgo` and `tsgo` of `examples/` passed. The tests gave 2021 pass and 0 fail across 100 files. The build passed. `check:bundlers` gave 6 `ok` rows: plain esbuild, esbuild `--splitting` and `vite build` each passed and took `local-first-ai` from `dist/` (6 files). After the build, `dist/index.d.ts` names `createRouter` 7 times, and no file of `dist/` names an old name.
+- `bun run ci` at `2bfa633`: exit 0. Lint checked 270 files with no fix. `tsgo` and `tsgo` of `examples/` passed. The tests gave 2021 pass and 0 fail across 100 files. The build passed. `check:bundlers` gave 6 `ok` rows: plain esbuild, esbuild `--splitting` and `vite build` each passed and took `local-first-ai` from `dist/` (6 files). After the build, `dist/index.d.ts` names `createRouter` 7 times. After the sweep, `grep -rIl "aiRouter\|AiRouter\|AI_ROUTER" dist playwright-dist` finds no file.
 - `bash scripts/clean-install-test.sh` at `2bfa633`: exit 0. It packed `local-first-ai-1.0.0.tgz` and bundled `app.js`, `app-registry.js` and `app-svelte.js` with bun and esbuild. `app.js` imports `createRouter`. The bundle of `local-first-ai/webllm` with no WebLLM package failed as it must. It found 9 `.d.ts` files with no engine import, and printed `named failure: local-first-ai: local engine 'webllm' cannot run, ...`.
 - `E2E_PORT=3247 bash scripts/e2e-full.sh` at `2bfa633`: 15 passed, 0 failed, 8 skipped. The baseline allows 0 failed. The passed cases include "createRouter() constructs in browser with every local engine passed" and "createRouter() in the browser refuses the old local: true by name". Every passed case waits on `window.createRouter` or `window.__routerError`. The 8 skipped cases are the same as in part 1: 7 need `LOCAL_MODEL=1` and 1 needs `DOGFOOD=1`.
 - Not run: the renamed reads of `window.createRouter` in the 7 skipped cases, and the scripts `scripts/measure/nano-eval.ts`, `scripts/measure/page-entry.ts` and `scripts/handover/page.ts`. `tsgo` checked their types (they are in `tsconfig.json` `include`), and no run used them.
@@ -169,4 +173,4 @@ This section adds its own lines to the `docs/lanes/` count, because it names the
 This lane writes no board row.
 
 - New row: the consumer `~/my-dev/apps/domain-finder/domain-checker` depends on this package through `file:../../smart-llm` and can import `'ai-router'` and `aiRouter`. Default: the owner's test after the merge (bd memory `release-1-0-decisions`) finds it. Cost: that test fails at the import, not at the behavior it tests. Condition: `human`.
-- Edit the text of rows `ai-router-0yv`, `ai-router-6u7` and `ai-router-amy`: `aiRouter` becomes `createRouter`. Then `node scripts/board-sync.mjs --write` writes `docs/board.jsonl` again. Default: the rows name a factory that no longer exists. Cost: a reader searches the code for `aiRouter` and finds nothing.
+- Edit the text of rows `ai-router-0yv`, `ai-router-6u7` and `ai-router-amy`: `aiRouter` becomes `createRouter`. Then `node scripts/board-sync.mjs --write` writes `docs/board.jsonl` again. Default: the rows name a factory that no longer exists. Cost: a reader searches the code for `aiRouter` and finds nothing. Condition: `gone:docs/board.jsonl|aiRouter`.
