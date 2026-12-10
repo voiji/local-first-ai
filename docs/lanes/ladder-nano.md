@@ -498,7 +498,7 @@ New file: `tests/current-off-engine.test.ts` (4 cases), with the real `createWeb
 
 - `ai-router-n1m`, one `upgrade` per control, now also fires on the return of the built-in model and on any upgrade that a read after an attempt finds. -> dismissed: owed under ## Board changes owed (docs/lanes/ladder-nano.md)
 - `with()` children are never unsubscribed, so the cost per attempt grows with each child. -> dismissed: owed under ## Board changes owed (docs/lanes/ladder-nano.md)
-- `LocalEngineShape` in `src/schemas.ts` does not check `isOff`. -> dismissed: owed under ## Board changes owed (docs/lanes/ladder-nano.md)
+- `LocalEngineShape` in `src/schemas.ts` does not check `isOff`. The parent added the line and a test. -> fixed: ee0e33a
 - A stall moved `control.current` and its end fired a false `upgrade`. -> fixed: src/index.ts "if (isEngineOff(keptEntry)) {"
 
 ### Board changes owed
@@ -507,4 +507,3 @@ No board row was written.
 
 - `ai-router-n1m` changes its text. Each control, the root and every `with()` child, fires its own `upgrade` on the emitter they share, at every read of the ranking: after an attempt, a health change, a slow mark and the end of a preparation. So a finished preparation, the return of the built-in model, and any other upgrade that a read finds, fire once for each control that is not pinned and whose policy keeps the new model. Every listener gets each event. Default and condition unchanged (`human`).
 - New row: `with()` children are never unsubscribed from the events of the router. Each attempt runs `recompute()` once per child, about 3.5 µs to 4 µs each, and a page that calls `with()` per request grows that cost without limit (about 4 ms per attempt after 1000 children). Default: children stay subscribed. Cost if wrong: a page that makes many children pays a growing cost per attempt and keeps the children in memory. Condition: `human`.
-- New row: `LocalEngineShape` in `src/schemas.ts` does not check `isOff`. Default: a hand-built engine without `isOff` passes the parse and fails at the first `refresh` that keeps its model. Cost if wrong: a late `TypeError` in place of a parse error. Condition: `human` (the grammar has no form for a line that appears).
