@@ -29,7 +29,7 @@ The npm package name is `local-first-ai`, not `ai-router`. No version was publis
 
 ## What changed
 
-Four commits on `lane/rename`:
+Commits 1 to 3 on `lane/rename` hold the rename. Every later commit changes only this report.
 
 1. `14877cb` rename: the package and its subpath imports are local-first-ai. This changes `package.json` `name`, `examples/**` with `examples/tsconfig.json` paths and `examples/bundlers/webllm`, `scripts/check-bundlers.mjs`, `scripts/check-engine-reach.mjs` and `scripts/clean-install-test.sh`. It also changes the source and test text that names an import path: `src/schemas.ts`, `src/config.ts`, `src/engines/*`, `src/adapters/types.ts`, `tests/check-engine-reach.test.ts`, `tests/examples-model-ids.test.ts`, `tests/local-wiring.test.ts` and `playwright/tests/smoke.pwtest.ts`. 36 files.
 2. `ab995cb` rename: runtime strings and the browser bundle say local-first-ai. This commit changes these strings:
@@ -42,9 +42,9 @@ Four commits on `lane/rename`:
 
    It also changes the tests that assert these strings, and `.drift-referents.json`. 44 files.
 3. `66e79a1` docs: the package is local-first-ai. This changes `README.md`, `CLAUDE.md`, `docs/DESIGN.md`, `docs/DEPLOYMENT.md`, `docs/LADDER.md`, `docs/ENGINES.md` and `docs/ANTIPATTERNS.md`. `CHANGELOG.md` gets the section "The package is now `local-first-ai`". 8 files.
-4. This report.
+4. `86501be` and later: this report only.
 
-Proof that commit 2 changes only the name: map `local-first-ai` back to `ai-router` in its added lines, and they equal its removed lines. That is 104 lines with an empty `diff`. `.drift-referents.json` is left out, because it gains a line. Before commits 1 and 2, I stashed the rest of the work. Then the staged half alone passed `bun run typecheck` and `bun test`, with 2021 pass and 0 fail each time.
+Proof that commit 2 changes only the name: map `local-first-ai` back to `ai-router` in its added lines, and they equal its removed lines. That is 104 lines with an empty `diff`. `.drift-referents.json` is left out, because it gains a line. The same check over every test file of the lane (`git diff -U0 6f43945 HEAD -- tests playwright playwright.config.ts`) finds one more kind of difference. In `tests/invalid-config-error.test.ts:48` and `tests/local-floor.test.ts:487`, the longer name pushed a line over the width limit, and the formatter wrapped it in two lines. The strings are the same. Before commits 1 and 2, I stashed the rest of the work. Then the staged half alone passed `bun run typecheck` and `bun test`, with 2021 pass and 0 fail each time.
 
 `AGENTS.md` and `LANES.md` do not name the package, so they do not change.
 
@@ -58,7 +58,7 @@ Proof that commit 2 changes only the name: map `local-first-ai` back to `ai-rout
 
 ## Remaining hits
 
-`grep -rIn "ai-router" --exclude-dir=node_modules --exclude-dir=.git --exclude-dir=.archive --exclude-dir=dist --exclude-dir=playwright-dist --exclude-dir=.beads .` after commit 3 gives 284 lines:
+`grep -rIn "ai-router" --exclude-dir=node_modules --exclude-dir=.git --exclude-dir=.archive --exclude-dir=dist --exclude-dir=playwright-dist --exclude-dir=.beads .` after commit 3 gives 284 lines. At the final commit it gives 301, because this report adds 17:
 
 | Class | Lines |
 |---|---|
@@ -78,18 +78,18 @@ Proof that commit 2 changes only the name: map `local-first-ai` back to `ai-rout
 - `bun run ci` at `66e79a1`: exit 0. It ran lint, `tsc`, `tsc` of `examples/`, 2021 tests pass and 0 fail across 100 files, the build, and `check:bundlers`. In `check:bundlers`, plain esbuild, esbuild `--splitting` and `vite build` each took `local-first-ai` from `dist/` (6 files).
 - `bun test tests/examples-model-ids.test.ts`: 8 pass, 0 fail.
 - `bash scripts/clean-install-test.sh` (not part of `ci` or the gates, run once because the rename changed 25 of its lines): exit 0. It packed `local-first-ai-1.0.0.tgz` and installed it. The browser bundles of `app.js`, `app-registry.js` and `app-svelte.js` passed with bun and esbuild. The bundle of `local-first-ai/webllm` with no WebLLM package failed as it must. The published types are 9 `.d.ts` files with no engine import. The run printed `named failure: local-first-ai: local engine 'webllm' cannot run, ...`.
-- `E2E_PORT=3247 bash scripts/e2e-full.sh` at `66e79a1`: 15 passed, 0 failed, 8 skipped. The baseline allows 0 failed. The 8 skipped cases need `LOCAL_MODEL=1` (real model downloads). The smoke cases load `playwright-dist/local-first-ai.js`, and the refusal of `local: true` names `local-first-ai/webllm`.
+- `E2E_PORT=3247 bash scripts/e2e-full.sh` at `66e79a1`: 15 passed, 0 failed, 8 skipped. The baseline allows 0 failed. Of the 8 skipped cases, 7 skip unless `LOCAL_MODEL=1` (real model downloads), and 1 (`dogfood.pwtest.ts`) skips unless `DOGFOOD=1`. The renamed `context.route('**/playwright-dist/local-first-ai.js')` globs are in `local-shared.pwtest.ts:808` and `local-instance.pwtest.ts:260`, and both of those cases were skipped. So no run exercised the two renamed globs. I did not run `LOCAL_MODEL=1`, because the brief does not ask for it. The smoke cases load `playwright-dist/local-first-ai.js`, and the refusal of `local: true` names `local-first-ai/webllm`.
 - `bun run gates`: see "Gates" below.
 
 ## Gates
 
-`E2E_PORT=3247 bun run gates` at `86501be` exited 1 after 17 s. The gate set stops at its first failing row. It ran 20 of 24 rows:
+`E2E_PORT=3247 bun run gates` exited 1 after 17 s to 18 s, with the same rows at each report-only commit. The gate set stops at its first failing row. It ran 20 of 24 rows:
 
 - 15 ok: dedupe-check, biome-check, slop-check, no-cast, ci-skips, e2e-discovery, e2e-freshness, hook-receipts, board-sync, parked-items, review-undone, lane-pending, type-laundering, baseline-commits and temp-dirs.
 - 4 skip, because each has nothing to hold: red-arms, breakpoints, mirrors and test-clones.
 - 1 FAIL: mutation-score. The baseline is from `a22aa49`, and 14 files in the mutation scope changed since then. The rename adds files to that list, but the row was stale before this lane (lane nano-warm, "Board changes owed"). The brief says not to run the full mutation run.
 
-The gate set did not reach type-check, test, build and bundlers. `bun run ci` at `66e79a1` ran the same four checks and passed. Commit 4 changes only this report. No stamp was written, so a push from the lane is refused until mutation-score passes.
+The gate set did not reach type-check, test, build and bundlers. `bun run ci` at `66e79a1` ran the same four checks and passed. The commits after `66e79a1` change only this report, and `e2e-freshness` stays ok at each of them. No stamp was written, so a push from the lane is refused until mutation-score passes.
 
 ## Deviations from the brief
 
