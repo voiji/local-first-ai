@@ -11,8 +11,10 @@
  *   1. Plain esbuild (`--bundle --platform=browser --format=esm`) fails on the
  *      Node module `url` when the installed `@mlc-ai/web-llm` holds the call
  *      `require('u' + 'rl')` (0.2.83 holds it, 0.2.84 and later do not), and
- *      passes when it does not. If a web-llm update removes the call, this
- *      check fails until the README and this check say so.
+ *      passes when it does not. Both branches print `ok`, because the README
+ *      item is scoped to 0.2.83. So a move of the lockfile to 0.2.84 or later
+ *      keeps this check green: it does not tell anyone that the README item
+ *      and the `--external:url` runs can go.
  *   2. esbuild with `--external:url`, with and without `--splitting`, passes,
  *      and the output imports `url` with no static `import`. The call that
  *      stays is `__require("url")`, behind `typeof document === 'undefined' &&

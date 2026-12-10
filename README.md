@@ -406,7 +406,7 @@ A failed model goes into a cooldown and is skipped for a short time. An abort fr
   npx esbuild app.ts --bundle --platform=browser --format=esm --splitting --outdir=out --external:url
   ```
 
-  The call stays in the bundle. It runs only where `document` and `location` are both absent, so a page and a Worker never reach it. Vite 8 needs no configuration: `vite build` replaces `url` with an empty module and prints a warning about it. On 2026-12-10, these pages answered a call in headless Google Chrome 158, from `webllm/SmolLM2-360M-Instruct-q4f16_1-MLC`, with no error in the console:
+  The call stays in the bundle. It runs only where `document` and `location` are both absent, so a page never reaches it. A Worker has `location` too, so the same is true there, but no Worker was run. Vite 8 needs no configuration: `vite build` replaces `url` with an empty module and prints a warning about it. On 2026-12-10, these pages answered a call in headless Google Chrome 158, from `webllm/SmolLM2-360M-Instruct-q4f16_1-MLC`, with no error in the console:
 
   - the esbuild command above with 0.2.83, with and without `--splitting`
   - plain esbuild with 0.2.89
