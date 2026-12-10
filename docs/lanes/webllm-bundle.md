@@ -271,11 +271,27 @@ The Qwen3.5 page makes one `generateText` call and one `streamText` call, so bot
 [79.7s console.log] [webllm-bundle] answered: webllm/Qwen3.5-0.8B-q4f16_1-MLC,webllm/Qwen3.5-0.8B-q4f16_1-MLC: Hello, hello, hello | A dark red is one color to name.
 ```
 
-Neither answer holds thinking text. The streamed call ended 58.5 s after the first answer, for an answer of eight words. The runner records no timing inside the call, so this report does not explain the gap. It was one run, and it was not repeated.
+Neither answer holds thinking text. The streamed call ended 58.5 s after the first answer, for an answer of eight words. A test of the final text cannot show whether the model thought during that time. So I added logs to the scratch page: the output tokens, the finish reason, the reasoning text, and the type and time of each part of the stream. Then I ran it twice more on the same profile, which held the model, so nothing downloaded:
+
+```
+== Qwen3.5 0.8B, warm profile, run 1
+[4.5s console.log] [webllm-bundle] generateText raw: "Hello!"
+[4.5s console.log] [webllm-bundle] generateText at 2702ms finish=stop usage={"inputTokens":29,"inputTokenDetails":{},"outputTokens":3,"outputTokenDetails":{},"totalTokens":32,"raw":{"total":32}} reasoning=null content=["text"]
+[4.9s console.log] [webllm-bundle] streamText raw: "Please wait for me to suggest a better word!"
+[4.9s console.log] [webllm-bundle] streamText first text-delta after 146ms, done after 437ms finish=stop usage={"inputTokenDetails":{},"outputTokenDetails":{},"raw":{}} parts={"start":1,"start-step":1,"text-start":1,"text-delta":10,"text-end":1,"finish-step":1,"finish":1} reasoning=null
+== Qwen3.5 0.8B, warm profile, run 2
+[3.6s console.log] [webllm-bundle] generateText raw: "Hello there!"
+[3.6s console.log] [webllm-bundle] generateText at 2245ms finish=stop usage={"inputTokens":29,"inputTokenDetails":{},"outputTokens":4,"outputTokenDetails":{},"totalTokens":33,"raw":{"total":33}} reasoning=null content=["text"]
+[3.8s console.log] [webllm-bundle] streamText raw: "Apple."
+[3.8s console.log] [webllm-bundle] streamText first text-delta after 105ms, done after 160ms finish=stop usage={"inputTokenDetails":{},"outputTokenDetails":{},"raw":{}} parts={"start":1,"start-step":1,"text-start":1,"text-delta":2,"text-end":1,"finish-step":1,"finish":1} reasoning=null
+```
+
+Both runs exited 0 with no console error, and each also logged its `router`, two `attempt ... ok=true` lines and its `answered` line. They show that thinking is off on both paths with 0.2.89. `generateText` produced 3 and 4 output tokens, and each finish reason is `stop`. The stream has only text parts, with no reasoning part. The streamed call ended after 437 ms and 160 ms, so the gap of 58.5 s did not repeat. It came only in the first run, with an empty profile, after the download. This report does not explain it. A second fact: `streamText` reports no token counts (`usage` is empty), and `generateText` does.
 
 ### Verification of round 2
 
 - `bun run ci` at `7b733ad`: exit 0. `biome` checked 263 files. Unit tests: 1973 pass, 0 fail, of 1973, in 99 files. `check-bundlers`: 6 of 6 lines `ok`.
+- `bun run ci` again at `cb922aa`, after the report commits: exit 0. `biome` checked 263 files. Unit tests: 1973 pass, 0 fail, of 1973, in 99 files. `check-bundlers`: 6 of 6 lines `ok`.
 - `bash scripts/e2e-full.sh` at `7b733ad`, port 3210, first run: 14 passed, 0 failed, 8 skipped, of 22. It wrote no stamp, because this report was being edited during the run and the tree was dirty.
 - `bash scripts/e2e-full.sh` at `6ca0b5f`, port 3210, on a clean tree: exit 0, 14 passed, 0 failed, 8 skipped, of 22. The stamp names `6ca0b5f`. The 8 skipped specs download a model and run only on request. None of the 14 loads the example or a Qwen3.5 model: "The pages in Chrome" of round 2 is the evidence for those.
 
@@ -301,7 +317,7 @@ Neither answer holds thinking text. The streamed call ended 58.5 s after the fir
 - `CLAUDE.md` describes `bun run ci` without the new check. -> dismissed: owed under ## Board changes owed (docs/lanes/webllm-bundle.md)
 - The Qwen3.5 peaks were measured with the model libraries of 0.2.83. -> dismissed: owed under ## Board changes owed (docs/lanes/webllm-bundle.md)
 - No Playwright spec loads the example. -> dismissed: a call needs a model download, a load with no call adds little to check-bundlers, and the manual check is in this report
-- The gap of 58.5 s in the streamed Qwen3.5 call is not explained. -> dismissed: one observation with no timing inside the call. The call answered correctly, and the peak row below measures the same model again
+- The gap of 58.5 s in the streamed Qwen3.5 call of the cold run is not explained. -> dismissed: owed under ## Board changes owed (docs/lanes/webllm-bundle.md)
 
 ## Board changes owed
 
@@ -314,3 +330,4 @@ This lane writes no board row.
 - New row, or a fix at the merge: the gate `mutation-score` is red on main (see "Needs a human"). `docs/board.jsonl` holds no row that names mutation. Condition: `gone:scripts/mutation-baseline.json|717cc4b`.
 - A fix at the merge: `CLAUDE.md` line 39 names the parts of `bun run ci` and leaves out `check:bundlers`. Condition: `gone:CLAUDE.md|tsc of examples/ \+ tests \+ build$`.
 - New row: measure the peaks of Qwen3.5 0.8B and 2B again with web-llm 0.2.89 and its `v0_2_87` model libraries. Default: 2884 MB and 4324 MB stay. Cost: medium-low (see "Needs a human"). Condition: `gone:docs/lanes/measure-peak.md|Engine: .@mlc-ai/web-llm. 0\.2\.83`.
+- New row: in the first run of the Qwen3.5 0.8B page, with an empty profile, the streamed second call ended 58.5 s after the first answer. Two runs with the model cached ended it in under 0.5 s, with thinking off. So the gap belongs to the first use of a profile, after the download, and it was seen once. Default: nobody looks, and a first user can wait about a minute for the second answer. Cost: medium-low. The answer is correct, only late, and only once per profile. Condition: `gone:docs/lanes/webllm-bundle.md|ended 58\.5 s after the first answer`.
