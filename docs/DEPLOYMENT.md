@@ -217,6 +217,8 @@ const r = aiRouter(
 
 The cloud answers the first call through the proxy. With a cloud provider configured, the quality floor applies: a local model below `minLocalQuality` does not serve and is not downloaded.
 
+In Google Chrome with its built-in model (Gemini Nano) on the device, the router warms that model up when it is made. The proxy answers until the warm-up ends, and then the built-in model answers the calls it can take. In one run on a Mac, the warm-up ended 24 s after the router was made (`docs/lanes/nano-warm.md`).
+
 With the default floor of 0.5 and the catalogs of today, a typical browser has no download target. No local model passes the floor and also fits the memory budget of the page. So nothing is downloaded there, and the proxy answers every call. If you lower the floor, a small local model downloads in the background, and later answers come from the device. `minLocalQuality: 0` turns the floor off. The cost: the answers of a small model can be poor. The README says what happens today.
 
 The floor reads policy and not health. If the proxy is down, a local model below the floor still does not serve, and the call fails.
