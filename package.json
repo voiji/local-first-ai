@@ -120,11 +120,13 @@
     "@types/bun": "^1.3.13",
     "@typescript/native-preview": "^7.0.0-dev.20260506.1",
     "ai": "^7.0.188",
+    "esbuild": "0.27.7",
     "fast-check": "^4.7.0",
     "lefthook": "^2.2.4",
     "oxlint": "^1.96.0",
     "tsup": "^8.5.1",
     "typescript": "^6.0.3",
+    "vite": "8.4.1",
     "vitest": "^5.1.2"
   },
   "dependencies": {
