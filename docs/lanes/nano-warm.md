@@ -4,7 +4,7 @@ Branch `lane/nano-warm`, base `993bf56`. Tracer tier. Work done on 2026-12-10.
 
 ## The finding
 
-In Google Chrome with Gemini Nano `available` and a cloud key, Nano answered call 1. Right after Chrome starts, that answer took 16 s to 21 s (`lane/handover:docs/lanes/handover.md`). Later Nano calls took about 3 s. Groq answered in 0.3 s.
+In Google Chrome with Gemini Nano `available` and a cloud key, Nano answered call 1. Right after Chrome starts, that answer took 16 s to 21 s (the report of the handover lane, merged to main). Later Nano calls took about 3 s. Groq answered in 0.3 s.
 
 ## The owner's decision (2026-12-10)
 
@@ -122,7 +122,7 @@ Two more runs of the `nano` case came later at `25fd99a`, with the same setup an
 | 2 | 370 ms | 431 ms | 29146 ms | 1241 ms | 2686 ms |
 | 3 | 765 ms | 809 ms | 28304 ms | 1270 ms | 3184 ms |
 
-In three runs, call 1 took 431 ms to 861 ms. The handover runs of `lane/handover:docs/lanes/handover.md` had no warm-up, and call 1 took 296 ms to 573 ms. The ranges overlap. Three runs are too few to show an effect of the warm-up on call 1. The margin to the 1 s check is about 140 ms in the slowest run.
+In three runs, call 1 took 431 ms to 861 ms. The handover runs (the report of the handover lane, merged to main) had no warm-up, and call 1 took 296 ms to 573 ms. The ranges overlap. Three runs are too few to show an effect of the warm-up on call 1. The margin to the 1 s check is about 140 ms in the slowest run.
 
 ## Deviations from the brief
 
