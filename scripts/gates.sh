@@ -90,7 +90,7 @@ fi
 if [ -n "$bd_warning" ]; then echo "$bd_warning" >&2; fi
 
 # Cheapest first, so a failure costs seconds rather than minutes.
-NAMES=(dedupe-check biome-check slop-check no-cast ci-skips e2e-discovery e2e-freshness red-arms hook-receipts board-sync parked-items review-undone lane-pending breakpoints mirrors test-clones type-laundering baseline-commits temp-dirs mutation-score type-check test build)
+NAMES=(dedupe-check biome-check slop-check no-cast ci-skips e2e-discovery e2e-freshness red-arms hook-receipts board-sync parked-items review-undone lane-pending breakpoints mirrors test-clones type-laundering baseline-commits temp-dirs mutation-score type-check test build bundlers)
 CMDS=(
 	"bun dedupe --check"
 	"bunx biome check"
@@ -115,6 +115,7 @@ CMDS=(
 	"bun run typecheck && bun run typecheck:examples"
 	"bun run test"
 	"bun run build"
+	"bun run check:bundlers"
 )
 
 # ── The CI skip list, and why it is asserted rather than trusted ────────────
