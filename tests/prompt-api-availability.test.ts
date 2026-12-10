@@ -5,7 +5,6 @@ import { createPromptApiAdapter } from '../src/adapters/prompt-api';
 import { getBuiltInModelState } from '../src/dom-glue';
 import { BuiltInModelNotReadyError, LocalEnginePackageError } from '../src/errors';
 import { anthropicEndpoint } from './helpers/anthropic-endpoint';
-import { promptApi } from './helpers/local-engines';
 
 /**
  * The built-in model counts only when Chrome reports it `available`
@@ -60,6 +59,13 @@ afterEach(() => {
   Reflect.deleteProperty(globalThis, 'LanguageModel');
   Reflect.deleteProperty(globalThis.navigator, 'userAgentData');
 });
+
+/**
+ * An engine of its own for each case. The engine remembers a model that a
+ * call found not ready, for the whole page, and the engine of
+ * `ai-router/prompt-api` is one object for every test file.
+ */
+const freshEngine = () => createPromptApiAdapter(() => import('@browser-ai/core'));
 
 /** The package is never needed: the probe reads the global, and no case calls the model. */
 const neverImported = (): Promise<never> => Promise.reject(new Error('test setup: the package was imported'));
@@ -154,7 +160,7 @@ describe('probeBrowser reads the state into `promptApi`', () => {
   ] as const) {
     it(`\`${state}\` -> promptApi ${expected}`, async () => {
       stubLanguageModel(() => Promise.resolve(state));
-      const snapshot = await probeBrowser({ local: [promptApi] });
+      const snapshot = await probeBrowser({ local: [freshEngine()] });
       expect(snapshot.promptApi).toBe(expected);
     });
   }
@@ -164,7 +170,7 @@ describe('a Chrome page whose model is `downloadable`, with a cloud key', () => 
   it('the first call goes to the cloud and never waits for the download', async () => {
     const stub = stubLanguageModel(() => Promise.resolve('downloadable'));
     const endpoint = anthropicEndpoint();
-    const local = [promptApi];
+    const local = [freshEngine()];
     const availability = await probeBrowser({ local });
     const r = aiRouter(
       { providers: { anthropic: { apiKey: 'sk-test', fetch: endpoint.fetch }, local } },
@@ -181,7 +187,7 @@ describe('a Chrome page whose model is `downloadable`, with a cloud key', () => 
 
   it('with no cloud provider, the call fails at once and opens no session', async () => {
     const stub = stubLanguageModel(() => Promise.resolve('downloadable'));
-    const local = [promptApi];
+    const local = [freshEngine()];
     const availability = await probeBrowser({ local });
     const r = aiRouter({ providers: { local } }, { availability, prep: 'off' });
 
@@ -195,7 +201,7 @@ describe('a Chrome page whose model is `available`, with a cloud key', () => {
     stubLanguageModel(() => Promise.resolve('available'));
     asGoogleChrome();
     const endpoint = anthropicEndpoint();
-    const local = [promptApi];
+    const local = [freshEngine()];
     const availability = await probeBrowser({ local });
     const r = aiRouter(
       { providers: { anthropic: { apiKey: 'sk-test', fetch: endpoint.fetch }, local } },
@@ -220,7 +226,7 @@ describe('a call that reaches the built-in model while Chrome reports it not `av
   for (const state of ['downloadable', 'downloading', 'unavailable']) {
     it(`\`${state}\`, pinned: the call fails at once and opens no session`, async () => {
       const stub = stubLanguageModel(() => Promise.resolve(state));
-      const local = [promptApi];
+      const local = [freshEngine()];
       const availability = await probeBrowser({ local });
       const r = aiRouter({ providers: { local }, pin: NANO }, { availability, prep: 'off' });
 
@@ -240,7 +246,7 @@ describe('a call that reaches the built-in model while Chrome reports it not `av
 
   it('`downloadable`, a snapshot that says `promptApi: true`: the stream fails at once and opens no session', async () => {
     const stub = stubLanguageModel(() => Promise.resolve('downloadable'));
-    const local = [promptApi];
+    const local = [freshEngine()];
     const probed = await probeBrowser({ local });
     const availability = { ...probed, promptApi: true };
     const r = aiRouter({ providers: { local } }, { availability, prep: 'off' });
@@ -255,7 +261,7 @@ describe('a call that reaches the built-in model while Chrome reports it not `av
   it('no global at the call, a snapshot that says `promptApi: true`: the state is `unsupported`', async () => {
     // The probe sees no global and says `false`. The snapshot is built by
     // hand to say `true`, with no pin, so only the snapshot offers the model.
-    const local = [promptApi];
+    const local = [freshEngine()];
     const probed = await probeBrowser({ local });
     expect(probed.promptApi).toBe(false);
     const r = aiRouter({ providers: { local } }, { availability: { ...probed, promptApi: true }, prep: 'off' });
@@ -281,7 +287,7 @@ describe('a call that reaches the built-in model while Chrome reports it not `av
       },
     };
     Object.defineProperty(globalThis, 'LanguageModel', { configurable: true, value: LanguageModel });
-    const local = [promptApi];
+    const local = [freshEngine()];
     const r = aiRouter(
       { providers: { local }, pin: NANO },
       { availability: await probeBrowser({ local }), prep: 'off' },

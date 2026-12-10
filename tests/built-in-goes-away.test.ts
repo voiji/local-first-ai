@@ -1,0 +1,270 @@
+import { afterEach, describe, expect, it } from 'bun:test';
+import type { LanguageModelV4, LanguageModelV4CallOptions } from '@ai-sdk/provider';
+import { aiRouter, probeBrowser, RouterError } from '../src';
+import { createPromptApiAdapter } from '../src/adapters/prompt-api';
+import type { LocalEngine } from '../src/adapters/types';
+import { BuiltInModelNotReadyError } from '../src/errors';
+import { anthropicEndpoint } from './helpers/anthropic-endpoint';
+
+/**
+ * The built-in model can stop being ready after the probe: Chrome evicts it,
+ * or a policy turns it off. The call-time check then refuses the call with
+ * `BuiltInModelNotReadyError`, a refusal (`isLocalRefusal`), so the router
+ * marks no health. The engine remembers what Chrome said, and reads its
+ * entry as unable to serve from then on (`canLoadEntry` and
+ * `isEntryAvailable`). Before each call, while it remembers a state that is
+ * not `available`, the router asks Chrome again, so the call after the model
+ * comes back goes to it.
+ *
+ * Each case builds its own engine: the memory is the engine's, and the
+ * engine of `ai-router/prompt-api` is one object for the whole page.
+ */
+
+const NANO = 'prompt-api/text';
+const SONNET = 'anthropic/claude-sonnet-5-5';
+
+const call: LanguageModelV4CallOptions = { prompt: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }] };
+
+interface Stub {
+  state: string;
+  imageState: string | undefined;
+  readonly asked: { availability: number; create: number };
+}
+
+/** A `LanguageModel` whose state a case moves, and that serves a session when asked. */
+function stubLanguageModel(initial: string): Stub {
+  const stub: Stub = { state: initial, imageState: undefined, asked: { availability: 0, create: 0 } };
+  const LanguageModel = {
+    availability: (options?: { expectedInputs?: readonly { type: string }[] }) => {
+      stub.asked.availability++;
+      const image = options?.expectedInputs?.some((i) => i.type === 'image') === true;
+      return Promise.resolve(image && stub.imageState !== undefined ? stub.imageState : stub.state);
+    },
+    create: () => {
+      stub.asked.create++;
+      return Promise.resolve({
+        prompt: () => Promise.resolve('from the built-in model'),
+        promptStreaming: () =>
+          new ReadableStream<string>({
+            start(controller) {
+              controller.enqueue('from the built-in model');
+              controller.close();
+            },
+          }),
+        addEventListener: () => undefined,
+        destroy: () => undefined,
+      });
+    },
+  };
+  Object.defineProperty(globalThis, 'LanguageModel', { configurable: true, value: LanguageModel });
+  return stub;
+}
+
+/** The probe gives the built-in row its measured number only in Google Chrome. */
+function asGoogleChrome(): void {
+  Object.defineProperty(globalThis.navigator, 'userAgentData', {
+    configurable: true,
+    value: { brands: [{ brand: 'Google Chrome', version: '158' }] },
+  });
+}
+
+afterEach(() => {
+  Reflect.deleteProperty(globalThis, 'LanguageModel');
+  Reflect.deleteProperty(globalThis.navigator, 'userAgentData');
+});
+
+const freshEngine = (): LocalEngine => createPromptApiAdapter(() => import('@browser-ai/core'));
+
+/** A Chrome page whose model is `available` at the probe, with a cloud key. */
+async function chromePage(engine: LocalEngine = freshEngine()) {
+  asGoogleChrome();
+  const local = [engine];
+  const availability = await probeBrowser({ local });
+  expect(availability.promptApi).toBe(true);
+  const endpoint = anthropicEndpoint();
+  const r = aiRouter(
+    { providers: { anthropic: { apiKey: 'sk-test', fetch: endpoint.fetch }, local } },
+    { availability, prep: 'off' },
+  );
+  const upgrades: string[] = [];
+  r.control.on('upgrade', (e) => upgrades.push(`${e.from} -> ${e.to}`));
+  return { r, upgrades };
+}
+
+/** The ids that one call tried, in order. */
+async function attempts(r: { model: LanguageModelV4; control: ReturnType<typeof aiRouter>['control'] }) {
+  const starts: string[] = [];
+  const off = r.control.on('attempt-start', (e) => starts.push(e.id));
+  try {
+    await r.model.doGenerate(call);
+  } finally {
+    off();
+  }
+  return starts;
+}
+
+describe('the built-in model goes away after the probe', () => {
+  it('one call tries it and fails over; the calls after it do not try it', async () => {
+    const stub = stubLanguageModel('available');
+    const { r } = await chromePage();
+    expect(r.control.current.get().id).toBe(NANO);
+
+    stub.state = 'downloadable';
+    expect(await attempts(r)).toEqual([NANO, SONNET]);
+    expect(await attempts(r)).toEqual([SONNET]);
+    expect(await attempts(r)).toEqual([SONNET]);
+    expect(stub.asked.create).toBe(0);
+  });
+
+  it('control.current stops naming it after the refused call, and no upgrade is announced', async () => {
+    const stub = stubLanguageModel('available');
+    const { r, upgrades } = await chromePage();
+
+    stub.state = 'downloadable';
+    await attempts(r);
+    const current = r.control.current.get();
+    expect([current.id, current.local]).toEqual([SONNET, false]);
+    expect(r.control.candidates.get().find((c) => c.id === NANO)?.available).toBe(false);
+    expect(upgrades).toEqual([]);
+  });
+
+  it('while it is away, each call asks Chrome once, before it routes', async () => {
+    const stub = stubLanguageModel('available');
+    const { r } = await chromePage();
+    stub.state = 'unavailable';
+    await attempts(r);
+
+    for (let i = 0; i < 3; i++) {
+      const before = stub.asked.availability;
+      expect(await attempts(r)).toEqual([SONNET]);
+      expect(stub.asked.availability - before).toBe(1);
+    }
+  });
+
+  it('while it is ready, the router asks Chrome once per call, at the call, and nothing before it routes', async () => {
+    const stub = stubLanguageModel('available');
+    const { r } = await chromePage();
+
+    for (let i = 0; i < 3; i++) {
+      const before = { ...stub.asked };
+      expect(await attempts(r)).toEqual([NANO]);
+      // One question is the engine's check at the call. The other is the
+      // package's own, before it opens the session of the call.
+      expect(stub.asked.create - before.create).toBe(1);
+      expect(stub.asked.availability - before.availability).toBe(2);
+    }
+  });
+
+  it('a stream after the refused call does not try it either', async () => {
+    const stub = stubLanguageModel('available');
+    const engine = freshEngine();
+    const { r } = await chromePage(engine);
+    stub.state = 'downloading';
+    await attempts(r);
+
+    // The probe now sees `downloading` and says `false`. A snapshot built by
+    // hand says `true`, so only the memory of the engine keeps the model out.
+    const handMade = aiRouter(
+      { providers: { local: [engine] } },
+      {
+        availability: { ...(await probeBrowser({ local: [engine] })), promptApi: true },
+        prep: 'off',
+      },
+    );
+    const starts: string[] = [];
+    handMade.control.on('attempt-start', (e) => starts.push(e.id));
+    const err = await Promise.resolve(handMade.model.doStream(call)).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(RouterError);
+    expect(starts).toEqual([]);
+    expect(stub.asked.create).toBe(0);
+  });
+});
+
+describe('the built-in model comes back', () => {
+  it('the call after Chrome reports it `available` goes to it, and control.current names it again', async () => {
+    const stub = stubLanguageModel('available');
+    const { r, upgrades } = await chromePage();
+    stub.state = 'downloadable';
+    await attempts(r);
+    await attempts(r);
+
+    stub.state = 'available';
+    expect(await attempts(r)).toEqual([NANO]);
+    expect(r.control.current.get().id).toBe(NANO);
+    expect(upgrades).toEqual([`${SONNET} -> ${NANO}`]);
+    expect(stub.asked.create).toBe(1);
+  });
+
+  it('a stream on a local-only page goes to it again', async () => {
+    const stub = stubLanguageModel('available');
+    const engine = freshEngine();
+    asGoogleChrome();
+    const r = aiRouter(
+      { providers: { local: [engine] } },
+      { availability: await probeBrowser({ local: [engine] }), prep: 'off' },
+    );
+    stub.state = 'downloadable';
+    const refused = await Promise.resolve(r.model.doStream(call)).catch((e: unknown) => e);
+    expect(refused).toBeInstanceOf(RouterError);
+    if (refused instanceof RouterError) expect(refused.cause).toBeInstanceOf(BuiltInModelNotReadyError);
+
+    stub.state = 'available';
+    const result = await r.model.doStream(call);
+    const parts: unknown[] = [];
+    for await (const part of result.stream) parts.push(part);
+    expect(parts.some((p) => typeof p === 'object' && p !== null && 'delta' in p)).toBe(true);
+  });
+});
+
+describe('what the engine remembers', () => {
+  it('a call with an image that Chrome cannot take yet does not keep text calls from the model', async () => {
+    const stub = stubLanguageModel('available');
+    stub.imageState = 'downloadable';
+    const engine = freshEngine();
+    const { r } = await chromePage(engine);
+    const pinned = r.control.with({ pin: NANO });
+
+    const image: LanguageModelV4CallOptions = {
+      prompt: [
+        {
+          role: 'user',
+          content: [
+            { type: 'text', text: 'what is this?' },
+            { type: 'file', mediaType: 'image/png', data: { type: 'data', data: 'iVBORw0KGgo=' } },
+          ],
+        },
+      ],
+    };
+    const err = await Promise.resolve(pinned.model.doGenerate(image)).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(RouterError);
+    expect(await attempts(r)).toEqual([NANO]);
+  });
+
+  it('a snapshot that says `false` stays `false`: the model coming back is not asked about', async () => {
+    const stub = stubLanguageModel('downloadable');
+    asGoogleChrome();
+    const local = [freshEngine()];
+    const availability = await probeBrowser({ local });
+    expect(availability.promptApi).toBe(false);
+    const endpoint = anthropicEndpoint();
+    const r = aiRouter(
+      { providers: { anthropic: { apiKey: 'sk-test', fetch: endpoint.fetch }, local } },
+      { availability, prep: 'off' },
+    );
+
+    stub.state = 'available';
+    const before = stub.asked.availability;
+    expect(await attempts(r)).toEqual([SONNET]);
+    expect(stub.asked.availability).toBe(before);
+  });
+
+  it('a pinned control keeps naming its pin while the model is away', async () => {
+    const stub = stubLanguageModel('available');
+    const { r } = await chromePage();
+    const pinned = r.control.with({ pin: NANO });
+
+    stub.state = 'downloadable';
+    await attempts(r);
+    expect(pinned.control.current.get()).toMatchObject({ id: NANO, degraded: true });
+  });
+});
