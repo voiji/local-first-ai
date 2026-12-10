@@ -217,9 +217,9 @@ The load spike of the 2B model is the reason. While the model loads, the page pr
 - The highest sample of the load phase: 3126 to 5935 MB. It was above 4096 MB in 14 of the 23 loads.
 - The load floor, a lower bound for the top of the spike: 3343 to 5035 MB. It was above 4096 MB in 18 of the 23 loads.
 
-The row holds 5935 MB, the highest sample of the load phase over the 23 loads. The method is the same as for the old number (4324 MB): the highest sample minus the browser before the load. The samples came every 500 ms, and the spike is shorter than that. So the true top of the spike can be above 5935 MB. No margin is added, because no measurement gives one. A faster sampler or a trace of the allocations of the page would give the true top.
+The row holds 5935 MB, the highest sample of the load phase over the 23 loads. The method is the same as for the old number (4324 MB): the highest sample minus the browser before the load. The samples came every 500 ms, and the spike is shorter than that. So the true top of the spike can be above 5935 MB. No margin is added, because no measurement gives one. To find the true top, a person needs a faster sampler or a trace of the allocations of the page.
 
-The 0.8B row (2884 MB) covers its load by the same method. Its load floor is 1424 to 2074 MB, under its prompt phase. 2884 MB is the highest sample of any 0.8B run, and that sample was the end of a load. The sum of the lifetime peaks of every process was at most 3917 MB in any 0.8B run, so the true peak of a 0.8B run is at most that.
+The 0.8B row (2884 MB) covers its load by the same method. Its load floor is 1424 to 2074 MB, under its prompt phase. 2884 MB is the highest sample of any 0.8B run, and that sample was the end of a load. In any 0.8B run, the sum of the lifetime peaks of every process was at most 3917 MB. So the true peak of a 0.8B run is at most 3917 MB.
 
 One finding is not in any row:
 

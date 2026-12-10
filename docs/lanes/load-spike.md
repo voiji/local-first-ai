@@ -54,10 +54,10 @@ No test is a pure fixture with no tie to the catalog. Every pin of 4324 under `t
 ## Verification
 
 - `bun run ci` after the data and test commits: exit 0, 1974 pass, 0 fail, of 1974 tests in 99 files.
-- `bun run ci` after the docs and the new case: exit 0, 1975 pass, 0 fail, of 1975 tests in 99 files.
+- `bun run ci` after the docs and the new case, and again on the final tree: exit 0, 1975 pass, 0 fail, of 1975 tests in 99 files.
 - `bun test` with only the catalog edit, before any test edit: 1962 pass, 11 fail, of 1973. The 11 failures were the pins listed above. This shows that the tests read the catalog.
 - `node scripts/measure/analyze.ts` on an empty directory: prints `row 5935` from the catalog.
-- `bun run gates` at `320b0fa`: exit 1. Of 23 rows, 20 ran: 15 ok, 4 skip, 1 fail. The failed row is `mutation-score`. It has no mutation stamp, and 10 files in its scope changed since its baseline at `717cc4b`. This lane changed none of those 10 files, so the row fails at the base `0c3598f` too. The three rows after it (`type-check`, `test`, `build`) did not run. `bun run ci` covers all three, and it passed. The rows `e2e-freshness`, `review-undone`, `lane-pending` and `parked-items` passed.
+- `bun run gates` at `320b0fa`: exit 1. Of 23 rows, 20 ran: 15 ok, 4 skip, 1 fail. The failed row is `mutation-score`. It has no mutation stamp, and 10 files in its scope changed since its baseline at `717cc4b`. None of those 10 files is in the diff of this lane (`git diff --stat 0c3598f..HEAD`). The row was not run at the base. The three rows after it (`type-check`, `test`, `build`) did not run. `bun run ci` covers all three, and it passed. The rows `e2e-freshness`, `review-undone`, `lane-pending` and `parked-items` passed.
 - `bun run verify-local-catalogs` was not run. It needs the network. By the rule it still flags `peakMemoryMB` of the 2B row (5935 against 5593 is more than 2%), as it flagged 4324.
 
 ## The browser sweep
@@ -90,9 +90,9 @@ These are reported, not changed:
 This lane writes no board row.
 
 - `ai-router-4em`: close it at the merge. The owner decided that `peakMemoryMB` covers the load spike, and the 2B row holds 5935.
-- `ai-router-fvt`: update its text. "Qwen3.5-2B is measured (4324 MB against 5593 from the rule)" becomes "Qwen3.5-2B is measured (5935 MB, its load spike, against 5593 from the rule)".
+- `ai-router-fvt`: update its text. "Qwen3.5-2B is measured (4324 MB against 5593 from the rule)" becomes "Qwen3.5-2B is measured (5935 MB, its load spike, against 5593 from the rule)". Add one sentence: "The rule has no term for a load spike, so nothing shows that an extrapolated row covers the load of its model."
 - New row, proposed:
-  - What: the rule behind each extrapolated `peakMemoryMB` has no term for a load spike. The rows are Phi-4-mini (8894), Qwen3.5-4B (9534), Qwen3.5-9B (15638), SmolLM2-360M (1256) and the two transformers.js rows. The one measured comparison has the 2B load spike at 5935 MB, 6% above the rule (5593).
+  - What: the `peakMemoryMB` of `webllm/Qwen3.5-4B-q4f16_1-MLC` (9534) comes from a rule with no term for a load spike. The one measured comparison has the 2B load spike at 5935 MB, 6% above the rule (5593). The other extrapolated rows (Phi-4-mini, Qwen3.5-9B, SmolLM2-360M and the two transformers.js rows) stay under `ai-router-fvt`, which already holds the extrapolated numbers.
   - Default on silence: the extrapolated numbers stay.
   - Cost: medium. If a larger model spikes above its row as the 2B model does, the gate lets it load where the load passes the budget. On a 32 GB device the 2B and 4B pair is 915 MB under the budget. A 4B spike of more than 915 MB above its row passes the budget. The tab can be ended during the load.
   - Condition: `gone:src/adapters/webllm-catalog.json|"peakMemoryMB": 9534,`. Each fix changes that number of the 4B row: a measurement of the 4B load, or a load term in the rule. The 4B row is the largest model that loads beside 2B on a 32 GB device. If the owner wants to decide first, use `human`.
