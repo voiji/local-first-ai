@@ -49,3 +49,116 @@ From the code (`pickPrepTargets` in `src/prep-targets.ts`, `wrapWithPrepTrigger`
 4. `small-device` (built-in model off, `memoryGB: 8` and the budget the probe derives from it, 4096 MB): no WebLLM row at or above the floor fits 4096 MB, so there is no target. Calls 1 and 2 by the cloud, no `prep-deferred`, no download.
 
 The memory of a device with more than 8 GB: the router reads `navigator.deviceMemory` only (`getNavigatorMemoryGB` in `src/dom-glue/index.ts`), and derives `tabBudgetMB` from it (`classifyTabBudgetMB` in `src/probes/device.ts`). Case 4 sets both fields, because the gate reads `tabBudgetMB` first: a snapshot with only `memoryGB: 8` keeps the budget of 16384 MB and still downloads the 4B model.
+
+## What each run showed
+
+All runs: Chrome 158.0.8127.108, headless, port 3242, each under `scripts/e2e-lease.sh`. The times come from the page (`performance.now()` from `setup`). "First text" is the time from the call to its first chunk of text. The model of a call is the `id` of its `attempt` event with `ok: true`. The full reports are one JSON line per run, in the scratch file of the lane.
+
+Every run printed the same two lines on the console at the start:
+
+- `Failed to load resource: ... 404`: the page has no `/favicon.ico`.
+- `No output language was specified in a LanguageModel API request ...`: Chrome warns on a `LanguageModel.availability()` call with no `expectedOutputs`. The router asks with `{}` (`getBuiltInModelState` in `src/dom-glue/index.ts`), and the probe of the driver page also asks with no options. The run cannot tell which call Chrome warned for.
+
+### Case 3: `small-device` (8 GB, no built-in model)
+
+Verdict: as expected. 4 of 4 checks passed.
+
+| Step | Value |
+|---|---|
+| Snapshot | `memoryGB` 8, `tabBudgetMB` 4096, `promptApi` false, no cached model |
+| `control.current` at the start | `groq/openai/gpt-oss-120b` |
+| Call 1 | `groq/openai/gpt-oss-120b`, first text 499 ms, total 545 ms |
+| The next 30 s | no `prep-deferred`, no `upgrade`, status `ready`, storage usage 0 |
+| Call 2 | `groq/openai/gpt-oss-120b`, first text 518 ms, total 573 ms |
+| Proxy | 2 requests, both 200 |
+
+### Case 1: `cloud-first` (32 GB, no built-in model)
+
+Verdict: as expected. 5 of 5 checks passed.
+
+| Time | Event |
+|---|---|
+| 12 ms | `control.current`: `groq/openai/gpt-oss-120b`. Status `ready`. |
+| 40 ms | Call 1 starts. `prep-deferred`: target `webllm/Qwen3.5-4B-q4f16_1-MLC`, reason `sequential`. |
+| 215 ms | `attempt`: `groq/openai/gpt-oss-120b`, ok |
+| 328 ms | The stream closes. Status `preparing`, progress 0. |
+| 331 ms | Call 1 ends: first text 239 ms, total 296 ms. |
+| 8.8 s to 40.3 s | Progress 0.11, 0.21, 0.36, 0.41, 0.51, 0.61, 0.71, 0.81, 0.91 |
+| 55.2 s | Progress 1. `control.current`: `webllm/Qwen3.5-4B-q4f16_1-MLC`, `local: true`, `belowFloor: false`. `upgrade`: `groq/openai/gpt-oss-120b -> webllm/Qwen3.5-4B-q4f16_1-MLC`. Status `ready`. Progress `null`. |
+| 55.3 s | Call 2: `webllm/Qwen3.5-4B-q4f16_1-MLC`, first text 512 ms, total 2221 ms. |
+
+The download: 2277 MB by `storage.estimate()` (usage 0 before, 2387129088 bytes after), in 54.9 s from the end of call 1 to `upgrade`. The fetch of the weights took about 40 s. The last 15 s, from progress 0.91 to 1, were the load on the GPU and the warm-up generation. `prep-slow` did not fire, because the download ended before 60 s. The proxy saw one request (200): the WebLLM call does not go to the cloud.
+
+During the load, the profile held 4.8 GB: 2.2 GB in `Service Worker` (the Cache Storage of WebLLM), 1.9 GB in `blob_storage`, and 0.7 GB in the HTTP cache. So the download needs about twice its size in free disk for a time. The quota of the origin rose from 10240 MB to 12517 MB.
+
+Call 2 answered: `Running a model on the device reduces latency and improves data privacy by eliminating the need to send sensitive data to the cloud for inference.` It has no thinking text.
+
+### Case 2: `nano` (32 GB, built-in model on, defaults)
+
+Verdict: as the docs say. 4 of 4 checks passed. The brief expected a download above Nano, which the docs rule out with the default `localPreference: 'latency'`. The `nano-quality` run shows that download.
+
+| Step | Value |
+|---|---|
+| Profile | An APFS clone of a profile that holds Gemini Nano. `availability()` answered `available`. No cached model for this origin, storage usage 0. |
+| `control.current` at the start | `prompt-api/text`, `local: true` |
+| Call 1 | `prompt-api/text`, first text 21310 ms, total 22177 ms |
+| The next 30 s | no `prep-deferred`, no `upgrade`, status `ready`, storage usage 0 |
+| Call 2 | `prompt-api/text`, first text 1462 ms, total 3133 ms |
+| Proxy | no request |
+
+Console, beside the two lines above: Chrome's note `This page uses Chrome's Built-In AI features (LanguageModel)!`, and for each call `AI SDK Warning (ai-router / router): The feature "maxOutputTokens" is not supported. maxOutputTokens is not supported by Prompt API`. The page asked for 200 output tokens. Both answers of Nano end with four newlines.
+
+### Case 2 with `localPreference: 'quality'` (`nano-quality`)
+
+Verdict: as expected. 5 of 5 checks passed.
+
+| Time | Event |
+|---|---|
+| 4 ms | `control.current`: `prompt-api/text` |
+| 16 ms | Call 1 starts. `prep-deferred`: target `webllm/Qwen3.5-4B-q4f16_1-MLC`, reason `sequential`. |
+| 15.9 s | `attempt`: `prompt-api/text`, ok |
+| 17.0 s | Call 1 ends: first text 15877 ms, total 16975 ms. Status `preparing`. |
+| 25.3 s to 47.6 s | Progress 0.11 to 0.91 |
+| 62.1 s | Progress 1. `control.current`: `webllm/Qwen3.5-4B-q4f16_1-MLC`. `upgrade`: `prompt-api/text -> webllm/Qwen3.5-4B-q4f16_1-MLC`. Status `ready`. |
+| 62.1 s | Call 2: `webllm/Qwen3.5-4B-q4f16_1-MLC`, first text 474 ms, total 4904 ms. |
+
+The download: 2277 MB, 45.1 s from the end of call 1 to `upgrade`. The proxy saw no request.
+
+Call 2 did not keep to one sentence. The 4B model added a note in parentheses with a second sentence.
+
+### What a device with more than 8 GB reports
+
+The router reads the memory of the device from `navigator.deviceMemory` only. Chrome 158 on this Mac reports 32, and the probe turns that into a budget of 16384 MB. So a real 32 GB device in Chrome 158 reports 32. The lane did not run a 16 GB machine. If Chrome reports the real value there, the same code path reads 16 and gives a budget of 8192 MB. Older Chrome versions capped `deviceMemory` at 8. In such a Chrome, every device reads as 8 GB, the budget is 4096 MB, and no WebLLM model downloads.
+
+## The verdicts
+
+| Case | Expected | Seen |
+|---|---|---|
+| 1, `cloud-first` | cloud, download of the 4B model, `upgrade`, device | Same. `upgrade` after 55 s, 2277 MB. |
+| 2, `nano` | Nano for both calls, no download | Same. The first call waited 21 s for its first text. |
+| 2, `nano-quality` | Nano, download of the 4B model, `upgrade`, 4B | Same. `upgrade` after 45 s, 2277 MB. |
+| 3, `small-device` | cloud for both calls, no download | Same. |
+
+No case failed, so the lane made no change in `src/`.
+
+## What changed
+
+- `scripts/handover/run.ts` and `scripts/handover/page.ts`: the repeatable check. It skips unless `HANDOVER_E2E=1` and the key are set. It is not a `*.pwtest.ts` file, so the sweep does not run it, and no `package.json` script runs it.
+- `docs/DEPLOYMENT.md`: two lines said that a typical browser downloads no local model with a cloud key. The runs show a download on a device that reports 32 GB. The lines now name the devices that download. A new line gives the disk use of a download. A new section says how to run the check.
+- `README.md`: the times of the first call of Nano and of the `upgrade`, from these runs.
+
+## Seen, and not changed
+
+- The cold first call of the built-in model. In two runs, the first call after Chrome started waited 21.3 s and 15.9 s for its first text. The cloud answered in 0.3 s. With the defaults, Chrome with Nano gives call 1 to Nano. The docs promise that Nano answers the first call, and it does. They did not say how long it takes. Whether the router keeps call 1 on Nano is a product decision, so it is a board row below.
+- `examples/local-first.ts:39` and `examples/prep-policies.ts:28` say that a typical browser has no download target with a cloud key. That is the claim that this lane corrected in `docs/DEPLOYMENT.md`. The two files are outside the files that this lane can change.
+- `docs/lanes/ladder-nano.md:360` says that headless Chrome does not read as Chrome. That holds for the user-agent fallback only. Headless Chrome 158 names `Google Chrome` in its brand list, and the probe reads the list first.
+- `AGENTS.md` is not in the repository, though `CLAUDE.md` names it first. `scripts/lane.sh list` shows this lane as `(main)` with no port. The lane used port 3242, from the dispatch.
+
+## Board changes owed
+
+This lane writes no board row.
+
+- New row: the first call of the built-in model waits 16 to 21 s in a newly started Chrome, while the cloud answers in 0.3 s. Default: as today, Nano answers call 1. Cost: a user of Chrome with Nano waits about 20 s for the first answer on each start of Chrome. Condition: `human` (the owner decides whether call 1 goes to the cloud while the session of the built-in model is cold).
+- New row: the router asks `LanguageModel.availability()` with no `expectedOutputs`, and Chrome 158 warns about it on the console. Default: as today. Cost: one console warning per page, and an answer that does not cover the output language. Condition: a page that calls `probeBrowser({ local: [promptApi] })` in Chrome 158 prints no `No output language was specified` warning.
+- New row: `examples/local-first.ts:39` and `examples/prep-policies.ts:28` say that a typical browser has no download target with a cloud key. Default: as today. Condition: `grep -n "typical browser has no" examples/` prints nothing.
+- New row: a background download needs about twice the model size in free disk while it loads, and the router does not check the quota. Default: as today, a failed download fires `prep-error`. Cost: on a full disk the download fails after it fetched gigabytes. Condition: `human` (the owner decides whether the target gate reads `navigator.storage.estimate()`).
