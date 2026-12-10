@@ -39,24 +39,24 @@ export const TRANSFORMERS_JS_CATALOG_JSON: readonly CatalogJsonEntry[] = v.parse
 );
 
 /**
- * The one row of the Prompt API. The built-in models have no JSON catalog.
- * This is the row of Chrome, whose built-in model is Gemini Nano. Edge serves
- * Phi Silica through the same API, under the same id, with the number of
- * `PROMPT_API_EDGE_ROW`. `promptApiRowFor` picks one of the two.
+ * The one row of the Prompt API in the catalog. The built-in models have no
+ * JSON catalog. Several browsers serve a built-in model through this API under
+ * the same id: Gemini Nano in Google Chrome, Phi Silica in Edge, and whatever
+ * other Chromium browsers ship. Only Gemini Nano in Google Chrome was
+ * measured. So the catalog row holds the number that the row held before that
+ * measurement, 0.4, below the default floor, and only a router whose probe
+ * identified Google Chrome reads the measured number
+ * (`PROMPT_API_CHROME_ROW`, `promptApiRowFor`). A path that does not ask the
+ * brand gets 0.4, never the measured number.
  */
 const PROMPT_API_ROW: RegistryEntry = {
   id: modelIdOrThrow('prompt-api/text'),
   provider: 'prompt-api',
   local: true,
-  quality: 0.67,
-  // No published score covers Gemini Nano. The number maps an MMLU-Pro run
-  // of 280 questions onto the vendor scale through two calibration models
-  // (docs/lanes/nano-eval.md). It is above the default floor
-  // (`DEFAULT_MIN_LOCAL_QUALITY`), so the built-in model serves beside a
-  // cloud provider. The run measured Gemini Nano in Chrome only.
+  quality: 0.4,
   qualitySource: 'estimated',
   qualityRef:
-    'estimated: Gemini Nano in Chrome, MMLU-Pro, 280 questions, two calibration models, 2026-12-09, docs/lanes/nano-eval.md. Edge (Phi Silica) is not measured and keeps 0.4',
+    'estimated: a browser that is not Google Chrome, or one the probe did not identify; its built-in model is not measured, and this is the number of the row before docs/lanes/nano-eval.md',
   // Browser-built-in engines aren't in OpenRouter either; capability
   // fields declared at adapter level rather than aggregator-sourced.
   capabilitySource: 'provider',
@@ -70,29 +70,31 @@ const PROMPT_API_ROW: RegistryEntry = {
 };
 
 /**
- * The row of the Prompt API in Edge. Edge serves its own built-in model, Phi
- * Silica, which nobody measured. It keeps the number that the row held
- * before the run of docs/lanes/nano-eval.md, 0.4, below the default floor:
- * with a cloud provider, the cloud answers. Every other field is the row of
- * Chrome.
+ * The row of the Prompt API in Google Chrome, whose built-in model is Gemini
+ * Nano. No published score covers Gemini Nano. The number maps an MMLU-Pro
+ * run of 280 questions onto the vendor scale through two calibration models
+ * (docs/lanes/nano-eval.md). It is above the default floor
+ * (`DEFAULT_MIN_LOCAL_QUALITY`), so the built-in model serves beside a cloud
+ * provider. Every other field is the row of the catalog.
  */
-const PROMPT_API_EDGE_ROW: RegistryEntry = {
+const PROMPT_API_CHROME_ROW: RegistryEntry = {
   ...PROMPT_API_ROW,
-  quality: 0.4,
+  quality: 0.67,
   qualityRef:
-    'estimated: Phi Silica in Edge, not measured; the number of the built-in row before docs/lanes/nano-eval.md',
+    'estimated: Gemini Nano in Google Chrome, MMLU-Pro, 280 questions, two calibration models, 2026-12-09, docs/lanes/nano-eval.md',
 };
 
 const PROMPT_API_CATALOG: readonly RegistryEntry[] = [PROMPT_API_ROW];
 
 /**
  * The row of the Prompt API for a browser brand (`DeviceCapabilities.browserBrand`):
- * the row of Edge for `'edge'`, else the row of Chrome. A snapshot with no brand
- * (a browser that is not Edge, or a snapshot built by hand) gets the row of
- * Chrome. `aiRouter` puts it into the registry of each router.
+ * the row of Google Chrome (0.67) for `'chrome'`, else the row of the catalog
+ * (0.4). A snapshot with no brand (any other browser, or a snapshot built by
+ * hand) gets the row of the catalog. `aiRouter` puts it into the registry of
+ * each router.
  */
 export function promptApiRowFor(brand: BrowserBrand | undefined): RegistryEntry {
-  return brand === 'edge' ? PROMPT_API_EDGE_ROW : PROMPT_API_ROW;
+  return brand === 'chrome' ? PROMPT_API_CHROME_ROW : PROMPT_API_ROW;
 }
 
 /** The registry rows of each local engine. An engine's `catalog` is the same array. */

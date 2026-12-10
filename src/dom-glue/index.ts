@@ -55,6 +55,22 @@ export function getNavigatorUserAgent(): Result<string, 'unavailable'> {
   return v.is(NonEmptyStringSchema, ua) ? Result.ok(ua) : Result.err('unavailable');
 }
 
+const UserAgentBrandsSchema = v.array(v.looseObject({ brand: v.string() }));
+
+/**
+ * The brand names of `navigator.userAgentData.brands`, in their order. Chromium
+ * browsers have it in a secure context. Firefox and Safari do not. Each brand
+ * names itself here (Google Chrome, Microsoft Edge, Opera, Brave), where the
+ * user agent of most of them reads as Chrome. `'unavailable'`: no
+ * `userAgentData`, or a `brands` that is no list of brands.
+ */
+export function getUserAgentBrands(): Result<readonly string[], 'unavailable'> {
+  if (typeof navigator === 'undefined') return Result.err('unavailable');
+  const data = (navigator as Navigator & { userAgentData?: { brands?: unknown } | null }).userAgentData;
+  const parsed = v.safeParse(UserAgentBrandsSchema, data?.brands);
+  return parsed.success ? Result.ok(parsed.output.map((b) => b.brand)) : Result.err('unavailable');
+}
+
 export function getNavigatorMaxTouchPoints(): Result<number, 'unavailable'> {
   if (typeof navigator === 'undefined') return Result.err('unavailable');
   const tp = navigator.maxTouchPoints;

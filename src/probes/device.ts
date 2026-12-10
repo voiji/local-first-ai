@@ -4,6 +4,7 @@ import {
   getNavigatorMaxTouchPoints,
   getNavigatorMemoryGB,
   getNavigatorUserAgent,
+  getUserAgentBrands,
   type MinimalGPU,
   type MinimalGPUAdapter,
 } from '../dom-glue';
@@ -73,12 +74,12 @@ export type WebllmGpuBlock = WebllmGpuLimitBlock | WebllmGpuFeatureBlock;
 export type BrowserEngine = 'chromium' | 'gecko' | 'webkit';
 
 /**
- * The browser brand, where the router needs it. Chrome and Edge both run
- * Chromium and both have the Prompt API, but each serves its own built-in
- * model: Gemini Nano in Chrome, Phi Silica in Edge. Only `'edge'` is told
- * apart. Every other browser has no brand.
+ * The browser brand, where the router needs it: `'chrome'` for Google Chrome.
+ * Chrome, Edge and other Chromium browsers can have the Prompt API, but only
+ * Gemini Nano in Google Chrome was measured. So the brand is an allowlist of
+ * one, and every other browser has no brand.
  */
-export type BrowserBrand = 'edge';
+export type BrowserBrand = 'chrome';
 
 export interface DeviceCapabilities {
   readonly hasGPU: boolean;
@@ -112,9 +113,11 @@ export interface DeviceCapabilities {
    */
   readonly browserEngine?: BrowserEngine;
   /**
-   * `'edge'` when the user agent names Microsoft Edge. Absent for every other
-   * browser, and when the user agent cannot be read. The router reads it to
-   * pick the row of the built-in model (`promptApiRowFor`).
+   * `'chrome'` when the probe identifies Google Chrome: from the brand list of
+   * `navigator.userAgentData` where the browser has one, else from the user
+   * agent (`classifyBrandList`, `classifyBrowserBrand`). Absent for every
+   * other browser, and when neither can be read. The router reads it to pick
+   * the row of the built-in model (`promptApiRowFor`).
    */
   readonly browserBrand?: BrowserBrand;
 }
@@ -260,19 +263,46 @@ export function classifyBrowserEngine(userAgent: string): BrowserEngine | undefi
   return undefined;
 }
 
+/**
+ * The brand list decides where the browser has one, even when it does not name
+ * Google Chrome: Brave and Vivaldi send the user agent of Chrome, and only the
+ * list tells them apart. The user agent decides only where there is no list.
+ */
 function readBrowserBrand(): BrowserBrand | undefined {
+  const brands = getUserAgentBrands();
+  if (brands.isOk()) return classifyBrandList(brands.value);
   const ua = getNavigatorUserAgent();
   return ua.isOk() ? classifyBrowserBrand(ua.value) : undefined;
 }
 
 /**
- * `'edge'` when a user agent names Microsoft Edge: `Edg/` on the desktop,
- * `EdgA/` on Android, `EdgiOS/` on iOS, each as a token of its own. Undefined
- * for every other user agent. Chrome, Opera, Brave and the other Chromium
- * browsers have no brand here. Pure for testability.
+ * `'chrome'` when the brand list of `navigator.userAgentData` names Google
+ * Chrome, written exactly so. Undefined for every other list: Edge, Opera,
+ * Brave and Samsung Internet each name themselves, and Vivaldi and a plain
+ * Chromium list only `Chromium`. Pure for testability.
+ */
+export function classifyBrandList(brands: readonly string[]): BrowserBrand | undefined {
+  return brands.includes('Google Chrome') ? 'chrome' : undefined;
+}
+
+/**
+ * The browsers whose user agent carries a `Chrome/` token and a token of their
+ * own. Each token stands alone, so `XEdg/` does not count. `Chromium/` is a
+ * plain Chromium that names itself.
+ */
+const NOT_CHROME_TOKENS =
+  /\b(?:Edg|EdgA|EdgiOS|OPR|OPT|SamsungBrowser|YaBrowser|UCBrowser|Vivaldi|Brave|Chromium|CriOS)\//;
+
+/**
+ * `'chrome'` when a user agent reads as Google Chrome: a `Chrome/` token of its
+ * own, and no token of another Chromium browser (`NOT_CHROME_TOKENS`). The
+ * fallback where the browser has no brand list. It cannot tell Chrome from
+ * a browser that sends the user agent of Chrome unchanged: Brave, Vivaldi and
+ * many builds of Chromium do. Pure for testability.
  */
 export function classifyBrowserBrand(userAgent: string): BrowserBrand | undefined {
-  return /\bEdg(?:A|iOS)?\//.test(userAgent) ? 'edge' : undefined;
+  if (!/\bChrome\//.test(userAgent)) return undefined;
+  return NOT_CHROME_TOKENS.test(userAgent) ? undefined : 'chrome';
 }
 
 function readTabBudgetMB(memoryGB: number | undefined): number | undefined {

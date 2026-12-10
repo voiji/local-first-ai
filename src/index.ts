@@ -406,9 +406,10 @@ function snapshotConfig(input: Config): Config {
 
 /**
  * `resolved` with the row of the Prompt API that fits the browser of the
- * snapshot (`promptApiRowFor`): the row of Edge when the device probe read
- * Edge, else the row of Chrome. The catalog holds one row for both, and the
- * two browsers serve different built-in models. Every reader of the router
+ * snapshot (`promptApiRowFor`): the row of Google Chrome, with its measured
+ * number, when the device probe identified Google Chrome, else the row of the
+ * catalog. Each browser serves its own built-in model under the one id, and
+ * only Gemini Nano in Google Chrome was measured. Every reader of the router
  * (policy and its floor, the ranking, the preparation targets, `control` and
  * each `with()` child, which shares `ctx.resolved`) then reads one row with
  * one number. A registry with no Prompt API row keeps its rows.
