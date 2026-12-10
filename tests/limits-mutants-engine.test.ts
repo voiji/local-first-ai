@@ -311,6 +311,18 @@ describe('a Worker runs one model', () => {
     expect(owners.blocks(B.key)).toBe(false);
   });
 
+  it('a holder on two Workers stays the holder until it releases both', () => {
+    const owners = createWorkerOwners('engine');
+    const first = worker();
+    const second = worker();
+    owners.claim(first, A);
+    owners.claim(second, A);
+    owners.release(second, A);
+    expect(owners.blocks(B.key)).toBe(true);
+    owners.release(first, A);
+    expect(owners.blocks(B.key)).toBe(false);
+  });
+
   it('a kept hold blocks for good, and a release no longer ends it', () => {
     const owners = createWorkerOwners('engine');
     const held = worker();
