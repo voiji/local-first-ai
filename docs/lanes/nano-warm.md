@@ -315,6 +315,38 @@ A third review found no Critical or Important defect. The brief of round 5 named
 - No real browser ran in this round. The page branch of `getPageReportError` rests on plain-object scopes only, as in round 4.
 - No e2e sweep ran in this round, as the brief asked. The e2e stamp names a commit before `c0bbfee`, and `src/` changed after it, so the `e2e-freshness` gate is stale until a sweep runs at the head of this lane.
 
+## Round 6: `prep: 'off'` turns the warm-up off
+
+The owner decided on 2026-12-10 that `prep: 'off'` turns off all background work, the warm-up of the built-in model included. The other prep modes keep the warm-up.
+
+### What changed
+
+- `aiRouter()` in `src/index.ts` calls `startWarmUp` only when the resolved prep mode (`prepMode`) is not `'off'`. With `prep: 'off'`, Chrome with Nano `available` and a cloud key, no session opens when the router is made. Call 1 goes to Nano and waits for its first session, as before this lane. No `upgrade` fires.
+- The rule for `with()`: the root decides. `prep` is a field of `AiRouterOptions`, not of `Config`. `CONFIG_KEYS` (`src/schemas.ts`) does not list it, so `with({ prep })` throws for an unknown key. The root makes the warm-up, and each child shares it, or its absence, through `ctx`. A child pinned to Nano under a root with `prep: 'off'` has no warm-up to wait for. Its call opens the first session and waits for it.
+- The resolved mode, not the given one, decides. A connection that the router reads as constrained (`2g`, `slow-2g`, `3g` or `saveData`) resolves the mode to `'off'`, so it turns the warm-up off too, although the warm-up downloads nothing. `respectsConnection: false` keeps it. The brief said "the resolved prep mode", and this is that rule.
+
+### Tests
+
+- `tests/nano-warm.test.ts`: `chromePage` now uses the default prep. Before, it passed `prep: 'off'`, so every warm-up case would have lost its warm-up.
+- New cases in "prep: 'off' turns the warm-up off". With the gate removed (`false` in place of `prepMode === 'off'`), three fail with `Expected: 0, Received: 1` for `create`: the `prep: 'off'` case, the `2g` case and the `with()` child case. The `'sequential'`, `'concurrent'` and `respectsConnection: false` cases cannot fail before the change, because the warm-up ran in every mode then. With a gate that always skips, those three fail.
+- The lane had adapted cases with `prep: 'off'` to the warm-up. Those cases get main's oracles back: `tests/built-in-goes-away.test.ts`, `tests/built-in-row-per-browser.test.ts` and `tests/prompt-api-availability.test.ts` are as at the merge base. `tests/nano-above-floor.test.ts` keeps its warm-up case under the default prep and adds a `prep: 'off'` case beside it. Its 30 s cooldown case is back to main's oracle: call 1 tries Nano, then the cloud. A failed warm-up stays covered in `tests/nano-warm.test.ts`.
+- `docs/lanes/nano-warm.md` cited the handover report on the branch of the handover lane. That branch is gone, and the drift guard failed on it at `2be9cea`. The report now names the handover report, merged to main, without a path.
+
+### Files outside the list
+
+Not committed. Each one needs a change that the brief did not allow.
+
+- `playwright/tests/prompt-api-states.pwtest.ts`: `buildRouter` passes `prep: 'off'`, so its two warm-up cases fail now. The fix removes `prep: 'off'` from that one line. With the fix, the file alone under the e2e lease gave 9 passed of 9. The patch is in the report to the orchestrator.
+- `examples/prep-policies.ts:51` says that `'off'` "turns off the background download only". That is no longer true.
+- `docs/LADDER.md:154` says that with a cloud model the router first warms the built-in model up. With `prep: 'off'` it does not.
+
+### Verification of round 6
+
+- `bun run ci` at `8e57ada`: exit 0. 2019 pass, 0 fail, of 2019 tests in 100 files.
+- `bash scripts/e2e-full.sh` at `8e57ada`: exit 1. 13 passed, 2 failed, 8 skipped, of 23. The two failed cases are the warm-up cases of `prompt-api-states.pwtest.ts`, as said above. The run stamped `8e57ada`.
+- Stryker at `8e57ada`, `--mutate src/index.ts`: 741 mutants, 690 killed, 7 timed out, 44 survived. The baseline in `scripts/mutation-baseline.json` of the main checkout is 49. The run was filtered, so it wrote no stamp.
+- The Playwright file with the patch of "Files outside the list", alone under the e2e lease: 9 passed of 9. The patch was not committed, and the working tree was restored.
+
 ## Verification
 
 - `bun run ci` at `25fd99a`: exit 0. 1987 pass, 0 fail, of 1987 tests in 100 files.
