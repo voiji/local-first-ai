@@ -181,9 +181,10 @@ A Playwright spec that only loads the bundle and builds the router can run in th
 ## Verification
 
 - `bun run ci` at `3522fb7`: exit 0. `biome` checked 263 files. Unit tests: 1973 pass, 0 fail, of 1973, in 99 files. `check-bundlers`: 7 of 7 lines `ok`.
+- `bun run ci` again at `946c60c`, after the last change to a script and to README.md: exit 0. `biome` checked 263 files. Unit tests: 1973 pass, 0 fail, of 1973, in 99 files. `check-bundlers`: 7 of 7 lines `ok`.
 - `bash scripts/e2e-full.sh` at `3522fb7`, port 3210: 14 passed, 0 failed, 8 skipped, of 22. The stamp names `3522fb7`. The 8 skipped specs download a model and run only on request. None of the 14 loads the new example: the browser runs in "The pages in Chrome" are the evidence for the page.
 - `bun run gates` at `859d26a`: exit 1, at the row `mutation-score`. Of 24 rows, 15 ok, 4 skip, 1 fail, and 4 not reached (`type-check`, `test`, `build`, `bundlers`). The fail is `STALE 10 file(s) in the mutation scope changed since 717cc4b`. `node scripts/check-mutation.mjs` on main at `0c3598f` fails with the same 10 files, and this lane changed no `src/` file. `bun run ci` above ran the commands of the 4 rows that were not reached. No gate stamp was written.
-- This report is a docs-only commit after the stamp. `docs/` is not in `scripts/lib/browser-reach.mjs`, so the stamp stays valid.
+- `node scripts/check-e2e-freshness.mjs` after `c7e2dd4`: `e2e freshness OK: 14 passed, 0 failed, 8 skipped at 3522fb77f569`, "nothing the browser can reach changed since". The commits after the stamp change docs, README.md and a comment of `scripts/check-bundlers.mjs`.
 
 ## Needs a human
 
