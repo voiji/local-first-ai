@@ -433,14 +433,17 @@ function snapshotConfig(input: Config): Config {
  * (policy and its floor, the ranking, the preparation targets, `control` and
  * each `with()` child, which shares `ctx.resolved`) then reads one row with
  * one number. A registry with no Prompt API row keeps its rows.
+ *
+ * `byId` is built from the swapped `byProvider`, so the two maps hold the
+ * same rows. `buildRegistry` puts the rows of `byId` in the order of
+ * `byProvider`, and the ranking is a stable sort, so that order stays.
  */
 function forThisBrowser(resolved: ResolvedConfig, availability: AvailabilitySnapshot): ResolvedConfig {
   const row = promptApiRowFor(availability.device.browserBrand);
   const swap = (e: RegistryEntry): RegistryEntry => (e.id === row.id ? row : e);
-  const registry: Registry = {
-    byId: new Map([...resolved.registry.byId].map(([id, e]) => [id, swap(e)])),
-    byProvider: new Map([...resolved.registry.byProvider].map(([p, rows]) => [p, rows.map(swap)])),
-  };
+  const byProvider = new Map([...resolved.registry.byProvider].map(([p, rows]) => [p, rows.map(swap)]));
+  const byId = new Map([...byProvider.values()].flat().map((e) => [e.id, e]));
+  const registry: Registry = { byId, byProvider };
   return { ...resolved, registry };
 }
 
