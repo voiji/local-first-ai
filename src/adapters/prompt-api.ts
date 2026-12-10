@@ -1,6 +1,6 @@
-import type { LanguageModelV4 } from '@ai-sdk/provider';
+import type { LanguageModelV4, LanguageModelV4CallOptions } from '@ai-sdk/provider';
 import type { BrowserAIProvider } from '@browser-ai/core';
-import { getBuiltInModelState } from '../dom-glue';
+import { type BuiltInModelAvailabilityOptions, getBuiltInModelState } from '../dom-glue';
 import { BuiltInModelNotReadyError } from '../errors';
 import type { RegistryEntry } from '../registry';
 import { LOCAL_CATALOGS } from './local-catalogs';
@@ -13,12 +13,42 @@ const catalog: readonly RegistryEntry[] = LOCAL_CATALOGS['prompt-api'];
 const ENGINE = 'prompt-api';
 
 /**
- * Rejects unless Chrome reports the built-in model `available` now. A call
- * asks this after the package loads, so an absent package is named first:
- * building the provider model opens no session, and only its call does.
+ * The options of `LanguageModel.availability()` that `@browser-ai/core` asks
+ * with before it opens a session for this call (its session manager builds
+ * them from the prompt and the sampling settings): `temperature`
+ * and `topK` when the call sets them, and `expectedInputs` with each kind of
+ * file in a user message, `image` for `image/*` and `audio` for `audio/*`, in
+ * the order of first use. The package does not export the rule, so it is
+ * written here, and `tests/prompt-api-availability.test.ts` holds the two
+ * questions equal.
  */
-async function assertOnDevice(): Promise<void> {
-  const state = await getBuiltInModelState();
+function availabilityOptionsOf(options: LanguageModelV4CallOptions): BuiltInModelAvailabilityOptions {
+  const inputs = new Set<'image' | 'audio'>();
+  for (const message of options.prompt) {
+    if (message.role !== 'user') continue;
+    for (const part of message.content) {
+      if (part.type !== 'file') continue;
+      if (part.mediaType.startsWith('image/')) inputs.add('image');
+      else if (part.mediaType.startsWith('audio/')) inputs.add('audio');
+    }
+  }
+  return {
+    ...(options.temperature !== undefined && { temperature: options.temperature }),
+    ...(options.topK !== undefined && { topK: options.topK }),
+    ...(inputs.size > 0 && { expectedInputs: [...inputs].map((type) => ({ type })) }),
+  };
+}
+
+/**
+ * Rejects unless Chrome reports the built-in model `available` now, for the
+ * inputs of this call. It asks the question that `@browser-ai/core` asks next
+ * (`availabilityOptionsOf`), so the package reaches `LanguageModel.create()`
+ * only when every kind of input is `available`. A call asks this after the
+ * package loads, so an absent package is named first: building the provider
+ * model opens no session, and only its call does.
+ */
+async function assertOnDevice(options: LanguageModelV4CallOptions): Promise<void> {
+  const state = await getBuiltInModelState(availabilityOptionsOf(options));
   if (state.isErr()) throw new BuiltInModelNotReadyError(state.error);
   if (state.value !== 'available') throw new BuiltInModelNotReadyError(state.value);
 }
@@ -83,13 +113,13 @@ export function createPromptApiAdapter(importer: () => Promise<PromptApiPackage>
       doGenerate: async (options) => {
         enginePackage.assertImported();
         const provided = await model();
-        await assertOnDevice();
+        await assertOnDevice(options);
         return provided.doGenerate(options);
       },
       doStream: async (options) => {
         enginePackage.assertImported();
         const provided = await model();
-        await assertOnDevice();
+        await assertOnDevice(options);
         return provided.doStream(options);
       },
     };

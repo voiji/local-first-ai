@@ -92,22 +92,35 @@ const BuiltInModelStateSchema = v.picklist(['available', 'downloadable', 'downlo
 export type BuiltInModelState = v.InferOutput<typeof BuiltInModelStateSchema>;
 
 /**
+ * The options of `LanguageModel.availability()` that the router passes.
+ * Chrome answers per kind of input: text can be `available` while images are
+ * still `downloadable`. `{}` asks about text.
+ */
+export interface BuiltInModelAvailabilityOptions {
+  readonly temperature?: number;
+  readonly topK?: number;
+  readonly expectedInputs?: readonly { readonly type: 'image' | 'audio' }[];
+}
+
+/**
  * What Chrome says about the built-in model of the Prompt API. It calls the
- * static `availability()` of the `LanguageModel` global with no options.
+ * static `availability()` of the `LanguageModel` global with `options`.
  * Chrome makes the global a class, so it is a function, not an object.
  *
  * `'unsupported'`: the page has no `LanguageModel` global with an
  * `availability()`. `'unknown'`: the call rejects, or its answer is no known
  * state.
  */
-export async function getBuiltInModelState(): Promise<Result<BuiltInModelState, 'unsupported' | 'unknown'>> {
+export async function getBuiltInModelState(
+  options: BuiltInModelAvailabilityOptions = {},
+): Promise<Result<BuiltInModelState, 'unsupported' | 'unknown'>> {
   if (typeof navigator === 'undefined') return Result.err('unsupported');
   const lm = (globalThis as { LanguageModel?: { availability?: unknown } | null }).LanguageModel;
   const availability = lm?.availability;
   if (!v.is(v.function(), availability)) return Result.err('unsupported');
   try {
     // Called on the global: a host method throws when it runs with no receiver.
-    const parsed = v.safeParse(BuiltInModelStateSchema, await availability.call(lm));
+    const parsed = v.safeParse(BuiltInModelStateSchema, await availability.call(lm, options));
     return parsed.success ? Result.ok(parsed.output) : Result.err('unknown');
   } catch {
     return Result.err('unknown');
