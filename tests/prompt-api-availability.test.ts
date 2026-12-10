@@ -292,3 +292,179 @@ describe('a call that reaches the built-in model while Chrome reports it not `av
     expect(sessions).toEqual(['created']);
   });
 });
+
+/**
+ * Chrome answers `availability()` per kind of input. `@browser-ai/core` asks
+ * with the kinds of the call (`expectedInputs`, from the file parts of the
+ * user messages) before it opens a session, and opens one on `downloadable`.
+ * The engine asks the same question first, so that a call reaches
+ * `LanguageModel.create()` only when every kind of input is `available`.
+ */
+describe('the call-time check asks with the inputs of the call', () => {
+  const image: LanguageModelV4CallOptions = {
+    prompt: [
+      {
+        role: 'user',
+        content: [
+          { type: 'text', text: 'what is this?' },
+          { type: 'file', mediaType: 'image/png', data: { type: 'data', data: 'iVBORw0KGgo=' } },
+        ],
+      },
+    ],
+  };
+
+  /** A stub that records the options of each `availability()` call and serves a session. */
+  function recordingStub(answer: (options: unknown) => string) {
+    const asked: unknown[] = [];
+    const created: unknown[] = [];
+    const LanguageModel = {
+      availability: (options?: unknown) => {
+        asked.push(options);
+        return Promise.resolve(answer(options));
+      },
+      create: (options?: unknown) => {
+        created.push(options);
+        return Promise.resolve({
+          prompt: () => Promise.resolve('from the built-in model'),
+          addEventListener: () => undefined,
+          destroy: () => undefined,
+        });
+      },
+    };
+    Object.defineProperty(globalThis, 'LanguageModel', { configurable: true, value: LanguageModel });
+    return { asked, created };
+  }
+
+  const imageDownloadable = (options: unknown): string =>
+    JSON.stringify(options ?? {}).includes('"image"') ? 'downloadable' : 'available';
+
+  it('text `available`, image `downloadable`: a pinned call with an image fails at once and opens no session', async () => {
+    const stub = recordingStub(imageDownloadable);
+    const local = [createPromptApiAdapter(() => import('@browser-ai/core'))];
+    const r = aiRouter(
+      { providers: { local }, pin: NANO },
+      { availability: await probeBrowser({ local }), prep: 'off' },
+    );
+
+    const err = await Promise.resolve(r.model.doGenerate(image)).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(RouterError);
+    expect(stub.created).toEqual([]);
+    if (!(err instanceof RouterError)) return;
+    expect(err.cause).toBeInstanceOf(BuiltInModelNotReadyError);
+    expect(err.cause).toMatchObject({ state: 'downloadable' });
+  });
+
+  it('the same stub: a stream with an image fails at once and opens no session', async () => {
+    const stub = recordingStub(imageDownloadable);
+    const local = [createPromptApiAdapter(() => import('@browser-ai/core'))];
+    const r = aiRouter(
+      { providers: { local }, pin: NANO },
+      { availability: await probeBrowser({ local }), prep: 'off' },
+    );
+
+    const err = await Promise.resolve(r.model.doStream(image)).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(RouterError);
+    expect(stub.created).toEqual([]);
+    if (!(err instanceof RouterError)) return;
+    expect(err.cause).toMatchObject({ name: 'BuiltInModelNotReadyError', state: 'downloadable' });
+  });
+
+  it('the engine asks with the options that the package asks with, for an image, an audio clip and sampling settings', async () => {
+    const stub = recordingStub(() => 'available');
+    const local = [createPromptApiAdapter(() => import('@browser-ai/core'))];
+    const r = aiRouter(
+      { providers: { local }, pin: NANO },
+      { availability: await probeBrowser({ local }), prep: 'off' },
+    );
+    stub.asked.length = 0;
+
+    const withAudio: LanguageModelV4CallOptions = {
+      prompt: [
+        {
+          role: 'user',
+          content: [
+            ...(image.prompt[0]?.role === 'user' ? image.prompt[0].content : []),
+            { type: 'file', mediaType: 'audio/wav', data: { type: 'data', data: 'UklGRg==' } },
+          ],
+        },
+      ],
+      temperature: 0.5,
+      topK: 3,
+    };
+    await r.model.doGenerate(withAudio);
+    expect(stub.asked).toHaveLength(2);
+    const [engine, providerPackage] = stub.asked;
+    expect(engine).toEqual(providerPackage);
+    expect(engine).toEqual({ temperature: 0.5, topK: 3, expectedInputs: [{ type: 'image' }, { type: 'audio' }] });
+    expect(stub.created).toHaveLength(1);
+  });
+
+  it('a text call: the engine asks with the options that the package asks with', async () => {
+    const stub = recordingStub(() => 'available');
+    const local = [createPromptApiAdapter(() => import('@browser-ai/core'))];
+    const r = aiRouter(
+      { providers: { local }, pin: NANO },
+      { availability: await probeBrowser({ local }), prep: 'off' },
+    );
+    stub.asked.length = 0;
+
+    await r.model.doGenerate(call);
+    expect(stub.asked).toHaveLength(2);
+    expect(stub.asked[0]).toEqual(stub.asked[1]);
+  });
+
+  it('an image in an assistant message is no expected input', async () => {
+    // The package refuses a file in an assistant message before it asks
+    // Chrome, so only the engine asks here.
+    const stub = recordingStub(() => 'available');
+    const local = [createPromptApiAdapter(() => import('@browser-ai/core'))];
+    const r = aiRouter(
+      { providers: { local }, pin: NANO },
+      { availability: await probeBrowser({ local }), prep: 'off' },
+    );
+    stub.asked.length = 0;
+
+    await Promise.resolve(
+      r.model.doGenerate({
+        prompt: [
+          { role: 'user', content: [{ type: 'text', text: 'draw a dot' }] },
+          {
+            role: 'assistant',
+            content: [{ type: 'file', mediaType: 'image/png', data: { type: 'data', data: 'iVBORw0KGgo=' } }],
+          },
+          { role: 'user', content: [{ type: 'text', text: 'and?' }] },
+        ],
+      }),
+    ).catch(() => undefined);
+    expect(stub.asked).toEqual([{}]);
+    expect(stub.created).toEqual([]);
+  });
+
+  it('a file of another kind in a user message is no expected input', async () => {
+    // The package refuses a text file before it asks Chrome, so only the
+    // engine asks here.
+    const stub = recordingStub(() => 'available');
+    const local = [createPromptApiAdapter(() => import('@browser-ai/core'))];
+    const r = aiRouter(
+      { providers: { local }, pin: NANO },
+      { availability: await probeBrowser({ local }), prep: 'off' },
+    );
+    stub.asked.length = 0;
+
+    await Promise.resolve(
+      r.model.doGenerate({
+        prompt: [
+          {
+            role: 'user',
+            content: [
+              { type: 'text', text: 'read this' },
+              { type: 'file', mediaType: 'text/plain', data: { type: 'data', data: 'aGk=' } },
+            ],
+          },
+        ],
+      }),
+    ).catch(() => undefined);
+    expect(stub.asked).toEqual([{}]);
+    expect(stub.created).toEqual([]);
+  });
+});
