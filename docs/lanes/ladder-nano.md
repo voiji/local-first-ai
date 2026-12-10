@@ -405,7 +405,7 @@ Fixes 4, 3 and 6 changed no existing assertion. New files: `tests/built-in-goes-
   - `src/index.ts`, the condition of the preparation trigger (`ctx.prepare && ctx.prepTarget && ctx.prepMode !== 'off'`, 3 mutants). The line is older than this work, and only its model changed. `prepare` is built only when `prepMode` is not `'off'` and a target exists, so the condition reduces to `ctx.prepare`.
   - `src/adapters/prompt-api.ts`: `languageModel('text')` to `''`, the two `assertImported()` calls removed, and the message of the unknown-suffix error emptied (4). The lines are older than this work. "Fixes before the merge" gives the reasons.
   - `src/probes/device.ts`, `if (memoryGB === undefined)` in `readTabBudgetMB`: the line is older than this work and is not changed. It was inside the line range of run 1.
-- `bash scripts/e2e-full.sh` on the clean tree at `9e595e3`: 14 passed, 0 failed, 8 skipped. Later commits changed `src/`, so it ran again: SWEEP
+- `bash scripts/e2e-full.sh` on the clean tree at `9e595e3`: 14 passed, 0 failed, 8 skipped. Later commits changed `src/`, so it ran again on the clean tree at `4b26dec`: 14 passed, 0 failed, 8 skipped. The stamp names `4b26dec`. The 14 are the 6 smoke specs and the 8 cases of `prompt-api-states.pwtest.ts`. The 8 skipped specs download a model and run only on request. The commit after it changes this report only, which is not in `scripts/lib/browser-reach.mjs`.
 - No real Chrome with Gemini Nano, and no real Edge, Brave or Vivaldi, ran in this work. The browser cases use a stub `LanguageModel` and a stub brand list.
 
 ### Needs a human
