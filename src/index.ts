@@ -41,6 +41,7 @@ import type { Registry, RegistryEntry } from './registry';
 import { createRouter, DEFAULT_LOCAL_STALL_MS, type RouterConfig, type RouterDeps } from './router';
 import { CONFIG_KEYS, type Config } from './schemas';
 import { createSignal, type Signal } from './signal';
+import { timerOf } from './streaming';
 import { type ModelId, modelId } from './types/branded';
 
 export type { LocalEngine, LocalEngineId } from './adapters/types';
@@ -683,6 +684,7 @@ export function aiRouter(input: Config, opts: AiRouterOptions = {}): { model: La
     rootScore,
     (e) => resolveModel(builders, e, prepBuildCtx),
     events,
+    clock,
   );
 
   const ctx: RouterCtx = {
@@ -786,28 +788,50 @@ function askBuiltInsBeforeEachCall(model: LanguageModelV4, ctx: RouterCtx): Lang
  * It starts only when the snapshot offers the built-in model, which means
  * Chrome reported `available`, so it asks for no download. With no eligible
  * cloud model there is nothing better to answer meanwhile, so no warm-up
- * starts and a call waits for the model, as before. A warm-up that fails
- * fires `prep-error` (`final: true`, it is not tried again), and the model
- * stays cold for this router.
+ * starts and a call waits for the model, as before. Nor does one start for a
+ * router pinned to another model: it never calls this one.
+ *
+ * A warm-up that fails fires `prep-error` (`final: true`, it is not tried
+ * again). The model is then no longer cold, and the router counts it as it
+ * did before the warm-up existed: a refusal (`isLocalRefusal`) takes the
+ * model away until Chrome reports it `available` again
+ * (`askBuiltInsBeforeEachCall`), and another failure leaves the next call to
+ * try it.
+ *
+ * A warm-up that still runs after `WARM_UP_LIMIT_MS` fires `prep-slow`, once,
+ * as a preparation that loads too long does. It is not stopped, and the model
+ * stays cold until it ends. But `ended` settles then, so a call pinned to the
+ * model waits no longer and opens its own session.
  *
  * The model of the warm-up stays in `held` for the life of the router, and
  * `@browser-ai/core` keeps the session that the warm-up opened on it. Chrome
  * unloads the built-in model between 15 s and 75 s after its last session
  * closes, and then the next session takes as long as the first. With one
- * session held, a new session after 75 s took 4 ms.
+ * session held, a new session after 75 s took 4 ms. A call cannot use that
+ * session: `@browser-ai/core` makes a session with the system prompt of its
+ * first call and keeps it, and the session keeps the turn of the warm-up. So
+ * each call opens its own session, which takes milliseconds once the model
+ * is warm.
  */
 interface WarmUp {
   /** The built-in row that warms up. */
   readonly entry: RegistryEntry;
-  /** True for `entry` until its warm-up ends well. */
+  /** True for `entry` until its warm-up ends, well or not. */
   readonly cold: (entry: RegistryEntry) => boolean;
-  /** Settles when the warm-up ends, well or not. It never rejects. */
+  /** Settles when the warm-up ends, well or not, or at its time limit. It never rejects. */
   readonly ended: Promise<void>;
-  /** Runs `listener` when the warm-up ends well. */
+  /** Runs `listener` when the warm-up ends, well or not. */
   readonly onWarm: (listener: () => void) => void;
   /** The model of the warm-up, once it is built. Nothing reads it: it keeps the session open. */
   readonly held: { model?: LanguageModelV4 };
 }
+
+/**
+ * The time after which a warm-up that still runs fires `prep-slow`, and calls
+ * pinned to the model stop waiting for it. The same time as the stall limit
+ * of a local call and the budget of a preparation.
+ */
+const WARM_UP_LIMIT_MS = DEFAULT_LOCAL_STALL_MS;
 
 function startWarmUp(
   resolved: ResolvedConfig,
@@ -816,10 +840,12 @@ function startWarmUp(
   score: ScoreFn,
   modelFor: (entry: RegistryEntry) => LanguageModelV4,
   events: EventEmitter,
+  clock: Pick<RouterDeps, 'now' | 'setTimer'>,
 ): WarmUp | undefined {
   const eligible = filterEligible(NO_CAPS, config, [...resolved.registry.byId.values()], score);
   const entry = eligible.find((e) => e.builtIn && isAvailable(e, availability, resolved.localEngines));
   if (entry === undefined || eligible.every((e) => e.local)) return undefined;
+  if (config.pin !== undefined && config.pin !== entry.id) return undefined;
   let cold = true;
   const listeners: (() => void)[] = [];
   const held: { model?: LanguageModelV4 } = {};
@@ -827,13 +853,26 @@ function startWarmUp(
     held.model = modelFor(entry);
     return held.model;
   });
-  const ended = load(entry.id, new AbortController().signal, () => undefined).then(
-    () => {
+  const ended = new Promise<void>((release) => {
+    const startedAt = clock.now();
+    const cancelLimit = timerOf(clock)(() => {
+      // The timer can run late, after the device slept. It says that at least the limit has passed.
+      events.emit('prep-slow', { target: entry.id, elapsedMs: Math.max(WARM_UP_LIMIT_MS, clock.now() - startedAt) });
+      release();
+    }, WARM_UP_LIMIT_MS);
+    const end = (): void => {
       cold = false;
+      cancelLimit();
+      release();
+      // `refresh` of each control. A subscriber that throws in it is caught
+      // by its signal (`createSignal`), so one control stops no other.
       for (const listener of listeners) listener();
-    },
-    (err: unknown) => events.emitPrepError({ id: entry.id, error: classifyError(err), final: true }),
-  );
+    };
+    void load(entry.id, new AbortController().signal, () => undefined).then(end, (err: unknown) => {
+      events.emitPrepError({ id: entry.id, error: classifyError(err), final: true });
+      end();
+    });
+  });
   return {
     entry,
     cold: (e) => cold && e === entry,
@@ -846,21 +885,40 @@ function startWarmUp(
 }
 
 /**
+ * Settles when `ended` settles, or rejects with the reason of `signal` when
+ * the signal aborts first. A call that stops waiting takes its listener off
+ * the signal.
+ */
+function untilEndedOrAborted(ended: Promise<void>, signal: AbortSignal | undefined): Promise<void> {
+  if (signal === undefined) return ended;
+  if (signal.aborted) return Promise.reject(signal.reason);
+  return new Promise<void>((resolve, reject) => {
+    const onAbort = (): void => reject(signal.reason);
+    signal.addEventListener('abort', onAbort);
+    void ended.then(() => {
+      signal.removeEventListener('abort', onAbort);
+      resolve();
+    });
+  });
+}
+
+/**
  * `model`, for a router pinned to the built-in model that warms up: each call
- * waits until the warm-up ends, then goes to the model. A pinned call never
- * goes elsewhere, so it waits for the one session that the warm-up opens
- * rather than open its own.
+ * waits until the warm-up ends, or until its time limit, then goes to the
+ * model and opens its own session, which takes milliseconds once the model is
+ * warm. A pinned call never goes elsewhere, so it does not open a slow first
+ * session beside the one of the warm-up. The signal of the call ends the wait.
  */
 function waitForWarmUpOfPin(model: LanguageModelV4, warmUp: WarmUp | undefined, pin: ModelId | undefined) {
   if (warmUp === undefined || pin !== warmUp.entry.id) return model;
   return {
     ...model,
     doGenerate: async (options: LanguageModelV4CallOptions) => {
-      await warmUp.ended;
+      await untilEndedOrAborted(warmUp.ended, options.abortSignal);
       return model.doGenerate(options);
     },
     doStream: async (options: LanguageModelV4CallOptions) => {
-      await warmUp.ended;
+      await untilEndedOrAborted(warmUp.ended, options.abortSignal);
       return model.doStream(options);
     },
   };
@@ -1075,12 +1133,13 @@ function buildControl(deps: BuildControlDeps): Control {
   const isSlow = (e: RegistryEntry): boolean => slow.speedOf(e.id) !== undefined;
   const allEntries = [...resolved.registry.byId.values()];
 
-  // "Serves now": healthy, usable without a download, and not cold (a
-  // built-in model whose warm-up has not ended well). One rule for
-  // `candidates[].available`, for the first step of the pick in `recompute`,
-  // and for `current.degraded`.
+  // "Serves now": healthy, usable without a download, and not cold where
+  // cold counts (`coldCounts`). One rule for `candidates[].available`, for
+  // the first step of the pick in `recompute`, and for `current.degraded`.
   const servesAt = (e: RegistryEntry, now: number): boolean =>
-    health.isHealthy(e.id, now) && isAvailable(e, availability, resolved.localEngines) && ctx.warmUp?.cold(e) !== true;
+    health.isHealthy(e.id, now) &&
+    isAvailable(e, availability, resolved.localEngines) &&
+    !(coldCounts && ctx.warmUp?.cold(e) === true);
 
   // Whether a local entry is off (`LocalAdapter.isOff`): it cannot serve, and
   // no call ends that. A cloud entry has no engine to turn off.
@@ -1116,6 +1175,13 @@ function buildControl(deps: BuildControlDeps): Control {
   // The entries this control's router can serve by policy, the floor
   // included. One call for `recompute` and for `outranksCurrent`.
   const eligibleNow = (): readonly RegistryEntry[] => filterEligible(NO_CAPS, config, allEntries, score);
+
+  // Whether a cold model reads as not serving for this control. The router
+  // puts a cold model after a cloud model that serves now (`RouterDeps.cold`).
+  // A control pinned to the model, or one with no cloud model in its policy,
+  // has nothing to put before it: its call waits for the model and gets an
+  // answer from it, so the model serves.
+  const coldCounts = config.pin === undefined && eligibleNow().some((e) => !e.local);
 
   // `entry` is the entry that `current` describes, one of `allEntries`, so a
   // caller needs no lookup by id.

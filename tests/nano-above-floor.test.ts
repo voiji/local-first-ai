@@ -154,7 +154,7 @@ describe('the snapshot says the model is available, and Chrome no longer has it'
   });
   const call: LanguageModelV4CallOptions = { prompt: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }] };
 
-  it('the warm-up fails with a final prep-error, and the cloud answers every call', async () => {
+  it('the call fails on the built-in model, the cloud answers, and the built-in model is tried again after 30 s', async () => {
     const endpoint = anthropicEndpoint();
     const clock = createFakeClock(1_000_000);
     const r = aiRouter(
@@ -167,21 +167,18 @@ describe('the snapshot says the model is available, and Chrome no longer has it'
       { availability: chromeWithNano(8192), prep: 'off', internals: { clock } },
     );
     const starts: string[] = [];
-    const prepErrors: string[] = [];
     r.control.on('attempt-start', (e) => starts.push(e.id));
-    r.control.on('prep-error', (e) => prepErrors.push(`${e.id} ${e.final}`));
     const attemptsOf = async (): Promise<readonly string[]> => {
       starts.length = 0;
       await r.model.doGenerate(call);
       return [...starts];
     };
 
-    await afterWarmUp();
-    expect(prepErrors).toEqual([`${NANO} true`]);
-    expect(await attemptsOf()).toEqual([SONNET]);
-    // The warm-up marks no health and is not tried again: the model stays
-    // cold for this router, so the cloud answers after any cooldown too.
-    await clock.advance(30_001);
-    expect(await attemptsOf()).toEqual([SONNET]);
+    expect(await attemptsOf()).toEqual([NANO, 'anthropic/claude-sonnet-5-5']);
+    await clock.advance(29_999);
+    expect(await attemptsOf()).toEqual(['anthropic/claude-sonnet-5-5']);
+    // The cooldown ends after 30 000 ms, not at it.
+    await clock.advance(2);
+    expect(await attemptsOf()).toEqual([NANO, 'anthropic/claude-sonnet-5-5']);
   });
 });

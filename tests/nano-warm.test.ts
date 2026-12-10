@@ -3,8 +3,10 @@ import type { LanguageModelV4CallOptions } from '@ai-sdk/provider';
 import { aiRouter, probeBrowser } from '../src';
 import { createPromptApiAdapter } from '../src/adapters/prompt-api';
 import type { LocalEngine } from '../src/adapters/types';
-import type { PrepErrorEvent } from '../src/events';
+import type { PrepErrorEvent, PrepSlowEvent } from '../src/events';
 import { anthropicEndpoint } from './helpers/anthropic-endpoint';
+import { createFakeClock, type FakeClock } from './helpers/fake-clock';
+import { recordRethrown } from './helpers/rethrown';
 
 /**
  * The cloud answers while Gemini Nano warms up (docs/lanes/nano-warm.md).
@@ -32,8 +34,11 @@ interface Stub {
   fail(error: Error): void;
 }
 
-/** A `LanguageModel` that reports `state`, and whose first `create()` waits for the case. */
-function slowFirstSession(state = 'available'): Stub {
+/**
+ * A `LanguageModel` that reports `state` (or what `state()` returns at each
+ * question), and whose first `create()` waits for the case.
+ */
+function slowFirstSession(state: string | (() => string) = 'available'): Stub {
   let release = (): void => {};
   let fail = (_error: Error): void => {};
   const first = new Promise<void>((resolve, reject) => {
@@ -58,7 +63,7 @@ function slowFirstSession(state = 'available'): Stub {
   const LanguageModel = {
     availability: () => {
       asked.availability++;
-      return Promise.resolve(state);
+      return Promise.resolve(typeof state === 'string' ? state : state());
     },
     create: async () => {
       asked.create++;
@@ -90,7 +95,7 @@ async function settle(): Promise<void> {
 }
 
 /** A Chrome page whose model is `available` at the probe, with a cloud key unless `cloud` is false. */
-async function chromePage(opts: { cloud?: boolean; pin?: string } = {}) {
+async function chromePage(opts: { cloud?: boolean; pin?: string; clock?: FakeClock } = {}) {
   asGoogleChrome();
   const local = [freshEngine()];
   const availability = await probeBrowser({ local });
@@ -98,14 +103,19 @@ async function chromePage(opts: { cloud?: boolean; pin?: string } = {}) {
   const endpoint = anthropicEndpoint();
   const providers =
     opts.cloud === false ? { local } : { anthropic: { apiKey: 'sk-test', fetch: endpoint.fetch }, local };
-  const r = aiRouter({ providers, ...(opts.pin !== undefined && { pin: opts.pin }) }, { availability, prep: 'off' });
+  const r = aiRouter(
+    { providers, ...(opts.pin !== undefined && { pin: opts.pin }) },
+    { availability, prep: 'off', ...(opts.clock !== undefined && { internals: { clock: opts.clock } }) },
+  );
   const upgrades: string[] = [];
   const prepErrors: PrepErrorEvent[] = [];
   const starts: string[] = [];
   r.control.on('upgrade', (e) => upgrades.push(`${e.from} -> ${e.to}`));
   r.control.on('prep-error', (e) => prepErrors.push(e));
+  const prepSlow: PrepSlowEvent[] = [];
   r.control.on('attempt-start', (e) => starts.push(e.id));
-  return { r, endpoint, upgrades, prepErrors, starts };
+  r.control.on('prep-slow', (e) => prepSlow.push(e));
+  return { r, endpoint, upgrades, prepErrors, prepSlow, starts };
 }
 
 /** The ids that one call tried, in order, and its text. */
@@ -195,16 +205,19 @@ describe('a Chrome page with Gemini Nano and a cloud key: the warm-up', () => {
     expect(result.text).toBe('from the built-in model');
   });
 
-  it('a failed warm-up is reported as a final prep-error, and the cloud keeps answering', async () => {
+  it('a failed warm-up is reported as a final prep-error, and the next call tries the built-in model again', async () => {
     const stub = slowFirstSession();
     const page = await chromePage();
     await settle();
     stub.fail(new Error('the GPU process crashed'));
     await settle();
     expect(page.prepErrors.map((e) => [e.id, e.final])).toEqual([[NANO, true]]);
-    expect(page.upgrades).toEqual([]);
-    expect(page.r.control.current.get().id).toBe(SONNET);
-    expect((await generate(page)).tried).toEqual([SONNET]);
+    // The model is no longer cold: the router counts it as it did before the
+    // warm-up existed, and `current` says that the next call goes to it.
+    expect(page.r.control.current.get()).toMatchObject({ id: NANO, degraded: false });
+    const next = await generate(page);
+    expect(next.tried).toEqual([NANO]);
+    expect(next.text).toBe('from the built-in model');
   });
 });
 
@@ -289,5 +302,246 @@ describe('the warm-up starts no download', () => {
     aiRouter({ providers: { anthropic: { apiKey: 'sk-test', fetch: endpoint.fetch }, local } }, { availability });
     await settle();
     expect(stub.asked.create).toBe(0);
+  });
+});
+
+/** What `promise` did within `settle()`: its value, its rejection, or 'pending'. */
+async function outcome(promise: Promise<unknown>): Promise<{ state: 'ok' | 'rejected' | 'pending'; reason?: unknown }> {
+  let result: { state: 'ok' | 'rejected' | 'pending'; reason?: unknown } = { state: 'pending' };
+  promise.then(
+    () => {
+      result = { state: 'ok' };
+    },
+    (reason: unknown) => {
+      result = { state: 'rejected', reason };
+    },
+  );
+  await settle();
+  return result;
+}
+
+describe('a call pinned to the built-in model can be aborted during the warm-up', () => {
+  it('a call rejects with the reason of its signal, and the warm-up goes on', async () => {
+    const stub = slowFirstSession();
+    const page = await chromePage({ pin: NANO });
+    await settle();
+    const ac = new AbortController();
+    const pending = Promise.resolve(page.r.model.doGenerate({ ...call, abortSignal: ac.signal }));
+    expect((await outcome(pending)).state).toBe('pending');
+    const reason = new Error('the user stopped it');
+    ac.abort(reason);
+    expect(await outcome(pending)).toEqual({ state: 'rejected', reason });
+    expect(stub.asked.create).toBe(1);
+
+    stub.release();
+    expect((await generate(page)).text).toBe('from the built-in model');
+  });
+
+  it('a stream rejects the same way', async () => {
+    slowFirstSession();
+    const page = await chromePage({ pin: NANO });
+    await settle();
+    const ac = new AbortController();
+    const pending = Promise.resolve(page.r.model.doStream({ ...call, abortSignal: ac.signal }));
+    expect((await outcome(pending)).state).toBe('pending');
+    const reason = new Error('the user stopped it');
+    ac.abort(reason);
+    expect(await outcome(pending)).toEqual({ state: 'rejected', reason });
+  });
+
+  it('a call whose signal is aborted already rejects at once', async () => {
+    slowFirstSession();
+    const page = await chromePage({ pin: NANO });
+    await settle();
+    const reason = new Error('aborted before the call');
+    const pending = Promise.resolve(page.r.model.doGenerate({ ...call, abortSignal: AbortSignal.abort(reason) }));
+    expect(await outcome(pending)).toEqual({ state: 'rejected', reason });
+  });
+
+  it('a call that waited takes its listener off the signal when the warm-up ends', async () => {
+    const stub = slowFirstSession();
+    const page = await chromePage({ pin: NANO });
+    await settle();
+    const ac = new AbortController();
+    const removed: string[] = [];
+    const remove = ac.signal.removeEventListener.bind(ac.signal);
+    Object.defineProperty(ac.signal, 'removeEventListener', {
+      value: (type: string, listener: EventListenerOrEventListenerObject) => {
+        removed.push(type);
+        remove(type, listener);
+      },
+    });
+    const pending = Promise.resolve(page.r.model.doGenerate({ ...call, abortSignal: ac.signal }));
+    await settle();
+    expect(removed).toEqual([]);
+    stub.release();
+    await pending;
+    expect(removed[0]).toBe('abort');
+  });
+});
+
+describe('a warm-up that still runs after 60 s', () => {
+  it('fires prep-slow once, and calls pinned to the model stop waiting for it and open their own session', async () => {
+    const stub = slowFirstSession();
+    const clock = createFakeClock(1_000_000);
+    const page = await chromePage({ clock });
+    await settle();
+    const pinned = page.r.control.with({ pin: NANO });
+    let done = false;
+    const pending = pinned.model.doGenerate(call).then((r) => {
+      done = true;
+      return r;
+    });
+    await clock.advance(59_999);
+    await settle();
+    expect(page.prepSlow).toEqual([]);
+    expect(done).toBe(false);
+
+    await clock.advance(1);
+    await settle();
+    expect(page.prepSlow).toEqual([{ target: NANO, elapsedMs: 60_000 }]);
+    const result = await pending;
+    expect(result.content).toEqual([{ type: 'text', text: 'from the built-in model' }]);
+    expect(stub.asked.create).toBe(2);
+    // The warm-up goes on, and the model stays cold for the root.
+    expect(page.r.control.current.get().id).toBe(SONNET);
+    expect((await generate(page)).tried).toEqual([SONNET]);
+
+    // A warm-up that ends late makes the model serve, as one in time does.
+    stub.release();
+    await settle();
+    expect(page.upgrades).toEqual([`${SONNET} -> ${NANO}`]);
+    expect((await generate(page)).tried).toEqual([NANO]);
+    await clock.advance(120_000);
+    expect(page.prepSlow).toHaveLength(1);
+  });
+
+  it('reports the time that passed when the device slept past the limit', async () => {
+    slowFirstSession();
+    const clock = createFakeClock(1_000_000);
+    const page = await chromePage({ clock });
+    await settle();
+    await clock.sleep(100_000);
+    expect(page.prepSlow).toEqual([{ target: NANO, elapsedMs: 100_000 }]);
+  });
+
+  it('a warm-up that ends in time leaves no timer and fires no prep-slow', async () => {
+    const stub = slowFirstSession();
+    const clock = createFakeClock(1_000_000);
+    const page = await chromePage({ clock });
+    await settle();
+    expect(clock.pending()).toBe(1);
+    stub.release();
+    await settle();
+    expect(clock.pending()).toBe(0);
+    await clock.advance(60_000);
+    expect(page.prepSlow).toEqual([]);
+  });
+});
+
+describe('a built-in model that is away during the warm-up', () => {
+  it('serves again for the router once Chrome reports it available', async () => {
+    let state = 'available';
+    const stub = slowFirstSession(() => state);
+    // The warm-up opens no session here, so no session is slow.
+    stub.release();
+    const page = await chromePage();
+    state = 'downloading';
+    await settle();
+    expect(stub.asked.create).toBe(0);
+    expect(page.prepErrors.map((e) => [e.id, e.final])).toEqual([[NANO, true]]);
+    expect(page.r.control.current.get().id).toBe(SONNET);
+    expect((await generate(page)).tried).toEqual([SONNET]);
+
+    state = 'available';
+    const back = await generate(page);
+    expect(back.tried).toEqual([NANO]);
+    expect(back.text).toBe('from the built-in model');
+    expect(page.r.control.current.get()).toMatchObject({ id: NANO, degraded: false });
+  });
+});
+
+describe('a subscriber that throws', () => {
+  it('stops no other control, and a pinned call still gets its answer', async () => {
+    class UiBug extends Error {}
+    const bug = new UiBug('a bug in the page');
+    const rethrown = recordRethrown();
+    try {
+      const stub = slowFirstSession();
+      const page = await chromePage();
+      await settle();
+      const child = page.r.control.with({ privacy: 'any' });
+      const pinned = page.r.control.with({ pin: NANO });
+      page.r.control.current.subscribe(() => {
+        throw bug;
+      });
+      const answer = pinned.model.doGenerate(call);
+      stub.release();
+      await settle();
+      expect(child.control.current.get().id).toBe(NANO);
+      expect((await answer).content).toEqual([{ type: 'text', text: 'from the built-in model' }]);
+      expect(rethrown.errors).toEqual([bug]);
+    } finally {
+      rethrown.restore();
+    }
+  });
+});
+
+describe('a router pinned to a cloud model', () => {
+  it('starts no warm-up and opens no session', async () => {
+    const stub = slowFirstSession();
+    await chromePage({ pin: SONNET });
+    await settle();
+    expect(stub.asked.create).toBe(0);
+  });
+
+  it('its with() child pinned to the built-in model opens its own session and reads as serving', async () => {
+    const stub = slowFirstSession();
+    const page = await chromePage({ pin: SONNET });
+    const child = page.r.control.with({ pin: NANO });
+    expect(child.control.current.get()).toMatchObject({ id: NANO, degraded: false });
+    let done = false;
+    const pending = child.model.doGenerate(call).then((r) => {
+      done = true;
+      return r;
+    });
+    await settle();
+    expect(stub.asked.create).toBe(1);
+    expect(done).toBe(false);
+    stub.release();
+    expect((await pending).content).toEqual([{ type: 'text', text: 'from the built-in model' }]);
+  });
+});
+
+describe('two routers on one page', () => {
+  it('each warm up, and each opens a session of its own', async () => {
+    const stub = slowFirstSession();
+    await chromePage();
+    await chromePage();
+    await settle();
+    expect(stub.asked.create).toBe(2);
+  });
+});
+
+describe('controls whose calls the built-in model serves during the warm-up', () => {
+  it('a with() child that allows local models only reads the model as serving, and its call goes to it', async () => {
+    slowFirstSession();
+    const page = await chromePage();
+    await settle();
+    const child = page.r.control.with({ privacy: 'local' });
+    expect(child.control.current.get()).toMatchObject({ id: NANO, degraded: false });
+    expect(child.control.candidates.get().find((c) => c.id === NANO)?.available).toBe(true);
+    page.starts.length = 0;
+    const result = await child.model.doGenerate(call);
+    expect(page.starts).toEqual([NANO]);
+    expect(result.content).toEqual([{ type: 'text', text: 'from the built-in model' }]);
+  });
+
+  it('a control pinned to the model reads it as serving', async () => {
+    slowFirstSession();
+    const page = await chromePage({ pin: NANO });
+    await settle();
+    expect(page.r.control.current.get()).toMatchObject({ id: NANO, degraded: false });
+    expect(page.r.control.candidates.get().find((c) => c.id === NANO)?.available).toBe(true);
   });
 });
