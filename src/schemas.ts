@@ -96,6 +96,7 @@ const LocalEngineShape = v.looseObject({
   isEntryAvailable: v.function(),
   baseModelIdFor: v.function(),
   createProvider: v.function(),
+  isOff: v.function(),
 });
 
 /**

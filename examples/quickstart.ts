@@ -45,10 +45,13 @@ for await (const chunk of result.textStream) write(chunk);
 
 // What happens with a cloud key and the default floor of 0.5:
 //
-// The cloud answers first. In Chrome with WebGPU, on a device with enough
-// memory, the router then downloads a local model in the background, and
-// later calls are answered on the device. "What happens today" in README.md
-// names the model for each device size.
+// In Google Chrome with its built-in model (Gemini Nano, quality 0.67) ready
+// on the device, that model answers calls without tools, images or a prompt
+// above 4000 tokens, the first call included. Otherwise the cloud answers
+// first. In Chrome with WebGPU, on a device with enough memory, the router
+// then downloads a local model in the background, and later calls are
+// answered on the device. "What happens today" in README.md names the model
+// for each device size.
 //
 // What happens in a browser with WebGPU and the floor at 0, in order:
 //
@@ -64,8 +67,9 @@ for await (const chunk of result.textStream) write(chunk);
 // 4. The next visit to the page. `probeBrowser()` finds the model in the
 //    cache, and the first call gets its answer from the device.
 //
-// Two cases differ. If Chrome has its built-in model, that model answers
-// every call, the first call included, and no 'upgrade' event fires. A
+// Two cases differ. If Chrome has its built-in model ready, that model answers
+// calls without tools or images, the first call included, and no 'upgrade'
+// event fires. A
 // device without WebGPU downloads nothing in the background, and the cloud
 // answers every call.
 

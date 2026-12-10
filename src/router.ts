@@ -22,6 +22,7 @@ import {
 import type { EventEmitter } from './events';
 import type { Health, SlowMarks } from './health';
 import { countPromptTextChars, inferCapabilities, type RequiredCapabilities } from './pipeline/capability';
+import { CHARS_PER_TOKEN } from './pipeline/constants';
 import { diagnoseEligibility, filterEligible, localFloorOf, type PolicyConfig, type ScoreFn } from './pipeline/policy';
 import { rankByTier, slowLast } from './pipeline/ranking';
 import { type QualityFn, resolveScore } from './quality';
@@ -377,9 +378,12 @@ export function pickCandidates(deps: RouterDeps, options: LanguageModelV4CallOpt
     (e) => deps.slow?.speedOf(e.id) !== undefined,
   );
   const t = now();
+  const promptTokens = estimatePromptTokens(options);
   const ctxTokens = estimateRequestedTokens(options);
   const healthyAndFits = (e: RegistryEntry): boolean =>
-    health.isHealthy(e.id, t) && fitsMemoryBudgetAtCtx(e, availability, ctxTokens);
+    health.isHealthy(e.id, t) &&
+    fitsContextWindow(e, promptTokens) &&
+    fitsMemoryBudgetAtCtx(e, availability, ctxTokens);
   const currentlyAvailable = ranked.filter((e) => healthyAndFits(e) && isAvailable(e, availability, deps.local));
   if (currentlyAvailable.length > 0) return currentlyAvailable;
   // Loadable fallback: nothing is immediately servable (no cached
@@ -426,7 +430,38 @@ function callScore(config: RouterConfig, caps: RequiredCapabilities, availabilit
  * a gate.
  */
 function estimateRequestedTokens(options: LanguageModelV4CallOptions): number {
-  const inputTokens = Math.ceil(countPromptTextChars(options.prompt) / 4);
   const outputTokens = options.maxOutputTokens ?? 1024;
-  return inputTokens + outputTokens;
+  return estimatePromptTokens(options) + outputTokens;
+}
+
+/**
+ * The estimated token count of the call's prompt alone: its characters
+ * (`countPromptTextChars`) over `CHARS_PER_TOKEN`, rounded up. The memory
+ * gate adds the output budget to it (`estimateRequestedTokens`). The window
+ * check reads it alone (`fitsContextWindow`).
+ */
+function estimatePromptTokens(options: LanguageModelV4CallOptions): number {
+  return Math.ceil(countPromptTextChars(options.prompt) / CHARS_PER_TOKEN);
+}
+
+/**
+ * Whether the prompt of a call fits the context window that a local row
+ * states (`capabilities.contextWindow`). A local engine cannot take a prompt
+ * above its window: the Prompt API refuses it, and a WebLLM engine has no room
+ * left to answer. So a call with such a prompt skips the row, as it skips a
+ * row that does not fit the memory budget.
+ *
+ * It compares the prompt alone, not the prompt and the output budget: a long
+ * answer is cut at the window, and the row can still answer.
+ *
+ * A cloud row is not checked here: its window is large, and the provider
+ * refuses a prompt above it with an error of its own, which is a failed
+ * attempt. The `longContext` rule of policy covers the cloud rows.
+ *
+ * The estimate counts four characters per token. Chinese, Japanese and Korean
+ * text has about one token per character, so for such a prompt the check is
+ * loose, as the memory gate is (`estimateRequestedTokens`).
+ */
+function fitsContextWindow(entry: RegistryEntry, promptTokens: number): boolean {
+  return !entry.local || promptTokens <= entry.capabilities.contextWindow;
 }

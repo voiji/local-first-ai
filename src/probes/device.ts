@@ -4,6 +4,7 @@ import {
   getNavigatorMaxTouchPoints,
   getNavigatorMemoryGB,
   getNavigatorUserAgent,
+  getUserAgentBrands,
   type MinimalGPU,
   type MinimalGPUAdapter,
 } from '../dom-glue';
@@ -72,6 +73,14 @@ export type WebllmGpuBlock = WebllmGpuLimitBlock | WebllmGpuFeatureBlock;
  */
 export type BrowserEngine = 'chromium' | 'gecko' | 'webkit';
 
+/**
+ * The browser brand, where the router needs it: `'chrome'` for Google Chrome.
+ * Chrome, Edge and other Chromium browsers can have the Prompt API, but only
+ * Gemini Nano in Google Chrome was measured. So the brand is an allowlist of
+ * one, and every other browser has no brand.
+ */
+export type BrowserBrand = 'chrome';
+
 export interface DeviceCapabilities {
   readonly hasGPU: boolean;
   readonly gpuMaxBuffer: number;
@@ -103,6 +112,14 @@ export interface DeviceCapabilities {
    * behaves as if the engine were unknown.
    */
   readonly browserEngine?: BrowserEngine;
+  /**
+   * `'chrome'` when the probe identifies Google Chrome: from the brand list of
+   * `navigator.userAgentData` where the browser has one, else from the user
+   * agent (`classifyBrandList`, `classifyBrowserBrand`). Absent for every
+   * other browser, and when neither can be read. The router reads it to pick
+   * the row of the built-in model (`promptApiRowFor`).
+   */
+  readonly browserBrand?: BrowserBrand;
 }
 
 export const NO_DEVICE: DeviceCapabilities = { hasGPU: false, gpuMaxBuffer: 0 };
@@ -118,7 +135,15 @@ export async function probeDevice(opts: ProbeOpts = {}): Promise<DeviceCapabilit
   const memoryGB = readNavigatorMemory();
   const tabBudgetMB = readTabBudgetMB(memoryGB);
   const browserEngine = readBrowserEngine();
-  const memOnly = makeCapabilities({ hasGPU: false, gpuMaxBuffer: 0, memoryGB, tabBudgetMB, browserEngine });
+  const browserBrand = readBrowserBrand();
+  const memOnly = makeCapabilities({
+    hasGPU: false,
+    gpuMaxBuffer: 0,
+    memoryGB,
+    tabBudgetMB,
+    browserEngine,
+    browserBrand,
+  });
 
   const gpu = opts.gpu ?? readGlobalGPU();
   if (!gpu) return memOnly;
@@ -142,7 +167,15 @@ export async function probeDevice(opts: ProbeOpts = {}): Promise<DeviceCapabilit
     /* limits getter unimplemented — return hasGPU but no buffer info */
   }
   const webllmGpuBlocked = findWebllmGpuBlock(adapter);
-  return makeCapabilities({ hasGPU: true, gpuMaxBuffer, memoryGB, tabBudgetMB, webllmGpuBlocked, browserEngine });
+  return makeCapabilities({
+    hasGPU: true,
+    gpuMaxBuffer,
+    memoryGB,
+    tabBudgetMB,
+    webllmGpuBlocked,
+    browserEngine,
+    browserBrand,
+  });
 }
 
 /**
@@ -199,6 +232,7 @@ function makeCapabilities(parts: {
   tabBudgetMB: number | undefined;
   webllmGpuBlocked?: WebllmGpuBlock | undefined;
   browserEngine?: BrowserEngine | undefined;
+  browserBrand?: BrowserBrand | undefined;
 }): DeviceCapabilities {
   return {
     hasGPU: parts.hasGPU,
@@ -207,6 +241,7 @@ function makeCapabilities(parts: {
     ...(parts.tabBudgetMB !== undefined && { tabBudgetMB: parts.tabBudgetMB }),
     ...(parts.webllmGpuBlocked !== undefined && { webllmGpuBlocked: parts.webllmGpuBlocked }),
     ...(parts.browserEngine !== undefined && { browserEngine: parts.browserEngine }),
+    ...(parts.browserBrand !== undefined && { browserBrand: parts.browserBrand }),
   };
 }
 
@@ -226,6 +261,48 @@ export function classifyBrowserEngine(userAgent: string): BrowserEngine | undefi
   if (ua.includes('Chrome/') || ua.includes('Chromium/') || ua.includes('Edg/')) return 'chromium';
   if (isSafari(ua)) return 'webkit';
   return undefined;
+}
+
+/**
+ * The brand list decides where the browser has one, even when it does not name
+ * Google Chrome: Brave and Vivaldi send the user agent of Chrome, and only the
+ * list tells them apart. The user agent decides only where there is no list.
+ */
+function readBrowserBrand(): BrowserBrand | undefined {
+  const brands = getUserAgentBrands();
+  if (brands.isOk()) return classifyBrandList(brands.value);
+  const ua = getNavigatorUserAgent();
+  return ua.isOk() ? classifyBrowserBrand(ua.value) : undefined;
+}
+
+/**
+ * `'chrome'` when the brand list of `navigator.userAgentData` names Google
+ * Chrome, written exactly so. Undefined for every other list: Edge, Opera,
+ * Brave and Samsung Internet each name themselves, and Vivaldi and a plain
+ * Chromium list only `Chromium`. Pure for testability.
+ */
+export function classifyBrandList(brands: readonly string[]): BrowserBrand | undefined {
+  return brands.includes('Google Chrome') ? 'chrome' : undefined;
+}
+
+/**
+ * The browsers whose user agent carries a `Chrome/` token and a token of their
+ * own. Each token stands alone, so `XEdg/` does not count. `Chromium/` is a
+ * plain Chromium that names itself.
+ */
+const NOT_CHROME_TOKENS =
+  /\b(?:Edg|EdgA|EdgiOS|OPR|OPT|SamsungBrowser|YaBrowser|UCBrowser|Vivaldi|Brave|Chromium|CriOS)\//;
+
+/**
+ * `'chrome'` when a user agent reads as Google Chrome: a `Chrome/` token of its
+ * own, and no token of another Chromium browser (`NOT_CHROME_TOKENS`). The
+ * fallback where the browser has no brand list. It cannot tell Chrome from
+ * a browser that sends the user agent of Chrome unchanged: Brave, Vivaldi and
+ * many builds of Chromium do. Pure for testability.
+ */
+export function classifyBrowserBrand(userAgent: string): BrowserBrand | undefined {
+  if (!/\bChrome\//.test(userAgent)) return undefined;
+  return NOT_CHROME_TOKENS.test(userAgent) ? undefined : 'chrome';
 }
 
 function readTabBudgetMB(memoryGB: number | undefined): number | undefined {

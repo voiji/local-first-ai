@@ -147,6 +147,24 @@ export interface LocalAdapter extends AdapterBase {
    */
   isEntryAvailable(entry: RegistryEntry, av: AvailabilitySnapshot): boolean;
   /**
+   * Whether this entry is off: it cannot serve, and no call of the router ends
+   * that. A package that failed its import and a transformers.js engine marked
+   * broken stay off for the life of the page, for every entry of the engine. A
+   * built-in model that Chrome reported away is off until Chrome reports it
+   * `available` (`isSupported`). An entry that a Worker hold of another model
+   * refuses is off once that hold lasts for the page (`createWorkerOwners`).
+   * On WebLLM that is when the load of the holder succeeded. On transformers.js
+   * it is when that load ended, however it ended, because that engine never
+   * gives a Worker back. The router then moves `control.current` off the entry.
+   *
+   * A state that can end in the page is not this. A stall ends when its call
+   * ends (`CallQueue.stalled`). On WebLLM, a Worker hold ends when the load of
+   * its holder fails, so it is not off while that load runs. A refusal of the memory budget ends when a pinned
+   * call loads the entry, because a pinned call skips that gate and a loaded
+   * entry passes it (`fitsMemoryBudget`). Each of these leaves the entry on.
+   */
+  isOff(entry: RegistryEntry, av: AvailabilitySnapshot): boolean;
+  /**
    * Map a catalog id to the underlying base model id on HuggingFace.
    * Returns null when the adapter has no such model (e.g. prompt-api:
    * Gemini Nano is not on HuggingFace).

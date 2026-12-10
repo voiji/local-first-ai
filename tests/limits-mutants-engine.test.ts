@@ -125,7 +125,7 @@ describe('the load step asks the rules again in the turn', () => {
       if (on) throw held;
     };
     return {
-      rules: { refuse, claim: refuse, loadFailed: () => {} },
+      rules: { refuse, claim: refuse, loaded: () => {}, loadFailed: () => {} },
       hold: () => {
         on = true;
       },
@@ -308,6 +308,44 @@ describe('a Worker runs one model', () => {
     const owners = createWorkerOwners('engine');
     owners.release(worker(), A);
     expect(owners.blocks(A.key)).toBe(false);
+    expect(owners.blocks(B.key)).toBe(false);
+  });
+
+  it('a holder on two Workers stays the holder until it releases both', () => {
+    const owners = createWorkerOwners('engine');
+    const first = worker();
+    const second = worker();
+    owners.claim(first, A);
+    owners.claim(second, A);
+    owners.release(second, A);
+    expect(owners.blocks(B.key)).toBe(true);
+    owners.release(first, A);
+    expect(owners.blocks(B.key)).toBe(false);
+  });
+
+  it('a kept hold blocks for good, and a release no longer ends it', () => {
+    const owners = createWorkerOwners('engine');
+    const held = worker();
+    owners.claim(held, A);
+    // While the load of the holder runs, the hold can still end.
+    expect([owners.blocks(B.key), owners.blocksForGood(B.key)]).toEqual([true, false]);
+    owners.keep(held, A);
+    expect([owners.blocks(B.key), owners.blocksForGood(B.key)]).toEqual([true, true]);
+    expect([owners.blocks(A.key), owners.blocksForGood(A.key)]).toEqual([false, false]);
+    owners.release(held, A);
+    expect([owners.blocks(B.key), owners.blocksForGood(B.key)]).toEqual([true, true]);
+  });
+
+  it('a keep by a model that is not the holder, or with no Worker, keeps nothing', () => {
+    const owners = createWorkerOwners('engine');
+    const held = worker();
+    owners.keep(held, A);
+    expect(owners.blocksForGood(B.key)).toBe(false);
+    owners.claim(held, A);
+    owners.keep(held, B);
+    owners.keep(undefined, A);
+    expect(owners.blocksForGood(B.key)).toBe(false);
+    owners.release(held, A);
     expect(owners.blocks(B.key)).toBe(false);
   });
 });

@@ -71,7 +71,7 @@ export interface FakeEngine {
   finishLoad(): void;
 }
 
-export const NO_RULES: LoadRules = { refuse: () => {}, claim: () => {}, loadFailed: () => {} };
+export const NO_RULES: LoadRules = { refuse: () => {}, claim: () => {}, loaded: () => {}, loadFailed: () => {} };
 
 export function createFakeEngine(
   opts: {

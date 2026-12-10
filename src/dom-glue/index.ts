@@ -55,6 +55,22 @@ export function getNavigatorUserAgent(): Result<string, 'unavailable'> {
   return v.is(NonEmptyStringSchema, ua) ? Result.ok(ua) : Result.err('unavailable');
 }
 
+const UserAgentBrandsSchema = v.array(v.looseObject({ brand: v.string() }));
+
+/**
+ * The brand names of `navigator.userAgentData.brands`, in their order. Chromium
+ * browsers have it in a secure context. Firefox and Safari do not. Each brand
+ * names itself here (Google Chrome, Microsoft Edge, Opera, Brave), where the
+ * user agent of most of them reads as Chrome. `'unavailable'`: no
+ * `userAgentData`, or a `brands` that is no list of brands.
+ */
+export function getUserAgentBrands(): Result<readonly string[], 'unavailable'> {
+  if (typeof navigator === 'undefined') return Result.err('unavailable');
+  const data = (navigator as Navigator & { userAgentData?: { brands?: unknown } | null }).userAgentData;
+  const parsed = v.safeParse(UserAgentBrandsSchema, data?.brands);
+  return parsed.success ? Result.ok(parsed.output.map((b) => b.brand)) : Result.err('unavailable');
+}
+
 export function getNavigatorMaxTouchPoints(): Result<number, 'unavailable'> {
   if (typeof navigator === 'undefined') return Result.err('unavailable');
   const tp = navigator.maxTouchPoints;
@@ -65,6 +81,50 @@ export function getNavigatorConcurrency(): Result<number, 'unavailable'> {
   if (typeof navigator === 'undefined') return Result.err('unavailable');
   const n = navigator.hardwareConcurrency;
   return v.is(AnyNumberSchema, n) && n > 0 ? Result.ok(n) : Result.err('unavailable');
+}
+
+const BuiltInModelStateSchema = v.picklist(['available', 'downloadable', 'downloading', 'unavailable']);
+
+/**
+ * The states of `LanguageModel.availability()` in Chrome. Only `available`
+ * means that a session opens with no download.
+ */
+export type BuiltInModelState = v.InferOutput<typeof BuiltInModelStateSchema>;
+
+/**
+ * The options of `LanguageModel.availability()` that the router passes.
+ * Chrome answers per kind of input: text can be `available` while images are
+ * still `downloadable`. `{}` asks about text.
+ */
+export interface BuiltInModelAvailabilityOptions {
+  readonly temperature?: number;
+  readonly topK?: number;
+  readonly expectedInputs?: readonly { readonly type: 'image' | 'audio' }[];
+}
+
+/**
+ * What Chrome says about the built-in model of the Prompt API. It calls the
+ * static `availability()` of the `LanguageModel` global with `options`.
+ * Chrome makes the global a class, so it is a function, not an object.
+ *
+ * `'unsupported'`: the page has no `LanguageModel` global with an
+ * `availability()`. `'unknown'`: the call rejects, or its answer is no known
+ * state.
+ */
+export async function getBuiltInModelState(
+  options: BuiltInModelAvailabilityOptions = {},
+): Promise<Result<BuiltInModelState, 'unsupported' | 'unknown'>> {
+  if (typeof navigator === 'undefined') return Result.err('unsupported');
+  const lm = (globalThis as { LanguageModel?: { availability?: unknown } | null }).LanguageModel;
+  const availability = lm?.availability;
+  if (!v.is(v.function(), availability)) return Result.err('unsupported');
+  try {
+    // Called on the global: a host method throws when it runs with no receiver.
+    const parsed = v.safeParse(BuiltInModelStateSchema, await availability.call(lm, options));
+    return parsed.success ? Result.ok(parsed.output) : Result.err('unknown');
+  } catch {
+    return Result.err('unknown');
+  }
 }
 
 interface MinimalStorage {

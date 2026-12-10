@@ -43,9 +43,10 @@ export interface ProbeBrowserOpts {
 
   /**
    * Detector for the Chrome Built-in Prompt API. Defaults to `isSupported`
-   * of the Prompt API engine when it is in `local`, which reads the
-   * `LanguageModel` global of the browser, and to `false` when it is not.
-   * Tests inject a synchronous boolean.
+   * of the Prompt API engine when it is in `local`, and to `false` when it is
+   * not. The engine answers `true` only when `LanguageModel.availability()`
+   * reports the model `available`: a model that must still download does not
+   * count. Tests inject a synchronous boolean.
    */
   readonly detectPromptApi?: () => boolean | Promise<boolean>;
 

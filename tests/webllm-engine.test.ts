@@ -772,11 +772,14 @@ describe('webllm: a Worker from the caller runs one model', () => {
     expect(await failure(model(NEXT, worker).doGenerate(callOptions('pear')))).toBeInstanceOf(LocalWorkerHeldError);
     expect(adapter.canLoadEntry(entryOf(adapter, SMALL), gpu)).toBe(true);
     expect(adapter.canLoadEntry(entryOf(adapter, NEXT), gpu)).toBe(false);
+    // The load can still fail and give the Worker back, so the other model is not off.
+    expect(adapter.isOff(entryOf(adapter, NEXT), gpu)).toBe(false);
 
     load.resolve();
     await turns(5);
     // And after the load: the model loaded, so it is the holder for the page.
     expect(await failure(model(NEXT, worker).doGenerate(callOptions('pear')))).toBeInstanceOf(LocalWorkerHeldError);
+    expect(adapter.isOff(entryOf(adapter, NEXT), gpu)).toBe(true);
     expect(textOf(await model(SMALL, worker).doGenerate(callOptions('apple')))).toBe('apple');
     expect(first.counts.loads).toBe(1);
     expect(second.counts).toEqual({ generates: 0, streams: 0, loads: 0 });
@@ -798,6 +801,7 @@ describe('webllm: a Worker from the caller runs one model', () => {
 
     load.reject(new Error('the load failed'));
     await turns(5);
+    expect(adapter.isOff(entryOf(adapter, NEXT), gpu)).toBe(false);
 
     expect(adapter.canLoadEntry(entryOf(adapter, NEXT), gpu)).toBe(true);
     expect(textOf(await model(NEXT, worker).doGenerate(callOptions('pear')))).toBe('pear');
@@ -818,6 +822,10 @@ describe('webllm: a Worker from the caller runs one model', () => {
 
         const other = await failure(model(NEXT, worker).doGenerate(callOptions('pear')));
         expect([name, adapter.canLoadEntry(entryOf(adapter, NEXT), gpu)]).toEqual([name, other === null]);
+        // The load of the holder succeeded, so only a page reload ends the hold.
+        // The other model is off for the page. The holder is not.
+        expect([name, adapter.isOff(entryOf(adapter, NEXT), gpu)]).toEqual([name, true]);
+        expect([name, adapter.isOff(entryOf(adapter, SMALL), gpu)]).toEqual([name, false]);
         expect([name, other instanceof LocalWorkerHeldError]).toEqual([name, true]);
         expect(second.counts).toEqual({ generates: 0, streams: 0, loads: 0 });
 

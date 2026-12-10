@@ -587,8 +587,18 @@ describe('aiRouter progressive enhancement', () => {
 
   it('picks transformers-js entry as prep target when all webllm entries are cached', async () => {
     const preppedTargets: ModelId[] = [];
+    // A target must rank above the model that answers now (`pickPrepTargets`),
+    // here a cached WebLLM model. The quality function ranks every
+    // transformers.js row above every WebLLM row and keeps the catalog order
+    // among them, so the transformers.js rows are still the targets.
+    const transformersFirst = (e: { provider: string; quality: number }): number | null =>
+      e.provider === 'transformers-js' ? 0.9 + e.quality / 10 : null;
     const r = aiRouter(
-      { providers: { anthropic: offlineAnthropic, local: ALL_LOCAL }, minLocalQuality: 0 },
+      {
+        providers: { anthropic: offlineAnthropic, local: ALL_LOCAL },
+        minLocalQuality: 0,
+        quality: transformersFirst,
+      },
       {
         availability: { device: fullDevice.device, cachedModels: ALL_WEBLLM_IDS, transformersJs: true },
         loadEngine: async (target) => {

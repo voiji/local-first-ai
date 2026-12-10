@@ -105,11 +105,11 @@ describe('localPreference interactions', () => {
         providers: { anthropic: 'sk-ant-test', local: ALL_LOCAL },
         localPreference: 'quality',
         costCeiling: 'standard',
-        // The floor is off so that the built-in model stays in the ranking.
-        // With it gone, the cached model wins under either preference.
         minLocalQuality: 0,
       },
-      { availability: cached('webllm/Phi-4-mini-instruct-q4f16_1-MLC') },
+      // The cached row must score above the built-in model (0.67) for
+      // 'quality' to choose it: Qwen3.5-4B is 0.79. Phi-4-mini (0.53) is not.
+      { availability: cached('webllm/Qwen3.5-4B-q4f16_1-MLC') },
     );
     // Should land on the cached webllm (tier 1 collapsed into tier 0).
     expect(r.control.current.get().provider).toBe('webllm');
@@ -130,8 +130,7 @@ describe('localPreference interactions', () => {
   });
 
   it("auto default + no cached non-built-in — sticks with 'latency'", () => {
-    // minLocalQuality: 0 because this test is about localPreference. The default
-    // floor keeps the built-in model out while a cloud model is eligible.
+    // minLocalQuality: 0 because this test is about localPreference, not the floor.
     const r = aiRouter(
       { providers: { anthropic: 'sk-ant-test', local: ALL_LOCAL }, minLocalQuality: 0 },
       {

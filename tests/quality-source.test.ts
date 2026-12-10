@@ -3,6 +3,7 @@ import { readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import * as v from 'valibot';
 import { type CatalogJsonEntry, CatalogJsonSchema } from '../src/adapters/catalog';
+import { promptApiRowFor } from '../src/adapters/local-catalogs';
 import type { QualitySource } from '../src/registry';
 import { ADAPTERS } from './helpers/local-engines';
 
@@ -221,10 +222,14 @@ describe('local adapter entries', () => {
     expect(qwen.vramMB).toBeLessThan(phi.vramMB);
   });
 
-  it('prompt-api entry is estimated and says why (no published score covers Gemini Nano)', () => {
+  it('prompt-api entry is estimated and names the eval behind the number (no published score covers Gemini Nano)', () => {
     const promptApi = ADAPTERS.find((a) => a.id === 'prompt-api');
     if (!promptApi) throw new Error('prompt-api adapter not found');
     expect(promptApi.catalog[0]?.qualitySource).toBe('estimated');
-    expect(promptApi.catalog[0]?.qualityRef).toBe('estimated: Gemini Nano in Chrome, no version, no published score');
+    expect(promptApi.catalog[0]?.qualityRef).toContain('not Google Chrome');
+    expect(promptApiRowFor('chrome').qualitySource).toBe('estimated');
+    expect(promptApiRowFor('chrome').qualityRef).toBe(
+      'estimated: Gemini Nano in Google Chrome, MMLU-Pro, 280 questions, two calibration models, 2026-12-09, docs/lanes/nano-eval.md',
+    );
   });
 });

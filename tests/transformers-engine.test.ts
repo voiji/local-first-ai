@@ -645,6 +645,27 @@ describe('transformers-js: a Worker from the caller runs one model', () => {
     expect(second.counts).toEqual({ loads: 0, generates: 0, streams: 0 });
   });
 
+  it('a load on the Worker that rejects with an abort error of its own keeps the Worker for the page', async () => {
+    // The engine marks nothing for an abort error, and it never gives a
+    // Worker back. So the other model is off for the page, and the holder is not.
+    const load = deferred<void>();
+    const first = fakeProviderModel(SMALL, { load: () => load.promise });
+    const second = fakeProviderModel(NEXT);
+    const { adapter, model } = adapterWith({ [SMALL]: first, [NEXT]: second });
+    const worker = fakeWorker();
+
+    const call = outcome(model(SMALL, false, worker).doGenerate(callOptions()));
+    await turns(3);
+    expect(adapter.isOff(entryOf(NEXT), usable)).toBe(false);
+    load.reject(new DOMException('The operation was aborted.', 'AbortError'));
+    expect((await call).ok).toBe(false);
+
+    expect(adapter.isOff(entryOf(NEXT), usable)).toBe(true);
+    expect(adapter.isOff(entryOf(SMALL), usable)).toBe(false);
+    const refused = await outcome(model(NEXT, false, worker).doGenerate(callOptions()));
+    expect(refused.ok === false && refused.reason instanceof LocalWorkerHeldError).toBe(true);
+  });
+
   it('a failed load on the Worker turns the engine off, as it does with no Worker', async () => {
     const failure = sessionFailure();
     const first = fakeProviderModel(SMALL, { load: () => Promise.reject(failure) });
@@ -678,6 +699,10 @@ describe('transformers-js: a Worker from the caller runs one model', () => {
 
         const other = await outcome(model(NEXT, false, worker).doGenerate(callOptions()));
         expect([name, adapter.canLoadEntry(entryOf(NEXT), usable)]).toEqual([name, other.ok]);
+        // The load of the holder succeeded, so only a page reload ends the hold.
+        // The other model is off for the page. The holder is not.
+        expect([name, adapter.isOff(entryOf(NEXT), usable)]).toEqual([name, true]);
+        expect([name, adapter.isOff(entryOf(SMALL), usable)]).toEqual([name, false]);
         expect([name, other.ok === false && other.reason instanceof LocalWorkerHeldError]).toEqual([name, true]);
         expect(second.counts).toEqual({ loads: 0, generates: 0, streams: 0 });
 
@@ -751,6 +776,7 @@ describe('transformers-js: an unusable engine reads as not available', () => {
     const { adapter, model } = adapterWith({ 'org/a': a });
 
     expect(await asBrowser(() => Promise.resolve(adapter.isSupported()))).toBe(true);
+    expect(adapter.catalog.map((e) => adapter.isOff(e, usable))).toEqual(adapter.catalog.map(() => false));
     expect(adapter.catalog.map((e) => adapter.canLoadEntry(e, usable))).toEqual(adapter.catalog.map(() => true));
     expect(adapter.catalog.map((e) => adapter.isEntryAvailable(e, usable))).toEqual(adapter.catalog.map(() => true));
 
@@ -762,6 +788,8 @@ describe('transformers-js: an unusable engine reads as not available', () => {
     expect(call.ok ? null : call.reason).not.toBeInstanceOf(LocalEnginePackageError);
 
     expect(await asBrowser(() => Promise.resolve(adapter.isSupported()))).toBe(false);
+    // The engine stays off for the page: no state of its own ends this.
+    expect(adapter.catalog.map((e) => adapter.isOff(e, usable))).toEqual(adapter.catalog.map(() => true));
     expect(adapter.catalog.map((e) => adapter.canLoadEntry(e, usable))).toEqual(adapter.catalog.map(() => false));
     expect(adapter.catalog.map((e) => adapter.isEntryAvailable(e, usable))).toEqual(adapter.catalog.map(() => false));
   });

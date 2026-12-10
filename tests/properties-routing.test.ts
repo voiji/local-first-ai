@@ -215,12 +215,31 @@ describe('pickPrepTargets', () => {
       builtIn: true,
       quality: 0.98,
     });
-    const cached = localEntry('webllm/cached', { quality: 0.97 });
+    // Below `good`: a target must rank above the cached model that answers now
+    // (`outranksNow`). So `cached` is left out for being cached, not for its rank.
+    const cached = localEntry('webllm/cached', { quality: 0.3 });
     const tooBig = localEntry('webllm/too-big-for-ram', { quality: 0.96, peakMemoryMB: 40_000 });
     const tooWide = localEntry('webllm/too-big-for-gpu', { quality: 0.95, vramMB: 20_000 });
     const pool = [cloud, builtIn, cached, tooBig, tooWide, good];
     const out = prepTargets(byIdOf(pool), availabilityOf(bigDevice, [cached]));
     expect(idsOf(out)).toEqual([good.id]);
+  });
+
+  it('an entry that would rank below the cached model that answers now is no target', () => {
+    fc.assert(
+      fc.property(
+        fc.double({ min: 0, max: 1, noNaN: true }),
+        fc.double({ min: 0, max: 1, noNaN: true }),
+        (cachedQuality, targetQuality) => {
+          const cached = localEntry('webllm/cached', { quality: cachedQuality });
+          const target = localEntry('webllm/target', { quality: targetQuality });
+          const out = prepTargets(byIdOf([cached, target]), availabilityOf(bigDevice, [cached]));
+          // Both are tier 1 once cached, so the score decides. A tie keeps the
+          // registry order, and `cached` comes first.
+          expect(idsOf(out)).toEqual(targetQuality > cachedQuality ? [target.id] : []);
+        },
+      ),
+    );
   });
 
   it('a local built-in entry is never a target even when everything else qualifies', () => {

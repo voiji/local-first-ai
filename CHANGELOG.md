@@ -4,7 +4,14 @@
 
 A structural routing layer for LLM calls. Reads each call's shape and picks a capable, healthy model from configured cloud providers + local browser inference, respecting privacy and cost preferences. Returns a Vercel AI SDK `LanguageModelV4` that drops into `generateText` / `streamText` (including structured `output`) unchanged. Built on `ai@^7` / `@ai-sdk/provider@^4`. Requires Node 22 or later, which `ai@7` requires.
 
-Text generation is the focus of this release. The design is this: the cloud answers the first call, a local model downloads in the background, and later answers come from the device. With a cloud provider configured, the default floor and the catalogs of today, a typical browser does not get there. No local model that passes the floor of 0.5 fits the memory budget of a page. So nothing is downloaded, and the cloud answers every call. `minLocalQuality: 0` shows the local path, and a small model then answers. The README says what happens today, under "What happens today". `examples/quickstart.ts` sets `minLocalQuality: 0` and shows the path. Vision and tool-calling routing exist, but they are not the focus.
+Text generation is the focus of this release. The design is this: the cloud answers the first call, a local model downloads in the background, and later answers come from the device. With a cloud provider configured, the default floor of 0.5 and the catalogs of today, this happens:
+
+- Google Chrome with its built-in model (Gemini Nano, quality 0.67) on the device answers with that model, the first call included, except a call with tools, with an image or audio, or with a prompt above 4000 tokens. No WebLLM model downloads there.
+- Chrome whose built-in model must still download, and every other browser with a built-in model (quality 0.4: Edge with Phi Silica, Opera, Brave, Vivaldi and the others), stay on the cloud for the built-in model.
+- Chrome or Edge with WebGPU and no built-in model that serves, on a device that reports 16 GB or more, follows the design. The cloud answers first, and then `webllm/Qwen3.5-2B-q4f16_1-MLC` (16 GB) or `webllm/Qwen3.5-4B-q4f16_1-MLC` (32 GB) answers on the device.
+- Every other browser and device stays on the cloud.
+
+The README says what happens today, under "What happens today". `examples/quickstart.ts` sets `minLocalQuality: 0` and shows the local path on more devices, with a small model. Vision and tool-calling routing exist, but they are not the focus.
 
 ### Breaking: the local engines are subpath imports
 
@@ -194,7 +201,7 @@ Types:
 
 **Quality data**
 
-Library defaults come from catalogs that are kept by hand. Every catalog `quality` states its source in `qualitySource`: `'published'` (a published score), `'estimated'` (no published score backs the number) or `'tier'` (the value of the entry's price step). A `published` or `estimated` entry says where its number comes from in `qualityRef`. In this release every cloud entry is `'estimated'`, with the number of the retired benchmark data, and no entry is `'tier'`.
+Library defaults come from catalogs that are kept by hand. Every catalog `quality` states its source in `qualitySource`: `'published'` (a published score), `'estimated'` (no published score backs the number) or `'tier'` (the value of the entry's price step). A `published` or `estimated` entry says where its number comes from in `qualityRef`. In this release every local WebLLM and transformers.js entry is `'published'`, every cloud entry is `'tier'`, and the built-in Prompt API entry is `'estimated'`.
 
 Consumers correct the defaults via `Config.quality` — strictly optional, fully overrideable.
 
@@ -207,11 +214,30 @@ Changes to the cloud rows after `bun run verify-catalogs` ran with provider keys
 - `mistral/ministral-8b-latest` now states `vision: true`, as the Mistral model listing does.
 - `mistral/mistral-large-4-0` is removed. The key that ran the check cannot see it. The `mistral` catalog has no best row now.
 
+Changes to the local rows on 2026-12-09:
+
+- `prompt-api/text` (Gemini Nano) has quality 0.67, before 0.4. It stays `'estimated'`. The number maps an MMLU-Pro run of 280 questions in Chrome 158 onto the vendor scale through two calibration models, Qwen3.5-2B and Phi-4-mini. The range is 0.56 to 0.80. `docs/lanes/nano-eval.md` holds the run. The number is above the default floor, so the built-in model now serves beside a cloud provider.
+- `prompt-api/text` has quality 0.67 in Google Chrome only. The catalog row keeps 0.4, and every other browser reads it: Edge (Phi Silica), Opera, Brave, Vivaldi, Samsung Internet, a plain Chromium, and a snapshot built by hand with no brand. The device probe sets `browserBrand: 'chrome'` only when it identifies Google Chrome: from the brand list of `navigator.userAgentData`, or from the user agent where the browser has no list. `aiRouter` then gives the row 0.67. The `qualityRef` of each row says which browser it covers.
+- `webllm/Qwen3.5-0.8B-q4f16_1-MLC` has `peakMemoryMB` 2884, measured in Chrome 158. Before, it held 4126, extrapolated. `docs/lanes/measure-peak.md` holds the measurement. The row is below the default floor, so this changes nothing with a cloud key. With no cloud provider, a device that reports 8 GB now downloads this row in place of `webllm/SmolLM2-360M-Instruct-q4f16_1-MLC` (quality 0.11).
+
+Changes to the built-in model and the background download on 2026-12-10:
+
+- The Prompt API engine asks `LanguageModel.availability()`. `probeBrowser` sets `promptApi: true` only for `available`. In the states `downloadable`, `downloading` and `unavailable`, the router does not offer the built-in model, and no call waits for the download of about 4 GB. The router does not start that download. A router reads the state once, so after the download ends, probe again and build a new router. Each call to the built-in model also asks Chrome for the state. If the model is not `available`, the attempt fails at once with a `LocalEngineUnusableError` whose `name` is `BuiltInModelNotReadyError` and whose `state` names the state. It is a local refusal, so a pinned call or a snapshot built by hand does not wait for the download either.
+- A prompt above the context window of a local row skips that row. Before, only a prompt of more than 8000 tokens dropped a row by context. So a prompt of 5000 tokens went to the built-in model (4000), and one of 5000 tokens went to a cached `webllm/Qwen3.5-0.8B-q4f16_1-MLC` (4096). The router counts the prompt only, at four characters per token.
+- The router downloads a local model in the background only if that model, once in the cache, ranks above the model that answers now. On a device where the built-in model answers, the default `localPreference: 'latency'` downloads nothing. Before, it downloaded `webllm/Qwen3.5-2B-q4f16_1-MLC` (16 GB) or `webllm/Qwen3.5-4B-q4f16_1-MLC` (32 GB), and that model did not serve. With `'quality'`, only a model above 0.67 downloads. A model that ranks below a cached model that answers is not downloaded either. Where the cloud answers, the background download is unchanged.
+- The call-time check asks `LanguageModel.availability()` with the inputs of the call (`expectedInputs` for an image or audio) and its `temperature` and `topK`, as `@browser-ai/core` asks before it opens a session. So a call with an image does not wait in `LanguageModel.create()` while Chrome reports text `available` and images `downloadable`.
+- A built-in model that goes away after the probe is tried by one call. That call fails over at once. The engine then remembers the state, its row reads as unable to serve, calls do not try it, and `control.current` names the next model. Before each call while the model is away, the router asks Chrome again, and the call after Chrome reports `available` goes to the model. Before, every call tried the model and failed, and `control.current` kept its name. A router whose model went away starts no background download.
+- `control` reads the ranking again after each attempt, so `upgrade` can fire when an attempt ends, for example on the call where the built-in model comes back. `control.current` moves off a model with no `upgrade` when that model is off. A package that failed its import and a transformers.js engine marked broken are off for the life of the page. A built-in model reported away is off until Chrome reports it `available`. A model that a Worker of another model refuses is off once that hold lasts for the page: on WebLLM when the load of the holder succeeded, on transformers.js when that load ended in any way. Only a page reload ends such a hold. A health cooldown and a stall can end, and so can a WebLLM Worker hold whose load still runs. Then `current` keeps the model, marked `degraded`, and its return fires no `upgrade`. A stall whose call never ends keeps the model `degraded` until the page reloads. Each control, the router's and each `with()` child's, fires its own `upgrade` on the events they share.
+- On a page with only local engines, a prompt above the window of the built-in model skips it and can load a WebLLM model inside the call.
+
 **Known limits**
 
 The README lists them under "Known limits". The main ones:
 
-- A device that reports 8 GB of memory, a browser that reports no memory, and Safari download no local model with the defaults. `webllm/Qwen3.5-2B-q4f16_1-MLC` is the smallest model above the default floor, and it needs 4324 MB (measured in Chrome 158 on one machine).
+- A device that reports 8 GB of memory, a browser that reports no memory, and Safari download no local model with the defaults. `webllm/Qwen3.5-2B-q4f16_1-MLC` is the smallest WebLLM model above the default floor, and it needs 4324 MB (measured in Chrome 158 on one machine). Chrome with its built-in model answers with that model on any device.
+- The router does not start the download of the built-in model, and a router never sees that download end. Probe again and build a new router to use the model.
+- The router counts four characters of a prompt as one token. A prompt in Chinese, Japanese or Korean can pass the context window of a local row and still be too long for it.
+- On a device where the built-in model answers, no WebLLM model downloads with the defaults. If the built-in model fails, the cloud answers, not a local model.
 - transformers.js is experimental in this release.
 - A browser bundle of an application fails to build if a local engine package is absent. Install the package, or mark it as external.
 - A background download has no time limit. A download that never ends leaves `control.status` at `'preparing'` for the life of the page. The `'prep-slow'` event is the one signal, and the cloud keeps answering.

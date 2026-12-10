@@ -1,7 +1,7 @@
 import { type LanguageModelV4, LoadSettingError } from '@ai-sdk/provider';
 import { CLOUD_ADAPTERS } from './adapters';
 import { buildContextOf } from './adapters/build-context';
-import { isLocalEngineId, takesWorker } from './adapters/local-catalogs';
+import { isLocalEngineId, promptApiRowFor, takesWorker } from './adapters/local-catalogs';
 import type { BuildContext, LanguageModelBuilder, LocalAdapterId, LocalEngines } from './adapters/types';
 import { type AvailabilitySnapshot, canLoad, isAvailable, NO_AVAILABILITY } from './availability';
 import { parseConfig, type ResolvedConfig, refuseUnknownConfigKeys, refuseUnknownKey, resolveConfig } from './config';
@@ -31,7 +31,7 @@ import { pickPrepTargets } from './prep-targets';
 import { warmUpLoader, wrapWithPrepTrigger } from './prep-trigger';
 import { createPrepare, type Prepare, type PrepareDeps, type PrepareStatus } from './prepare';
 import { type RankContext, resolveScore } from './quality';
-import type { RegistryEntry } from './registry';
+import type { Registry, RegistryEntry } from './registry';
 import { createRouter, DEFAULT_LOCAL_STALL_MS, type RouterConfig, type RouterDeps } from './router';
 import { CONFIG_KEYS, type Config } from './schemas';
 import { createSignal, type Signal } from './signal';
@@ -49,6 +49,7 @@ export {
 } from './cross-tab';
 export {
   type AttemptRecord,
+  BuiltInModelNotReadyError,
   type ClassifiedError,
   classifyError,
   EmptyCandidatePoolError,
@@ -423,6 +424,26 @@ function snapshotConfig(input: Config): Config {
   return parsed.success ? parsed.output : input;
 }
 
+/**
+ * `resolved` with the row of the Prompt API that fits the browser of the
+ * snapshot (`promptApiRowFor`): the row of Google Chrome, with its measured
+ * number, when the device probe identified Google Chrome, else the row of the
+ * catalog. Each browser serves its own built-in model under the one id, and
+ * only Gemini Nano in Google Chrome was measured. Every reader of the router
+ * (policy and its floor, the ranking, the preparation targets, `control` and
+ * each `with()` child, which shares `ctx.resolved`) then reads one row with
+ * one number. A registry with no Prompt API row keeps its rows.
+ */
+function forThisBrowser(resolved: ResolvedConfig, availability: AvailabilitySnapshot): ResolvedConfig {
+  const row = promptApiRowFor(availability.device.browserBrand);
+  const swap = (e: RegistryEntry): RegistryEntry => (e.id === row.id ? row : e);
+  const registry: Registry = {
+    byId: new Map([...resolved.registry.byId].map(([id, e]) => [id, swap(e)])),
+    byProvider: new Map([...resolved.registry.byProvider].map(([p, rows]) => [p, rows.map(swap)])),
+  };
+  return { ...resolved, registry };
+}
+
 interface RouterCtx {
   readonly resolved: ResolvedConfig;
   readonly health: Health;
@@ -526,10 +547,10 @@ function assertLocalWiring(local: LocalEngines, opts: AiRouterOptions): void {
 
 export function aiRouter(input: Config, opts: AiRouterOptions = {}): { model: LanguageModelV4; control: Control } {
   const written = snapshotConfig(input);
-  const resolved = resolveConfig(written);
+  const initial = opts.availability ?? NO_AVAILABILITY;
+  const resolved = forThisBrowser(resolveConfig(written), initial);
   refuseUnknownKey(opts, AI_ROUTER_OPTION_KEYS);
   assertLocalWiring(resolved.localEngines, opts);
-  const initial = opts.availability ?? NO_AVAILABILITY;
   // Live snapshot — cachedModels is mutated when prep completes so the
   // router's next call routes to the freshly-cached entry. Shared by
   // every with() child of this router. Forward every flag from the input
@@ -678,16 +699,61 @@ function buildModelAndControl(
     resolveModel: (entry) => resolveModel(ctx.builders, entry, buildCtx),
     ...ctx.clock,
   });
+  const routed = askBuiltInsBeforeEachCall(baseModel, ctx);
   const model =
     ctx.prepare && ctx.prepTarget && ctx.prepMode !== 'off'
-      ? wrapWithPrepTrigger(baseModel, ctx.prepare, ctx.prepTarget, ctx.prepMode, ctx.events)
-      : baseModel;
+      ? wrapWithPrepTrigger(routed, ctx.prepare, ctx.prepTarget, ctx.prepMode, ctx.events)
+      : routed;
   const control = buildControl({
     ctx,
     config,
     raw,
   });
   return { model, control };
+}
+
+/**
+ * `model`, with a question to the built-in engines before each call. A
+ * built-in model can go away after the probe: its engine then refuses the
+ * call and remembers it, and reads its rows as unable to serve. While the
+ * snapshot offers the model (`promptApi`) and the engine reads a row so, the
+ * engine is asked again (`isSupported`) before the call routes. If the model
+ * is back, the call can go to it.
+ *
+ * The cost: no question while the model is ready (the engine asks at the call
+ * itself), one per call while it is away, none when the snapshot says
+ * `false`. A rejected question leaves the engine as it reads, so the call
+ * routes without the model.
+ */
+function askBuiltInsBeforeEachCall(model: LanguageModelV4, ctx: RouterCtx): LanguageModelV4 {
+  const av = ctx.availability;
+  const rows = [...ctx.resolved.registry.byId.values()];
+  const askAgain = async (): Promise<void> => {
+    if (av.promptApi !== true) return;
+    const asks: Promise<unknown>[] = [];
+    for (const engine of ctx.resolved.localEngines.values()) {
+      if (!engine.builtIn) continue;
+      const away = rows.some((e) => e.provider === engine.id && !engine.isEntryAvailable(e, av));
+      if (away)
+        asks.push(
+          Promise.resolve()
+            .then(() => engine.isSupported())
+            .catch(() => false),
+        );
+    }
+    await Promise.all(asks);
+  };
+  return {
+    ...model,
+    doGenerate: async (options) => {
+      await askAgain();
+      return model.doGenerate(options);
+    },
+    doStream: async (options) => {
+      await askAgain();
+      return model.doStream(options);
+    },
+  };
 }
 
 /**
@@ -905,6 +971,11 @@ function buildControl(deps: BuildControlDeps): Control {
   const servesAt = (e: RegistryEntry, now: number): boolean =>
     health.isHealthy(e.id, now) && isAvailable(e, availability, resolved.localEngines);
 
+  // Whether a local entry is off (`LocalAdapter.isOff`): it cannot serve, and
+  // no call ends that. A cloud entry has no engine to turn off.
+  const isOff = (e: RegistryEntry): boolean =>
+    isLocalEngineId(e.provider) && resolved.localEngines.get(e.provider)?.isOff(e, availability) === true;
+
   // The default view of the scores: the override resolved against NO_CAPS
   // (no specific call). `candidates[].score` and the `minLocalQuality` floor
   // both read it here. Per-call ranking may differ when the consumer's
@@ -1051,11 +1122,28 @@ function buildControl(deps: BuildControlDeps): Control {
       return;
     }
     // `recompute` named another model that is no improvement. `current`
-    // keeps its model, and says what is true of that model now.
+    // keeps its model, and says what is true of that model now, unless that
+    // model is off (`LocalAdapter.isOff`): it cannot serve, and no call ends
+    // that, as under a Worker hold of another model whose load succeeded.
+    // Then `current` moves to what `recompute` named, and that move is no
+    // upgrade. A cooldown and a stall can end, and so can a Worker hold while
+    // the load of its holder runs (a hold on transformers.js counts only once
+    // that load has ended). Then `current` keeps its model, marked
+    // `degraded`, and its return is no upgrade either. A stall whose call
+    // never ends keeps it so until the page reloads.
     const keptEntry = allEntries.find((e) => e.id === prev.id);
-    if (keptEntry !== undefined) current.set(describe(keptEntry, ctx.clock.now()));
+    if (keptEntry === undefined) return;
+    if (isOff(keptEntry)) {
+      current.set(next.current);
+      return;
+    }
+    current.set(describe(keptEntry, ctx.clock.now()));
   };
   health.onChange(refresh);
+  // An attempt can change what an engine answers: a refusal takes its model
+  // away (`isLocalRefusal`), and a built-in model that is back serves again.
+  // Neither marks health, so the ranking is read again after each attempt.
+  events.on('attempt', () => refresh());
   // A new slow mark moves the model behind the others, so the ranking is read again.
   slow.onChange(() => {
     slowModels.set(slowNow());

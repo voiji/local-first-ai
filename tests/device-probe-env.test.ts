@@ -1,5 +1,13 @@
 import { afterEach, describe, expect, it } from 'bun:test';
-import { classifyBrowserEngine, classifyMemoryByUA, classifyTabBudgetMB, probeDevice } from '../src/probes/device';
+import { getUserAgentBrands } from '../src/dom-glue';
+import {
+  classifyBrandList,
+  classifyBrowserBrand,
+  classifyBrowserEngine,
+  classifyMemoryByUA,
+  classifyTabBudgetMB,
+  probeDevice,
+} from '../src/probes/device';
 
 /**
  * `probeDevice()` reads four things off `navigator`: `deviceMemory`,
@@ -10,8 +18,8 @@ import { classifyBrowserEngine, classifyMemoryByUA, classifyTabBudgetMB, probeDe
  * field is put back after each test.
  */
 
-type Field = 'deviceMemory' | 'userAgent' | 'maxTouchPoints' | 'gpu';
-const FIELDS: readonly Field[] = ['deviceMemory', 'userAgent', 'maxTouchPoints', 'gpu'];
+type Field = 'deviceMemory' | 'userAgent' | 'maxTouchPoints' | 'gpu' | 'userAgentData';
+const FIELDS: readonly Field[] = ['deviceMemory', 'userAgent', 'maxTouchPoints', 'gpu', 'userAgentData'];
 
 const originals = new Map<Field, PropertyDescriptor | undefined>(
   FIELDS.map((field) => [field, Object.getOwnPropertyDescriptor(globalThis.navigator, field)]),
@@ -55,6 +63,7 @@ describe('probeDevice reads memory from the browser', () => {
       memoryGB: 4,
       tabBudgetMB: 2048,
       browserEngine: 'chromium',
+      browserBrand: 'chrome',
     });
   });
 
@@ -120,6 +129,7 @@ describe('probeDevice reads memory from the browser', () => {
       memoryGB: 16,
       tabBudgetMB: 8192,
       browserEngine: 'chromium',
+      browserBrand: 'chrome',
     });
   });
 
@@ -201,6 +211,157 @@ describe('classifyBrowserEngine', () => {
     expect(classifyBrowserEngine('curl/8.0')).toBeUndefined();
     expect(classifyBrowserEngine('Mozilla/5.0 (compatible; Something/1.0)')).toBeUndefined();
     expect(classifyBrowserEngine('')).toBeUndefined();
+  });
+});
+
+const androidEdge =
+  'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36 EdgA/120.0.0.0';
+
+const opera =
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36 OPR/106.0.0.0';
+const samsung =
+  'Mozilla/5.0 (Linux; Android 14; SM-S918B) AppleWebKit/537.36 (KHTML, like Gecko) SamsungBrowser/23.0 Chrome/115.0.0.0 Mobile Safari/537.36';
+const yandex =
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 YaBrowser/24.1.0.0 Safari/537.36';
+const headless =
+  'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/120.0.0.0 Safari/537.36';
+const oldChromium =
+  'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Ubuntu Chromium/90.0.4430.93 Chrome/90.0.4430.93 Safari/537.36';
+const androidChrome =
+  'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36';
+
+/**
+ * Only Google Chrome gets the measured number of the built-in model (0.67),
+ * so the brand is an allowlist: `'chrome'` when the probe identifies Google
+ * Chrome, and nothing in every other case.
+ */
+describe('classifyBrandList: the brands of `navigator.userAgentData`', () => {
+  it('reads chrome when the list names Google Chrome', () => {
+    expect(classifyBrandList(['Google Chrome', 'Chromium', 'Not A(Brand'])).toBe('chrome');
+    expect(classifyBrandList(['Not_A Brand', 'Chromium', 'Google Chrome'])).toBe('chrome');
+  });
+
+  it('reads nothing from Edge, Opera, Brave, Samsung Internet, a plain Chromium or an empty list', () => {
+    expect(classifyBrandList(['Microsoft Edge', 'Chromium', 'Not A(Brand'])).toBeUndefined();
+    expect(classifyBrandList(['Opera', 'Chromium', 'Not A(Brand'])).toBeUndefined();
+    expect(classifyBrandList(['Brave', 'Chromium', 'Not A(Brand'])).toBeUndefined();
+    expect(classifyBrandList(['Samsung Internet', 'Chromium', 'Not A(Brand'])).toBeUndefined();
+    // Vivaldi lists no brand of its own.
+    expect(classifyBrandList(['Chromium', 'Not A(Brand'])).toBeUndefined();
+    expect(classifyBrandList([])).toBeUndefined();
+  });
+
+  it('a brand that only contains the words is not Google Chrome', () => {
+    expect(classifyBrandList(['Google Chrome Beta Fork'])).toBeUndefined();
+    expect(classifyBrandList(['google chrome'])).toBeUndefined();
+  });
+});
+
+describe('getUserAgentBrands reads the brand names', () => {
+  it('a list of brands: their names, in order', () => {
+    setNavigator({ userAgentData: { brands: [{ brand: 'Chromium', version: '1' }, { brand: 'Google Chrome' }] } });
+    expect(getUserAgentBrands().unwrapOr([])).toEqual(['Chromium', 'Google Chrome']);
+  });
+
+  it('no list, or a list that is no list of brands: unavailable', () => {
+    const reason = () => {
+      const brands = getUserAgentBrands();
+      return brands.isErr() ? brands.error : null;
+    };
+    setNavigator({ userAgentData: undefined });
+    expect(reason()).toBe('unavailable');
+    setNavigator({ userAgentData: { brands: [{ name: 'Google Chrome' }] } });
+    expect(reason()).toBe('unavailable');
+  });
+});
+
+describe('classifyBrowserBrand: the user agent, where the browser has no brand list', () => {
+  it('reads chrome from Chrome on the desktop and on Android', () => {
+    expect(classifyBrowserBrand(desktopChrome)).toBe('chrome');
+    expect(classifyBrowserBrand(androidChrome)).toBe('chrome');
+  });
+
+  it('reads nothing from a Chromium browser that names itself', () => {
+    expect(classifyBrowserBrand(edge)).toBeUndefined();
+    expect(classifyBrowserBrand(androidEdge)).toBeUndefined();
+    expect(classifyBrowserBrand(opera)).toBeUndefined();
+    expect(classifyBrowserBrand(samsung)).toBeUndefined();
+    expect(classifyBrowserBrand(yandex)).toBeUndefined();
+    expect(classifyBrowserBrand(oldChromium)).toBeUndefined();
+    expect(classifyBrowserBrand(headless)).toBeUndefined();
+  });
+
+  it('reads nothing from Firefox, Safari, Chrome on iOS or an unknown user agent', () => {
+    expect(classifyBrowserBrand(desktopFirefox)).toBeUndefined();
+    expect(classifyBrowserBrand(macSafari)).toBeUndefined();
+    expect(classifyBrowserBrand(iosChrome)).toBeUndefined();
+    expect(classifyBrowserBrand(iosEdge)).toBeUndefined();
+    expect(classifyBrowserBrand('curl/8.0')).toBeUndefined();
+    expect(classifyBrowserBrand('')).toBeUndefined();
+  });
+});
+
+describe('probeDevice carries the browser brand', () => {
+  it('a brand list that names Google Chrome gives chrome', async () => {
+    setNavigator({
+      deviceMemory: 16,
+      userAgent: desktopChrome,
+      maxTouchPoints: 0,
+      gpu: undefined,
+      userAgentData: {
+        brands: [
+          { brand: 'Google Chrome', version: '120' },
+          { brand: 'Chromium', version: '120' },
+        ],
+      },
+    });
+    expect((await probeDevice()).browserBrand).toBe('chrome');
+  });
+
+  it('a brand list without Google Chrome is final: the user agent of Chrome does not make it chrome', async () => {
+    // Brave and Vivaldi send the user agent of Chrome.
+    setNavigator({
+      deviceMemory: 16,
+      userAgent: desktopChrome,
+      maxTouchPoints: 0,
+      gpu: undefined,
+      userAgentData: {
+        brands: [
+          { brand: 'Brave', version: '120' },
+          { brand: 'Chromium', version: '120' },
+        ],
+      },
+    });
+    expect('browserBrand' in (await probeDevice())).toBe(false);
+  });
+
+  it('no brand list: the user agent of Chrome gives chrome', async () => {
+    setNavigator({
+      deviceMemory: 16,
+      userAgent: desktopChrome,
+      maxTouchPoints: 0,
+      gpu: undefined,
+      userAgentData: undefined,
+    });
+    expect((await probeDevice()).browserBrand).toBe('chrome');
+  });
+
+  it('a brand list that is no list of brands: the user agent decides', async () => {
+    setNavigator({
+      deviceMemory: 16,
+      userAgent: edge,
+      maxTouchPoints: 0,
+      gpu: undefined,
+      userAgentData: { brands: 'x' },
+    });
+    expect('browserBrand' in (await probeDevice())).toBe(false);
+    setNavigator({ userAgent: desktopChrome, userAgentData: { brands: [{ name: 'Google Chrome' }] } });
+    expect((await probeDevice()).browserBrand).toBe('chrome');
+  });
+
+  it('an Edge user agent with no brand list leaves the field absent', async () => {
+    setNavigator({ deviceMemory: 16, userAgent: edge, maxTouchPoints: 0, gpu: undefined, userAgentData: undefined });
+    expect('browserBrand' in (await probeDevice())).toBe(false);
   });
 });
 
