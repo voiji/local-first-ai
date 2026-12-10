@@ -147,16 +147,22 @@ export interface LocalAdapter extends AdapterBase {
    */
   isEntryAvailable(entry: RegistryEntry, av: AvailabilitySnapshot): boolean;
   /**
-   * Whether the engine is off: it can serve no model, and no call of the
-   * router ends that. A package that failed its import and a transformers.js
-   * engine marked broken stay off for the life of the page. A built-in model
-   * that Chrome reported away is off until Chrome reports it `available`
-   * (`isSupported`). The router then moves `control.current` off the
-   * engine's model. A state that ends when a call ends is not this: a stall
-   * (`CallQueue.stalled`) and a Worker held by another model
-   * (`createWorkerOwners`) leave the engine on.
+   * Whether this entry is off: it cannot serve, and no call of the router ends
+   * that. A package that failed its import and a transformers.js engine marked
+   * broken stay off for the life of the page, for every entry of the engine. A
+   * built-in model that Chrome reported away is off until Chrome reports it
+   * `available` (`isSupported`). An entry that a Worker hold of another model
+   * refuses is off once the load of that model succeeded: only a page reload
+   * ends that hold (`createWorkerOwners`). The router then moves
+   * `control.current` off the entry.
+   *
+   * A state that can end in the page is not this. A stall ends when its call
+   * ends (`CallQueue.stalled`). A Worker hold ends while the load of its holder
+   * still runs and fails. A refusal of the memory budget ends when a pinned
+   * call loads the entry, because a pinned call skips that gate and a loaded
+   * entry passes it (`fitsMemoryBudget`). Each of these leaves the entry on.
    */
-  isOff(): boolean;
+  isOff(entry: RegistryEntry, av: AvailabilitySnapshot): boolean;
   /**
    * Map a catalog id to the underlying base model id on HuggingFace.
    * Returns null when the adapter has no such model (e.g. prompt-api:

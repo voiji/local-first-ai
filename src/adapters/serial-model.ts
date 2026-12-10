@@ -282,6 +282,8 @@ export interface LoadRules {
   refuse(): void;
   /** Called right before a load starts. Throws as `refuse` does. */
   claim(): void;
+  /** Called when the load step resolved, also after its caller has left. */
+  loaded(): void;
   /**
    * Called with the reason when the load step itself rejected. Never called for
    * an abort of the caller: the load takes no signal, so it cannot fail BECAUSE
@@ -319,7 +321,8 @@ export interface LoadRules {
  *      reason and never reaches `calls`. This check is outside the catch of the
  *      load, so an abort alone never reaches `rules.loadFailed`.
  *   6. A load that rejects calls `rules.loadFailed`, also after its caller has
- *      left, and the call rejects with the load's reason.
+ *      left, and the call rejects with the load's reason. A load that resolves
+ *      calls `rules.loaded`, also after its caller has left.
  *   7. While the queue is held by a call that a stall limit gave up on
  *      (`CallQueue.stalled`), a call rejects on arrival with a
  *      `LocalEngineHeldError` that carries that stall. It does not wait behind
@@ -365,6 +368,7 @@ export function loadFirst(
     } finally {
       signal?.removeEventListener('abort', onAbort);
     }
+    rules.loaded();
     queue.alive({ kind: 'loaded' });
     signal?.throwIfAborted();
   };
@@ -744,14 +748,29 @@ export interface WorkerOwners {
    * With no Worker (`undefined`) it holds nothing.
    */
   claim(worker: Worker | undefined, tenant: WorkerTenant): void;
-  /** `tenant` no longer holds `worker`. For a load that failed. */
+  /**
+   * `tenant` no longer holds `worker`. For a load that failed. Does nothing
+   * after `keep`.
+   */
   release(worker: Worker | undefined, tenant: WorkerTenant): void;
+  /**
+   * The load of `tenant` on `worker` is over, and the hold stays for the page:
+   * `release` no longer ends it. For a load that succeeded, and for an engine
+   * that never gives a Worker back. Does nothing when `tenant` is not the
+   * holder or there is no Worker.
+   */
+  keep(worker: Worker | undefined, tenant: WorkerTenant): void;
   /**
    * True when a Worker of the engine is held and the tenant with this `key` is
    * not the holder. It is the same rule as `assertFree`, as an answer: the
    * availability check reads it, so availability and an attempt cannot disagree.
    */
   blocks(key: string): boolean;
+  /**
+   * `blocks`, and only a page reload ends it (`keep`). False while the load of
+   * the holder still runs: that load can fail and give the Worker back.
+   */
+  blocksForGood(key: string): boolean;
 }
 
 /**
@@ -768,8 +787,12 @@ export interface WorkerOwners {
  *
  * So the first model whose load STARTS on a Worker is the holder. Any other model
  * of the engine is refused with `LocalWorkerHeldError` before its provider is
- * touched. Nothing ends a hold but `release`, which an adapter calls only when
- * the holder's own load failed and the engine can still be used.
+ * touched. Only `release` ends a hold, and an adapter calls it only when the
+ * holder's own load failed and the engine can still be used. Once the load of
+ * the holder succeeded (`keep`), nothing ends the hold but a page reload, and
+ * every other model of the engine is refused for the page (`blocksForGood`).
+ * transformers.js never calls `release`, so each of its holds lasts until the
+ * page reloads.
  *
  * The rule is for the PAGE, not for one Worker. Availability is asked per entry
  * with no Worker (`canLoadEntry` gets the entry and the availability snapshot),
@@ -787,12 +810,15 @@ export function createWorkerOwners(engine: string): WorkerOwners {
   /** The holder and every Worker it holds. Both empty, or both set. */
   let holder: WorkerTenant | null = null;
   const held = new Set<Worker>();
+  /** True once the hold lasts for the page (`keep`). Then `holder` is never null again. */
+  let kept = false;
 
   const assertFree = (tenant: WorkerTenant): void => {
     if (holder !== null && holder.key !== tenant.key) {
       throw new LocalWorkerHeldError(engine, holder.id, tenant.id);
     }
   };
+  const blocks = (key: string): boolean => holder !== null && holder.key !== key;
 
   return {
     assertFree,
@@ -803,10 +829,14 @@ export function createWorkerOwners(engine: string): WorkerOwners {
       held.add(worker);
     },
     release(worker, tenant) {
-      if (worker === undefined || holder?.key !== tenant.key) return;
+      if (kept || worker === undefined || holder?.key !== tenant.key) return;
       held.delete(worker);
       if (held.size === 0) holder = null;
     },
-    blocks: (key) => holder !== null && holder.key !== key,
+    keep(worker, tenant) {
+      if (worker !== undefined && holder?.key === tenant.key) kept = true;
+    },
+    blocks,
+    blocksForGood: (key) => kept && blocks(key),
   };
 }

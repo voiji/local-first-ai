@@ -125,7 +125,7 @@ describe('the load step asks the rules again in the turn', () => {
       if (on) throw held;
     };
     return {
-      rules: { refuse, claim: refuse, loadFailed: () => {} },
+      rules: { refuse, claim: refuse, loaded: () => {}, loadFailed: () => {} },
       hold: () => {
         on = true;
       },

@@ -415,7 +415,8 @@ export function createWebllmAdapter(
     let load: LoadHandle | undefined;
     // What this engine adds to the load step: a call is refused when a package
     // of the engine failed its import or while the Worker is held by another
-    // model, and a failed load gives the Worker back. A load that starts is
+    // model, and a failed load gives the Worker back. A load that succeeds keeps
+    // the Worker for the page. A load that starts is
     // written to the record of loaded models, and a load that fails leaves it.
     // The download fractions of the load go to whoever watches this model
     // (`watchLoadProgress`): the default loader of a preparation does.
@@ -432,6 +433,7 @@ export function createWebllmAdapter(
           owners.claim(worker, tenant);
           if (row !== undefined && load === undefined) load = loaded.started(row, worker !== undefined);
         },
+        loaded: () => owners.keep(worker, tenant),
         loadFailed: () => {
           owners.release(worker, tenant);
           load?.failed();
@@ -479,7 +481,7 @@ export function createWebllmAdapter(
     },
     canLoadEntry: canLoad,
     isEntryAvailable: (entry, av) => canLoad(entry, av) && av.cachedModels.has(entry.id),
-    isOff: packagesRefused,
+    isOff: (entry) => packagesRefused() || owners.blocksForGood(entry.id),
     baseModelIdFor(catalogId: ModelId): string | null {
       return BASE_MODEL_BY_CATALOG_ID.get(catalogId) ?? null;
     },

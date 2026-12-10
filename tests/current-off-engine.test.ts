@@ -147,7 +147,7 @@ describe('a stall keeps control.current on the stalled model', () => {
     expect(await stream(r, clock, fallback.answerAll)).toBe('ok');
     expect([big.calls.length, fallback.calls()]).toEqual([1, 1]);
     expect(webllm.canLoadEntry(entryOf(webllm, BIG), snapshot([BIG]))).toBe(false);
-    expect(webllm.isOff()).toBe(false);
+    expect(webllm.isOff(entryOf(webllm, BIG), snapshot([BIG]))).toBe(false);
     expect(r.control.current.get()).toMatchObject({ id: BIG, degraded: true });
 
     // The abandoned call ends. WebLLM then clears the interrupt with a call of
@@ -181,7 +181,7 @@ describe('a stall keeps control.current on the stalled model', () => {
     expect(await generate(r, clock, () => {})).toBe('ok');
     expect(seen.starts).toEqual([TJS, SONNET]);
     expect(tjs.canLoadEntry(entryOf(tjs, TJS), snapshot([TJS]))).toBe(false);
-    expect(tjs.isOff()).toBe(false);
+    expect(tjs.isOff(entryOf(tjs, TJS), snapshot([TJS]))).toBe(false);
     expect(r.control.current.get()).toMatchObject({ id: TJS, degraded: true });
 
     stalling.calls[0]?.token('late');
@@ -211,7 +211,7 @@ describe('an engine that can never serve again moves control.current, with no up
     expect(r.control.current.get().id).toBe(TJS);
 
     expect(await generate(r, clock, () => {})).toBe('ok');
-    expect(tjs.isOff()).toBe(true);
+    expect(tjs.isOff(entryOf(tjs, TJS), snapshot([TJS]))).toBe(true);
     expect(r.control.current.get()).toMatchObject({ id: SONNET, degraded: false });
 
     await clock.advance(10 * 60_000);
@@ -234,7 +234,7 @@ describe('an engine that can never serve again moves control.current, with no up
     expect(r.control.current.get().id).toBe(BIG);
 
     expect(await stream(r, clock, fallback.answerAll)).toBe('ok');
-    expect(webllm.isOff()).toBe(true);
+    expect(webllm.isOff(entryOf(webllm, BIG), snapshot([BIG]))).toBe(true);
     const moved = r.control.current.get();
     expect([moved.provider, moved.degraded]).toEqual(['transformers-js', false]);
 

@@ -776,7 +776,7 @@ describe('transformers-js: an unusable engine reads as not available', () => {
     const { adapter, model } = adapterWith({ 'org/a': a });
 
     expect(await asBrowser(() => Promise.resolve(adapter.isSupported()))).toBe(true);
-    expect(adapter.isOff()).toBe(false);
+    expect(adapter.catalog.map((e) => adapter.isOff(e, usable))).toEqual(adapter.catalog.map(() => false));
     expect(adapter.catalog.map((e) => adapter.canLoadEntry(e, usable))).toEqual(adapter.catalog.map(() => true));
     expect(adapter.catalog.map((e) => adapter.isEntryAvailable(e, usable))).toEqual(adapter.catalog.map(() => true));
 
@@ -789,7 +789,7 @@ describe('transformers-js: an unusable engine reads as not available', () => {
 
     expect(await asBrowser(() => Promise.resolve(adapter.isSupported()))).toBe(false);
     // The engine stays off for the page: no state of its own ends this.
-    expect(adapter.isOff()).toBe(true);
+    expect(adapter.catalog.map((e) => adapter.isOff(e, usable))).toEqual(adapter.catalog.map(() => true));
     expect(adapter.catalog.map((e) => adapter.canLoadEntry(e, usable))).toEqual(adapter.catalog.map(() => false));
     expect(adapter.catalog.map((e) => adapter.isEntryAvailable(e, usable))).toEqual(adapter.catalog.map(() => false));
   });

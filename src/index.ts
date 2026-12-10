@@ -945,10 +945,10 @@ function buildControl(deps: BuildControlDeps): Control {
   const servesAt = (e: RegistryEntry, now: number): boolean =>
     health.isHealthy(e.id, now) && isAvailable(e, availability, resolved.localEngines);
 
-  // Whether the engine of a local entry is off (`LocalAdapter.isOff`): it can
-  // serve no model, and no call ends that. A cloud entry has no engine to turn off.
-  const isEngineOff = (e: RegistryEntry): boolean =>
-    isLocalEngineId(e.provider) && resolved.localEngines.get(e.provider)?.isOff() === true;
+  // Whether a local entry is off (`LocalAdapter.isOff`): it cannot serve, and
+  // no call ends that. A cloud entry has no engine to turn off.
+  const isOff = (e: RegistryEntry): boolean =>
+    isLocalEngineId(e.provider) && resolved.localEngines.get(e.provider)?.isOff(e, availability) === true;
 
   // The default view of the scores: the override resolved against NO_CAPS
   // (no specific call). `candidates[].score` and the `minLocalQuality` floor
@@ -1096,15 +1096,17 @@ function buildControl(deps: BuildControlDeps): Control {
       return;
     }
     // `recompute` named another model that is no improvement. `current`
-    // keeps its model, and says what is true of that model now, unless the
-    // engine of that model is off (`LocalAdapter.isOff`): it can serve no
-    // model, and no call ends that. Then `current` moves to what `recompute`
-    // named, and that move is no upgrade. A cooldown, a stall and a held
-    // Worker each end, so `current` keeps its model, marked `degraded`, and
-    // its return is no upgrade either.
+    // keeps its model, and says what is true of that model now, unless that
+    // model is off (`LocalAdapter.isOff`): it cannot serve, and no call ends
+    // that, as under a Worker hold of another model whose load succeeded.
+    // Then `current` moves to what `recompute` named, and that move is no
+    // upgrade. A cooldown and a stall can end, and so can a Worker hold while
+    // the load of its holder runs. Then `current` keeps its model, marked
+    // `degraded`, and its return is no upgrade either. A stall whose call
+    // never ends keeps it so until the page reloads.
     const keptEntry = allEntries.find((e) => e.id === prev.id);
     if (keptEntry === undefined) return;
-    if (isEngineOff(keptEntry)) {
+    if (isOff(keptEntry)) {
       current.set(next.current);
       return;
     }

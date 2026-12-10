@@ -884,7 +884,7 @@ function downloadingModel(fractions: readonly number[]): {
   return { model, given };
 }
 
-const NO_RULES: LoadRules = { refuse: () => {}, claim: () => {}, loadFailed: () => {} };
+const NO_RULES: LoadRules = { refuse: () => {}, claim: () => {}, loaded: () => {}, loadFailed: () => {} };
 
 describe('loadFirst: download progress', () => {
   it('passes its progress callback to the load step of the provider, unchanged', async () => {

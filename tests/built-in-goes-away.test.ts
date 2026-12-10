@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import type { LanguageModelV4, LanguageModelV4CallOptions } from '@ai-sdk/provider';
-import { aiRouter, probeBrowser, RouterError } from '../src';
+import { aiRouter, NO_AVAILABILITY, probeBrowser, RouterError } from '../src';
 import { createPromptApiAdapter } from '../src/adapters/prompt-api';
 import type { LocalEngine } from '../src/adapters/types';
 import { BuiltInModelNotReadyError } from '../src/errors';
@@ -349,14 +349,14 @@ describe('the engine says it is off while the model is away', () => {
     const stub = stubLanguageModel('available');
     const engine = freshEngine();
     const { r } = await chromePage(engine);
-    expect(engine.isOff()).toBe(false);
+    expect(engine.catalog.map((e) => engine.isOff(e, NO_AVAILABILITY))).toEqual([false]);
 
     stub.state = 'downloadable';
     await attempts(r);
-    expect(engine.isOff()).toBe(true);
+    expect(engine.catalog.map((e) => engine.isOff(e, NO_AVAILABILITY))).toEqual([true]);
 
     stub.state = 'available';
     expect(await engine.isSupported()).toBe(true);
-    expect(engine.isOff()).toBe(false);
+    expect(engine.catalog.map((e) => engine.isOff(e, NO_AVAILABILITY))).toEqual([false]);
   });
 });

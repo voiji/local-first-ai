@@ -257,6 +257,11 @@ export function createTransformersJsAdapter(
    * the package failed its import, while the engine is unusable or while the
    * Worker is held by another model, and a failed load marks the engine.
    *
+   * This engine never gives a Worker back (`release`): a load that fails marks
+   * the engine, and one that rejects with an abort error of its own leaves the
+   * hold. So the hold stays for the page once the load is over, whatever its
+   * end (`keep`).
+   *
    * The mark follows the load's own failure, not the caller's signal. An abort
    * alone never marks. A load that fails after its caller has left marks all the
    * same. A load that rejects with an abort error of its own marks nothing.
@@ -281,7 +286,9 @@ export function createTransformersJsAdapter(
         owners.claim(worker, tenant);
         if (row !== undefined && load === undefined) load = loaded.started(row, worker !== undefined);
       },
+      loaded: () => owners.keep(worker, tenant),
       loadFailed: (reason) => {
+        owners.keep(worker, tenant);
         load?.failed();
         load = undefined;
         if (!isAbort(reason) && broken === null) broken = { cause: reason };
@@ -334,12 +341,14 @@ export function createTransformersJsAdapter(
    * The one gate behind `canLoadEntry` and `isEntryAvailable`. The Worker rule
    * reads the build the entry loads on this device, as an attempt does.
    */
+  const keyFor = (entry: RegistryEntry, av: AvailabilitySnapshot): string =>
+    tenantOf(entry.id, deviceFor(entry.id, av)).key;
   const canLoad = (entry: RegistryEntry, av: AvailabilitySnapshot): boolean =>
     broken === null &&
     // A stall limit left the engine with a call that has not ended (`CallQueue.stalled`).
     queue.stalled() === null &&
     !enginePackage.refused() &&
-    !owners.blocks(tenantOf(entry.id, deviceFor(entry.id, av)).key) &&
+    !owners.blocks(keyFor(entry, av)) &&
     av.transformersJs === true &&
     fitsMemoryBudget(entry, av);
 
@@ -389,7 +398,7 @@ export function createTransformersJsAdapter(
      * webllm). So `isEntryAvailable` is `canLoadEntry`.
      */
     isEntryAvailable: canLoad,
-    isOff: () => broken !== null || enginePackage.refused(),
+    isOff: (entry, av) => broken !== null || enginePackage.refused() || owners.blocksForGood(keyFor(entry, av)),
     baseModelIdFor(catalogId: ModelId): string | null {
       return BASE_MODEL_BY_CATALOG_ID.get(catalogId) ?? null;
     },
