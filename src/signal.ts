@@ -51,6 +51,9 @@ export function createSignal<T>(initial: T, opts?: SignalOptions<T>): WritableSi
   };
 }
 
+/** The first argument of `console.error` for a listener error. */
+export const LISTENER_ERROR_MESSAGE = 'ai-router: a subscriber threw. The other subscribers still ran.';
+
 /**
  * Reports an error that a listener threw, and returns. In a browser page it
  * goes to `reportError`, which fires the `error` event of the page and writes
@@ -64,5 +67,5 @@ export function reportListenerError(err: unknown): void {
     report.value(err);
     return;
   }
-  console.error('ai-router: a subscriber threw. The other subscribers still ran.', err);
+  console.error(LISTENER_ERROR_MESSAGE, err);
 }

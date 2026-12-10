@@ -17,9 +17,13 @@
  * `node:https`, web sockets and raw sockets. Nothing in `src/` uses them.
  *
  * To keep a router off the network, see `tests/helpers/offline-provider.ts`.
+ *
+ * It also loads `tests/helpers/unexpected-listener-errors.ts`, because
+ * `bunfig.toml` preloads this file only.
  */
 import { afterAll, afterEach } from 'bun:test';
 import { offlineFetch } from './offline-provider';
+import './unexpected-listener-errors';
 
 const attempts: string[] = [];
 
