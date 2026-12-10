@@ -144,7 +144,7 @@ No `src/` file changed. `bun.lock` did not change.
 
 `scripts/check-bundlers.mjs` bundles the example in memory, after `bun run build`. It takes about 2.5 s. It holds these facts:
 
-1. Plain esbuild fails on `url` while the installed web-llm holds `require('u' + 'rl')`, and passes while it does not. Both branches print `ok`, because the README item is scoped to 0.2.83. So a move of the lockfile to 0.2.84 or later keeps the check green, and the check does not say that the README item can go.
+1. Plain esbuild fails on `url` while the installed web-llm holds `require('u' + 'rl')`, and passes while it does not. Both branches print `ok`, because the README item is scoped to 0.2.83. So a move of the lockfile to 0.2.84 or later keeps the check green. The check does not say that the README item can go.
 2. esbuild with `--external:url`, with and without `--splitting`, passes, and no output file has a static `import` of `url`.
 3. `vite build` passes with no configuration file.
 4. Each build takes `ai-router` from `dist/` and no file from `src/`. The esbuild runs pass an empty tsconfig, so the paths map of `examples/tsconfig.json` does not apply.
