@@ -73,7 +73,7 @@ The router downloads a local model in the background only if that model, once in
 
 The router counts the built-in model only if `LanguageModel.availability()` answers `available` when `probeBrowser` runs. A router built while the model must still download does not ask again. After the download of the model ends, probe again and build a new router, for example on the next page load.
 
-If the model goes away after the probe, the next call that reaches it fails on it at once, and the router calls the next candidate, for example the cloud. From then on, calls do not try the built-in model, and `control.current` names the next model. Before each call, the router asks Chrome again. The call after Chrome reports the model `available` goes to it, and the `upgrade` event fires. The router starts no background download in that time.
+If the model goes away after the probe, the next call that reaches it fails on it at once, and the router calls the next candidate, for example the cloud. From then on, calls do not try the built-in model, and `control.current` names the next model. Before each call, the router asks Chrome again. The call after Chrome reports the model `available` goes to it. When that attempt ends, `control` reads the ranking again, `control.current` names the built-in model, and the `upgrade` event fires. The router starts no background download in that time.
 
 A prompt above the context window of a local row skips that row. The built-in row states 4000 tokens. The router counts four characters as one token, and it counts the prompt only, not the output. On a page with only local engines, such a prompt can load a WebLLM model inside the call, for example `webllm/Qwen3.5-2B-q4f16_1-MLC` on a device that reports 16 GB, and the call waits for its download.
 
@@ -377,7 +377,7 @@ A failed model goes into a cooldown and is skipped for a short time. An abort fr
 
 | Event | When it fires | Payload |
 |---|---|---|
-| `upgrade` | `control.current` moves to a model that ranks higher. The usual case: a downloaded local model takes over. A move away from a model that was marked slow fires no `upgrade`. | `{ from, to }` |
+| `upgrade` | `control.current` moves to a model that ranks higher. `control` reads the ranking again after each attempt, after a health change, after a slow mark and when a preparation ends, and the event can fire at each of them. Two examples: a downloaded local model takes over, and the built-in model comes back. A move away from a model that was marked slow fires no `upgrade`. Each control fires its own event: see the limits below. | `{ from, to }` |
 | `attempt-start` | An attempt starts, before the model is asked. One `attempt` or one `attempt-aborted` closes it. | `{ id }` |
 | `attempt` | Each attempt of a call, failed or not. For a stream, `ok: true` fires at the first output, not at the end. | `{ id, ok, error? }` |
 | `attempt-aborted` | Your `abortSignal` ended an attempt. No `attempt` event follows for that attempt. | `{ id, reason }` |
@@ -419,7 +419,7 @@ A failed model goes into a cooldown and is skipped for a short time. An abort fr
 - A device without WebGPU downloads no model in the background.
 - A pinned call has one candidate. If that model fails, the call fails.
 - `control.with({ providers })` does not change the providers. The router ignores that field and reports nothing.
-- A router and its `with()` children share one set of events. One finished download fires `upgrade` once for each of them.
+- A router and its `with()` children share one set of events, and each control fires its own `upgrade` on it. So one change fires `upgrade` once for each control that is not pinned and whose policy keeps the new model, and every listener gets each of those events. Two examples of such a change: a finished download, and the built-in model that comes back.
 - Vision and tool-calling routing exist, but they are not the focus of this release. The quality numbers describe general text only.
 
 transformers.js is experimental in this release. Its two models are below the default floor, so they do not serve while a cloud model is eligible. Its `control.progress` value is misleading, and it fetches its runtime from a CDN. The limits above have the details.
