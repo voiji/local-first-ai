@@ -36,7 +36,7 @@ The catalogs of `hyperbolic` and `sambanova` are empty. `bun run verify-local-ca
 bun run verify-catalogs                      # cloud catalogs against each provider's /models listing (needs provider API keys)
 bun run verify-local-catalogs                # local catalogs: MLC prebuilt list, HF repos and dtype files, memory fields, builds the catalog lacks
 bun test tests/examples-model-ids.test.ts     # every model id in examples/ and README.md is in a catalog
-bun run ci                                   # lint + tsc + tsc of examples/ + tests + build
+bun run ci                                   # lint + tsc + tsc of examples/ + tests + build + check:bundlers (esbuild and Vite bundle examples/bundlers/webllm)
 ```
 
 Both `verify` scripts print and write no file. A person edits the catalog.
