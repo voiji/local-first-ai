@@ -147,13 +147,14 @@ export interface LocalAdapter extends AdapterBase {
    */
   isEntryAvailable(entry: RegistryEntry, av: AvailabilitySnapshot): boolean;
   /**
-   * Whether the engine can serve no model again in this page: a package that
-   * failed its import, a transformers.js engine marked broken, a built-in
-   * model that Chrome reported away. The router then moves `control.current`
-   * off the engine's model. A state that ends when a call ends is not this:
-   * a stall (`CallQueue.stalled`) and a Worker held by another model
-   * (`createWorkerOwners`) leave the engine on. The built-in model comes back
-   * when Chrome reports it `available` (`isSupported`), and this turns false.
+   * Whether the engine is off: it can serve no model, and no call of the
+   * router ends that. A package that failed its import and a transformers.js
+   * engine marked broken stay off for the life of the page. A built-in model
+   * that Chrome reported away is off until Chrome reports it `available`
+   * (`isSupported`). The router then moves `control.current` off the
+   * engine's model. A state that ends when a call ends is not this: a stall
+   * (`CallQueue.stalled`) and a Worker held by another model
+   * (`createWorkerOwners`) leave the engine on.
    */
   isOff(): boolean;
   /**

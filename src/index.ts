@@ -945,8 +945,8 @@ function buildControl(deps: BuildControlDeps): Control {
   const servesAt = (e: RegistryEntry, now: number): boolean =>
     health.isHealthy(e.id, now) && isAvailable(e, availability, resolved.localEngines);
 
-  // Whether the engine of a local entry can serve no model again in this page
-  // (`LocalAdapter.isOff`). A cloud entry has no engine to turn off.
+  // Whether the engine of a local entry is off (`LocalAdapter.isOff`): it can
+  // serve no model, and no call ends that. A cloud entry has no engine to turn off.
   const isEngineOff = (e: RegistryEntry): boolean =>
     isLocalEngineId(e.provider) && resolved.localEngines.get(e.provider)?.isOff() === true;
 
@@ -1098,7 +1098,7 @@ function buildControl(deps: BuildControlDeps): Control {
     // `recompute` named another model that is no improvement. `current`
     // keeps its model, and says what is true of that model now, unless the
     // engine of that model is off (`LocalAdapter.isOff`): it can serve no
-    // model again in this page. Then `current` moves to what `recompute`
+    // model, and no call ends that. Then `current` moves to what `recompute`
     // named, and that move is no upgrade. A cooldown, a stall and a held
     // Worker each end, so `current` keeps its model, marked `degraded`, and
     // its return is no upgrade either.
