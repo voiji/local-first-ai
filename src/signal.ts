@@ -1,3 +1,5 @@
+import { getPageReportError } from './dom-glue';
+
 /**
  * Reactive value primitive shaped to React's useSyncExternalStore contract:
  * - get() returns the current value (used as getSnapshot).
@@ -31,12 +33,12 @@ export function createSignal<T>(initial: T, opts?: SignalOptions<T>): WritableSi
       if (equals(value, next)) return;
       value = next;
       // One listener that throws stops no other one. Its error is not lost:
-      // it is thrown again in a later microtask, where the page sees it.
+      // `reportListenerError` reports it.
       for (const fn of subs) {
         try {
           fn(value);
         } catch (err) {
-          rethrowLater(err);
+          reportListenerError(err);
         }
       }
     },
@@ -50,12 +52,17 @@ export function createSignal<T>(initial: T, opts?: SignalOptions<T>): WritableSi
 }
 
 /**
- * Throws `err` again in a later microtask. A browser then fires the `error`
- * event of the page and writes the error to the console, as for any uncaught
- * error. The code that caught it goes on.
+ * Reports an error that a listener threw, and returns. In a browser page it
+ * goes to `reportError`, which fires the `error` event of the page and writes
+ * the error to the console. Elsewhere it goes to `console.error`: there a
+ * global `reportError` ends the process (Bun, Deno) or does not exist (Node),
+ * and a subscriber that throws must not end a server.
  */
-export function rethrowLater(err: unknown): void {
-  queueMicrotask(() => {
-    throw err;
-  });
+export function reportListenerError(err: unknown): void {
+  const report = getPageReportError();
+  if (report.isOk()) {
+    report.value(err);
+    return;
+  }
+  console.error('ai-router: a subscriber threw. The other subscribers still ran.', err);
 }

@@ -1,5 +1,6 @@
 import { describe, expect, it, mock } from 'bun:test';
 import { createEvents } from '../src/events';
+import { recordReported } from './helpers/reported';
 
 describe('createEvents', () => {
   it('handler receives the payload when the matching event is emitted', () => {
@@ -49,15 +50,22 @@ describe('createEvents', () => {
     expect(() => events.emitUpgrade({ from: 'a/x', to: 'a/y' })).not.toThrow();
   });
 
-  it('a throwing handler does not block other handlers from running', () => {
+  it('a throwing handler does not block other handlers from running, and its error is reported', () => {
     const events = createEvents();
+    const boom = new Error('boom');
     const h1 = () => {
-      throw new Error('boom');
+      throw boom;
     };
     const h2 = mock();
     events.onAttempt(h1);
     events.onAttempt(h2);
-    expect(() => events.emitAttempt({ id: 'a/x', ok: true })).not.toThrow();
+    const reported = recordReported();
+    try {
+      expect(() => events.emitAttempt({ id: 'a/x', ok: true })).not.toThrow();
+      expect(reported.errors).toEqual([boom]);
+    } finally {
+      reported.restore();
+    }
     expect(h2).toHaveBeenCalledTimes(1);
   });
 

@@ -163,7 +163,7 @@ A review of the source found six defects and confirmed each one with a probe tes
    - Tests: "a built-in model that is away during the warm-up" and the failed-warm-up case.
 3. A subscriber that throws broke the other controls and rejected pinned calls.
    - Fix: `createSignal` in `src/signal.ts` calls each listener in a `try`. A caught error goes to `rethrowLater`, which throws it again in a later microtask, so the page sees it. The router reported no listener error before: the event emitter (`fire` in `src/events.ts`) swallows them. So the later microtask is the route. `ended` now settles before any listener runs, and nothing in its chain throws.
-   - Tests: "a subscriber that throws" and the new case of `tests/signal.test.ts`. `tests/helpers/rethrown.ts` records the errors, because bun fails a test on any uncaught error.
+   - Tests: "a subscriber that throws" and the new case of `tests/signal.test.ts`. `tests/helpers/rethrown.ts` recorded the errors, because bun fails a test on any uncaught error (round 4 removed that file; `tests/helpers/reported.ts` replaces it).
 4. The warm-up ran for a router pinned to another model.
    - Fix: `startWarmUp` returns nothing if `pin` names another row. A `with()` child of that router pinned to the built-in model then gets no warm-up, and it behaves as before the lane: its call opens its own session and waits for it, and it reads as serving.
    - Tests: "a router pinned to a cloud model" (two cases).

@@ -1,5 +1,6 @@
 import type { ClassifiedError, LocalCallPhase } from './errors';
 import type { DropReason } from './pipeline/policy';
+import { reportListenerError } from './signal';
 
 export interface UpgradeEvent {
   readonly from: string;
@@ -214,8 +215,9 @@ export function createEvents(): EventEmitter {
     for (const handler of set) {
       try {
         handler(payload);
-      } catch {
-        /* one bad subscriber shouldn't take down others */
+      } catch (err) {
+        // One subscriber that throws stops no other one, and its error is reported.
+        reportListenerError(err);
       }
     }
   };

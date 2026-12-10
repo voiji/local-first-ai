@@ -260,3 +260,22 @@ export function addUnhandledRejectionListener(
     remove.call(globalThis, 'unhandledrejection', handler);
   });
 }
+
+/**
+ * The `reportError` of a browser page: it fires the `error` event of the page
+ * and writes the error to the console, and the code that called it goes on.
+ *
+ * Bun 1.4 and Deno 2.1 also have a global `reportError`, but there it ends
+ * the process with exit code 1, also with an `error` listener in Bun. Node 24
+ * has none. So this returns `reportError` only where a `document` exists,
+ * which is a browser page. A Web Worker gets `'unavailable'` too: no run
+ * showed that a worker of each runtime survives the call.
+ */
+export function getPageReportError(): Result<(err: unknown) => void, 'unavailable'> {
+  const target = globalThis as { document?: unknown; reportError?: unknown };
+  const report = target.reportError;
+  if (target.document === undefined || !v.is(v.function(), report)) return Result.err('unavailable');
+  return Result.ok((err: unknown) => {
+    report.call(globalThis, err);
+  });
+}

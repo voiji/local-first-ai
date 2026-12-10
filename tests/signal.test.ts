@@ -1,6 +1,6 @@
 import { describe, expect, it, mock } from 'bun:test';
 import { createSignal } from '../src/signal';
-import { recordRethrown } from './helpers/rethrown';
+import { asBrowserPage, recordReported } from './helpers/reported';
 
 describe('Signal', () => {
   it('subscribe does NOT fire synchronously on subscription', () => {
@@ -52,10 +52,10 @@ describe('Signal', () => {
     s.set({ id: 2 });
     expect(fn).toHaveBeenCalledTimes(1);
   });
-  it('a listener that throws stops no other listener, and its error is thrown again in a later microtask', async () => {
+  it('a listener that throws stops no other listener, and outside a browser page its error goes to console.error', () => {
     class ListenerBug extends Error {}
     const bug = new ListenerBug('a bug in one listener');
-    const rethrown = recordRethrown();
+    const reported = recordReported();
     try {
       const s = createSignal(0);
       const seen: number[] = [];
@@ -63,14 +63,33 @@ describe('Signal', () => {
         throw bug;
       });
       s.subscribe((v) => seen.push(v));
+      // Not thrown again, so a server process goes on.
       expect(() => s.set(1)).not.toThrow();
       expect(seen).toEqual([1]);
-      // Not at once: the listeners after the one that throws run first.
-      expect(rethrown.errors).toEqual([]);
-      await Promise.resolve();
-      expect(rethrown.errors).toEqual([bug]);
+      expect(reported.calls).toEqual([['ai-router: a subscriber threw. The other subscribers still ran.', bug]]);
     } finally {
-      rethrown.restore();
+      reported.restore();
+    }
+  });
+
+  it('in a browser page, the error of a listener goes to reportError and not to console.error', () => {
+    const bug = new Error('a bug in one listener');
+    const page = asBrowserPage();
+    const reported = recordReported();
+    try {
+      const s = createSignal(0);
+      const seen: number[] = [];
+      s.subscribe(() => {
+        throw bug;
+      });
+      s.subscribe((v) => seen.push(v));
+      s.set(1);
+      expect(seen).toEqual([1]);
+      expect(page.reported).toEqual([bug]);
+      expect(reported.calls).toEqual([]);
+    } finally {
+      reported.restore();
+      page.restore();
     }
   });
 });

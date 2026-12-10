@@ -6,7 +6,7 @@ import type { LocalEngine } from '../src/adapters/types';
 import type { PrepErrorEvent, PrepSlowEvent } from '../src/events';
 import { anthropicEndpoint } from './helpers/anthropic-endpoint';
 import { createFakeClock, type FakeClock } from './helpers/fake-clock';
-import { recordRethrown } from './helpers/rethrown';
+import { recordReported } from './helpers/reported';
 
 /**
  * The cloud answers while Gemini Nano warms up (docs/lanes/nano-warm.md).
@@ -481,7 +481,7 @@ describe('a subscriber that throws', () => {
   it('stops no other control, and a pinned call still gets its answer', async () => {
     class UiBug extends Error {}
     const bug = new UiBug('a bug in the page');
-    const rethrown = recordRethrown();
+    const reported = recordReported();
     try {
       const stub = slowFirstSession();
       const page = await chromePage();
@@ -496,9 +496,9 @@ describe('a subscriber that throws', () => {
       await settle();
       expect(child.control.current.get().id).toBe(NANO);
       expect((await answer).content).toEqual([{ type: 'text', text: 'from the built-in model' }]);
-      expect(rethrown.errors).toEqual([bug]);
+      expect(reported.errors).toEqual([bug]);
     } finally {
-      rethrown.restore();
+      reported.restore();
     }
   });
 });
