@@ -200,6 +200,7 @@ The owner decided on 2026-12-10 to fix four side effects of this lane before the
 | Chrome, Nano `downloadable` or `downloading`, cloud key | The cloud answers. No session opens, so nothing waits for the 4 GB download. | As on a page with no built-in model: WebLLM where the device fits it. |
 | Chrome, Nano `unavailable`, cloud key | The cloud answers. Nano is not tried. | As on a page with no built-in model. |
 | Edge, Phi Silica `available`, cloud key | The cloud answers. The row holds 0.4, below the floor. | As on a page with no built-in model. |
+| Chrome, Nano `downloadable`, `downloading` or `unavailable`, call pinned to `prompt-api/text` | The call fails at once with `RouterError`. Its `cause` is `BuiltInModelNotReadyError` with the state. No session opens. | Not changed by this work, and not run: the pinned cases ran with `prep: 'off'`. `pickPrepTargets` does not read the pin. |
 
 ### Seam-scan surprises
 
@@ -211,6 +212,7 @@ The owner decided on 2026-12-10 to fix four side effects of this lane before the
 - The registry is built in `src/config.ts` (`resolveConfig`), with no snapshot. That file and `src/registry/` are outside the file list. So the row of Edge goes into the registry in `aiRouter` (`forThisBrowser` in `src/index.ts`). Each `with()` child shares `ctx.resolved.registry`, so it reads the same row.
 - `classifyBrowserEngine` gives `chromium` for both Chrome and Edge. A brand classifier was needed (`classifyBrowserBrand` in `src/probes/device.ts`).
 - Chrome's documentation says that in `downloadable` and `downloading`, `LanguageModel.create()` needs user activation on the page. A router that is built at page load cannot meet that.
+- A pin skips the availability gate: `pickCandidates` in `src/router.ts` returns the pinned row with no check. A snapshot built by hand can also say `promptApi: true`. So the probe alone did not keep every call from `create()`. The streaming path (`src/streaming.ts`) calls the same `pickCandidates`.
 
 ### The choice: the router does not start the Nano download
 
@@ -222,10 +224,13 @@ The router leaves the download to the page. The reasons:
 
 ### The fixes
 
+The numbers are those of the brief. The commits came in another order.
+
 1. `LanguageModel.availability()`. The engine's `isSupported` asks Chrome through a new dom-glue accessor (`getBuiltInModelState` in `src/dom-glue/index.ts`), and answers `true` only for `available`. `probeBrowser` reads it into `promptApi`. In every other state, and on an answer the router does not know, `isEntryAvailable` and `canLoadEntry` both read `false`, so the loadable fallback cannot reach `create()` either. A local-only router fails the call at once with `RouterError`. Commits `afa6e1f`, `4b924c0`.
+   Each call of the model also asks Chrome again, after the package loads and before a session opens (`assertOnDevice` in `src/adapters/prompt-api.ts`). In any state but `available` the call fails at once with `BuiltInModelNotReadyError`, a `LocalEngineUnusableError` with a `state` field. So a pinned call and a snapshot built by hand do not wait for the download either. The router marks no health for it, as for every local refusal. The package is checked first, so an absent package is still named before the state. Commits `919e2ee`, `b72da41`, `70f366f`, `7ca203d`, and the docs in `3cc9fe3`.
 2. The window. `pickCandidates` skips a local row when the prompt is above its `contextWindow` (`fitsContextWindow` in `src/router.ts`). It counts the prompt alone, at four characters per token (`estimatePromptTokens`, which the memory estimate now reads too). It does not add the output budget: with the default 1024, the edge of Nano would move to about 2976 tokens, and a long answer is cut at the window anyway. Cloud rows are not checked. Commits `2fc5f2d`, `963226b`.
-3. The Edge row. `DeviceCapabilities.browserBrand` is `'edge'` when the user agent names Edge (`Edg/`, `EdgA/`, `EdgiOS/`). `promptApiRowFor` gives the row of Edge (0.4) or of Chrome (0.67). A snapshot with no brand gets the row of Chrome, so the snapshots built by hand in the tests keep 0.67. The `qualityRef` of each row names its browser. Commits `4dd1a27`, `46f05f9`.
-4. The download that cannot win. `pickPrepTargets` keeps a target only if `rankByTier`, with the target added to the cached models, puts it above the model that answers now. The ranking uses the root `localPreference`, `quality` and `costPreference`. The whole list is filtered, so the rotation after a failure (`src/index.ts`) never starts a target that cannot win. Commits `9e8ea9e`, `47ca810`.
+3. The download that cannot win. `pickPrepTargets` keeps a target only if `rankByTier`, with the target added to the cached models, puts it above the model that answers now. The ranking uses the root `localPreference`, `quality` and `costPreference`. The whole list is filtered, so the rotation after a failure (`src/index.ts`) never starts a target that cannot win. Commits `9e8ea9e`, `47ca810`.
+4. The Edge row. `DeviceCapabilities.browserBrand` is `'edge'` when the user agent names Edge (`Edg/`, `EdgA/`, `EdgiOS/`). `promptApiRowFor` gives the row of Edge (0.4) or of Chrome (0.67). A snapshot with no brand gets the row of Chrome, so the snapshots built by hand in the tests keep 0.67. The `qualityRef` of each row names its browser. Commits `4dd1a27`, `46f05f9`.
 
 The Playwright spec `playwright/tests/prompt-api-states.pwtest.ts` (commit `79cb61a`) puts a stub `LanguageModel` into the page and runs the browser bundle: the probe, the router, and a call to an Anthropic endpoint in the page. It covers `available`, `downloadable`, `downloading` and `unavailable` in Chrome, and `available` in Edge with and without a cloud key. With the old rule put back in the source for one run, the three cases that must not count Nano failed, and the other three passed.
 
@@ -249,32 +254,42 @@ Fix 3:
 - `tests/progressive.test.ts`, "picks transformers-js entry as prep target when all webllm entries are cached": the router now has a `quality` function that ranks every transformers.js row above every WebLLM row, and keeps the catalog order among them. The assertion is unchanged. Without it, a cached Qwen3.5-2B (0.55) answers, and no transformers.js row (0.32 at most) can rank above it.
 - `tests/memory-prep-start.test.ts`, "6144 MB: the target 0.8B (2884) does not fit ...": this case changed its expectation. `deferred` was `[{ target: 0.8B, reason: 'memory' }]` and is `[]`. 0.8B (0.30) ranks below the cached 2B (0.55), so it is no target, and no row that ranks above 2B fits 6144 MB. The start gate is still tested by the cases at 12288, 13857 and 13858 MB, which are unchanged.
 
+The call-time check of fix 1 changed no existing assertion. Its cases are new, in `tests/prompt-api-availability.test.ts`.
+
 New files: `tests/prompt-api-availability.test.ts`, `tests/context-window.test.ts`, `tests/edge-built-in.test.ts`, `playwright/tests/prompt-api-states.pwtest.ts`. New cases in `tests/device-probe-env.test.ts`, and two progressive-path cases in `tests/nano-above-floor.test.ts` (Chrome with no built-in model, and Edge, at 16 GB: the cloud answers, 2B downloads and takes over). Those two passed before the fix of fix 3 and after it.
 
 ### Verification
 
-- `bun run ci` at `021c47a`: exit 0. Lint checked 257 files with no error. Both typechecks exit 0. Tests: 1865 pass, 0 fail, 1865 tests across 95 files. The build succeeded. At `e6b0fd5` it was 1823 pass, 0 fail.
-- `bash scripts/e2e-full.sh` once on the clean tree at `021c47a`: 12 passed, 0 failed, 8 skipped. The stamp names `021c47a`. The 12 are the 6 smoke specs and the 6 cases of `prompt-api-states.pwtest.ts`. The 8 skipped specs download a model and run only on request. The commit after it changes this report only, which is not in `scripts/lib/browser-reach.mjs`.
-- No real Chrome with Gemini Nano, and no real Edge, ran in this work. The browser cases use a stub `LanguageModel`. That Chrome needs a user gesture for `create()` in `downloadable` comes from Chrome's documentation (developer.chrome.com, "Get started with built-in AI"), not from a run.
+- `bun run ci` at `7ca203d`: exit 0. Lint checked 257 files with no error. Both typechecks exit 0. Tests: 1871 pass, 0 fail, 1871 tests across 95 files. The build succeeded. At `e6b0fd5` it was 1823 pass, 0 fail.
+- `bash scripts/e2e-full.sh` once on the clean tree at `7ca203d`: 12 passed, 0 failed, 8 skipped. The stamp names `7ca203d`. The 12 are the 6 smoke specs and the 6 cases of `prompt-api-states.pwtest.ts`. The 8 skipped specs download a model and run only on request. The commits after it change this report only, which is not in `scripts/lib/browser-reach.mjs`. An earlier sweep at `021c47a`, before the call-time check, gave the same counts.
+- No real Chrome with Gemini Nano, and no real Edge, ran in this work. The browser cases use a stub `LanguageModel`. The Playwright spec has no pinned case: the pinned cases are bun tests. That Chrome needs a user gesture for `create()` in `downloadable` comes from Chrome's documentation (developer.chrome.com, "Get started with built-in AI" and "The Prompt API"), not from a run.
 
-The mutation run, filtered to the changed code (`bun run mutation --mutate` with the changed files and line ranges): 283 mutants, 258 killed, 25 survived. The survivors:
+Four filtered mutation runs (`bun run mutation --mutate` with files and line ranges). The full baseline (`scripts/mutation-baseline.json`, commit `f9ee1c1`) allows 9 survivors in `src/adapters/prompt-api.ts`, 2 in `src/prep-targets.ts`, 9 in `src/probes/device.ts`, 3 in `src/router.ts` and 50 in `src/index.ts`.
 
-- `src/adapters/prompt-api.ts` lines 50, 51, 72, 76 and 142 (5): lines that this work did not change. The filter took the whole file.
-- `src/prep-targets.ts` line 80 (the no-GPU return) and line 89 (`e.vramMB === null` to `false`, which gives the same answer because `null * 1024 * 1024` is 0): lines that this work did not change.
-- `src/probes/device.ts` lines 146 and 155: the GPU branch of `probeDevice`, not changed here. The filter range took them.
-- `src/adapters/prompt-api.ts` line 110 (2): no test had a refused package with a global that reports `available`. Killed by a new test.
-- `src/dom-glue/index.ts` lines 88, 91, 95 and 97 (7): no test read the reason of `getBuiltInModelState`. New tests kill the 4 on lines 91, 95 and 97. The 3 on line 88 remain (below).
-- `src/index.ts` line 418 (4): the early return of `forThisBrowser` was a shortcut with no visible effect. The return is gone.
-- `src/probes/device.ts` line 275: no test had `Edg/` at the start of the user agent. The pattern now uses `\b`, and a test has that case.
+1. The changed files and line ranges: 283 mutants, 258 killed, 25 survived. New tests killed the survivors on the changed lines: the refused package with a global that reports `available` (`prompt-api.ts`), the reasons of `getBuiltInModelState` (4 of 7), and `Edg/` at the start of the user agent (`device.ts`). The early return of `forThisBrowser` had no visible effect, so it is gone.
+2. The lines touched after run 1: 41 mutants, 36 killed, 5 survived.
+3. `src/adapters/prompt-api.ts` whole, `src/prep-targets.ts` 80 to 89 and `src/probes/device.ts` 146 to 155, after the call-time check: 112 mutants, 97 killed, 15 survived. 5 were on the new check (no test called the model with Nano `available`, and none read the class or its `state`). New tests in `70f366f` kill them.
+4. `src/adapters/prompt-api.ts` 28 to 115, after `70f366f`: 34 mutants, 31 killed, 3 survived.
 
-A second filtered run on the lines touched after the first (`prompt-api.ts` 109 to 113, `dom-glue/index.ts` 87 to 99, `index.ts` 415 to 423, `device.ts` 274 to 276): 41 mutants, 36 killed, 5 survived. The 5:
+Every survivor that remains, with its reason:
 
-- `src/dom-glue/index.ts` line 88 (3): the `typeof navigator === 'undefined'` check. bun always has a `navigator`, so no test reaches the branch. Without a `navigator` the page has no `LanguageModel` either, so the next check answers `unsupported` too. The check stays because the dom-glue rules ask every accessor for it.
-- `src/index.ts` line 420 (2): the rebuilt `byProvider` emptied. No router code reads `byProvider` of its registry. Only `allWebllmSuffixes` reads one, from a registry of its own. The map stays so that the registry is complete.
+- `src/adapters/prompt-api.ts:85`, `languageModel('text')` to `languageModel('')`: the package keeps the id and does not check it, and the router reports the id of its own lazy model. Equivalent. The line is older than this work.
+- `src/adapters/prompt-api.ts:106` and `:112`, `enginePackage.assertImported()` removed: the next line awaits `load()`, which rejects with the same refused `LocalEnginePackageError`. Equivalent. The lines are older than this work.
+- `src/adapters/prompt-api.ts:180`, the message of the unknown-suffix error emptied: no test reads that message, and the catalog ships the suffix `text` only. The line is older than this work.
+- `src/prep-targets.ts:80`, the no-GPU return removed: a probe with no GPU sets `gpuMaxBuffer` to 0, and every local row has a `vramMB` above 0, so line 89 drops every row. Equivalent for every probed snapshot. The line is older than this work.
+- `src/prep-targets.ts:89`, `e.vramMB === null` to `false`: `null * 1024 * 1024` is 0, and `gpuMaxBuffer >= 0` holds. Equivalent. The line is older than this work.
+- `src/probes/device.ts:146`, `if (!gpu)` to `if (false)`: with no GPU, `gpu.requestAdapter()` throws inside the `try`, and the `catch` returns the same `memOnly`. Equivalent. The line is older than this work.
+- `src/dom-glue/index.ts:88` (3), the `typeof navigator === 'undefined'` check: bun always has a `navigator`, so no test reaches the branch. Without a `navigator` the page has no `LanguageModel` either, so the next check answers `unsupported` too. The check stays because the dom-glue rules ask every accessor for it.
+- `src/index.ts:420` (2), the rebuilt `byProvider` emptied: no router code reads `byProvider` of its registry. Only `allWebllmSuffixes` reads one, from a registry of its own. The map stays so that the registry is complete.
+
+In the files of run 3, 4 survivors remain in `prompt-api.ts` (the baseline allows 9), 2 in `prep-targets.ts` (2) and 1 in `device.ts` lines 146 to 155. The per-file counts of a full run are not known: see "Needs a human".
 
 ### Needs a human
 
 - On a device where Nano answers, no local model downloads now. Before, with 16 GB or more, a WebLLM model downloaded and served when Nano failed or was in a cooldown of 30 s. Now the cloud answers then. Default on silence: as now. Cost: a page with a cloud key that loses Nano for a while uses the cloud, and a page with no cloud provider has no local model to fall back to.
+- Fix 3 judges "cannot rank above" for a plain text call (`NO_CAPS`). The Nano row has no tools, no JSON mode and a window of 4000 tokens. The WebLLM rows at or above the floor have tools and windows of 8192 or 16384 tokens. So on a Chrome device where Nano answers, a call with tools, or with a prompt between 4000 and 8192 tokens, now goes to the cloud, every time. Before fix 3, on 16 GB or more, the WebLLM model that downloaded in the background took those calls on the device. Default on silence: as now. Cost: such calls cost cloud money and leave the device, and with no cloud provider they fail with `no-eligible-candidates`.
+- `BuiltInModelNotReadyError` is declared in `src/adapters/prompt-api.ts` and is not exported, because its home is `src/errors.ts` and the export would go in `src/index.ts` beside the other errors. `src/errors.ts` is outside the list of this work, and the core entry does not reach the adapter. A caller tests it today as a `LocalEngineUnusableError` whose `name` is `BuiltInModelNotReadyError`. Default on silence: as now. Cost: a caller cannot use `instanceof` on the class, and reads `state` with no type.
+- `examples/quickstart.ts` says that in Chrome with its built-in model, "that model answers every call, the first call included". Since fix 1 that holds only when Chrome reports the model `available`, and since fix 2 a prompt above 4000 tokens goes elsewhere. The file is outside the list of this work. Default on silence: the comment stays loose.
 - Every Chromium browser other than Edge reads as Chrome and gets 0.67, for example Opera, Brave or Vivaldi, whose user agents carry `Chrome/`. Nobody knows which built-in model, if any, they serve. Default on silence: 0.67. Cost: if such a browser serves a weaker model, its users with a cloud key get weaker answers than the cloud gives.
 - A router never sees the built-in model become available. Default on silence: the page probes again and builds a new router. Cost: a page that triggers the download with a user gesture uses the cloud until it builds a new router.
 - `bun run gates` stops at `mutation-score` (row 20 of 23). The 19 rows before it: 14 ok, 4 skip, and `board-sync` bypassed on a lane branch. `type-check`, `test` and `build` did not run there, and `bun run ci` covers them. The gate reads the baseline of `f9ee1c1`, and 7 files in its scope changed since then. One of them (`src/adapters/local-catalogs.ts`) changed at `6dea94a`, before this work, so the gate was stale at `e6b0fd5` too. The fix is a full `bun run mutation` on a clean tree (3675 mutants at the baseline) and `node scripts/check-mutation.mjs --write`, which writes `scripts/mutation-baseline.json`. That file is outside the list of this work. Default on silence: the gate stays red, and a push of this branch or of `main` after the merge is refused. Cost: someone runs the full mutation run before the push.
@@ -286,6 +301,9 @@ A second filtered run on the lines touched after the first (`prompt-api.ts` 109 
 - A row that the window check skips is not in the `capability-mismatch` diagnosis, so a local-only call that no row can take fails as `no-eligible-candidates` with no reason. -> dismissed: owed under ## Board changes owed (docs/lanes/ladder-nano.md)
 - The window check counts four characters as one token, which is loose for Chinese, Japanese and Korean text. -> dismissed: owed under ## Board changes owed (docs/lanes/ladder-nano.md)
 - Chromium browsers other than Edge get the number of Chrome. -> dismissed: owed under ## Board changes owed (docs/lanes/ladder-nano.md)
+- On a device where Nano answers, a call with tools or a prompt above 4000 tokens has no local model to go to. -> dismissed: owed under ## Board changes owed (docs/lanes/ladder-nano.md)
+- `BuiltInModelNotReadyError` is not in `src/errors.ts` and is not exported. -> dismissed: owed under ## Board changes owed (docs/lanes/ladder-nano.md)
+- The comment in `examples/quickstart.ts` about the built-in model. -> dismissed: owed under ## Board changes owed (docs/lanes/ladder-nano.md)
 
 ### Board changes owed
 
@@ -296,3 +314,6 @@ No board row was written.
 - New row: the window check is not in the diagnosis. Default: `no-eligible-candidates` with no reason. Condition: a test in which a local-only call above every window emits `capability-mismatch` with a reason for each row.
 - New row: the token estimate of the window check is loose for Chinese, Japanese and Korean. Default: four characters per token. Condition: a test in which a Japanese prompt of 3000 characters skips the Nano row.
 - New row: Chromium browsers other than Edge get 0.67. Default: 0.67. Condition: `human`.
+- New row: on a device where Nano answers, calls that Nano cannot take (tools, a prompt above 4000 tokens) have no local model. Default: the cloud takes them. Condition: `human` (the owner decides whether the preparation ranks with the capabilities of recent calls, or keeps the rule of fix 3).
+- New row: `BuiltInModelNotReadyError` moves to `src/errors.ts` and is exported from `src/index.ts`. Default: a caller reads `name`. Condition: `grep -n "class BuiltInModelNotReadyError" src/errors.ts` prints one line.
+- New row: the comment in `examples/quickstart.ts` says that the built-in model answers every call. Default: the comment stays. Condition: `grep -n "answers every call" examples/quickstart.ts` prints nothing.
