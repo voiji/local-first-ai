@@ -333,6 +333,55 @@ describe('what the engine remembers', () => {
     expect(await attempts(other)).toEqual([SONNET]);
   });
 
+  it('a question before the call that throws leaves the model away, and the call routes without it', async () => {
+    const stub = stubLanguageModel('available');
+    const engine = freshEngine();
+    const { r } = await chromePage(engine);
+    stub.state = 'downloadable';
+    await attempts(r);
+
+    // `isSupported` may answer with no promise, so it may also throw with none.
+    const throwing: LocalEngine = {
+      ...engine,
+      isSupported: () => {
+        throw new Error('test: the question failed');
+      },
+    };
+    asGoogleChrome();
+    const endpoint = anthropicEndpoint();
+    const other = aiRouter(
+      { providers: { anthropic: { apiKey: 'sk-test', fetch: endpoint.fetch }, local: [throwing] } },
+      { availability: { ...(await probeBrowser({ local: [engine] })), promptApi: true }, prep: 'off' },
+    );
+    stub.state = 'available';
+    expect(await attempts(other)).toEqual([SONNET]);
+  });
+
+  it('while its model is ready, the built-in engine is not asked before the call, whatever it reads of rows not its own', async () => {
+    stubLanguageModel('available');
+    const engine = freshEngine();
+    let asked = 0;
+    const counted: LocalEngine = {
+      ...engine,
+      // An engine answers for its own rows only. This one reads every other
+      // row as unable to serve, so a router that asked about a row of
+      // another provider would ask this engine again.
+      isEntryAvailable: (e, av) => e.provider === engine.id && engine.isEntryAvailable(e, av),
+      isSupported: () => {
+        asked++;
+        return engine.isSupported();
+      },
+    };
+    const { r } = await chromePage(counted);
+    expect(r.control.current.get().id).toBe(NANO);
+    asked = 0;
+
+    for (let i = 0; i < 3; i++) {
+      expect(await attempts(r)).toEqual([NANO]);
+    }
+    expect(asked).toBe(0);
+  });
+
   it('a pinned control keeps naming its pin while the model is away', async () => {
     const stub = stubLanguageModel('available');
     const { r } = await chromePage();
