@@ -9,6 +9,7 @@ Board row: `ai-router-rkj`. Branch `lane/webllm-bundle`, from `0c3598f`. Date: 2
 - Vite 8 needs no workaround with either version. `vite build` and the dev server gave pages that answered.
 - The library cannot remove the problem from its own package.json. A `browser` field in ai-router does not reach the import inside web-llm (see "Step 6").
 - `bun run check:bundlers` is new. It runs in `bun run ci` and as the gate row `bundlers`.
+- Round 2 raised the floor to `^0.2.89`. The repository now locks 0.2.89, and plain esbuild bundles it with no flag. The sections from "What fails, and why" to "Verification" are round 1, and they describe the tree at `8fa3402`. See "Round 2" for what changed after it.
 
 ## What fails, and why
 
@@ -186,34 +187,129 @@ A Playwright spec that only loads the bundle and builds the router can run in th
 - `bun run gates` at `859d26a`: exit 1, at the row `mutation-score`. Of 24 rows, 15 ok, 4 skip, 1 fail, and 4 not reached (`type-check`, `test`, `build`, `bundlers`). The fail is `STALE 10 file(s) in the mutation scope changed since 717cc4b`. `node scripts/check-mutation.mjs` on main at `0c3598f` fails with the same 10 files, and this lane changed no `src/` file. `bun run ci` above ran the commands of the 4 rows that were not reached. No gate stamp was written.
 - `node scripts/check-e2e-freshness.mjs` after `c7e2dd4`: `e2e freshness OK: 14 passed, 0 failed, 8 skipped at 3522fb77f569`, "nothing the browser can reach changed since". The commits after the stamp change docs, README.md and a comment of `scripts/check-bundlers.mjs`.
 
+## Round 2: the web-llm floor is ^0.2.89
+
+Brief: raise the floor of `@mlc-ai/web-llm` so that a user needs no workaround. Branch head at the start: `8fa3402`. Date: 2026-12-10.
+
+### What changed
+
+| Commit | Files |
+|---|---|
+| `c4487af` | `package.json`: the peer range and the dev dependency go from `^0.2.83` to `^0.2.89`. `bun.lock`: web-llm 0.2.89. |
+| `5be68eb` | `scripts/check-bundlers.mjs`: plain esbuild must pass, with and without `--splitting`. The branch for 0.2.83 and the two `--external:url` runs are gone. |
+| `e97ddef` | `README.md`: the esbuild item is one line for a user who forces 0.2.83. |
+| `7b733ad` | `docs/ENGINES.md`: surprise 7 says that the floor resolved it. |
+
+No `src/` file changed. No test changed: 0.2.89 needed no change of the adapter.
+
+0.2.89 brings five new transitive packages into `bun.lock`: `@mlc-ai/web-runtime` 0.28.0-dev2, `@mlc-ai/web-tokenizers` 0.1.6, `@mlc-ai/web-xgrammar` 0.1.27, `@types/chrome` 0.0.266 and `@webgpu/types` 0.1.74. `bun run typecheck` and `bun run typecheck:examples` exit 0 with them.
+
+### The check
+
+`check-bundlers` now holds two facts: plain esbuild passes (with and without `--splitting`), and `vite build` passes. Each build takes `ai-router` from `dist/`. The `--external:url` runs could not fail with 0.2.89, because no `url` call is left for the flag to keep out, so they went. The `--splitting` run stays: README.md tells a user to split code to keep the engine out of the first download, and that build can fail by itself.
+
+Green arm, web-llm 0.2.89: exit 0, 6 of 6 lines `ok`.
+
+Red arm: I moved 0.2.89 out of `node_modules/@mlc-ai/web-llm`, put the 0.2.83 package from `npm pack` in its place for one run, and then restored 0.2.89. Exit 1:
+
+```
+@mlc-ai/web-llm 0.2.83
+FAIL plain esbuild failed with web-llm 0.2.83: Could not resolve "url" (web-llm 0.2.83 calls the Node module url; 0.2.84 and later do not, and package.json asks for ^0.2.89)
+FAIL plain esbuild --splitting failed with web-llm 0.2.83: Could not resolve "url" (web-llm 0.2.83 calls the Node module url; 0.2.84 and later do not, and package.json asks for ^0.2.89)
+ok   vite build passes; 4 chunks
+ok   vite build: ai-router came from dist/ (12 files)
+check-bundlers: 2 failure(s)
+```
+
+### The thinking option in 0.2.89
+
+`src/adapters/webllm-thinking.ts` sends `extra_body: { enable_thinking: false }` and removes the empty block `<think>\n\n</think>\n\n` from the start of the answer. In 0.2.89:
+
+- `extra_body.enable_thinking` is still in `ChatCompletionRequest` (`node_modules/@mlc-ai/web-llm/lib/openai_api_protocols/chat_completion.d.ts`) and in `GenerationConfig` (`node_modules/@mlc-ai/web-llm/lib/config.d.ts`). The engine copies it from `request.extra_body` into the generation configuration, as 0.2.83 does.
+- With `enable_thinking === false`, the engine still writes the same string `"<think>\n\n</think>\n\n"` into the reply header and into `outputIds`. So the answer still begins with the empty block, and the strip of the adapter is still needed. The new list `assistantPrefixTokenIds` holds the same tokens. It feeds only the journal of the new resumable generation.
+
+### The WebGPU limits in 0.2.89
+
+`src/probes/device.ts` says that its limits come from web-llm 0.2.83. When that package changes, it asks for a new check. The WebGPU detection block of 0.2.89 (`node_modules/@mlc-ai/web-llm/lib/index.js` lines 4892 to 4972) has no difference from the block of 0.2.83 (lines 4050 to 4130). The minimums of `maxStorageBuffersPerShaderStage` and `maxComputeWorkgroupStorageSize`, the fallback of `maxStorageBufferBindingSize` to `1 << 27`, and the `shader-f16` rule are the same. 0.2.89 adds a check of `max_storage_buffer_binding_size` for a model record with `model_manifest`. Only the four new Gemma 4 records have that field, and no catalog row is one of them. The comment of `device.ts` stays true. The file is outside this lane's list, so it did not change.
+
+### The local catalog check
+
+`bun run verify-local-catalogs` reads the prebuilt list from the installed web-llm. Its output at `8fa3402` (0.2.83) and after the bump (0.2.89) has no difference (`diff` of the two outputs, 73 lines each). Both exit 1, with the same 8 flags of `sizeMB` and `peakMemoryMB` that existed before. All 6 WebLLM ids of the catalog are in the prebuilt list of 0.2.89.
+
+The check does not compare the full records, so I compared them by script. The prebuilt list grows from 163 records to 173. No record went away. The 10 new records are SmolLM3 3B, Gemma 4 E2B, MiniCPM5 2B, LFM2.5 1.2B and LFM2.5 350M, each in q4f16 and q4f32. The records of the 6 catalog ids differ in two fields:
+
+| Catalog id | `model_lib` | `overrides` |
+|---|---|---|
+| SmolLM2-360M-Instruct | `v0_2_83/…wasm` to `v0_2_87/…wasm` | same |
+| Qwen3.5-0.8B, Qwen3.5-2B, Qwen3.5-4B, Qwen3.5-9B | `v0_2_83/…wasm` to `v0_2_87/…wasm` | adds `conv_config.stop_token_ids` `[248046, 248044]` |
+| Phi-4-mini-instruct | `v0_2_83/…wasm` to `v0_2_87/…wasm` | same |
+
+So every row now runs a model library compiled for 0.2.87. The measured peaks of Qwen3.5 0.8B (2884 MB) and 2B (4324 MB) came from the libraries of 0.2.83 (`docs/lanes/measure-peak.md`: "Engine: `@mlc-ai/web-llm` 0.2.83"). They were not measured again. See "Board changes owed".
+
+### The pages in Chrome
+
+Consumer install C, in a scratch folder: the tarball of this branch at `c4487af` (`bun run build`, `npm pack`), with `ai` 7.1.4, `@browser-ai/web-llm` 3.0.4, `@mlc-ai/web-llm` 0.2.89 and esbuild 0.28.2. Both pages were built with plain esbuild, no flag: `npx esbuild main.ts --bundle --platform=browser --format=esm --outdir=…`. Exit 0 for each (9.5 MB and 9.7 MB). Each ran with `scripts/measure/bundle-page.mjs` under the e2e lease, on port 3210, in headless Google Chrome 158, with a new empty profile.
+
+| Page | State | Console errors | Seconds |
+|---|---|---|---|
+| The example, unchanged (SmolLM2-360M) | answered | 0 | 8.8 |
+| A scratch copy pinned to `webllm/Qwen3.5-0.8B-q4f16_1-MLC` | answered | 0 | 109.9 |
+
+The Qwen3.5 page makes one `generateText` call and one `streamText` call, so both paths of the strip run. It logs each raw answer with `JSON.stringify`. If an answer holds `<think>` or `</think>`, or is empty, the page throws. A pin passes the quality floor, so the row (quality 0.3) can answer. The scratch copy is not committed. The console, every line:
+
+```
+== the example, plain esbuild, web-llm 0.2.89
+[1.1s console.log] [webllm-bundle] router: router built, pinned to webllm/SmolLM2-360M-Instruct-q4f16_1-MLC
+[8.6s console.log] [webllm-bundle] attempt webllm/SmolLM2-360M-Instruct-q4f16_1-MLC ok=true
+[8.6s console.log] [webllm-bundle] answered: webllm/SmolLM2-360M-Instruct-q4f16_1-MLC: The Big Waffly Wordzeer Bottles is to smile to people of earth like annotate if they behave.
+== Qwen3.5 0.8B, plain esbuild, web-llm 0.2.89
+[2.5s console.log] [webllm-bundle] router: router built, pinned to webllm/Qwen3.5-0.8B-q4f16_1-MLC
+[20.9s console.log] [webllm-bundle] attempt webllm/Qwen3.5-0.8B-q4f16_1-MLC ok=true
+[20.9s console.log] [webllm-bundle] generateText raw: "Hello, hello, hello"
+[79.4s console.log] [webllm-bundle] attempt webllm/Qwen3.5-0.8B-q4f16_1-MLC ok=true
+[79.7s console.log] [webllm-bundle] streamText raw: "A dark red is one color to name."
+[79.7s console.log] [webllm-bundle] answered: webllm/Qwen3.5-0.8B-q4f16_1-MLC,webllm/Qwen3.5-0.8B-q4f16_1-MLC: Hello, hello, hello | A dark red is one color to name.
+```
+
+Neither answer holds thinking text. The streamed call ended 58.5 s after the first answer, for an answer of eight words. The runner records no timing inside the call, so this report does not explain the gap. It was one run, and it was not repeated.
+
+### Verification of round 2
+
+- `bun run ci` at `7b733ad`: exit 0. `biome` checked 263 files. Unit tests: 1973 pass, 0 fail, of 1973, in 99 files. `check-bundlers`: 6 of 6 lines `ok`.
+- `bash scripts/e2e-full.sh` at `7b733ad`, port 3210, first run: 14 passed, 0 failed, 8 skipped, of 22. It wrote no stamp, because this report was being edited during the run and the tree was dirty.
+
 ## Needs a human
 
-- Raise the floor of `@mlc-ai/web-llm` to 0.2.84: the peer range in package.json, the dev dependency, and `bun.lock`. Then the README item and the `--external:url` branch of the check can go. Default on silence: the peer range stays `^0.2.83`, and a user who holds 0.2.83 needs the flag that README.md names. Cost of a wrong default: low. A new install gets 0.2.89 and needs no flag. A user on 0.2.83 who uses esbuild reads the README item.
-- `docs/ENGINES.md` surprise 7 says "That the page then runs was not checked." It is now checked. The file is outside this lane's list. Default on silence: the sentence stays and is wrong. Cost: a reader thinks the workaround is unchecked.
 - The gate `mutation-score` fails on main at `0c3598f` (see "Verification"), so no branch from main can write a gate stamp. Default on silence: it stays red until someone runs `bun run mutation` and writes the baseline. Cost: each `git push` from main or a lane is refused, or needs `--no-verify`.
 - `CLAUDE.md` line 39 describes `bun run ci` as "lint + tsc + tsc of examples/ + tests + build". The ci script now also runs `check:bundlers`. The file is outside this lane's list, and no other file holds that description. Default on silence: the line stays incomplete. Cost: a reader does not know that ci bundles the example.
-- The README has 17 hits of the simple-English lint in older text. This lane added none and fixed none.
+- The measured peaks of Qwen3.5 0.8B and 2B are from the model libraries of web-llm 0.2.83. Version 0.2.89 loads the libraries of 0.2.87 (see "The local catalog check"). Default on silence: the catalog keeps 2884 MB and 4324 MB. Cost of a wrong default: medium-low. The 2B peak decides which device loads the row. If the peak grew by a lot, a 16 GB device can run out of memory. If the peak fell, a device stays on the cloud for no reason.
+- The README has 17 hits of the simple-English lint in older text, and `docs/ENGINES.md` has 14. This lane added none and fixed none.
+- Three places of older text, outside this lane's list, still name the url problem or the old version. `docs/ENGINES.md` line 79 says "esbuild stops on `url` (surprise 7)". `docs/ENGINES.md` line 558 names the risk for esbuild users and a board condition that is now met. `docs/LADDER.md` line 50 says "need `@mlc-ai/web-llm` 0.2.83 or later", which is still true but below the new floor. Default on silence: they stay. Cost: low. Line 22 of `docs/ENGINES.md` says the issue is resolved.
 
 ## Deviations from the brief
 
-- The brief asked for `--external:url` to be checked. It was, and it works. The lane also found that the error exists only with web-llm 0.2.83, and the README now says so.
+- Round 1: the brief asked for `--external:url` to be checked. It was, and it works. The lane also found that the error exists only with web-llm 0.2.83, and the README now says so.
 - The CI check is also a gate row in `scripts/gates.sh` (in `scripts/**`), because the hosted CI does not run `bun run ci`.
 - The Chrome runs used consumer installs from the packed tarball, not the repository tree, for the reasons in "Where the bundles came from".
+- Round 2: the brief asked for one call from a Qwen3.5 model. The page made two (`generateText` and `streamText`), so the strip of both the whole answer and the stream ran.
+- Round 2: I also compared the full prebuilt records and the WebGPU detection code of the two versions. The brief asked only for the ids.
 
 ## Left undone
 
-- The peer range of `@mlc-ai/web-llm` still admits 0.2.83. -> dismissed: owed under ## Board changes owed (docs/lanes/webllm-bundle.md)
-- `docs/ENGINES.md` surprise 7 says the page was not checked. -> dismissed: owed under ## Board changes owed (docs/lanes/webllm-bundle.md)
 - `mutation-score` is red on main. -> dismissed: owed under ## Board changes owed (docs/lanes/webllm-bundle.md)
 - `CLAUDE.md` describes `bun run ci` without the new check. -> dismissed: owed under ## Board changes owed (docs/lanes/webllm-bundle.md)
+- The Qwen3.5 peaks were measured with the model libraries of 0.2.83. -> dismissed: owed under ## Board changes owed (docs/lanes/webllm-bundle.md)
 - No Playwright spec loads the example. -> dismissed: a call needs a model download, a load with no call adds little to check-bundlers, and the manual check is in this report
+- The gap of 58.5 s in the streamed Qwen3.5 call is not explained. -> dismissed: one observation with no timing inside the call. The call answered correctly, and the peak row below measures the same model again
 
 ## Board changes owed
 
 This lane writes no board row.
 
-- Close `ai-router-rkj` at the merge. The page runs: the esbuild workaround gives a page that answers in Chrome with no console error, the README gives the command, and `check:bundlers` holds the build facts.
-- New row: the peer range of `@mlc-ai/web-llm` admits 0.2.83, which needs `--external:url` with esbuild. Default: `^0.2.83` stays. Cost: low (see "Needs a human"). Condition: `gone:package.json|"@mlc-ai/web-llm": "\^0\.2\.83"` (lines 72 and 116 match today). When it is met, the README item and the `--external:url` runs of `check:bundlers` can go in the same commit. The check itself stays green after the move.
-- New row, or a small fix at the merge: `docs/ENGINES.md` surprise 7. Condition: `gone:docs/ENGINES.md|That the page then runs was not checked`.
+- Close `ai-router-rkj` at the merge. With the floor of `^0.2.89`, the page needs no workaround. Plain esbuild gives a page that answers in Chrome with no console error. If the url call comes back, `check:bundlers` fails.
+- The row for the web-llm floor that round 1 owed is no longer owed. Round 2 made the change.
+- The `docs/ENGINES.md` surprise 7 row that round 1 owed is no longer owed. Round 2 made the change.
+- `ai-router-wf4` says "The required adapter limits come from reading web-llm 0.2.83". The row stays open for its Firefox part. A note for its text: the detection code of 0.2.89 has the same limits (see "The WebGPU limits in 0.2.89").
 - New row, or a fix at the merge: the gate `mutation-score` is red on main (see "Needs a human"). `docs/board.jsonl` holds no row that names mutation. Condition: `gone:scripts/mutation-baseline.json|717cc4b`.
 - A fix at the merge: `CLAUDE.md` line 39 names the parts of `bun run ci` and leaves out `check:bundlers`. Condition: `gone:CLAUDE.md|tsc of examples/ \+ tests \+ build$`.
+- New row: measure the peaks of Qwen3.5 0.8B and 2B again with web-llm 0.2.89 and its `v0_2_87` model libraries. Default: 2884 MB and 4324 MB stay. Cost: medium-low (see "Needs a human"). Condition: `gone:docs/lanes/measure-peak.md|Engine: .@mlc-ai/web-llm. 0\.2\.83`.
