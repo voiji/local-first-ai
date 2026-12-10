@@ -16,9 +16,12 @@
  *   probe          the snapshot of `probeBrowser` and the raw values behind it. No cloud call.
  *   cloud-first    the built-in model off (`promptApi: false`). Call 1 from the cloud, the
  *                  background download, `upgrade`, call 2 on the device.
- *   nano           the built-in model on. Call 1 and call 2 from it, no download.
- *   nano-quality   as `nano`, with `localPreference: 'quality'`: a WebLLM model above the
- *                  built-in model downloads and answers call 2.
+ *   nano           the built-in model on. Call 1 from the cloud while the built-in model
+ *                  warms up, `upgrade` at the end of the warm-up, call 2 from the built-in
+ *                  model after an idle time, no download.
+ *   nano-quality   as `nano`, with `localPreference: 'quality'`: call 1 from the cloud, the
+ *                  warm-up, then a WebLLM model above the built-in model downloads and
+ *                  answers call 2.
  *   small-device   the device set to 8 GB, the built-in model off. The cloud answers both
  *                  calls and nothing downloads.
  *
