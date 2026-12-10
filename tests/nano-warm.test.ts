@@ -232,6 +232,30 @@ describe('a call pinned to the built-in model during the warm-up', () => {
   });
 });
 
+describe('a stream pinned to the built-in model during the warm-up', () => {
+  it('waits for the warm-up and does not go to the cloud', async () => {
+    const stub = slowFirstSession();
+    const page = await chromePage({ pin: NANO });
+    await settle();
+    expect(stub.asked.create).toBe(1);
+    let opened = false;
+    const pending = Promise.resolve(page.r.model.doStream(call)).then((r) => {
+      opened = true;
+      return r;
+    });
+    await settle();
+    expect(opened).toBe(false);
+    expect(stub.asked.create).toBe(1);
+
+    stub.release();
+    const { stream } = await pending;
+    let text = '';
+    for await (const part of stream) if (part.type === 'text-delta') text += part.delta;
+    expect(page.starts).toEqual([NANO]);
+    expect(text).toBe('from the built-in model');
+  });
+});
+
 describe('a page with no cloud provider', () => {
   it('starts no warm-up, and the built-in model answers the first call, which waits for it', async () => {
     const stub = slowFirstSession();
