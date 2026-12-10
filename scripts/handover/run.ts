@@ -395,6 +395,8 @@ async function main(): Promise<void> {
     report.console = consoleLines;
     await context.close();
     server.stop();
+    // The scratch directory of the bundle. The profile stays: it holds the evidence of the run.
+    rmSync(dirname(bundle), { recursive: true, force: true });
     const line = JSON.stringify(report);
     console.log(JSON.stringify(report, null, 2));
     const out = process.env.HANDOVER_OUT;
