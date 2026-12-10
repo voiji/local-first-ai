@@ -1,3 +1,5 @@
+import { getPageReportError, type ReportErrorScope } from './dom-glue';
+
 /**
  * Reactive value primitive shaped to React's useSyncExternalStore contract:
  * - get() returns the current value (used as getSnapshot).
@@ -30,7 +32,15 @@ export function createSignal<T>(initial: T, opts?: SignalOptions<T>): WritableSi
     set(next: T) {
       if (equals(value, next)) return;
       value = next;
-      for (const fn of subs) fn(value);
+      // One listener that throws stops no other one. Its error is not lost:
+      // `reportListenerError` reports it.
+      for (const fn of subs) {
+        try {
+          fn(value);
+        } catch (err) {
+          reportListenerError(err);
+        }
+      }
     },
     subscribe(fn) {
       subs.add(fn);
@@ -39,4 +49,26 @@ export function createSignal<T>(initial: T, opts?: SignalOptions<T>): WritableSi
       };
     },
   };
+}
+
+/** The first argument of `console.error` for a listener error. */
+export const LISTENER_ERROR_MESSAGE = 'ai-router: a subscriber threw. The other subscribers still ran.';
+
+/**
+ * Reports an error that a listener threw, and returns. In a browser page it
+ * goes to `reportError`, which fires the `error` event of the page and writes
+ * the error to the console. Elsewhere it goes to `console.error`: there a
+ * global `reportError` ends the process (Bun, Deno) or does not exist (Node),
+ * and a subscriber that throws must not end a server. A server with a
+ * `document` stub is not a browser page (`getPageReportError`).
+ *
+ * `scope` is `globalThis`. A test gives a plain object that looks like a page.
+ */
+export function reportListenerError(err: unknown, scope: ReportErrorScope = globalThis): void {
+  const report = getPageReportError(scope);
+  if (report.isOk()) {
+    report.value(err);
+    return;
+  }
+  console.error(LISTENER_ERROR_MESSAGE, err);
 }

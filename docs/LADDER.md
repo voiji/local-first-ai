@@ -153,7 +153,7 @@ Every other local row is below the floor: the two other WebLLM rows, both transf
 
 ### Which device gets a local model above the floor
 
-Google Chrome with its built-in model on the device answers calls with that model, the first call included, on any device. The built-in row is tier 0 in the ranking, above the cloud. It has no `peakMemoryMB`, so the memory gate passes it. Chrome decides on which device Gemini Nano runs.
+Google Chrome with its built-in model on the device answers calls with that model on any device. With a cloud model, the router first warms the built-in model up, and the cloud answers until the warm-up ends (`docs/lanes/nano-warm.md`). With `prep: 'off'` there is no warm-up, and the first call waits for the built-in model. With no cloud model, the first call waits for it. The built-in row is tier 0 in the ranking, above the cloud. It has no `peakMemoryMB`, so the memory gate passes it. Chrome decides on which device Gemini Nano runs.
 
 The built-in model does not answer these calls:
 

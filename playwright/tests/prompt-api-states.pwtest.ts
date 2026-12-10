@@ -23,10 +23,23 @@ const EDGE_UA =
 
 const GOOGLE_CHROME = ['Google Chrome', 'Chromium', 'Not A(Brand'];
 
-/** `brands`: the brand list the page reports, or `null` for the list of Playwright's Chromium. */
-async function stubLanguageModel(page: Page, state: string, brands: readonly string[] | null): Promise<void> {
+/** The page event that lets a held `create()` of the stub end with a session. */
+const RELEASE_CREATE = 'ai-router-test:release-create';
+
+/**
+ * `brands`: the brand list the page reports, or `null` for the list of Playwright's Chromium.
+ * `create`: `'never'` (the default) makes each `create()` wait forever, as a first
+ * load that never ends. `'held'` makes each `create()` wait until the page fires
+ * `RELEASE_CREATE`, and then answer with a session that answers each prompt.
+ */
+async function stubLanguageModel(
+  page: Page,
+  state: string,
+  brands: readonly string[] | null,
+  create: 'never' | 'held' = 'never',
+): Promise<void> {
   await page.addInitScript(
-    ({ answer, list }) => {
+    ({ answer, list, hold, release }) => {
       if (list !== null) {
         Object.defineProperty(navigator, 'userAgentData', {
           configurable: true,
@@ -44,12 +57,30 @@ async function stubLanguageModel(page: Page, state: string, brands: readonly str
           },
           create: () => {
             asked.create++;
-            return new Promise(() => undefined);
+            if (!hold) return new Promise(() => undefined);
+            const session = {
+              prompt: () => Promise.resolve('answer from the built-in model'),
+              promptStreaming: () =>
+                new ReadableStream<string>({
+                  start(controller) {
+                    controller.enqueue('answer from the built-in model');
+                    controller.close();
+                  },
+                }),
+              addEventListener: () => undefined,
+              destroy: () => undefined,
+            };
+            if (released) return Promise.resolve(session);
+            return new Promise((resolve) => window.addEventListener(release, () => resolve(session), { once: true }));
           },
         },
       });
+      let released = false;
+      window.addEventListener(release, () => {
+        released = true;
+      });
     },
-    { answer: state, list: brands },
+    { answer: state, list: brands, hold: create === 'held', release: RELEASE_CREATE },
   );
   await page.goto('/');
   await page.waitForFunction(
@@ -62,12 +93,13 @@ async function stubLanguageModel(page: Page, state: string, brands: readonly str
 }
 
 /**
- * Probes the page, builds a router with the Prompt API engine (and the cloud
- * when `cloud` is set), makes one call when `call` is set, and reports what
- * the router said and what the stub was asked.
+ * Probes the page and builds a router with the Prompt API engine (and the
+ * cloud when `cloud` is set). Returns a handle to the router in the page, the
+ * probe's answer and the list of its `upgrade` events (`from -> to`), so a
+ * case can read the router again later.
  */
-async function route(page: Page, opts: { cloud: boolean; call: boolean }) {
-  return page.evaluate(async ({ cloud, call }) => {
+async function buildRouter(page: Page, cloud: boolean) {
+  return page.evaluateHandle(async (withCloud) => {
     const mod = window.aiRouter;
     if (!mod) throw new Error('ai-router bundle is not loaded');
     const answer = (model: string): Response =>
@@ -93,32 +125,89 @@ async function route(page: Page, opts: { cloud: boolean; call: boolean }) {
     );
     const local = [mod.promptApi];
     const availability = await mod.probeBrowser({ local });
-    const providers = cloud ? { anthropic: { apiKey: 'sk-test', fetch }, local } : { local };
-    const r = mod.aiRouter({ providers }, { availability, prep: 'off' });
+    const providers = withCloud ? { anthropic: { apiKey: 'sk-test', fetch }, local } : { local };
+    const r = mod.aiRouter({ providers }, { availability });
+    const upgrades: string[] = [];
+    r.control.on('upgrade', (e) => upgrades.push(`${e.from} -> ${e.to}`));
+    return { r, availability, upgrades };
+  }, cloud);
+}
+
+type RouterHandle = Awaited<ReturnType<typeof buildRouter>>;
+
+/** Makes one call on the router and returns the id of each attempt it started. */
+async function callOnce(router: RouterHandle): Promise<string[]> {
+  return router.evaluate(async ({ r }) => {
     const starts: string[] = [];
-    r.control.on('attempt-start', (e) => starts.push(e.id));
-    if (call) {
+    const off = r.control.on('attempt-start', (e) => starts.push(e.id));
+    try {
       await r.model.doGenerate({ prompt: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }] });
+    } finally {
+      off();
     }
-    return {
+    return starts;
+  });
+}
+
+/**
+ * Probes the page, builds a router with the Prompt API engine (and the cloud
+ * when `cloud` is set), makes one call when `call` is set, and reports what
+ * the router said and what the stub was asked.
+ */
+async function route(page: Page, opts: { cloud: boolean; call: boolean }) {
+  const router = await buildRouter(page, opts.cloud);
+  const starts = opts.call ? await callOnce(router) : [];
+  return router.evaluate(
+    ({ r, availability }, startIds) => ({
       promptApi: availability.promptApi,
       browserBrand: availability.device.browserBrand ?? null,
       current: r.control.current.get(),
       nanoScore: r.control.candidates.get().find((c) => c.id === 'prompt-api/text')?.score ?? null,
-      starts,
+      starts: startIds,
       create: window.__promptApiAsked?.create ?? null,
-    };
-  }, opts);
+    }),
+    starts,
+  );
+}
+
+/** How many times the page's stub was asked to `create()` a session. */
+async function createCount(page: Page): Promise<number | null> {
+  return page.evaluate(() => window.__promptApiAsked?.create ?? null);
 }
 
 test.describe('Google Chrome', () => {
-  test('`available`: the probe counts the built-in model, and it is the first candidate', async ({ page }) => {
+  test('`available` with a cloud key: the built-in model ranks at 0.67, its warm-up starts, and the cloud is current while it warms up', async ({
+    page,
+  }) => {
     await stubLanguageModel(page, 'available', GOOGLE_CHROME);
     const out = await route(page, { cloud: true, call: false });
     expect(out.promptApi).toBe(true);
     expect(out.browserBrand).toBe('chrome');
-    expect([out.current.id, out.current.belowFloor]).toEqual([NANO, false]);
+    // The stub's create() never resolves, so the warm-up never ends.
+    expect([out.current.id, out.current.belowFloor]).toEqual([SONNET, false]);
     expect(out.nanoScore).toBe(0.67);
+    // The adapter imports its package before it opens a session, so the count waits for it.
+    await expect.poll(() => createCount(page), { timeout: 5_000 }).toBe(1);
+  });
+
+  test('`available` with a cloud key: when the warm-up ends, the built-in model takes over with one `upgrade`, and it answers the next call', async ({
+    page,
+  }) => {
+    await stubLanguageModel(page, 'available', GOOGLE_CHROME, 'held');
+    const router = await buildRouter(page, true);
+    await expect.poll(() => createCount(page), { timeout: 5_000 }).toBe(1);
+    // The session of the warm-up is asked for and not given yet: the cloud is current.
+    const cold = await router.evaluate(({ r, upgrades }) => ({ current: r.control.current.get().id, upgrades }));
+    expect(cold).toEqual({ current: SONNET, upgrades: [] });
+
+    await page.evaluate((name) => window.dispatchEvent(new Event(name)), RELEASE_CREATE);
+    await expect.poll(() => router.evaluate(({ r }) => r.control.current.get().id), { timeout: 5_000 }).toBe(NANO);
+    expect(await router.evaluate(({ upgrades }) => upgrades)).toEqual([`${SONNET} -> ${NANO}`]);
+
+    // The session of the warm-up stays open, and the call opens its own.
+    expect(await callOnce(router)).toEqual([NANO]);
+    expect(await router.evaluate(({ upgrades }) => upgrades)).toEqual([`${SONNET} -> ${NANO}`]);
+    expect(await createCount(page)).toBe(2);
   });
 
   for (const state of ['downloadable', 'downloading']) {

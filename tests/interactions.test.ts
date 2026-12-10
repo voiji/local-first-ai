@@ -3,7 +3,7 @@ import { aiRouter } from '../src';
 import type { AvailabilitySnapshot } from '../src/availability';
 import { EmptyCandidatePoolError, MissingPinnedModelError } from '../src/errors';
 import { type ModelId, modelIdOrThrow } from '../src/types/branded';
-import { ALL_LOCAL, promptApi, transformersJs, webllm } from './helpers/local-engines';
+import { ALL_LOCAL, afterWarmUp, promptApi, transformersJs, warmPromptApi, webllm } from './helpers/local-engines';
 
 /**
  * Cross-axis interaction tests. These cover the combinations of
@@ -30,6 +30,9 @@ const GPU_NO_CACHE: AvailabilitySnapshot = {
   device: { hasGPU: true, gpuMaxBuffer: 8_000_000_000, memoryGB: 32 },
   cachedModels: new Set<ModelId>(),
 };
+
+/** The three engines, with a built-in model whose warm-up ends at once (`warmPromptApi`). */
+const WARM_LOCAL = [webllm, transformersJs, warmPromptApi];
 
 const cached = (...ids: string[]): AvailabilitySnapshot => ({
   ...GPU_NO_CACHE,
@@ -102,7 +105,10 @@ describe('localPreference interactions', () => {
   it("explicit 'quality' + costCeiling='standard' — cached webllm wins; frontier still excluded", () => {
     const r = aiRouter(
       {
-        providers: { anthropic: 'sk-ant-test', local: ALL_LOCAL },
+        // The built-in model is eligible here, so the router warms it up. The
+        // page's engine has no Chrome in a test, so its warm-up would fail and
+        // leave the engine remembering the model as away for later files.
+        providers: { anthropic: 'sk-ant-test', local: WARM_LOCAL },
         localPreference: 'quality',
         costCeiling: 'standard',
         minLocalQuality: 0,
@@ -129,16 +135,19 @@ describe('localPreference interactions', () => {
     expect(r.control.current.get()).toBeDefined();
   });
 
-  it("auto default + no cached non-built-in — sticks with 'latency'", () => {
+  it("auto default + no cached non-built-in — sticks with 'latency'", async () => {
     // minLocalQuality: 0 because this test is about localPreference, not the floor.
     const r = aiRouter(
-      { providers: { anthropic: 'sk-ant-test', local: ALL_LOCAL }, minLocalQuality: 0 },
+      { providers: { anthropic: 'sk-ant-test', local: WARM_LOCAL }, minLocalQuality: 0 },
       {
         availability: { ...GPU_NO_CACHE, promptApi: true }, // built-in available, nothing cached
       },
     );
     // With prompt-api available and no cached webllm to compete, prompt-api
-    // is current (tier 0 wins under default 'latency').
+    // is current (tier 0 wins under default 'latency') once its warm-up ends.
+    // The cloud is current until then (docs/lanes/nano-warm.md).
+    expect(r.control.current.get().provider).toBe('anthropic');
+    await afterWarmUp();
     expect(r.control.current.get().provider).toBe('prompt-api');
   });
 });

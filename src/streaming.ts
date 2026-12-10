@@ -345,8 +345,8 @@ export function heldEngineOf(deps: RouterDeps): LocalCallStalledError | undefine
   return undefined;
 }
 
-/** The timer of the router: the one that was given, or `setTimeout`. */
-function timerOf(deps: RouterDeps): (run: () => void, ms: number) => () => void {
+/** The timer of the router: the one that was given, or `setTimeout`. The warm-up of the built-in model uses it too. */
+export function timerOf(deps: Pick<RouterDeps, 'setTimer'>): (run: () => void, ms: number) => () => void {
   if (deps.setTimer !== undefined) return deps.setTimer;
   return (run, ms) => {
     const id = setTimeout(run, ms);

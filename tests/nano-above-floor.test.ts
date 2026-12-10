@@ -6,7 +6,7 @@ import type { UpgradeEvent } from '../src/index';
 import type { ModelId } from '../src/types/branded';
 import { anthropicEndpoint } from './helpers/anthropic-endpoint';
 import { createFakeClock } from './helpers/fake-clock';
-import { promptApi, webllm, withBuilder } from './helpers/local-engines';
+import { afterWarmUp, promptApi, warmPromptApi, webllm, withBuilder } from './helpers/local-engines';
 import { offlineAnthropic } from './helpers/offline-provider';
 
 /**
@@ -22,10 +22,19 @@ import { offlineAnthropic } from './helpers/offline-provider';
  * were cached (`pickPrepTargets`). So with the defaults no WebLLM model
  * downloads on such a page. With `'quality'` a target downloads only if its
  * quality is above 0.67.
+ *
+ * With a cloud model, the router warms the built-in model up when it is made,
+ * and the cloud answers until the warm-up ends (docs/lanes/nano-warm.md). The
+ * cases use a built-in model that answers at once (`warmPromptApi`), so the
+ * warm-up ends within a few turns of the event loop and fires `upgrade` from
+ * the cloud to the built-in model.
  */
 
 const MIB = 1024 * 1024;
 const NANO = 'prompt-api/text';
+const SONNET = 'anthropic/claude-sonnet-5-5';
+/** The upgrade at the end of the warm-up of the built-in model. */
+const WARM = { from: SONNET, to: NANO };
 
 /** Chrome with the `LanguageModel` global, WebGPU with a largest buffer of 4096 MiB, nothing cached. */
 const chromeWithNano = (tabBudgetMB: number, promptApi = true): AvailabilitySnapshot => ({
@@ -34,7 +43,7 @@ const chromeWithNano = (tabBudgetMB: number, promptApi = true): AvailabilitySnap
   promptApi,
 });
 
-const config = { providers: { anthropic: offlineAnthropic, local: [webllm, promptApi] } } as const;
+const config = { providers: { anthropic: offlineAnthropic, local: [webllm, warmPromptApi] } } as const;
 const qualityFirst = { ...config, localPreference: 'quality' } as const;
 
 /** Builds the router, starts the preparation, and reports the loads and the upgrades. */
@@ -53,18 +62,28 @@ async function prepared(
   });
   r.control.on('upgrade', (e) => upgrades.push(e));
   r.control.warm();
-  // A loader that resolves at once is done within two microtasks.
-  await Promise.resolve();
-  await Promise.resolve();
+  // A loader that resolves at once is done within two microtasks, and the
+  // warm-up of the built-in model within a few turns of the event loop.
+  await afterWarmUp();
   return { r, loaded, upgrades };
 }
 
 describe('a Chrome page with Gemini Nano and a cloud key, default configuration', () => {
-  it('the first call goes to the built-in model, ahead of every cloud model', () => {
+  it('the cloud answers while the built-in model warms up; then the built-in model is current, ahead of every cloud model', async () => {
+    const r = aiRouter(config, { availability: chromeWithNano(8192) });
+    expect(r.control.current.get().id).toBe(SONNET);
+    expect(r.control.candidates.get()[0]).toMatchObject({ id: NANO, available: false });
+    await afterWarmUp();
+    const current = r.control.current.get();
+    expect([current.id, current.local, current.belowFloor]).toEqual([NANO, true, false]);
+    expect(r.control.candidates.get()[0]).toMatchObject({ id: NANO, available: true });
+  });
+
+  it("with prep: 'off', no warm-up: the first call goes to the built-in model, ahead of every cloud model", () => {
     const r = aiRouter(config, { availability: chromeWithNano(8192), prep: 'off' });
     const current = r.control.current.get();
     expect([current.id, current.local, current.belowFloor]).toEqual([NANO, true, false]);
-    expect(r.control.candidates.get()[0]?.id).toBe(NANO);
+    expect(r.control.candidates.get()[0]).toMatchObject({ id: NANO, available: true });
   });
 
   it('8 GB (4096 MB): the built-in model answers, and no WebLLM model is downloaded', async () => {
@@ -77,7 +96,7 @@ describe('a Chrome page with Gemini Nano and a cloud key, default configuration'
     const { r, loaded, upgrades } = await prepared(8192);
     expect(loaded).toEqual([]);
     expect(r.control.status.get()).toBe('ready');
-    expect(upgrades).toEqual([]);
+    expect(upgrades).toEqual([WARM]);
     expect(r.control.current.get().id).toBe(NANO);
   });
 
@@ -85,7 +104,7 @@ describe('a Chrome page with Gemini Nano and a cloud key, default configuration'
     const { r, loaded, upgrades } = await prepared(16384);
     expect(loaded).toEqual([]);
     expect(r.control.status.get()).toBe('ready');
-    expect(upgrades).toEqual([]);
+    expect(upgrades).toEqual([WARM]);
     expect(r.control.current.get().id).toBe(NANO);
   });
 });
@@ -94,14 +113,14 @@ describe("the same page with localPreference: 'quality'", () => {
   it('16 GB (8192 MB): Qwen3.5-2B (0.55) does not download, because Nano (0.67) scores higher', async () => {
     const { r, loaded, upgrades } = await prepared(8192, qualityFirst);
     expect(loaded).toEqual([]);
-    expect(upgrades).toEqual([]);
+    expect(upgrades).toEqual([WARM]);
     expect(r.control.current.get().id).toBe(NANO);
   });
 
   it('32 GB (16384 MB): Qwen3.5-4B (0.79) downloads and then takes over from the built-in model', async () => {
     const { r, loaded, upgrades } = await prepared(16384, qualityFirst);
     expect(loaded).toEqual(['webllm/Qwen3.5-4B-q4f16_1-MLC']);
-    expect(upgrades).toEqual([{ from: NANO, to: 'webllm/Qwen3.5-4B-q4f16_1-MLC' }]);
+    expect(upgrades).toEqual([WARM, { from: NANO, to: 'webllm/Qwen3.5-4B-q4f16_1-MLC' }]);
     expect(r.control.current.get().id).toBe('webllm/Qwen3.5-4B-q4f16_1-MLC');
   });
 });
@@ -142,7 +161,7 @@ describe('the snapshot says the model is available, and Chrome no longer has it'
   });
   const call: LanguageModelV4CallOptions = { prompt: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }] };
 
-  it('the call fails on the built-in model, the cloud answers, and the built-in model is tried again after 30 s', async () => {
+  it("with prep: 'off', the call fails on the built-in model, the cloud answers, and the built-in model is tried again after 30 s", async () => {
     const endpoint = anthropicEndpoint();
     const clock = createFakeClock(1_000_000);
     const r = aiRouter(
@@ -162,6 +181,8 @@ describe('the snapshot says the model is available, and Chrome no longer has it'
       return [...starts];
     };
 
+    // `prep: 'off'` turns the warm-up off, so call 1 is the first attempt on
+    // the built-in model. A failed warm-up is in tests/nano-warm.test.ts.
     expect(await attemptsOf()).toEqual([NANO, 'anthropic/claude-sonnet-5-5']);
     await clock.advance(29_999);
     expect(await attemptsOf()).toEqual(['anthropic/claude-sonnet-5-5']);

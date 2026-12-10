@@ -4,7 +4,7 @@ One model for text generation that runs in the cloud first and on the device lat
 
 `ai-router` gives you a Vercel AI SDK `LanguageModelV4`. You pass it to `streamText` or `generateText` from `ai`. For each call, the router picks the best model that is available now. It picks from your cloud providers and from local browser models: WebLLM, transformers.js and the Chrome Prompt API.
 
-With a cloud provider configured and the defaults of today, Chrome with its built-in model (Gemini Nano) on the device answers on the device from the first call. Chrome with WebGPU on a device that reports 16 GB or more answers on the device after a background download. Other browsers stay on the cloud. See [What happens today](#what-happens-today).
+With a cloud provider configured and the defaults of today, Chrome with its built-in model (Gemini Nano) on the device answers on the device once the router has warmed that model up. In four runs on one Mac with Chrome 158, that took 24 s to 33 s after the router was made. The cloud answers until then. Chrome with WebGPU on a device that reports 16 GB or more answers on the device after a background download. Other browsers stay on the cloud. See [What happens today](#what-happens-today).
 
 It needs `ai@^7` and Node 22 or later.
 
@@ -54,7 +54,7 @@ for await (const chunk of result.textStream) write(chunk);
 
 With this configuration, the result depends on the browser and the device:
 
-- Google Chrome with its built-in model (Gemini Nano, the Chrome Prompt API) on the device: the built-in model answers the calls it can take, the first call included. Its quality number is 0.67, above the default floor of 0.5. The cloud answers the calls that it cannot take: a call with tools, a call with an image or audio, and a prompt above 4000 tokens. No WebLLM model downloads in the background. The first call can wait. In two runs, headless Chrome 158 started with a copied profile, and the first text of the built-in model came after 16 and 21 seconds. In one of them, the next call to the built-in model waited 1.5 seconds for its first text. In the runs that called the cloud, Groq `gpt-oss-120b` through a local proxy gave its first text after 0.2 to 0.6 seconds.
+- Google Chrome with its built-in model (Gemini Nano, the Chrome Prompt API) on the device: when the router is made, it warms the built-in model up in the background, and the cloud answers until then. After that, the built-in model answers the calls it can take. Its quality number is 0.67, above the default floor of 0.5. The cloud answers the calls that it cannot take: a call with tools, a call with an image or audio, and a prompt above 4000 tokens. No WebLLM model downloads in the background. In four runs, headless Chrome 158 on one machine ended the warm-up 24 to 33 seconds after the router was made. Meanwhile Groq `gpt-oss-120b` through a local proxy gave its first text after 0.2 to 0.9 seconds. With `prep: 'off'` there is no warm-up, and the first call waits for the built-in model: 16 and 21 seconds to its first text in two runs.
 - Chrome whose built-in model must still download (`LanguageModel.availability()` answers `downloadable` or `downloading`): the cloud answers. The router does not start that download, and no call waits for it. A call pinned to `prompt-api/text` fails at once with `RouterError`, because each call asks Chrome for the state again. Its `cause` is a `LocalEngineUnusableError` whose `name` is `BuiltInModelNotReadyError`.
 - Any other browser with a built-in model on the device, for example Edge (Phi Silica), Opera, Brave or Vivaldi: the cloud answers. Only Gemini Nano in Google Chrome was measured, so in every other browser the built-in row keeps the quality number 0.4, below the floor.
 - Chrome or Edge with WebGPU and no built-in model that serves, on a device that reports 16 GB of memory or more: the cloud answers first. The router then downloads a local model in the background, and later calls are answered on the device. On a device that reports 16 GB the model is `webllm/Qwen3.5-2B-q4f16_1-MLC` (1032 MB). On a device that reports 32 GB it is `webllm/Qwen3.5-4B-q4f16_1-MLC` (2280 MB). Three runs measured the time, in headless Chrome 158 on a device that reports 32 GB, so with the 4B model (2277 MB downloaded). The weights took 36 to 45 seconds, and `upgrade` came 52 to 57 seconds after the first answer ended. A slower connection takes longer. A device that reports 16 GB gets the 2B model. [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) says how to run that check.
@@ -70,6 +70,12 @@ The conditions:
 - Every transformers.js model is below the default floor. With a cloud key, it does not serve.
 
 The router downloads a local model in the background only if that model, once in the cache, ranks above the model that answers now. With the default `localPreference: 'latency'`, the built-in model ranks above every WebLLM model, so on a device where it answers, nothing downloads. With `localPreference: 'quality'`, a model with a quality number above 0.67 downloads and then serves. On a device that reports 32 GB, `webllm/Qwen3.5-4B-q4f16_1-MLC` (0.79) does.
+
+The first session of the built-in model after Chrome starts is slow to open: 13 s to 22 s in Chrome 158 on one Mac. Later sessions open in milliseconds. So with a cloud provider configured, the router warms the built-in model up when it is made, and calls do not wait for it. With `prep: 'off'`, or on a connection that turns the preparation off, the router starts no warm-up: the first call goes to the built-in model and waits for its first session. Until the warm-up ends, the cloud answers, and `control.current` names the cloud model. Then `control.current` moves to the built-in model, and `upgrade` fires. In four real runs with Groq on one Mac with Chrome 158, the first call took 0.4 s to 0.9 s. The warm-up ended 24 s to 33 s after the router was made.
+
+The sessions that the router holds: the warm-up opens one session, and the router keeps it open for its life. Chrome unloads the model about a minute after its last session closes, and the kept session prevents that. Each call opens a session of its own too, which takes milliseconds once the model is warm. A call cannot use the session of the warm-up, because a session keeps the system prompt of its first prompt and every turn after it. Two routers on one page each warm the model up, and each keeps a session.
+
+A call pinned to `prompt-api/text` waits for the warm-up, and its abort signal ends the wait. A warm-up that still runs after 60 s fires `prep-slow` with the id of the built-in row. The warm-up goes on, and the cloud answers until it ends. A pinned call waits no longer and opens its own session. If the warm-up fails, `prep-error` fires with the id of the built-in row and `final: true`, and the warm-up is not tried again. A failed warm-up follows the rule of a failed download. If Chrome reports the model away, the cloud answers until Chrome reports it `available` again. After another failure, the model is in a health cooldown, as after a failed download (30 s for most errors), and no `upgrade` fires: `control.current` stays on the cloud, and the cloud answers. After the cooldown, the next call tries the built-in model again. A router pinned to another model starts no warm-up. With no cloud provider, the router starts no warm-up, and the first call waits for the built-in model. `prep: 'off'` does not turn the warm-up off.
 
 The router counts the built-in model only if `LanguageModel.availability()` answers `available` when `probeBrowser` runs. A router built while the model must still download does not ask again. After the download of the model ends, probe again and build a new router, for example on the next page load.
 
@@ -103,7 +109,7 @@ A background download has no time limit, and a first download can take minutes. 
 
 Two cases differ:
 
-- If Google Chrome has its built-in model, that model answers the calls it can take, the first call included. That is true with the default floor too, because its quality number is 0.67. With the default `localPreference: 'latency'`, no other model downloads, because none would rank above the built-in model.
+- If Google Chrome has its built-in model, that model answers the calls it can take once its warm-up ends. The cloud answers until then. That is true with the default floor too, because its quality number is 0.67. With the default `localPreference: 'latency'`, no other model downloads, because none would rank above the built-in model.
 - A device without WebGPU downloads no model in the background. The cloud answers every call.
 
 ### Keys
@@ -165,7 +171,7 @@ The router downloads a download target only: a local model that fits the device 
 
 By default, the first call ends and then the download starts. `prep: 'concurrent'` starts it with the first call. `control.warm()` starts it at once.
 
-`prep: 'off'` turns off the background download. It does not stop every download. If no model is ready at the start of a call, the router can still load a local model that is not in the cache. The call then waits for that download. With `prep: 'off'`, `control.warm()` does nothing.
+`prep: 'off'` turns off the background download and the warm-up of the built-in model. It does not stop every download. If no model is ready at the start of a call, the router can still load a local model that is not in the cache. The call then waits for that download. With `prep: 'off'`, `control.warm()` does nothing, and a call that goes to the built-in model waits for its first session.
 
 ### The quality floor
 
@@ -233,7 +239,7 @@ aiRouter({ providers, pin: 'anthropic/claude-sonnet-5-5' });
 | Field | What it does |
 |---|---|
 | `availability` | The device snapshot from `probeBrowser({ local })`. Without it, the router uses no local model. |
-| `prep` | When the background download runs: `'sequential'` (default) or `'concurrent'`. `'off'` turns the background download off. The object form `{ mode, budgetMs, respectsConnection }` also sets the time after which a download that still runs fires `prep-slow`. |
+| `prep` | When the background download runs: `'sequential'` (default) or `'concurrent'`. `'off'` turns the background download and the warm-up of the built-in model off. The object form `{ mode, budgetMs, respectsConnection }` also sets the time after which a download that still runs fires `prep-slow`. |
 | `localWorkers` | A Web Worker for WebLLM, for transformers.js, or for both, so that a model runs off the main thread. The engine must be in `providers.local`. |
 | `crossTab` | `createBrowserCrossTab()` lets one tab download a model while the other tabs wait for it. |
 | `loadEngine` | Your own function to download and load a model, for example to report download progress. |
@@ -251,7 +257,7 @@ aiRouter({ providers, pin: 'anthropic/claude-sonnet-5-5' });
 | `warm()` | Starts the background download at once. With `prep: 'off'`, it does nothing. With no download target on the device, it does nothing too. If the target no longer fits the memory that the loaded models leave, it loads nothing and `prep-deferred` fires with `reason: 'memory'`. |
 | `on(event, handler)` | Listens to an event. It returns a function that removes the listener. |
 
-A signal is a value that you can read and watch: `{ get(), subscribe(listener) }`. `subscribe` calls the listener on a change only, so read the first value with `get()`. It returns a function that removes the listener. In React, pass both to `useSyncExternalStore`. For Svelte, `ai-router/svelte` exports `svelteStore(signal)`.
+A signal is a value that you can read and watch: `{ get(), subscribe(listener) }`. `subscribe` calls the listener on a change only, so read the first value with `get()`. It returns a function that removes the listener. A subscriber that throws, of a signal or of `on`, is reported, and the other subscribers still run. In a browser page the router gives the error to `reportError`, which fires the `error` event of the page. Where no `document` exists, or where a server runtime runs (Bun, Deno or Node, also with a `document` stub such as happy-dom), it writes the error with `console.error`, so a server process does not end. In React, pass both to `useSyncExternalStore`. For Svelte, `ai-router/svelte` exports `svelteStore(signal)`.
 
 If you need several routers with different values of `config`, make one router and call `control.with()`. The routers then share health records, so one provider failure is found once and not once per router.
 
@@ -378,14 +384,14 @@ A failed model goes into a cooldown and is skipped for a short time. An abort fr
 
 | Event | When it fires | Payload |
 |---|---|---|
-| `upgrade` | `control.current` moves to a model that ranks higher. `control` reads the ranking again after each attempt, after a health change, after a slow mark and when a preparation ends, and the event can fire at each of them. Two examples: a downloaded local model takes over, and the built-in model comes back. A move away from a model that was marked slow fires no `upgrade`. Each control fires its own event: see the limits below. | `{ from, to }` |
+| `upgrade` | `control.current` moves to a model that ranks higher. `control` reads the ranking again after each attempt, after a health change, after a slow mark and when a preparation ends, and the event can fire at each of them. Three examples: a downloaded local model takes over, the warm-up of the built-in model ends, and the built-in model comes back. A move away from a model that was marked slow fires no `upgrade`. Each control fires its own event: see the limits below. | `{ from, to }` |
 | `attempt-start` | An attempt starts, before the model is asked. One `attempt` or one `attempt-aborted` closes it. | `{ id }` |
 | `attempt` | Each attempt of a call, failed or not. For a stream, `ok: true` fires at the first output, not at the end. | `{ id, ok, error? }` |
 | `attempt-aborted` | Your `abortSignal` ended an attempt. No `attempt` event follows for that attempt. | `{ id, reason }` |
 | `call-stalled` | A local engine was silent for the stall limit. If the call keeps waiting, the event fires again after each further limit. | `{ id, phase, silentMs }` |
 | `call-slow` | A local model wrote fewer tokens per second than the speed floor. It fires once for each call. | `{ id, tokensPerSecond }` |
-| `prep-slow` | A background download still runs after `prep.budgetMs` (60 seconds by default). It fires once for each download, and the download goes on. | `{ target, elapsedMs }` |
-| `prep-error` | A background download failed. | `{ id, error, final }` |
+| `prep-slow` | A background download still runs after `prep.budgetMs` (60 seconds by default), or the warm-up of the built-in model still runs after 60 seconds. It fires once for each download and for the warm-up, and they go on. | `{ target, elapsedMs }` |
+| `prep-error` | A background download failed, or the warm-up of the built-in model failed. A failed warm-up has the id of the built-in row and `final: true`: it is not tried again. A refusal by Chrome leaves the model away until Chrome reports it `available`. Another failure puts the model in a health cooldown, and the cloud answers until it ends. | `{ id, error, final }` |
 | `prep-deferred` | A download waits for the first call, a slow connection stopped it, or the target no longer fits the memory that the loaded models leave (`reason: 'memory'`). | `{ target, reason }` |
 | `capability-mismatch` | Just before a call fails because policy or the needs of the call dropped models. | `{ caps, droppedReasons }` |
 
@@ -395,7 +401,7 @@ A failed model goes into a cooldown and is skipped for a short time. An abort fr
 
 - Firefox's WebGPU adapter can report limits below what WebLLM needs, such as 9 storage buffers for each shader stage where WebLLM needs 10. The router then does not offer WebLLM models, and the error of a failed call names the limit. A pinned WebLLM model is still tried, and the engine's own error reports the limit. An adapter that reports no `shader-f16` feature is not offered WebLLM models either, because every WebLLM row is a q4f16 build. If the browser does not state its features, nothing is blocked.
 - The transformers.js row `Qwen2.5-1.5B-Instruct` is slow on every browser that was measured, and it is a last resort. On an Apple M1 Pro it ran at 1.35 tokens per second on WebGPU in Chrome 158 and at 0.39 on WebAssembly. In Zen 1.25.1b (Gecko 161) it ran at 0.075 on WebGPU and at 0.25 on WebAssembly. The router reads the browser engine from the user agent. If the engine is Gecko, this row loads on WebAssembly. With the default memory budget a Gecko browser does not load this row at all, because Gecko reports no device memory. If the engine is unknown, it loads on WebGPU. With no Worker, WebAssembly blocks the page during generation. See `docs/lanes/tjs-firefox-device.md` for the measurements.
-- A device that reports 8 GB of memory, a browser that reports no memory, and Safari download no local model with the defaults. If Chrome has its built-in model there, that model answers. Otherwise the cloud answers every call. See [What happens today](#what-happens-today).
+- A device that reports 8 GB of memory, a browser that reports no memory, and Safari download no local model with the defaults. If Chrome has its built-in model there, that model answers once its warm-up ends. Otherwise the cloud answers every call. See [What happens today](#what-happens-today).
 - The router does not start the download of the built-in model, and a router never sees that download end. Probe again and build a new router to use the model after it downloads.
 - The router counts four characters of a prompt as one token. Chinese, Japanese and Korean text has about one token for each character. So a prompt in those languages can pass the context window of a local row and still be too long for it.
 - On a device where the built-in model answers, no WebLLM model downloads with the defaults. If the built-in model fails, the cloud answers, not a local model.
@@ -404,7 +410,7 @@ A failed model goes into a cooldown and is skipped for a short time. An abort fr
 - An engine package stays out of the first download of the page only if your bundler splits code. Without code splitting, `bun build` puts the dynamic import of an engine package into the entry file (6.68 MB for WebLLM in one measurement).
 - The cloud model ids in the catalogs are not checked against the providers with a key. `bun run verify-catalogs` does that check.
 - A background download has no time limit (see [See the local path now](#see-the-local-path-now)). A download that never ends leaves `control.status` at `'preparing'` for the life of the page, and the cloud keeps answering.
-- `prep: 'off'` turns off the background download only. If no model is ready at the start of a call, that call can still load a local model that is not in the cache.
+- `prep: 'off'` turns off the background download and the warm-up of the built-in model. If no model is ready at the start of a call, that call can still load a local model that is not in the cache. In Chrome with the built-in model, the first call goes to that model and waits for its first session (16 s to 21 s after Chrome starts, in one measurement).
 - The keys `hyperbolic` and `sambanova` add no model, because their catalogs are empty in this release.
 - `control.progress` only rises, and that hides the download of a transformers.js model. That engine counts a file from the moment the file starts. Its small files arrive first, so `control.progress` is near 1 after about a second and stays there until the model is ready. With WebLLM the fraction follows the download.
 - An abort does not stop a model download that is running. The call rejects at once, the download goes on, and the next call uses the model.

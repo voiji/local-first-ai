@@ -16,9 +16,12 @@
  *   probe          the snapshot of `probeBrowser` and the raw values behind it. No cloud call.
  *   cloud-first    the built-in model off (`promptApi: false`). Call 1 from the cloud, the
  *                  background download, `upgrade`, call 2 on the device.
- *   nano           the built-in model on. Call 1 and call 2 from it, no download.
- *   nano-quality   as `nano`, with `localPreference: 'quality'`: a WebLLM model above the
- *                  built-in model downloads and answers call 2.
+ *   nano           the built-in model on. Call 1 from the cloud while the built-in model
+ *                  warms up, `upgrade` at the end of the warm-up, call 2 from the built-in
+ *                  model after an idle time, no download.
+ *   nano-quality   as `nano`, with `localPreference: 'quality'`: call 1 from the cloud, the
+ *                  warm-up, then a WebLLM model above the built-in model downloads and
+ *                  answers call 2.
  *   small-device   the device set to 8 GB, the built-in model off. The cloud answers both
  *                  calls and nothing downloads.
  *
@@ -42,6 +45,11 @@
  *   HANDOVER_OUT=<file>       also append the report as one JSON line.
  *   HANDOVER_DOWNLOAD_TIMEOUT_S  the longest wait for the download (default 1800).
  *   HANDOVER_IDLE_S           the wait that shows that no download starts (default 30).
+ *   HANDOVER_WARM_IDLE_S      for `nano`: the idle time between the end of the warm-up and
+ *                             call 2 (default 90). Chrome unloads the built-in model between
+ *                             15 s and 75 s after its last session closes
+ *                             (`docs/lanes/nano-warm.md`), so call 2 shows whether the router
+ *                             keeps it loaded.
  */
 import { spawnSync } from 'node:child_process';
 import { appendFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
@@ -86,6 +94,7 @@ if (existsSync(PROFILE)) throw new Error(`HANDOVER_PROFILE exists: ${PROFILE}. A
 const HEADED = process.env.HANDOVER_HEADED === '1';
 const DOWNLOAD_TIMEOUT_MS = Number(process.env.HANDOVER_DOWNLOAD_TIMEOUT_S ?? 1800) * 1000;
 const IDLE_MS = Number(process.env.HANDOVER_IDLE_S ?? 30) * 1000;
+const WARM_IDLE_MS = Number(process.env.HANDOVER_WARM_IDLE_S ?? 90) * 1000;
 /** The limit of the second `waitForPrep`. A kept outcome comes back far sooner; a lost one is `timeout`. */
 const KEPT_WAIT_MS = 5000;
 const ORIGIN = `http://localhost:${PORT}`;
@@ -230,6 +239,7 @@ interface Check {
 }
 
 const LOCAL = /^(webllm|transformers-js|prompt-api)\//;
+const BUILT_IN_UPGRADE = /"to":"prompt-api\//;
 const isLocal = (id: string | null): boolean => id !== null && LOCAL.test(id);
 
 function setupFor(c: Case): Omit<SetupOptions, 'provider' | 'token' | 'baseURL'> {
@@ -311,6 +321,18 @@ async function main(): Promise<void> {
     const afterCall1 = await state();
     report.call1 = { ...call1, currentAfter: afterCall1.current, statusAfter: afterCall1.status };
 
+    // With the built-in model on and a cloud key, the router warms it up when it
+    // is made, and the cloud answers until then (`docs/lanes/nano-warm.md`).
+    const warms = CASE === 'nano' || CASE === 'nano-quality';
+    const warm = warms
+      ? await page.evaluate((ms) => window.__handover?.waitForWarm(ms) ?? 'no page', DOWNLOAD_TIMEOUT_MS)
+      : 'not waited';
+    const afterWarm = await state();
+    const warmEvent = afterWarm.log.find((e) => e.kind === 'upgrade' && BUILT_IN_UPGRADE.test(JSON.stringify(e.data)));
+    report.warm = { outcome: warm, atMs: warmEvent?.t ?? null, current: afterWarm.current };
+    if (CASE === 'nano') await new Promise((resolve) => setTimeout(resolve, WARM_IDLE_MS));
+    report.warmIdleMs = CASE === 'nano' ? WARM_IDLE_MS : 0;
+
     const expectsDownload = CASE === 'cloud-first' || CASE === 'nano-quality';
     const prepStarted = Date.now();
     const outcome = expectsDownload
@@ -362,25 +384,32 @@ async function main(): Promise<void> {
         break;
       case 'nano':
         check(
-          'call 1 is answered by the built-in model',
-          call1.answeredBy === 'prompt-api/text',
+          'call 1 is answered by the cloud while the built-in model warms up',
+          call1.answeredBy !== null && !isLocal(call1.answeredBy),
           String(call1.answeredBy),
         );
+        check('call 1 ends within 1 s', call1.totalMs < 1000, `${call1.totalMs} ms`);
+        check('the warm-up ends with upgrade to the built-in model', warm.endsWith('-> prompt-api/text'), warm);
         check(
-          'no download starts',
-          deferred.length === 0 && upgrades.length === 0 && afterPrep.status === 'ready',
-          JSON.stringify(deferred),
+          'no download starts, and upgrade fires once',
+          deferred.length === 0 && upgrades.length === 1 && afterPrep.status === 'ready',
+          JSON.stringify({ deferred, upgrades }),
         );
         check(
           'call 2 is answered by the built-in model',
           call2.answeredBy === 'prompt-api/text',
           String(call2.answeredBy),
         );
+        check(
+          'call 2, after the idle time, gets its first text within 5 s',
+          call2.firstChunkMs !== null && call2.firstChunkMs < 5000,
+          `${call2.firstChunkMs} ms after ${WARM_IDLE_MS / 1000} s idle`,
+        );
         break;
       case 'nano-quality':
         check(
-          'call 1 is answered by the built-in model',
-          call1.answeredBy === 'prompt-api/text',
+          'call 1 is answered by the cloud while the built-in model warms up',
+          call1.answeredBy !== null && !isLocal(call1.answeredBy),
           String(call1.answeredBy),
         );
         check('a download starts after call 1', deferred.length === 1, JSON.stringify(deferred));

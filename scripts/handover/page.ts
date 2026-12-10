@@ -93,6 +93,13 @@ interface Handover {
    * An outcome that fired before the call is kept, and the call resolves with it at once.
    */
   waitForPrep(timeoutMs: number): Promise<string>;
+  /**
+   * Resolves with the end of the warm-up of the built-in model: the `upgrade` to
+   * it, or a final `prep-error` for it. A kept outcome comes back at once, as
+   * for `waitForPrep`. An `upgrade` to the built-in model does not settle
+   * `waitForPrep`, which waits for a download.
+   */
+  waitForWarm(timeoutMs: number): Promise<string>;
   state(): StateReport;
   storage(): Promise<{ readonly usage: number; readonly quota: number } | null>;
 }
@@ -144,6 +151,17 @@ function routerOrThrow(): { model: LanguageModelV4; control: Control } {
   if (router === undefined) throw new Error('call setup() first');
   return router;
 }
+
+const warmWaiters: ((outcome: string) => void)[] = [];
+let warmOutcome: string | undefined;
+
+function settleWarm(outcome: string): void {
+  warmOutcome ??= outcome;
+  const first = warmOutcome;
+  for (const w of warmWaiters.splice(0)) w(first);
+}
+
+const BUILT_IN = /^prompt-api\//;
 
 function settlePrep(outcome: string): void {
   prepOutcome ??= outcome;
@@ -211,7 +229,8 @@ window.__handover = {
     });
     control.on('upgrade', (e) => {
       record('upgrade', e);
-      settlePrep(`upgrade ${e.from} -> ${e.to}`);
+      if (BUILT_IN.test(e.to)) settleWarm(`upgrade ${e.from} -> ${e.to}`);
+      else settlePrep(`upgrade ${e.from} -> ${e.to}`);
     });
     control.on('attempt-start', (e) => record('attempt-start', e));
     control.on('attempt', (e) => {
@@ -224,7 +243,8 @@ window.__handover = {
     control.on('prep-slow', (e) => record('prep-slow', e));
     control.on('prep-error', (e) => {
       record('prep-error', { id: e.id, final: e.final, error: message(e.error.cause ?? e.error) });
-      if (e.final) settlePrep(`prep-error ${e.id}`);
+      if (BUILT_IN.test(e.id)) settleWarm(`prep-error ${e.id}`);
+      else if (e.final) settlePrep(`prep-error ${e.id}`);
     });
     control.on('call-stalled', (e) => record('call-stalled', e));
     control.on('call-slow', (e) => record('call-slow', e));
@@ -263,6 +283,17 @@ window.__handover = {
     return new Promise((resolve) => {
       const timer = setTimeout(() => resolve('timeout'), timeoutMs);
       prepWaiters.push((outcome) => {
+        clearTimeout(timer);
+        resolve(outcome);
+      });
+    });
+  },
+
+  waitForWarm(timeoutMs) {
+    if (warmOutcome !== undefined) return Promise.resolve(warmOutcome);
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => resolve('timeout'), timeoutMs);
+      warmWaiters.push((outcome) => {
         clearTimeout(timer);
         resolve(outcome);
       });

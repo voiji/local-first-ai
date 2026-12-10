@@ -1,5 +1,6 @@
 import type { ClassifiedError, LocalCallPhase } from './errors';
 import type { DropReason } from './pipeline/policy';
+import { reportListenerError } from './signal';
 
 export interface UpgradeEvent {
   readonly from: string;
@@ -147,10 +148,15 @@ export interface PrepDeferredEvent {
  * nothing else changes: `control.status` stays `'preparing'`, and when the
  * load ends `upgrade` or `prep-error` follows as for a fast load. An
  * interface can say that the download takes long.
+ *
+ * It also fires once for the warm-up of the built-in model, when the warm-up
+ * still runs after 60 seconds. `target` is the built-in row. `control.status`
+ * stays `'ready'`, because the warm-up downloads nothing. The warm-up goes on,
+ * and a call pinned to the built-in model stops waiting for it.
  */
 export interface PrepSlowEvent {
   readonly target: string;
-  /** Milliseconds since the preparation started. Never less than the budget. */
+  /** Milliseconds since the preparation or the warm-up started. Never less than the budget or the limit. */
   readonly elapsedMs: number;
 }
 
@@ -209,8 +215,9 @@ export function createEvents(): EventEmitter {
     for (const handler of set) {
       try {
         handler(payload);
-      } catch {
-        /* one bad subscriber shouldn't take down others */
+      } catch (err) {
+        // One subscriber that throws stops no other one, and its error is reported.
+        reportListenerError(err);
       }
     }
   };

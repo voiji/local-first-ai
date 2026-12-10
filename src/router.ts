@@ -148,6 +148,13 @@ export interface RouterDeps {
    * `pickCandidates` asks. A test passes the answer of its own adapter.
    */
   canServe?(entry: RegistryEntry, availability: AvailabilitySnapshot): boolean;
+  /**
+   * Whether a model serves now but is cold: a built-in model whose warm-up
+   * has not ended, well or not. `pickCandidates` puts it after every other model
+   * that serves now, so a cloud model answers while it warms up. Default:
+   * no model is cold.
+   */
+  cold?(entry: RegistryEntry): boolean;
 }
 
 export function createRouter(deps: RouterDeps): LanguageModelV4 {
@@ -385,7 +392,9 @@ export function pickCandidates(deps: RouterDeps, options: LanguageModelV4CallOpt
     fitsContextWindow(e, promptTokens) &&
     fitsMemoryBudgetAtCtx(e, availability, ctxTokens);
   const currentlyAvailable = ranked.filter((e) => healthyAndFits(e) && isAvailable(e, availability, deps.local));
-  if (currentlyAvailable.length > 0) return currentlyAvailable;
+  // A cold model serves, but its first answer waits for its warm-up. It goes
+  // last, and stays a candidate: when nothing else answers, it does.
+  if (currentlyAvailable.length > 0) return slowLast(currentlyAvailable, (e) => deps.cold?.(e) === true);
   // Loadable fallback: nothing is immediately servable (no cached
   // webllm, no transformers-js / prompt-api engine, no cloud match).
   // Fall through to entries that CAN be loaded — MLC fetches + caches
