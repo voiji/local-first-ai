@@ -7,7 +7,7 @@ import type { LocalEngine } from '../src/adapters/types';
 import { createWebllmAdapter } from '../src/adapters/webllm';
 import { type ModelId, modelIdOrThrow } from '../src/types/branded';
 import { anthropicEndpoint } from './helpers/anthropic-endpoint';
-import { createFakeClock, type FakeClock, settle } from './helpers/fake-clock';
+import { createFakeClock, type FakeClock } from './helpers/fake-clock';
 import { createFakeEngine, type FakeCall, type FakeEngine } from './helpers/fake-engine';
 import { call, readAll, stateOf } from './helpers/limits-harness';
 import { RESOLVED_TRANSFORMERS_PACKAGE, RESOLVED_WEBLLM_PACKAGES } from './helpers/local-engines';
@@ -150,14 +150,19 @@ describe('a stall keeps control.current on the stalled model', () => {
     expect(webllm.isOff()).toBe(false);
     expect(r.control.current.get()).toMatchObject({ id: BIG, degraded: true });
 
-    // The abandoned call ends, and the engine can load again.
+    // The abandoned call ends. WebLLM then clears the interrupt with a call of
+    // its own in the same turn (`clearedAfterInterrupt`), and the engine can load again.
+    const answer = answerAfterFirst(big);
     big.calls[0]?.token('late');
     big.calls[0]?.finish();
-    await settle();
+    for (let i = 0; i < 5; i++) {
+      await clock.advance(10);
+      answer();
+    }
+    expect(big.calls.length).toBe(2);
     expect(webllm.canLoadEntry(entryOf(webllm, BIG), snapshot([BIG]))).toBe(true);
     await clock.advance(10 * 60_000);
 
-    const answer = answerAfterFirst(big);
     for (let k = 0; k < 3; k++) expect(await stream(r, clock, answer)).toBe('ok');
     expect(seen.starts.slice(-3)).toEqual([BIG, BIG, BIG]);
     expect(r.control.current.get()).toMatchObject({ id: BIG, degraded: false });
@@ -181,7 +186,7 @@ describe('a stall keeps control.current on the stalled model', () => {
 
     stalling.calls[0]?.token('late');
     stalling.calls[0]?.finish();
-    await settle();
+    await clock.advance(10);
     expect(tjs.canLoadEntry(entryOf(tjs, TJS), snapshot([TJS]))).toBe(true);
     await clock.advance(10 * 60_000);
 
