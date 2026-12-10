@@ -132,7 +132,7 @@ In three runs, call 1 took 431 ms to 861 ms. The handover runs of `lane/handover
 
 ## Needs a human
 
-- A failed warm-up is not tried again. Round 3 made the model serve again after a failure (defect 2), so the router no longer stays on the cloud for its life. The warm-up itself still runs once.
+- A failed warm-up is not tried again. Round 3 made the model serve again after a failure (defect 2), so the router no longer stays on the cloud for its life. Since round 4, a failure that is not a refusal puts the model in a health cooldown of 30 s first. The warm-up itself still runs once.
 - `prep: 'off'` does not turn the warm-up off. The brief of round 3 keeps that, and the owner decides.
 - The probe's first `LanguageModel.availability()` took 2 s to 28 s in a Chrome that had just started. A page awaits `probeBrowser` before it builds the router, so call 1 waits for the probe, before any cloud call. This lane did not change the probe.
 - The session of the warm-up keeps Gemini Nano loaded for the life of the router. The page can stop calling, and the model stays loaded. Its memory belongs to Chrome, and the router does not count it.
@@ -162,7 +162,7 @@ A review of the source found six defects and confirmed each one with a probe tes
    - A consequence: after a failure that is not a refusal, `refresh` moves `control.current` to the built-in model and fires `upgrade`, right after `prep-error`. The failed-warm-up case of `tests/nano-warm.test.ts` holds it. That case was rewritten, because its old oracle said the model stays cold.
    - Tests: "a built-in model that is away during the warm-up" and the failed-warm-up case.
 3. A subscriber that throws broke the other controls and rejected pinned calls.
-   - Fix: `createSignal` in `src/signal.ts` calls each listener in a `try`. A caught error goes to `rethrowLater`, which throws it again in a later microtask, so the page sees it. The router reported no listener error before: the event emitter (`fire` in `src/events.ts`) swallows them. So the later microtask is the route. `ended` now settles before any listener runs, and nothing in its chain throws.
+   - Fix: `createSignal` in `src/signal.ts` calls each listener in a `try`. A caught error went to `rethrowLater`, which threw it again in a later microtask, so the page saw it (round 4 removed `rethrowLater`: see "Round 4"). The router reported no listener error before: the event emitter (`fire` in `src/events.ts`) swallows them. So the later microtask is the route. `ended` now settles before any listener runs, and nothing in its chain throws.
    - Tests: "a subscriber that throws" and the new case of `tests/signal.test.ts`. `tests/helpers/rethrown.ts` recorded the errors, because bun fails a test on any uncaught error (round 4 removed that file; `tests/helpers/reported.ts` replaces it).
 4. The warm-up ran for a router pinned to another model.
    - Fix: `startWarmUp` returns nothing if `pin` names another row. A `with()` child of that router pinned to the built-in model then gets no warm-up, and it behaves as before the lane: its call opens its own session and waits for it, and it reads as serving.
@@ -216,6 +216,71 @@ The warm-up took longer than in the three runs before (24039 ms to 29146 ms). It
 
 - `examples/quickstart.ts:50` says "about 25 s in Chrome 158", the same claim with no conditions as README.md:7 had. The file is outside the file list of round 3, so it was not changed. It needs the same conditions: four runs on one Mac, 24 s to 33 s.
 
+## Round 4: second review fixes
+
+A second review of round 3 found four items. The brief of round 4 gave a decision for each. The review's probe printed `prep-error`, then `upgrade anthropic/claude-sonnet-5-5->prompt-api/text`, for a warm-up that failed.
+
+### Deviation in item 2: `reportError` ends the process in Bun and Deno
+
+The brief said: use `globalThis.reportError` where it exists, and `console.error` where it does not. These runs showed that the rule breaks the decision "report the error, do not crash":
+
+| Runtime | `reportError` | What `reportError(new Error('x'))` did |
+|---|---|---|
+| Bun 1.4.4 | a function | The process printed `error: x` and ended with exit code 1. A timer after it did not run. With an `error` listener that calls `preventDefault()`, the result was the same. In `bun test`, the case failed. |
+| Deno 2.1.5 | a function | `error: Uncaught Error: x`, exit code 1. |
+| Node 24.22.1 | `undefined` | Not called. |
+
+So the router gives the error to `reportError` only in a browser page, where a `document` exists (`getPageReportError` in `src/dom-glue/index.ts`). Everywhere else, Bun, Deno, Node and Web Workers included, it writes the error with `console.error`. A worker of a browser could use `reportError`, but no run showed that a worker of each runtime survives the call, so the rule does not count on it.
+
+### What changed
+
+1. A failed warm-up follows the rule of a failed preparation (option B).
+   - Fix: `startWarmUp` in `src/index.ts` takes `health`. At a failure, it classifies the error. If `isLocalRefusal(classified.cause)` is false, it calls `health.mark(entry.id, classified.kind, clock.now())`. Then it fires `prep-error` and calls `end`. The mark comes before `end`, so each `refresh` reads a model in its cooldown, `current` stays on the cloud, and no `upgrade` fires. A refusal marks no health, as before.
+   - The 30 s case of `tests/nano-above-floor.test.ts`: call 1 now goes to the cloud only, and the first call after 30 001 ms tries the built-in model and then the cloud. The reason, written in the case too: the warm-up is now the first attempt on the built-in model, and it fails with the same error and marks the cooldown. So the oracle moves by one call.
+   - The failed-warm-up case of `tests/nano-warm.test.ts` is rewritten, with a fake clock. It asserts that `prep-error` fires with `final: true`, that no `upgrade` fires, that `current` stays on the cloud, that calls at 0 ms and 29 999 ms go to the cloud, and that the call at 30 001 ms tries the built-in model and gets its answer.
+   - Observed, not presumed: the end of the cooldown alone moves nothing. `current` stays on the cloud until a call. The call at 30 001 ms tries the built-in model, and when it answers, `current` moves and `upgrade` fires once. The case asserts both.
+   - Observed with a pin (a probe, not kept): a router pinned to the built-in model whose warm-up fails. The call that waited for the warm-up tried the built-in model and got its answer, with no wait past the failure. The next call did the same. `control.current` read the built-in model with `degraded: true` during the cooldown, because a pin stays subject to health. Neither call hung or went to the cloud.
+   - The refusal path: the case "a built-in model that is away during the warm-up" already holds it. Chrome answers `available` again with no time passed, and the next call goes to the built-in model. A health mark at a refusal would send that call to the cloud. Its comment now says so.
+   - Docs: README (the warm-up paragraph and the `prep-error` row), CHANGELOG, `docs/DESIGN.md` and the comment of the warm-up in `src/index.ts` no longer say that a failed warm-up leaves the router "as it does with no warm-up". `docs/DESIGN.md` said "Until the warm-up ends well, the model is cold". The model stops being cold at any end, so it now says "Until the warm-up ends", and `upgrade` fires only if the warm-up ended well.
+2. A subscriber that throws does not end a server.
+   - Fix: `reportListenerError` in `src/signal.ts` replaces `rethrowLater`. It gives the error to the `reportError` of a browser page, or else to `console.error` with the message `ai-router: a subscriber threw. The other subscribers still ran.` `createSignal` calls it for each listener that throws. `fire` in `src/events.ts` calls it too: before, a `control.on` handler that threw was dropped with no report. Without that change, the README line "a subscriber that throws, of a signal or of `on`, is reported" would be false for `on`.
+   - Round 4 removed `tests/helpers/rethrown.ts`. `tests/helpers/reported.ts` records the calls of `console.error`, and `asBrowserPage` gives `globalThis` a `document` and a `reportError` that records.
+   - Docs: one line in CHANGELOG and in the README text under `control`.
+3. The listener loop of the warm-up.
+   - Fix: `end` in `startWarmUp` runs each listener in a `try` and gives its error to `reportListenerError`. So one `refresh` that throws stops no later control, and `end` does not throw, which left an unhandled rejection from `.then(end, ...)`.
+   - The input that makes `refresh` throw: a `quality` function. Signals and event handlers catch their own errors, so a subscriber cannot do it. The root router gets a `quality` function that throws while a flag is set, and a `with()` child gets its own. The root control is first in the list.
+4. `examples/quickstart.ts` now says "In four runs on one Mac with Chrome 158, the warm-up took 24 s to 33 s", as README.md:7 does.
+5. A guard for listener errors in the unit suite (found by Stryker, not asked by the brief).
+   - The first Stryker run of this round gave 51 survivors in `src/index.ts`, above the baseline of 49. A run on the source of `37b4312` gave 49, and the two new survivors were in the subscriber of failed preparations: `if (next !== undefined)` made `true` (line 672), and the whole return condition at line 651 made `false`. Each mutant makes that subscriber throw. Before round 4, the signal threw the error again in a microtask, and bun failed the test. With item 2, the error goes to `console.error`, and no test failed.
+   - Fix: `tests/helpers/unexpected-listener-errors.ts`, loaded by `tests/helpers/no-network.ts` (the only preload of `bunfig.toml`). It keeps each `console.error` call whose first argument is `LISTENER_ERROR_MESSAGE` (now exported from `src/signal.ts`) and fails the test in an `afterEach`. A test that expects such an error records it with `recordReported`, which replaces `console.error` while it records. Both mutants, applied by hand, now fail tests of `tests/progressive.test.ts` and `tests/nano-above-floor.test.ts`. The full suite has no unexpected report.
+
+### Which test fails without each fix
+
+| Fix | Test that fails without it | How it fails |
+|---|---|---|
+| 1 | `tests/nano-warm.test.ts` "a failed warm-up is a final prep-error, fires no upgrade, and the cloud answers until the cooldown ends" | `upgrades` holds `anthropic/claude-sonnet-5-5 -> prompt-api/text`. |
+| 1 | `tests/nano-above-floor.test.ts` "the call fails on the built-in model, the cloud answers, and the built-in model is tried again after 30 s" | Call 1 tries `prompt-api/text` first. |
+| 2 | `tests/signal.test.ts` "a listener that throws stops no other listener, and outside a browser page its error goes to console.error" | An unhandled error between tests (the old microtask throw), and no `console.error` call. |
+| 2 | `tests/signal.test.ts` "in a browser page, the error of a listener goes to reportError and not to console.error" | The same: the old code throws the error again in a microtask. |
+| 2 | `tests/nano-warm.test.ts` "a subscriber that throws" | An unhandled error `a bug in the page`. |
+| 2 (events) | `tests/events.test.ts` "a throwing handler does not block other handlers from running, and its error is reported" | `reported.errors` is empty. |
+| 3 | `tests/nano-warm.test.ts` "a control whose ranking throws when the warm-up ends" | An unhandled error `a bug in a quality function`, and the child stays on `anthropic/claude-sonnet-5-5`. |
+
+Each row was run on the source before its fix (`git show HEAD:<file>` for 2 and a stash for the events change), with the new tests.
+
+### Verification of round 4
+
+- `bun run ci` at `b55778e`: exit 0. 2004 pass, 0 fail, of 2004 tests in 100 files. An earlier run at `02002a6` had the same counts.
+- `bash scripts/e2e-full.sh` at `02002a6`, port 3205: exit 0. 15 passed, 0 failed, 8 skipped, of 23. The run stamped `02002a6`.
+SWEEP_LINE
+- Stryker at `b55778e`, one run with `--mutate src/index.ts,src/signal.ts,src/events.ts`:
+  - `src/index.ts`: 737 mutants, 688 killed, 49 survived. The baseline is 49.
+  - `src/signal.ts`: 24 mutants, 24 killed, 0 survived. The baseline is 0.
+  - `src/events.ts`: 29 mutants, 29 killed, 0 survived. The baseline is 0.
+- Stryker at `02002a6`, before the guard: `src/index.ts` 51 survived (above the baseline), `src/signal.ts` 0 of 23, `src/events.ts` 0 of 29. Stryker on the source and tests of `37b4312`: `src/index.ts`, 729 mutants, 680 killed, 49 survived.
+- `src/dom-glue/index.ts` changed too. It is not in the `mutate` list of `stryker.config.json`, so it has no count.
+- No real Chrome run: the success path of the warm-up did not change.
+
 ## Verification
 
 - `bun run ci` at `25fd99a`: exit 0. 1987 pass, 0 fail, of 1987 tests in 100 files.
@@ -233,6 +298,8 @@ The warm-up took longer than in the three runs before (24039 ms to 29146 ms). It
 
 - `control.status` stays `ready` during the warm-up, and `control.progress` stays `null`. A page that shows "preparing" for a download shows nothing for the warm-up. The time until Nano serves shows only as the `upgrade` event. -> dismissed: owed under ## Board changes owed (docs/lanes/nano-warm.md)
 - The `nano-quality` case of the handover check, as said above. -> dismissed: owed under ## Board changes owed (docs/lanes/nano-warm.md)
+- `createHealth` and `createSlowMarks` (`src/health.ts`) still drop a listener error with no report. Their listeners are the `refresh` of each control, so a `quality` function that throws there is lost. Round 4 changed the warm-up loop, the signals and the event emitter only, as the brief named. -> dismissed: owed under ## Board changes owed (docs/lanes/nano-warm.md)
+- A Web Worker gets `console.error`, not `reportError`, for a listener error. No run showed which runtimes survive `reportError` in a worker. -> dismissed: owed under ## Board changes owed (docs/lanes/nano-warm.md)
 
 ## Board changes owed
 
@@ -240,10 +307,12 @@ This lane writes no board row.
 
 - (Round 1 owed a row for "a failed warm-up is not tried again, and the cloud answers until the page reloads". Round 3 fixed the cost of that row: after a failure the router counts the built-in model as it does with no warm-up. The row is no longer owed.)
 - New row: `prep: 'off'` does not turn the warm-up of the built-in model off. Default: as today, the warm-up runs with any `prep`. Cost: a page that turned background work off still opens a Chrome session and keeps it for the life of the router. Condition: `human` (the owner decides whether `prep: 'off'` or a new option turns the warm-up off).
-- New row: after a warm-up that fails with an error that is not a refusal, the router counts the built-in model at once, and `upgrade` fires right after `prep-error`. Default: as today. Cost: with a cloud key, the next call goes to the built-in model first and can wait for a cold `create()` (13 s to 22 s), the wait that the warm-up removes. No session is kept after a failed warm-up, so the wait can come back after an idle time. A page that shows `upgrade` as "the device model is ready" shows it after a failure. Condition: `human` (the owner decides between this and the refusal-only fix of the brief, or a health mark at a failed warm-up. Both make the 30 s case of `tests/nano-above-floor.test.ts` false. See "Deviation in defect 2").
+- (Round 3 owed a row for "after a warm-up that fails with an error that is not a refusal, the router counts the built-in model at once". Round 4 took option B: such a failure marks the health of the model, and no `upgrade` fires. The row is no longer owed.)
 - New row: the mutation baseline (`scripts/mutation-baseline.json`) is stale since `717cc4b`, and `bun run gates` fails at `mutation-score`. Default: the merge to main runs `bun run mutation` and writes the baseline. Cost: no gate holds the mutation counts of 12 files. Condition: `bun run gates` passes the row `mutation-score`.
-- New row: `examples/quickstart.ts:50` gives "about 25 s" with no conditions. Default: as today. Cost: a reader takes one machine's number as a general one. Condition: `examples/quickstart.ts` says on how many runs, on which machine and in which Chrome its warm-up time was measured.
+- (Round 3 owed a row for the warm-up time of `examples/quickstart.ts` with no conditions. Round 4 gave it the conditions of README.md:7. The row is no longer owed.)
 - New row: the first `availability()` of the probe takes up to 28 s in a Chrome that just started, and call 1 waits behind it. Default: as today. Cost: the first answer of the page can wait as long as before this lane, in the probe and not in the call. Condition: `human` (the owner decides whether the probe gets a time limit for the Prompt API).
 - New row: the session of the warm-up holds Nano in memory for the life of the router. Default: as today. Cost: GPU memory of Chrome's model while the page does not call. Condition: `human`.
 - New row: the warm-up shows in no status signal (`control.status`, `control.progress`). Default: as today. Cost: a page cannot show that Nano is warming up. Condition: `human`.
 - New row: the `nano-quality` case of `scripts/handover/run.ts` was not run after its checks changed. Default: as today. Cost: the case can fail the next time someone runs it. Condition: `human`.
+- New row: `createHealth` and `createSlowMarks` in `src/health.ts` drop a listener error with no report. Default: as today. Cost: a `refresh` that throws in a health or slow-mark change, for example from a `quality` function, is lost, and that control's `current` does not move. Condition: `atmost:src/health.ts|one bad subscriber shouldn't break others|0` (the comment in both listener catches that drop the error).
+- New row: a listener error in a Web Worker goes to `console.error`, not to `reportError`. Default: as today. Cost: a worker's `error` event does not see it, so an error monitor that listens there misses it. Condition: `human` (a run in a worker of each target runtime shows whether `reportError` ends it).
