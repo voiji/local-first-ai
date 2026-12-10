@@ -1,6 +1,6 @@
 # Deployment patterns
 
-ai-router is environment-agnostic. It accepts API keys as plain strings and uses them as bearer tokens against whatever `baseURL` resolves to. It does **not** detect or enforce where it's running, whether keys are real, or whether they should be exposed. That responsibility belongs to the consumer's architecture.
+local-first-ai is environment-agnostic. It accepts API keys as plain strings and uses them as bearer tokens against whatever `baseURL` resolves to. It does **not** detect or enforce where it's running, whether keys are real, or whether they should be exposed. That responsibility belongs to the consumer's architecture.
 
 This document walks through the four real deployment patterns and the SSR-specific edge cases that come up.
 
@@ -24,17 +24,17 @@ const r = aiRouter({
 });
 ```
 
-`NEXT_PUBLIC_*` (or any client-bundled env var) ends up in the JavaScript shipped to the browser. The "smart" in ai-router doesn't prevent this — the library treats `'sk-ant-abc'` and a session token from your auth system as the same string. It will dutifully send your real key to Anthropic from the user's browser. Real key → DevTools → public.
+`NEXT_PUBLIC_*` (or any client-bundled env var) ends up in the JavaScript shipped to the browser. The "smart" in local-first-ai doesn't prevent this — the library treats `'sk-ant-abc'` and a session token from your auth system as the same string. It will dutifully send your real key to Anthropic from the user's browser. Real key → DevTools → public.
 
 ## Pattern A — server-only proxy
 
-The default. ai-router runs entirely server-side; the client speaks to your own HTTP endpoint.
+The default. local-first-ai runs entirely server-side; the client speaks to your own HTTP endpoint.
 
 ### Server (Next.js App Router example)
 
 ```ts
 // app/api/chat/route.ts
-import { aiRouter } from 'ai-router';
+import { aiRouter } from 'local-first-ai';
 import { streamText } from 'ai';
 
 const { ANTHROPIC_API_KEY, OPENAI_API_KEY } = process.env;
@@ -64,7 +64,7 @@ const res = await fetch('/api/chat', {
 // stream the response into the UI
 ```
 
-**No ai-router import on the client.** Keys never leave the server. The client only knows your endpoint URL.
+**No local-first-ai import on the client.** Keys never leave the server. The client only knows your endpoint URL.
 
 **Trade-off**: no client-side fallback. If the server is unreachable, the user has no model. This is the standard BFF / "API route" pattern; the SDK exposes nothing browser-side.
 
@@ -75,10 +75,10 @@ When you want a privacy-preserving or offline-capable app. No cloud, no keys, no
 ```ts
 'use client';
 import { useEffect, useState } from 'react';
-import { aiRouter, probeBrowser, type AvailabilitySnapshot } from 'ai-router';
-import { promptApi } from 'ai-router/prompt-api';
-import { transformersJs } from 'ai-router/transformers-js';
-import { webllm } from 'ai-router/webllm';
+import { aiRouter, probeBrowser, type AvailabilitySnapshot } from 'local-first-ai';
+import { promptApi } from 'local-first-ai/prompt-api';
+import { transformersJs } from 'local-first-ai/transformers-js';
+import { webllm } from 'local-first-ai/webllm';
 
 const local = [webllm, transformersJs, promptApi];
 
@@ -110,7 +110,7 @@ A local engine downloads files from other hosts at run time. The content securit
 - transformers.js fetches its ONNX runtime from the jsDelivr CDN (`cdn.jsdelivr.net`) at the first load of a model. The files are one script and one WASM file. The WASM file is about 23.6 MB uncompressed. Safari gets another build of about 12.9 MB. These are the sizes of the files of `onnxruntime-web` in `node_modules`, at the version that `@huggingface/transformers` 4.2.0 pins. The CDN can send the file compressed: brotli at quality 11 brings the larger file to about 3.3 MB. The router does not ship these files.
 - transformers.js fetches the model files from `huggingface.co`.
 
-If the page has a strict content security policy, or has no access to `cdn.jsdelivr.net`, it cannot use the transformers.js engine. The first load fails. The router then turns that engine off until the page reloads. With a cloud provider configured, the cloud answers that call. To avoid the failed load on such a page, do not pass the engine: `local: [webllm, promptApi]`, and no import of `ai-router/transformers-js`.
+If the page has a strict content security policy, or has no access to `cdn.jsdelivr.net`, it cannot use the transformers.js engine. The first load fails. The router then turns that engine off until the page reloads. With a cloud provider configured, the cloud answers that call. To avoid the failed load on such a page, do not pass the engine: `local: [webllm, promptApi]`, and no import of `local-first-ai/transformers-js`.
 
 Three more facts for a page with local engines:
 
@@ -122,7 +122,7 @@ Three more facts for a page with local engines:
 
 ## Pattern C — client with server-proxied cloud
 
-You want client-side ai-router for routing flexibility (local engines, per-call `with()` overrides, the `control` signals for UI) but cloud providers must be reachable too — without exposing keys.
+You want client-side local-first-ai for routing flexibility (local engines, per-call `with()` overrides, the `control` signals for UI) but cloud providers must be reachable too — without exposing keys.
 
 The trick is `baseURL` + a session token.
 
@@ -149,7 +149,7 @@ export async function POST(req: Request) {
 }
 ```
 
-### Client: hand ai-router the session token, not the real key
+### Client: hand local-first-ai the session token, not the real key
 
 ```ts
 const r = aiRouter({
@@ -162,15 +162,15 @@ const r = aiRouter({
 });
 ```
 
-ai-router sends `Authorization: Bearer <session-token>` (or `x-api-key`, per Anthropic quirk) to `/api/anthropic-proxy`. Your server validates and forwards with the real key.
+local-first-ai sends `Authorization: Bearer <session-token>` (or `x-api-key`, per Anthropic quirk) to `/api/anthropic-proxy`. Your server validates and forwards with the real key.
 
-**Critical**: your proxy must speak the provider's wire format faithfully. For streaming, that means SSE pass-through. For Anthropic specifically, the `x-api-key` header replaces the session token — ai-router uses `x-api-key` for Anthropic per its adapter, not `Authorization`. Check the adapter file (`src/adapters/anthropic.ts` etc.) for the per-provider header used.
+**Critical**: your proxy must speak the provider's wire format faithfully. For streaming, that means SSE pass-through. For Anthropic specifically, the `x-api-key` header replaces the session token — local-first-ai uses `x-api-key` for Anthropic per its adapter, not `Authorization`. Check the adapter file (`src/adapters/anthropic.ts` etc.) for the per-provider header used.
 
 **Why not just forward all `Authorization` headers?** Because the same `apiKey` field is sent for every provider's auth header — Google uses `x-goog-api-key`, Anthropic uses `x-api-key`, others use `Authorization: Bearer`. Your proxy needs to know which it's proxying.
 
 ## Pattern D — hybrid
 
-You want local engines client-side for fast/private inference, but cloud fallback when local can't serve (e.g. needs tools, or device can't load the model). The simplest version: two ai-router instances, one per environment.
+You want local engines client-side for fast/private inference, but cloud fallback when local can't serve (e.g. needs tools, or device can't load the model). The simplest version: two local-first-ai instances, one per environment.
 
 ### Server: cloud-only
 
@@ -195,9 +195,9 @@ async function generate(messages) {
 }
 ```
 
-This is **two separate routing pipelines** stitched together at the app layer. You lose ai-router's built-in failover across the boundary, but you keep:
+This is **two separate routing pipelines** stitched together at the app layer. You lose local-first-ai's built-in failover across the boundary, but you keep:
 
-- Full ai-router machinery client-side (eligibility, tier ranking, prep state machine, cross-tab cache coordination).
+- Full local-first-ai machinery client-side (eligibility, tier ranking, prep state machine, cross-tab cache coordination).
 - Cloud capability server-side (real keys, no leak).
 
 ### Variant: client-routing with proxied cloud
@@ -246,9 +246,9 @@ If your server renders "current model: claude-sonnet" and the client hydrates fr
 
 ### Provider packages and SSR bundlers
 
-`npm install ai-router ai` is enough for the cloud. The five `@ai-sdk/*` cloud packages are dependencies of `ai-router`. The packages of the local engines are optional: `@browser-ai/core`, `@browser-ai/web-llm`, `@browser-ai/transformers-js`, `@mlc-ai/web-llm` and `@huggingface/transformers`. The router imports one at the first moment that it needs the engine, and never on a server. If the package is absent, the first call on that engine fails with `LocalEnginePackageError`. The README has the install commands.
+`npm install local-first-ai ai` is enough for the cloud. The five `@ai-sdk/*` cloud packages are dependencies of `local-first-ai`. The packages of the local engines are optional: `@browser-ai/core`, `@browser-ai/web-llm`, `@browser-ai/transformers-js`, `@mlc-ai/web-llm` and `@huggingface/transformers`. The router imports one at the first moment that it needs the engine, and never on a server. If the package is absent, the first call on that engine fails with `LocalEnginePackageError`. The README has the install commands.
 
-The core entries of `ai-router` import no engine package. A server bundle reaches an engine package only if it imports an engine subpath (`ai-router/webllm`, `ai-router/transformers-js` or `ai-router/prompt-api`). The local engines start only in a browser. If a server build imports a subpath and has trouble with the browser packages, mark them external:
+The core entries of `local-first-ai` import no engine package. A server bundle reaches an engine package only if it imports an engine subpath (`local-first-ai/webllm`, `local-first-ai/transformers-js` or `local-first-ai/prompt-api`). The local engines start only in a browser. If a server build imports a subpath and has trouble with the browser packages, mark them external:
 
 ```js
 // next.config.js
@@ -259,7 +259,7 @@ module.exports = {
 
 ### Edge runtime
 
-Vercel Edge / Cloudflare Workers don't expose `navigator` either. ai-router's `probeBrowser({ local })` returns `NO_AVAILABILITY` (correct). Cloud routing works. Local engines don't (and shouldn't — they'd ship MB of WASM into your edge bundle).
+Vercel Edge / Cloudflare Workers don't expose `navigator` either. local-first-ai's `probeBrowser({ local })` returns `NO_AVAILABILITY` (correct). Cloud routing works. Local engines don't (and shouldn't — they'd ship MB of WASM into your edge bundle).
 
 ## When to use which pattern
 
@@ -297,7 +297,7 @@ The script prints a JSON report and one `PASS` or `FAIL` line for each expectati
 
 Delete the profile directory after the run. It holds the downloaded model.
 
-## What ai-router will not do for you
+## What local-first-ai will not do for you
 
 - **Detect environment.** No `if (typeof window === 'undefined') refuseCloudProviders()` checks. Pattern C wants the field; pattern A wants it too.
 - **Validate that an apiKey is "real."** We reject obvious placeholders (`YOUR_API_KEY`, `placeholder`) at construction; that's it. Anything else is your token, your responsibility.

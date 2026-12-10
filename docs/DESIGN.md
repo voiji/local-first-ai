@@ -1,4 +1,4 @@
-# ai-router — design
+# local-first-ai — design
 
 ## Overview
 
@@ -29,7 +29,7 @@ What the library deliberately doesn't do: predict quality from prompt content (u
 
 - Built on Vercel AI SDK 7 with the `LanguageModelV4` model spec; `peerDependencies: { "ai": "^7.0.0" }`. The `@ai-sdk/*@^4` cloud packages are dependencies. The `@browser-ai/*@^3` local-engine adapters (the first that support SDK 7) are optional peers, and the router imports each at the first use of its engine. SDK 7 requires Node 22 or later. The router accepts and emits V4 only; it has no V3 compatibility layer.
 - Cloud providers are first-party AI SDK adapters (`@ai-sdk/anthropic`, `@ai-sdk/openai`, etc.). The library does not bundle them.
-- Local inference covers three engines: WebLLM (`@browser-ai/web-llm`), Chrome Built-in Prompt API (`@browser-ai/core` → Gemini Nano / Phi Silica), and transformers.js (`@browser-ai/transformers-js`). Each engine is an import from its own subpath (`ai-router/webllm`, `ai-router/transformers-js`, `ai-router/prompt-api`), and the consumer passes the engines it imports: `local: [webllm, transformersJs, promptApi]`, or any subset. The core imports no engine package, so a bundle holds only the engines it imports (docs/ENGINES.md).
+- Local inference covers three engines: WebLLM (`@browser-ai/web-llm`), Chrome Built-in Prompt API (`@browser-ai/core` → Gemini Nano / Phi Silica), and transformers.js (`@browser-ai/transformers-js`). Each engine is an import from its own subpath (`local-first-ai/webllm`, `local-first-ai/transformers-js`, `local-first-ai/prompt-api`), and the consumer passes the engines it imports: `local: [webllm, transformersJs, promptApi]`, or any subset. The core imports no engine package, so a bundle holds only the engines it imports (docs/ENGINES.md).
 - A small curated registry (bundled, ~20-30KB gzipped per typical config) records per-model capability bits, size, pricing tier, and quality score.
 
 The library's contribution is the routing decision and the progressive-enhancement state machine. Engine adapters and provider integrations are existing community work that already does its job.
@@ -127,7 +127,7 @@ That is the consumer-visible surface. Ten config fields, five options, five sign
 
 ```ts
 import { generateText } from 'ai';
-import { aiRouter } from 'ai-router';
+import { aiRouter } from 'local-first-ai';
 
 const { model } = aiRouter({ providers: { anthropic: env.ANTHROPIC_KEY } });
 const { text } = await generateText({ model, prompt: 'Hello' });
@@ -333,8 +333,8 @@ A pinned call has one candidate. If the pinned model fails, the call fails with 
 Construction-time errors are caught at `aiRouter(...)` time, not deferred to first call:
 
 - `NoProvidersError` — `providers` is empty or no candidates can be derived.
-- `InvalidConfigError`: a value outside `providers` is refused. Examples are a value of the wrong shape or range at the top level (`minLocalQuality: 2`), a configuration with no `providers` object, and `localWorkers` for an engine that is not passed. An unknown key throws it too: at the top level of the configuration, in the overrides of `with()`, in the options of `aiRouter()` and in the options of `probeBrowser()`. A key of the record form of `quality` that names no model in the catalogs throws it too. The message is `ai-router: invalid config at '<path>': <message>`. For an unknown key, it names the key and lists the accepted keys. Before lane strict-config, each of these objects dropped such a key with no error.
-- `InvalidProviderConfigError`: a `providers` entry has the wrong shape (e.g., `{ anthropic: true }` when the cloud provider needs an API key). An unknown key in `providers` or in a provider object throws it too. So does a snapshot that did not probe an engine of `providers.local`. The message is `ai-router: invalid config for provider '<path>': <message>`. It extends `InvalidConfigError`, so one `catch` takes both.
+- `InvalidConfigError`: a value outside `providers` is refused. Examples are a value of the wrong shape or range at the top level (`minLocalQuality: 2`), a configuration with no `providers` object, and `localWorkers` for an engine that is not passed. An unknown key throws it too: at the top level of the configuration, in the overrides of `with()`, in the options of `aiRouter()` and in the options of `probeBrowser()`. A key of the record form of `quality` that names no model in the catalogs throws it too. The message is `local-first-ai: invalid config at '<path>': <message>`. For an unknown key, it names the key and lists the accepted keys. Before lane strict-config, each of these objects dropped such a key with no error.
+- `InvalidProviderConfigError`: a `providers` entry has the wrong shape (e.g., `{ anthropic: true }` when the cloud provider needs an API key). An unknown key in `providers` or in a provider object throws it too. So does a snapshot that did not probe an engine of `providers.local`. The message is `local-first-ai: invalid config for provider '<path>': <message>`. It extends `InvalidConfigError`, so one `catch` takes both.
 - `MissingPinnedModelError` — `pin` references a canonical id that no configured provider serves.
 - `EmptyCandidatePoolError`: two cases. The first is `privacy: 'local'` with no local provider enabled. The second is a set of providers with no row in the catalogs. Today that is `hyperbolic` or `sambanova` alone.
 
@@ -458,7 +458,7 @@ interface Signal<T> {
 
 `get()` returns immutable snapshots — successive reads after a state change return new references, so frameworks comparing with `===` detect the change.
 
-For Svelte's `$store` ergonomics (which require synchronous fire on subscription), the `ai-router/svelte` subpath ships a 6-line adapter:
+For Svelte's `$store` ergonomics (which require synchronous fire on subscription), the `local-first-ai/svelte` subpath ships a 6-line adapter:
 
 ```ts
 export function svelteStore<T>(signal: Signal<T>) {
@@ -487,7 +487,7 @@ const { text } = await generateText({ model, prompt: 'Hello' });
 ### Local-first with cloud fallback
 
 ```ts
-const local = [webllm, transformersJs, promptApi];  // from ai-router/webllm, ai-router/transformers-js, ai-router/prompt-api
+const local = [webllm, transformersJs, promptApi];  // from local-first-ai/webllm, local-first-ai/transformers-js, local-first-ai/prompt-api
 const { model, control } = aiRouter(
   { providers: { anthropic: env.ANTHROPIC_KEY, local } },
   { availability: await probeBrowser({ local }) },   // without it no local model is used
@@ -587,7 +587,7 @@ function ModelStatus({ control }) {
 
 ```svelte
 <script>
-  import { svelteStore } from 'ai-router/svelte';
+  import { svelteStore } from 'local-first-ai/svelte';
   export let control;
   $: status   = svelteStore(control.status);
   $: progress = svelteStore(control.progress);
@@ -605,10 +605,10 @@ function ModelStatus({ control }) {
 Each item below is real but not load-bearing for the core value proposition. Each is implementable additively without breaking the current contract.
 
 - **Per-capability quality scoring.** A single quality score covers each model. Per-capability scoring (separate columns for tools / json / vision / longContext that the router picks based on inferred capabilities) was investigated with a diagnostic script, which was removed with the benchmark pipeline. The diagnostic showed real signal — 50% top-1 shift rate when the call requires tools, driven by BBH-vs-base divergence in the Llama 3.x family. Deferred because (1) public per-benchmark data is unavailable for cloud frontier models (where most routing decisions happen); (2) shipping per-capability with only the local end populated means most entries have an empty vector, decorative rather than load-bearing. The override path (`quality` function form) covers per-capability needs for consumers with their own eval data today.
-- **Cache-aware cost gating.** Anthropic / OpenAI prompt caching changes effective per-call cost — list price overstates it for consumers with long stable system prompts. Within a router instance ai-router is already cache-friendly by construction (sticky selection per instance). First-class cache-aware effective-cost gating is likely a different product surface.
+- **Cache-aware cost gating.** Anthropic / OpenAI prompt caching changes effective per-call cost — list price overstates it for consumers with long stable system prompts. Within a router instance local-first-ai is already cache-friendly by construction (sticky selection per instance). First-class cache-aware effective-cost gating is likely a different product surface.
 - **Arena ELO live wiring.** The retired benchmark pipeline held a stub for Arena ELO. The pipeline was removed, and nothing reads Arena data.
-- **Predictive per-prompt routing.** Embedding-based or classifier-based per-prompt model selection. Architecturally orthogonal to ai-router's call-shape routing — a consumer can compose them by setting `quality` to a NotDiamond-derived function.
-- **Operational caps.** Per-call dollar caps need token-estimation infrastructure ai-router doesn't ship. The current `costCeiling` already excludes frontier-class models, which is most cost protection.
+- **Predictive per-prompt routing.** Embedding-based or classifier-based per-prompt model selection. Architecturally orthogonal to local-first-ai's call-shape routing — a consumer can compose them by setting `quality` to a NotDiamond-derived function.
+- **Operational caps.** Per-call dollar caps need token-estimation infrastructure local-first-ai doesn't ship. The current `costCeiling` already excludes frontier-class models, which is most cost protection.
 - **Quota tracking.** Proactive rate-limit awareness. The library handles 429s reactively; proactive tracking is a distributed state machine worth deferring until real deployment data shows the reactive path is causing user-visible failures.
 - **`extra` candidates.** Bring-your-own self-hosted models. Real for enterprise inference clusters; needs canonical-id management. A future release can add with an `extra/` prefix convention.
 - **`allow`/`deny` glob filters.** Constrain candidate pool. `pin` covers the sharp escape hatch; broader filtering can wait.
@@ -631,7 +631,7 @@ These are part of the stability contract; break only at major versions:
 - The streaming commit boundary semantics ("first output chunk commits the stream", see Streaming above).
 - `RankContext` shape (`{ required, availability }`) when used as input to a consumer-supplied `quality` function.
 - `RequiredCapabilities` enum keys (`tools`, `vision`, `json`, `longContext`). Adding a new boolean key in a minor version requires the field to default to `false` for old consumer functions.
-- `AvailabilitySnapshot` shape (re-exported from `ai-router` for `quality` function typing). Adding optional fields in minor versions is allowed; renames or required-field additions are major.
-- The `RegistryEntry` shape exported via `ai-router/registry` and supplied to `quality` function calls, including the `qualitySource` enum (`'published' | 'estimated' | 'tier'`). Adding a new source value is a minor-version change; renaming or removing an existing value is major.
+- `AvailabilitySnapshot` shape (re-exported from `local-first-ai` for `quality` function typing). Adding optional fields in minor versions is allowed; renames or required-field additions are major.
+- The `RegistryEntry` shape exported via `local-first-ai/registry` and supplied to `quality` function calls, including the `qualitySource` enum (`'published' | 'estimated' | 'tier'`). Adding a new source value is a minor-version change; renaming or removing an existing value is major.
 
-The bundled registry (`ai-router/registry`) updates freely with new models and refined scores. Catalog JSON shape is internal except for the fields exposed via `RegistryEntry`.
+The bundled registry (`local-first-ai/registry`) updates freely with new models and refined scores. Catalog JSON shape is internal except for the fields exposed via `RegistryEntry`.

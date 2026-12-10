@@ -4,7 +4,7 @@ Things that compile, look reasonable, and bite you anyway. Each entry is a real
 failure mode — grounded in the library's contract (`docs/DESIGN.md`,
 `docs/DEPLOYMENT.md`) or in mistakes real consumers have shipped. The fix is
 never "the library should stop you"; most of these are deliberate non-features
-(see *What ai-router will not do for you* in `docs/DEPLOYMENT.md`).
+(see *What local-first-ai will not do for you* in `docs/DEPLOYMENT.md`).
 
 Runnable bad-vs-good pairs for the three subtlest ones live in
 `examples/antipatterns/`.
@@ -34,7 +34,7 @@ const { model } = aiRouter({
 const { model } = aiRouter({
   providers: {
     anthropic: { apiKey: sessionToken, baseURL: '/api/anthropic-proxy' },
-    local: [webllm], // from 'ai-router/webllm'
+    local: [webllm], // from 'local-first-ai/webllm'
   },
 });
 ```
@@ -92,7 +92,7 @@ cloud-only and your "local-first" app never goes local. The probe is async and
 
 ```ts
 // ❌ local candidates are invisible — snapshot defaults to NO_AVAILABILITY
-const local = [webllm, transformersJs, promptApi]; // from the ai-router/* engine subpaths
+const local = [webllm, transformersJs, promptApi]; // from the local-first-ai/* engine subpaths
 const { model, control } = aiRouter({ providers: { local } });
 ```
 
@@ -237,12 +237,12 @@ const status = useSyncExternalStore(control.status.subscribe, control.status.get
 ```
 
 For Svelte's fire-on-subscribe store ergonomics, use the shipped adapter —
-imported from **`ai-router/svelte`** (the package subpath), not a separate
-`@ai-router/svelte` package:
+imported from **`local-first-ai/svelte`** (the package subpath), not a separate
+`@local-first-ai/svelte` package:
 
 ```svelte
 <script>
-  import { svelteStore } from 'ai-router/svelte';
+  import { svelteStore } from 'local-first-ai/svelte';
   export let control;
   $: status = svelteStore(control.status);
 </script>
