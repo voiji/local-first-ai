@@ -354,7 +354,11 @@ async function main(): Promise<void> {
           call1.answeredBy === 'prompt-api/text',
           String(call1.answeredBy),
         );
-        check('no download starts', deferred.length === 0 && afterPrep.status === 'ready', JSON.stringify(deferred));
+        check(
+          'no download starts',
+          deferred.length === 0 && upgrades.length === 0 && afterPrep.status === 'ready',
+          JSON.stringify(deferred),
+        );
         check(
           'call 2 is answered by the built-in model',
           call2.answeredBy === 'prompt-api/text',
