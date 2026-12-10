@@ -46,12 +46,14 @@ for await (const chunk of result.textStream) write(chunk);
 // What happens with a cloud key and the default floor of 0.5:
 //
 // In Google Chrome with its built-in model (Gemini Nano, quality 0.67) ready
-// on the device, that model answers calls without tools, images or a prompt
-// above 4000 tokens, the first call included. Otherwise the cloud answers
-// first. In Chrome with WebGPU, on a device with enough memory, the router
-// then downloads a local model in the background, and later calls are
-// answered on the device. "What happens today" in README.md names the model
-// for each device size.
+// on the device, the router warms that model up in the background when it
+// is made, about 25 s in Chrome 158. The cloud answers until the warm-up
+// ends. Then the built-in model answers calls without tools, images or a
+// prompt above 4000 tokens. Otherwise the cloud answers first. In Chrome
+// with WebGPU, on a device with enough memory, the router then downloads a
+// local model in the background, and later calls are answered on the
+// device. "What happens today" in README.md names the model for each
+// device size.
 //
 // What happens in a browser with WebGPU and the floor at 0, in order:
 //
@@ -67,11 +69,12 @@ for await (const chunk of result.textStream) write(chunk);
 // 4. The next visit to the page. `probeBrowser()` finds the model in the
 //    cache, and the first call gets its answer from the device.
 //
-// Two cases differ. If Chrome has its built-in model ready, that model answers
-// calls without tools or images, the first call included, and no 'upgrade'
-// event fires. A
-// device without WebGPU downloads nothing in the background, and the cloud
-// answers every call.
+// Two cases differ. If Chrome has its built-in model ready, nothing
+// downloads. The cloud answers while the router warms the built-in model
+// up, and `control.status` stays 'ready'. When the warm-up ends, one
+// 'upgrade' event fires, and the built-in model answers later calls without
+// tools or images. A device without WebGPU downloads nothing in the
+// background, and the cloud answers every call.
 
 // ---------------------------------------------------------------------------
 // Part 2. What a real application adds.
