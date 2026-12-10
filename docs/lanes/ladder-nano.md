@@ -448,7 +448,7 @@ A second review found two problems in the change of the first "Review fixes" rou
 
 ### The fixes
 
-1. A stall keeps `control.current`. Each engine now says whether it is off (`LocalAdapter.isOff` in `src/adapters/types.ts`): it can serve no model, and no call of the router ends that. WebLLM is off when a package was refused. transformers.js is off when a package was refused or the engine is marked broken. The Prompt API engine is off when its package was refused or Chrome reported the model away (`away`), until Chrome reports it `available` again. No engine reads the snapshot, the stall state or the Worker owners for it. `refresh` in `src/index.ts` moves `current` off its model, with no `upgrade`, only when the engine of that model is off (`isEngineOff`). It no longer infers this from `canLoad`. A stall and a health cooldown each can end, so `current` keeps its model, marked `degraded`, and the return of that model fires no `upgrade`. This is the behavior at `008e29d` for a stall. Commits `fdea805` and `77cc26d` (tests), `3137dbe` and `0380b09` (source).
+1. A stall keeps `control.current`. Each engine now says whether it is off (`LocalAdapter.isOff` in `src/adapters/types.ts`): it can serve no model, and no call of the router ends that. WebLLM is off when a package was refused. transformers.js is off when a package was refused or the engine is marked broken. The Prompt API engine is off when its package was refused or Chrome reported the model away (`away`), until Chrome reports it `available` again. No engine reads the snapshot, the stall state or the Worker owners for it. `refresh` in `src/index.ts` moves `current` off its model, with no `upgrade`, only when the engine of that model is off (`isEngineOff`, named `isOff` since the section "Worker hold"). It no longer infers this from `canLoad`. A stall and a health cooldown each can end, so `current` keeps its model, marked `degraded`, and the return of that model fires no `upgrade`. This is the behavior at `008e29d` for a stall. Commits `fdea805` and `77cc26d` (tests), `3137dbe` and `0380b09` (source).
    - This round also said that a held Worker ends. That was wrong: a hold whose load succeeded lasts until the page reloads, and `current` stayed `degraded` on the refused model for the page. The section "Worker hold" fixes it.
    - The method took no entry in this round. The section "Worker hold" changes it to `isOff(entry, av)`.
 2. The docs. `README.md` (the paragraph on the built-in model that goes away, the row of `upgrade` in the event table, and the limit on shared events) and `docs/DESIGN.md` now name the four reads of the ranking (an attempt, a health change, a slow mark, the end of a preparation), the return of the built-in model as a source of `upgrade`, the `isOff` rule, and that each control fires its own `upgrade` on the shared events. `CHANGELOG.md` has one new line. Commit `ef66f0d`.
@@ -500,7 +500,7 @@ New file: `tests/current-off-engine.test.ts` (4 cases), with the real `createWeb
 - `ai-router-n1m`, one `upgrade` per control, now also fires on the return of the built-in model and on any upgrade that a read after an attempt finds. -> dismissed: owed under ## Board changes owed (docs/lanes/ladder-nano.md)
 - `with()` children are never unsubscribed, so the cost per attempt grows with each child. -> dismissed: owed under ## Board changes owed (docs/lanes/ladder-nano.md)
 - `LocalEngineShape` in `src/schemas.ts` does not check `isOff`. The parent added the line and a test. -> fixed: ee0e33a
-- A stall moved `control.current` and its end fired a false `upgrade`. -> fixed: src/index.ts "if (isEngineOff(keptEntry)) {"
+- A stall moved `control.current` and its end fired a false `upgrade`. -> fixed: src/index.ts "if (isOff(keptEntry)) {"
 
 ### Board changes owed
 
@@ -508,3 +508,77 @@ No board row was written.
 
 - `ai-router-n1m` changes its text. Each control, the root and every `with()` child, fires its own `upgrade` on the emitter they share, at every read of the ranking: after an attempt, a health change, a slow mark and the end of a preparation. So a finished preparation, the return of the built-in model, and any other upgrade that a read finds, fire once for each control that is not pinned and whose policy keeps the new model. Every listener gets each event. Default and condition unchanged (`human`).
 - New row: `with()` children are never unsubscribed from the events of the router. Each attempt runs `recompute()` once per child, about 3.5 µs to 4 µs each, and a page that calls `with()` per request grows that cost without limit (about 4 ms per attempt after 1000 children). Default: children stay subscribed. Cost if wrong: a page that makes many children pays a growing cost per attempt and keeps the children in memory. Condition: `human`.
+
+## Worker hold
+
+A third review found that a Worker hold kept `control.current` on a refused model for the life of the page. The work was done on 2026-12-10, on branch `lane/ladder-nano`, from `37d9458`, in commits `e479858` to the last commit of this section.
+
+### The defect
+
+`isOff()` answered for the whole engine. A Worker hold refuses the other models of one engine. Once the load of the holder succeeded, only a page reload ends the hold (`createWorkerOwners` in `src/adapters/serial-model.ts`). In the reviewer's sequence, `current` is `webllm/Qwen3.5-4B-q4f16_1-MLC`. A `with({ pin: 2B })` child loads 2B on the Worker, and the root then makes 3 calls that each start on 2B. At `37d9458`, root `current` stayed `{ id: 4B, degraded: true }` for the page. At `8bb8a12` it was `{ id: 2B, degraded: false }`.
+
+### Seam-scan answers
+
+- No code recorded that a load succeeded. `claim` runs when a load starts, and `LoadRules` had no hook for the end of a load. `loadFirst` now calls `LoadRules.loaded` when the load step resolves, also after its caller has left.
+- transformers.js never calls `release`. A load that fails marks the engine broken. A load that rejects with an abort error of its own marks nothing and keeps the hold (`rulesFor` in `src/adapters/transformers-js.ts`). So every transformers.js hold lasts until the page reloads.
+- The transformers.js tenant key holds the device (`tenantOf(entry.id, deviceFor(entry.id, av))`). So the method needs the snapshot, and its signature is `isOff(entry, av)`. `refresh` passes the live snapshot of the router.
+- A pinned control cannot leave its pin. `recompute` names the pinned entry first (`pinned ?? loadable ?? ranked[0]`, `src/index.ts:1013`), so `refresh` keeps it in its first branch.
+- `tsc` covers `tests/`. So every `isOff()` call in the tests now names an entry and a snapshot, and each hand-built `LoadRules` has `loaded`.
+
+### The memory-budget block
+
+A row that the memory budget refuses because another loaded model holds memory can pass the gate again in the same page. So it stays "not off".
+
+- A load leaves the record of loaded models only through `LoadHandle.failed` (`src/memory-budget.ts:113-116`). Its only callers are the `loadFailed` rules of the two adapters (`src/adapters/webllm.ts:439`, `src/adapters/transformers-js.ts:292`). The device of the live snapshot is fixed for the router (`src/index.ts:538`). So a load that succeeded holds its memory for the page.
+- But a pinned call has one candidate and no gate (`src/router.ts:368-371`, and the comment at `src/router.ts:245`). It loads the refused row. A row that is in the record subtracts nothing (`heldByOthersMB`, `src/memory-budget.ts:151`), so it passes its gate from then on.
+- A caller that passes its own `loadedModels` in the snapshot owns that map and can change it (`src/availability.ts:34`, `src/index.ts:543`).
+
+On a page with no pinned control and the page's own record, nothing ends that block. See "Needs a human".
+
+### The fixes
+
+1. `LocalAdapter.isOff(entry, av)` answers per row. It is true when the engine package was refused, when a transformers.js engine is marked broken, when the built-in model is reported away, and when a Worker hold of another model refuses the row and only a page reload ends that hold. `refresh` in `src/index.ts` asks it for the model of `current`. A stall, a health cooldown, a hold whose load still runs and a memory refusal stay "not off". Commits `e479858` and `8d114e7` (tests), `a7ca9d6` (source).
+   - `createWorkerOwners` has two new members. `keep(worker, tenant)` marks the hold as one for the page. After it, `release` ends nothing. `blocksForGood(key)` is `blocks(key)` for such a hold only.
+   - WebLLM calls `keep` when the load succeeds. transformers.js calls `keep` when the load succeeds and when it fails, because it never gives a Worker back.
+   - `isOff` of the Prompt API takes no argument, and TypeScript accepts that for the interface. `LocalEngineShape` in `src/schemas.ts` checks `isOff` as a function and does not count its arguments, so it is unchanged.
+2. The docs. `CHANGELOG.md` and `docs/DESIGN.md` no longer say that a Worker hold ends. Both now say that a stall whose call never ends keeps the model `degraded` until the page reloads, as `README.md` says. `docs/DESIGN.md` says why a memory refusal is not off. `README.md` says that `current` leaves a refused model once the holder has loaded. The comments of `src/index.ts`, `src/adapters/types.ts` and `src/adapters/serial-model.ts` say the same. Commit `a8d1bd9`.
+3. This report. The sentences of "Second review fixes" that said a held Worker ends now point here. Commit `171b32d`.
+
+### Changed test assertions
+
+- `tests/webllm-engine.test.ts` and `tests/transformers-engine.test.ts`, in "the holder serves and reads as loadable, every other model is refused and reads as not loadable": `isOff()` was `false`. Now `isOff` of the refused model is `true`, and `isOff` of the holder is `false`. The load of the holder succeeded in that case.
+- Changed calls, with the same expected values. Each `isOff()` now names an entry and a snapshot: the stall cases and the two "moves current" cases of `tests/current-off-engine.test.ts`, `tests/local-engine-packages.test.ts`, `tests/built-in-goes-away.test.ts` and the broken-engine case of `tests/transformers-engine.test.ts`. The last two ask every row of the catalog. Each hand-built `LoadRules` (`tests/helpers/fake-engine.ts`, `tests/serial-model.test.ts`, `tests/limits-mutants-engine.test.ts`) gets `loaded: () => {}`.
+
+New tests:
+
+- `tests/current-off-engine.test.ts`: the reviewer's sequence with the real WebLLM adapter and a Worker, and the same with the real transformers.js adapter. While the holder loads, the refused row is not loadable and not off. After the load, root `current` is the holder with `degraded: false`, every root call starts on the holder, and no `upgrade` fires. Both fail at `37d9458` on the `current` assertion.
+- `tests/current-off-engine.test.ts`: a WebLLM stall whose call never ends. Later calls go to transformers.js, and `current` stays `{ id: 4B, degraded: true }` with no `upgrade`. This pins the behavior as it is.
+- `tests/webllm-engine.test.ts`: `isOff` of the other model is `false` while the load of the holder runs and after a failed load gives the Worker back, and `true` after the load succeeded.
+- `tests/transformers-engine.test.ts`: a load on the Worker that rejects with an abort error of its own keeps the Worker. The other model is off, the holder is not, and a call on the other model is refused with `LocalWorkerHeldError`. It fails when `loadFailed` does not call `keep`.
+- `tests/limits-mutants-engine.test.ts`: `keep` and `blocksForGood` of the owners, and a holder on two Workers that stays the holder until it releases both.
+
+### Verification
+
+- `bun run ci` at `171b32d`: exit 0. Lint checked 259 files with no error, both typechecks exit 0, tests 1914 pass and 0 fail across 97 files, and the build succeeded. At `37d9458` the tests were 1906.
+- A filtered mutation run on the changed lines (`src/adapters/serial-model.ts` 371 and 814 to 840, `src/adapters/webllm.ts` 436 and 484, `src/adapters/transformers-js.ts` 289 to 291, 344 to 351 and 401, `src/index.ts` 950 to 951 and 1109): 93 mutants, 89 killed, 4 survived. The test of two Workers then killed two of them (a run of lines 829 to 834: 15 mutants, 14 killed).
+  - `src/adapters/serial-model.ts` 829 (`held.add(worker)` removed) and 834 (`held.size === 0` made `true`): killed by the test of two Workers. The lines are older than this round.
+  - `src/adapters/serial-model.ts` 832, `worker === undefined` made `false`: equivalent. With no Worker, `held.delete(undefined)` removes nothing. The holder is never null while `held` is empty, so `held.size` is not 0 and the holder stays.
+  - `src/index.ts` 951, `?.isOff` made `.isOff`: equivalent, as in "Second review fixes". A local entry of the registry always has its engine in `resolved.localEngines`.
+- `bash scripts/e2e-full.sh` on the clean tree at `171b32d`, on port 3224: 14 passed, 0 failed, 8 skipped. The stamp names `171b32d`. The commit after it changes this report only, which is not in `scripts/lib/browser-reach.mjs`. No browser case drives a Worker hold: the hold cases run in bun with the real adapters and test models.
+
+### Needs a human
+
+- A memory refusal stays "not off", because a pinned call can end it. On a page with no pinned control, nothing ends it. Then `current` stays on the refused model, marked `degraded`, for the page, as the Worker hold did before this round. Default on silence: not off. Cost: on such a page, `current` names a model that cannot load until the page reloads.
+- transformers.js now treats a load that rejects with an abort error of its own as a hold for the page. The brief named a hold "whose load succeeded". The hold already lasted until the page reloaded in that case, because the engine never gives a Worker back. So the other models now read as off, and `current` leaves them. Default on silence: as now. Cost: none known. The hold cannot end in that case.
+- The brief asked that the stall tests pass unchanged. Their expected values are unchanged. Their `isOff` calls now pass an entry and a snapshot, because `tsc` checks the tests.
+
+### Left undone
+
+- A memory refusal with no pinned control keeps `current` degraded for the page. -> dismissed: owed under ## Board changes owed (docs/lanes/ladder-nano.md)
+- A Worker hold kept `control.current` on the refused model for the page. -> fixed: src/index.ts "if (isOff(keptEntry)) {"
+
+### Board changes owed
+
+No board row was written.
+
+- New row: a memory refusal keeps `control.current` on the refused model, marked `degraded`, for the page, when the page has no pinned control. The block ends only when a pinned call loads that model. Default: not off. Cost if wrong: `current` names a model that cannot load until the page reloads. Condition: `human`.
