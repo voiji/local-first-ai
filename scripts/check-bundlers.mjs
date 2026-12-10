@@ -27,7 +27,7 @@
  * `scripts/measure/bundle-page.mjs` and docs/lanes/webllm-bundle.md.
  */
 import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
 import process from 'node:process';
 import { build as esbuild } from 'esbuild';
 import { build as viteBuild } from 'vite';
@@ -101,13 +101,15 @@ try {
     root: APP,
     configFile: false,
     logLevel: 'silent',
-    build: { write: false, sourcemap: true, chunkSizeWarningLimit: Number.POSITIVE_INFINITY },
+    build: { write: false, chunkSizeWarningLimit: Number.POSITIVE_INFINITY },
   });
   const chunks = (Array.isArray(out) ? out : [out]).flatMap((o) => o.output);
+  // The module ids of each chunk are absolute paths, so they give the inputs
+  // relative to the repository root.
   const sources = chunks
-    .filter((c) => c.type === 'asset' && c.fileName.endsWith('.js.map'))
-    .flatMap((c) => JSON.parse(String(c.source)).sources)
-    .map((s) => join(APP, s).slice(ROOT.length + 1));
+    .filter((c) => c.type === 'chunk')
+    .flatMap((c) => c.moduleIds ?? [])
+    .map((id) => relative(ROOT, id));
   pass(`vite build passes; ${chunks.filter((c) => c.type === 'chunk').length} chunks`);
   checkInputs('vite build', sources);
 } catch (e) {
