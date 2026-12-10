@@ -177,8 +177,9 @@ export interface Config {
    *
    *   'quality': within local entries, treat tier 0 (built-in) and tier 1
    *     (cached webllm) as one tier and let `entry.quality` decide. A
-   *     cached Phi-4-mini (quality ~0.5) wins over Nano (quality 0.4);
-   *     a low-quality cached SmolLM2 still loses to Nano.
+   *     cached Qwen3.5-4B (quality 0.79) wins over Nano (0.67 in Google
+   *     Chrome, 0.4 elsewhere); a cached Qwen3.5-2B (0.55) loses to Nano
+   *     in Chrome.
    *
    * Cloud and uncached-local tiers are unaffected.
    */
