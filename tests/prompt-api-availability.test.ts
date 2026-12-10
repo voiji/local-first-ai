@@ -239,10 +239,12 @@ describe('a call that reaches the built-in model while Chrome reports it not `av
   });
 
   it('no global at the call, a snapshot that says `promptApi: true`: the state is `unsupported`', async () => {
-    const r = aiRouter(
-      { providers: { local: [promptApi] }, pin: NANO },
-      { availability: await probeBrowser({ local: [promptApi] }), prep: 'off' },
-    );
+    // The probe sees no global and says `false`. The snapshot is built by
+    // hand to say `true`, with no pin, so only the snapshot offers the model.
+    const local = [promptApi];
+    const probed = await probeBrowser({ local });
+    expect(probed.promptApi).toBe(false);
+    const r = aiRouter({ providers: { local } }, { availability: { ...probed, promptApi: true }, prep: 'off' });
 
     const err = await withinASecond(r.model.doGenerate(call)).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(RouterError);
