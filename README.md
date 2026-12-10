@@ -411,7 +411,7 @@ A failed model goes into a cooldown and is skipped for a short time. An abort fr
 - If no other model can serve, a stalled call waits without end. Listen for `call-stalled` and abort the call from your application.
 - The Prompt API has no stall limit and no speed floor. A call on it waits as long as the browser takes.
 - A cloud call has no time limit in this library. Pass your own `abortSignal` or the `timeout` option of `ai` to limit it.
-- With a Worker from `localWorkers`, an engine serves one model per page. Every other model of that engine is refused with `LocalWorkerHeldError` until the page reloads.
+- With a Worker from `localWorkers`, an engine serves one model per page. Every other model of that engine is refused with `LocalWorkerHeldError` until the page reloads. When the load of the model that holds the Worker succeeds, `control.current` leaves a refused model of that engine for the next model, and no `upgrade` event fires.
 - A failed transformers.js load turns that engine off until the page reloads. Every later attempt on a transformers.js model is refused with `LocalEngineUnusableError`. The router then tries the next candidate of the call. A call takes its candidates once, at its start. If a model was ready then, the candidates are the ready models only, and a model that needs a download is not one of them. If every candidate fails, the call fails, and the next call is served.
 - transformers.js fetches its ONNX runtime from the jsDelivr CDN at the first load. A page that cannot reach that host cannot use the engine.
 - Calls on WebLLM run one at a time, and so do calls on transformers.js. A second call on the same engine waits for the first. The Chrome Prompt API has no such queue in the router.
