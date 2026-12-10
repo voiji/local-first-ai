@@ -78,6 +78,15 @@ describe('providers.local takes the engines, and nothing else', () => {
     expect(resolved.registry.byProvider.get('webllm')?.length).toBe(webllm.catalog.length);
   });
 
+  // `refresh` calls `isOff()` on each engine. An engine object without it
+  // passed the parse and then threw a TypeError at the first refresh.
+  it('refuses an engine object without isOff', () => {
+    const { isOff: _isOff, ...withoutIsOff } = webllm;
+    const err = thrown(() => resolveConfig({ providers: { local: [withoutIsOff] } }));
+    expect(err).toBeInstanceOf(InvalidProviderConfigError);
+    expect(err instanceof Error ? err.message : '').toContain("'providers.local.0'");
+  });
+
   it('refuses two different engines with one id', () => {
     const second = { ...webllm };
     const err = thrown(() => resolveConfig({ providers: { local: [webllm, second] } }));
