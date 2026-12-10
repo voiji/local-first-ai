@@ -1004,7 +1004,13 @@ function buildControl(deps: BuildControlDeps): Control {
   // included. One call for `recompute` and for `outranksCurrent`.
   const eligibleNow = (): readonly RegistryEntry[] => filterEligible(NO_CAPS, config, allEntries, score);
 
-  const recompute = (): { candidates: readonly ControlCandidate[]; current: ControlCurrent } => {
+  // `entry` is the entry that `current` describes, one of `allEntries`, so a
+  // caller needs no lookup by id.
+  const recompute = (): {
+    candidates: readonly ControlCandidate[];
+    current: ControlCurrent;
+    entry: RegistryEntry;
+  } => {
     const eligible = eligibleNow();
     const ranked = slowLast(
       rankByTier(eligible, availability, NO_CAPS, config.quality, config.localPreference, config.costPreference),
@@ -1040,7 +1046,7 @@ function buildControl(deps: BuildControlDeps): Control {
         'ai-router: no eligible entries for the configured registry (resolveConfig should have caught this)',
       );
     }
-    return { candidates: cs, current: describe(choice, now) };
+    return { candidates: cs, current: describe(choice, now), entry: choice };
   };
 
   const initial = recompute();
@@ -1110,8 +1116,7 @@ function buildControl(deps: BuildControlDeps): Control {
       current.set(next.current);
       return;
     }
-    const nextEntry = allEntries.find((e) => e.id === next.current.id);
-    const move = nextEntry === undefined ? 'stay' : moveToward(nextEntry);
+    const move = moveToward(next.entry);
     if (move !== 'stay') {
       current.set(next.current);
       // `upgrade` says that a better model is ready. A move that only a slow
