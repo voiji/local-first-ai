@@ -12,10 +12,10 @@
  * The Signal contract: subscribe() fires only on CHANGE; the value at
  * subscription time comes from get(). Seed from get(), update from subscribe().
  */
-import { aiRouter, probeBrowser } from 'ai-router';
-import { promptApi } from 'ai-router/prompt-api';
-import { transformersJs } from 'ai-router/transformers-js';
-import { webllm } from 'ai-router/webllm';
+import { aiRouter, probeBrowser } from 'local-first-ai';
+import { promptApi } from 'local-first-ai/prompt-api';
+import { transformersJs } from 'local-first-ai/transformers-js';
+import { webllm } from 'local-first-ai/webllm';
 import { env } from '../env';
 
 const local = [webllm, transformersJs, promptApi];

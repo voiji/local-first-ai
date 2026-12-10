@@ -60,7 +60,7 @@ describe('providers.local takes the engines, and nothing else', () => {
     it(`refuses ${name} with InvalidProviderConfigError`, () => {
       const err = thrown(() => resolveConfig({ providers: { local: [engine] } }));
       expect(err).toBeInstanceOf(InvalidProviderConfigError);
-      expect(err instanceof Error ? err.message : '').toContain("import { webllm } from 'ai-router/webllm'");
+      expect(err instanceof Error ? err.message : '').toContain("import { webllm } from 'local-first-ai/webllm'");
     });
   }
 
@@ -68,7 +68,7 @@ describe('providers.local takes the engines, and nothing else', () => {
     const err = thrown(() => resolveConfig({ providers: { local: true } }));
     expect(err).toBeInstanceOf(InvalidProviderConfigError);
     expect(err instanceof Error ? err.message : '').toContain('providers.local');
-    expect(err instanceof Error ? err.message : '').toContain("import { webllm } from 'ai-router/webllm'");
+    expect(err instanceof Error ? err.message : '').toContain("import { webllm } from 'local-first-ai/webllm'");
   });
 
   it('accepts the same engine twice, and holds it once', () => {

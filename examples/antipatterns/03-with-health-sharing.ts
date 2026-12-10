@@ -11,7 +11,7 @@
  * control.with(overrides) forks a router that shares the parent's health (and
  * caches) while overriding config fields.
  */
-import { aiRouter } from 'ai-router';
+import { aiRouter } from 'local-first-ai';
 import { env } from '../env';
 
 // ❌ BAD — three separate health states. An Anthropic outage is learned three

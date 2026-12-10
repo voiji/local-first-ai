@@ -13,10 +13,10 @@
  * examples/client-proxy.ts.
  */
 import { streamText } from 'ai';
-import { aiRouter, type ControlCurrent, probeBrowser, RouterError } from 'ai-router';
-import { promptApi } from 'ai-router/prompt-api';
-import { transformersJs } from 'ai-router/transformers-js';
-import { webllm } from 'ai-router/webllm';
+import { aiRouter, type ControlCurrent, probeBrowser, RouterError } from 'local-first-ai';
+import { promptApi } from 'local-first-ai/prompt-api';
+import { transformersJs } from 'local-first-ai/transformers-js';
+import { webllm } from 'local-first-ai/webllm';
 import { env } from './env';
 
 // ---------------------------------------------------------------------------

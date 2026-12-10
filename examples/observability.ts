@@ -7,10 +7,10 @@
  * subscribers receive structured payloads, never opaque strings.
  */
 import { generateText } from 'ai';
-import { aiRouter } from 'ai-router';
-import { promptApi } from 'ai-router/prompt-api';
-import { transformersJs } from 'ai-router/transformers-js';
-import { webllm } from 'ai-router/webllm';
+import { aiRouter } from 'local-first-ai';
+import { promptApi } from 'local-first-ai/prompt-api';
+import { transformersJs } from 'local-first-ai/transformers-js';
+import { webllm } from 'local-first-ai/webllm';
 import { env } from './env';
 
 const { model, control } = aiRouter(

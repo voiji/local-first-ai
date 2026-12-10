@@ -5,7 +5,7 @@
  * Usage: node scripts/check-engine-reach.mjs [packageRoot]   (default: the current directory)
  *
  * The engine packages are optional peers. An application that does not install
- * them must still bundle `ai-router`, `ai-router/registry` and `ai-router/svelte`.
+ * them must still bundle `local-first-ai`, `local-first-ai/registry` and `local-first-ai/svelte`.
  * A bundler resolves every import it can reach, a dynamic `import()` included,
  * so one import of an engine package anywhere in the closure of a core entry
  * breaks that build (docs/ENGINES.md, section 1).
@@ -17,7 +17,7 @@
  * `require()` (also as `__require()`, as esbuild writes it), `import x = require()` and import type, with a string literal or
  * a template with no substitution. A parse reads no comment and no string, so a
  * message that holds the text of an import is not an import. The walk follows a
- * relative specifier, and a self-reference (`ai-router`, `ai-router/*`, from
+ * relative specifier, and a self-reference (`local-first-ai`, `local-first-ai/*`, from
  * `name` in package.json) through the exports: the types target from a .d.ts,
  * the JS target from a JS file. It prints each entry and the bare specifiers it
  * reaches. It exits 1 when:

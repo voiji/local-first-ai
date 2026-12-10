@@ -1,9 +1,9 @@
 /**
- * The WebLLM engine: `import { webllm } from 'ai-router/webllm'`.
+ * The WebLLM engine: `import { webllm } from 'local-first-ai/webllm'`.
  *
  * This is the only file that names `@browser-ai/web-llm` and `@mlc-ai/web-llm`.
  * An application that imports this entry opts in to both packages. The core
- * entries (`ai-router`, `ai-router/registry`, `ai-router/svelte`) reach neither,
+ * entries (`local-first-ai`, `local-first-ai/registry`, `local-first-ai/svelte`) reach neither,
  * so a bundler never looks for them there.
  *
  * The packages still load at the first use of the engine (`import()`), and an

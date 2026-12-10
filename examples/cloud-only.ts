@@ -4,7 +4,7 @@
  * registry's quality scores within the chosen costCeiling tier.
  */
 import { generateText } from 'ai';
-import { aiRouter } from 'ai-router';
+import { aiRouter } from 'local-first-ai';
 import { env } from './env';
 
 const { model } = aiRouter({

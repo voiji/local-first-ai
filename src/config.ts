@@ -323,7 +323,7 @@ export function resolveConfig(input: unknown): ResolvedConfig {
 
   if (privacy === 'local' && localEngines.size === 0) {
     throw new EmptyCandidatePoolError(
-      "privacy: 'local' requires at least one local engine (import { webllm } from 'ai-router/webllm', then providers: { local: [webllm] })",
+      "privacy: 'local' requires at least one local engine (import { webllm } from 'local-first-ai/webllm', then providers: { local: [webllm] })",
     );
   }
 

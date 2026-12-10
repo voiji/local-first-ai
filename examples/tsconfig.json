@@ -3,7 +3,7 @@
   // of `bun run ci`.
   //
   // `paths` maps the package name to the source, so each example imports
-  // `ai-router` as a consumer does and is checked against the current API.
+  // `local-first-ai` as a consumer does and is checked against the current API.
   //
   // Three files are outside the check, because their framework is not a
   // dependency of this repository:
@@ -13,12 +13,12 @@
   "extends": "../tsconfig.json",
   "compilerOptions": {
     "paths": {
-      "ai-router": ["../src/index.ts"],
-      "ai-router/registry": ["../src/registry/index.ts"],
-      "ai-router/svelte": ["../src/svelte/index.ts"],
-      "ai-router/webllm": ["../src/engines/webllm.ts"],
-      "ai-router/transformers-js": ["../src/engines/transformers-js.ts"],
-      "ai-router/prompt-api": ["../src/engines/prompt-api.ts"]
+      "local-first-ai": ["../src/index.ts"],
+      "local-first-ai/registry": ["../src/registry/index.ts"],
+      "local-first-ai/svelte": ["../src/svelte/index.ts"],
+      "local-first-ai/webllm": ["../src/engines/webllm.ts"],
+      "local-first-ai/transformers-js": ["../src/engines/transformers-js.ts"],
+      "local-first-ai/prompt-api": ["../src/engines/prompt-api.ts"]
     }
   },
   "include": ["**/*.ts"]

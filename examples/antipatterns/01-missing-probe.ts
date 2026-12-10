@@ -11,10 +11,10 @@
  * server-safe (returns NO_AVAILABILITY off-browser), so you can call it
  * unconditionally.
  */
-import { aiRouter, probeBrowser } from 'ai-router';
-import { promptApi } from 'ai-router/prompt-api';
-import { transformersJs } from 'ai-router/transformers-js';
-import { webllm } from 'ai-router/webllm';
+import { aiRouter, probeBrowser } from 'local-first-ai';
+import { promptApi } from 'local-first-ai/prompt-api';
+import { transformersJs } from 'local-first-ai/transformers-js';
+import { webllm } from 'local-first-ai/webllm';
 
 const local = [webllm, transformersJs, promptApi];
 

@@ -1,5 +1,5 @@
 /**
- * The Prompt API engine (Gemini Nano in Chrome): `import { promptApi } from 'ai-router/prompt-api'`.
+ * The Prompt API engine (Gemini Nano in Chrome): `import { promptApi } from 'local-first-ai/prompt-api'`.
  *
  * This is the only file that names `@browser-ai/core`, the package that speaks
  * to the model of the browser. An application that imports this entry opts in

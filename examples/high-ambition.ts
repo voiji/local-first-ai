@@ -6,7 +6,7 @@
  * reasoning, agent loops, research-grade Q&A — and you've costed it.
  */
 import { generateText } from 'ai';
-import { aiRouter } from 'ai-router';
+import { aiRouter } from 'local-first-ai';
 import { env } from './env';
 
 const { model } = aiRouter({
