@@ -142,7 +142,7 @@ With the default floor, five local rows pass:
 | Row | Quality | `sizeMB` | `vramMB` | `peakMemoryMB` | `contextWindow` |
 |---|---|---|---|---|---|
 | `prompt-api/text` (Google Chrome) | 0.67 (estimated) | 0 | 0 | none | 4000 |
-| `webllm/Qwen3.5-2B-q4f16_1-MLC` | 0.55 | 1032 | 2245 | 4324 (measured) | 8192 |
+| `webllm/Qwen3.5-2B-q4f16_1-MLC` | 0.55 | 1032 | 2245 | 5935 (measured, load spike) | 8192 |
 | `webllm/Phi-4-mini-instruct-q4f16_1-MLC` | 0.53 | 2079 | 3438 | 8894 | 16384 |
 | `webllm/Qwen3.5-4B-q4f16_1-MLC` | 0.79 | 2280 | 3868 | 9534 | 16384 |
 | `webllm/Qwen3.5-9B-q4f16_1-MLC` | 0.83 | 4827 | 6433 | 15638 | 16384 |
@@ -183,10 +183,11 @@ The rest of this section is about the WebLLM rows.
 
 The memory gate (`src/memory-budget.ts`) gives a page half of the device memory that the probe reports. Chrome 158 on a Mac with 32 GB reported 32 GB, so the page there got 16384 MB. A desktop browser that reports no memory is taken as 8 GB and gets 4096 MB. Safari on a Mac gets 1500 MB at most.
 
-`webllm/Qwen3.5-2B-q4f16_1-MLC` is the smallest row at or above the floor. Its `peakMemoryMB` is 4324, and it is measured. So:
+`webllm/Qwen3.5-2B-q4f16_1-MLC` is the smallest row at or above the floor. Its `peakMemoryMB` is 5935, and it is measured. The number includes the load spike of the model (see "What `peakMemoryMB` covers" below). So:
 
-- A device that reports 16 GB (a budget of 8192 MB) downloads this model in the background and then answers on the device. Seen in Chrome 158 with the device set to 16 GB.
-- A device that reports 32 GB downloads `webllm/Qwen3.5-4B-q4f16_1-MLC` (2280 MB), the best model that passes the gates there. Seen in Chrome 158 on a Mac with 32 GB: `upgrade` after 51 s, and the next answer came from the 4B model with no thinking text.
+- A device that reports 16 GB (a budget of 8192 MB) downloads this model in the background and then answers on the device. Seen in Chrome 158 with the device set to 16 GB. 8192 - 5935 = 2257 MB is left for other models.
+- A device that reports 32 GB downloads `webllm/Qwen3.5-4B-q4f16_1-MLC` (2280 MB), the best model that passes the gates there. Seen in Chrome 158 on a Mac with 32 GB: `upgrade` after 51 s, and the next answer came from the 4B model with no thinking text. The page can hold the 2B and 4B models together: 5935 + 9534 = 15469 MB, under the budget of 16384 MB.
+- A page that already holds another local model has less room for the 2B model. The gate subtracts the peak memory of each loaded model from the budget (`heldByOthersMB` in `src/memory-budget.ts`). On a device that reports 16 GB, the 2B model does not load beside a loaded 0.8B model (8192 - 2884 = 5308 MB is left). The 0.8B model does not load beside a loaded 2B model (2257 MB is left). `webllm/SmolLM2-360M-Instruct-q4f16_1-MLC` (1256 MB) still loads beside it. With 4324 MB, both pairs fitted 8192 MB. `tests/memory-loaded-models.test.ts` states these cases.
 - A device that reports 8 GB, a browser that reports no memory, and Safari stay on the cloud. Chrome with its built-in model is the exception. The owner decided on 2026-12-09 that this stays so for 1.0 and that the page keeps half of the device memory.
 
 On a Chrome device where the built-in model answers, these downloads do not run with the default `localPreference: 'latency'`, because no WebLLM model would rank above the built-in model (see above). With `localPreference: 'quality'`, the 4B model (0.79) downloads on 32 GB and serves after its download, and the 2B model (0.55) does not download on 16 GB. `tests/nano-above-floor.test.ts` states each case.
@@ -196,25 +197,41 @@ The measurement, on 2026-12-05:
 - Machine and browser: Apple M1 Pro, Google Chrome 158, headless, WebGPU, no Worker, a context window of 8192.
 - Method: the sum of the memory footprint (`footprint` on macOS) of every process of that browser, sampled every 1.5 seconds. This sum includes the GPU process. The number is the highest sample minus the browser before the load (262 MB).
 - With a prompt of 2837 tokens, two runs: 3968 MB and 4011 MB.
-- With a prompt of 6037 tokens, one run: 4324 MB. The row holds this number.
+- With a prompt of 6037 tokens, one run: 4324 MB. The row held this number until 2026-12-10.
 - At the highest sample of a short run, the GPU process held about 2880 MB and the page process about 1240 MB.
 
 The measurement is from one machine. A GPU of another vendor can need a different amount. The memory grows with the length of the prompt by more than the key-value cache (the memory that holds the context) explains: about 310 MB for 3200 more tokens.
 
 A second measurement, on 2026-12-09 (`docs/lanes/measure-peak.md`), used the same machine and method, with a sample every 500 ms and 31 runs:
 
-- `webllm/Qwen3.5-2B-q4f16_1-MLC` at a prompt of 4096 tokens: 4083 to 4201 MB in the prompt phase, median 4084 MB. The row keeps 4324 MB, the value at 6037 tokens. That is above the prompt phase at 4096 tokens.
+- `webllm/Qwen3.5-2B-q4f16_1-MLC` at a prompt of 4096 tokens: 4083 to 4201 MB in the prompt phase, median 4084 MB. At 6004 tokens the prompt phase gave 4321 and 4322 MB. All of these are below the load spike, so the row holds the spike (see below).
 - `webllm/Qwen3.5-0.8B-q4f16_1-MLC` at 3983 tokens and a window of 4096: the highest sample was 2884 MB. The row holds that number now, as `measured`. The value after the answer, extrapolated to 4096 tokens, is about 2822 MB. The sum of the lifetime peaks of every process was at most 3917 MB.
 - The memory grows by about 102 MB per 1000 prompt tokens. `kvBytesPerCtxToken` (12288 bytes) gives 12 MB per 1000 tokens. So the gate adds too little for a long prompt.
 
-Two findings are not in any row:
+### What `peakMemoryMB` covers
 
-- The load spike. While the 2B model loads, the page process holds 2.7 to 4.1 GB for a few seconds, before the prompt. A lower bound for the top of that spike was above 4096 MB in 18 of 23 loads. It was above 4324 MB in 14 of them, up to 5035 MB. The samples miss the top of the spike, so its true size is not known. The spike of the 0.8B model stays under its prompt phase.
+`peakMemoryMB` of a local row is the most memory the model needs at any time, its load included. It is not only the memory of the prompt phase. The owner decided this on 2026-12-10.
+
+The load spike of the 2B model is the reason. While the model loads, the page process holds 2.7 to 4.1 GB for a few seconds, before the prompt. So the size of the spike does not depend on the prompt. The report gives two numbers for each of 23 cached loads:
+
+- The highest sample of the load phase: 3126 to 5935 MB. It was above 4096 MB in 14 of the 23 loads.
+- The load floor, a lower bound for the top of the spike: 3343 to 5035 MB. It was above 4096 MB in 18 of the 23 loads.
+
+The row holds 5935 MB, the highest sample of the load phase over the 23 loads. The method is the same as for the old number (4324 MB): the highest sample minus the browser before the load. The samples came every 500 ms, and the spike is shorter than that. So the true top of the spike can be above 5935 MB. No margin is added, because no measurement gives one. A faster sampler or a trace of the allocations of the page would give the true top.
+
+The 0.8B row (2884 MB) covers its load by the same method. Its load floor is 1424 to 2074 MB, under its prompt phase. 2884 MB is the highest sample of any 0.8B run, and that sample was the end of a load. The sum of the lifetime peaks of every process was at most 3917 MB in any 0.8B run, so the true peak of a 0.8B run is at most that.
+
+One finding is not in any row:
+
 - The growth across calls. In one load of the 2B model, each call of 4096 tokens left about 375 MB more, with no end in eight calls. After eight calls the browser held 6726 MB. The router showed the same growth as MLC called directly. The gate counts one call. Board row `ai-router-6u7` records this.
 
 The Qwen3.5 models are hybrids. Only every fourth layer keeps a key-value cache, as `layer_types` in the `config.json` of each model says. The memory rule counts those layers only. That gives 12288 bytes per token for the 0.8B and 2B rows and 32768 for the 4B and 9B rows.
 
-The extrapolated numbers err on the high side. The rule gives 5593 MB for the 2B row and 4126 MB for the 0.8B row. One run loaded a second model beside the 2B model at a window of 16384, and that added about 6700 MB. By the target rule that model was `webllm/Qwen3.5-4B-q4f16_1-MLC`, for which the rule gives 9534 MB. The rows of Phi-4-mini, Qwen3.5-4B and Qwen3.5-9B keep the extrapolated numbers until a person measures them. With those numbers, the two 4B rows need a device that reports 32 GB. The 9B row is no download target in Chrome: it needs a GPU buffer of 6433 MiB, and Chrome 158 states a largest buffer of 4096 MiB.
+The rule gives 4126 MB for the 0.8B row, above every sample of that model. It gives 5593 MB for the 2B row. That is above the prompt phase of the 2B model and below the highest sample of its load (5935 MB).
+
+The rule has no term for a load spike. It adds the weights, the activations, the key-value cache at 4096 tokens and a fixed 200 MB (`peakMemoryMB` in `scripts/local-memory-rule.ts`). Its activation term was calibrated on Llama-3.2-1B and Qwen2.5-1.5B at 4096 tokens of context, and nothing records whether that calibration saw a load. So nothing shows that an extrapolated row covers the load spike of its model. This applies to every row that is not `measured`: SmolLM2-360M, Phi-4-mini, Qwen3.5-4B and Qwen3.5-9B on WebLLM, and both transformers.js rows. `tests/local-memory-rule.test.ts` states that the 0.8B row is below the rule and the 2B row is above it.
+
+One run loaded a second model beside the 2B model at a window of 16384, and that added about 6700 MB. By the target rule that model was `webllm/Qwen3.5-4B-q4f16_1-MLC`, for which the rule gives 9534 MB. The rows of Phi-4-mini, Qwen3.5-4B and Qwen3.5-9B keep the extrapolated numbers until a person measures them. With those numbers, the two 4B rows need a device that reports 32 GB. The 9B row is no download target in Chrome: it needs a GPU buffer of 6433 MiB, and Chrome 158 states a largest buffer of 4096 MiB.
 
 ### Thinking text
 
@@ -260,7 +277,7 @@ The memory rule is in one file, `scripts/local-memory-rule.ts`. It computes the 
 
 Do not compute the numbers by hand. Run `bun run verify-local-catalogs`. It prints the numbers that the rule expects beside the numbers of the catalog, and flags a difference above 2%. Copy the expected numbers into the row.
 
-One field of a WebLLM row is an exception: `sizeMB`. It holds the size of the weights repository on Hugging Face, which is the download a user pays for. The rule expects 85% of the GPU memory instead, which is far more for every row of today. `vramMB`, `peakMemoryMB` and `kvBytesPerCtxToken` of a WebLLM row follow the rule. The exception is `peakMemoryMB` of a row whose `peakMemoryConfidence` is `measured`: it holds the number that a person measured in a browser.
+One field of a WebLLM row is an exception: `sizeMB`. It holds the size of the weights repository on Hugging Face, which is the download a user pays for. The rule expects 85% of the GPU memory instead, which is far more for every row of today. `vramMB`, `peakMemoryMB` and `kvBytesPerCtxToken` of a WebLLM row follow the rule. The exception is `peakMemoryMB` of a row whose `peakMemoryConfidence` is `measured`: it holds the number that a person measured in a browser. A measured number is the highest sample over the whole run, the load included (see "What `peakMemoryMB` covers").
 
 If a transformers.js row has two builds, write the memory numbers of the larger build.
 
