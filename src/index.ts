@@ -678,16 +678,61 @@ function buildModelAndControl(
     resolveModel: (entry) => resolveModel(ctx.builders, entry, buildCtx),
     ...ctx.clock,
   });
+  const routed = askBuiltInsBeforeEachCall(baseModel, ctx);
   const model =
     ctx.prepare && ctx.prepTarget && ctx.prepMode !== 'off'
-      ? wrapWithPrepTrigger(baseModel, ctx.prepare, ctx.prepTarget, ctx.prepMode, ctx.events)
-      : baseModel;
+      ? wrapWithPrepTrigger(routed, ctx.prepare, ctx.prepTarget, ctx.prepMode, ctx.events)
+      : routed;
   const control = buildControl({
     ctx,
     config,
     raw,
   });
   return { model, control };
+}
+
+/**
+ * `model`, with a question to the built-in engines before each call. A
+ * built-in model can go away after the probe: its engine then refuses the
+ * call and remembers it, and reads its rows as unable to serve. While the
+ * snapshot offers the model (`promptApi`) and the engine reads a row so, the
+ * engine is asked again (`isSupported`) before the call routes. If the model
+ * is back, the call can go to it.
+ *
+ * The cost: no question while the model is ready (the engine asks at the call
+ * itself), one per call while it is away, none when the snapshot says
+ * `false`. A rejected question leaves the engine as it reads, so the call
+ * routes without the model.
+ */
+function askBuiltInsBeforeEachCall(model: LanguageModelV4, ctx: RouterCtx): LanguageModelV4 {
+  const av = ctx.availability;
+  const rows = [...ctx.resolved.registry.byId.values()];
+  const askAgain = async (): Promise<void> => {
+    if (av.promptApi !== true) return;
+    const asks: Promise<unknown>[] = [];
+    for (const engine of ctx.resolved.localEngines.values()) {
+      if (!engine.builtIn) continue;
+      const away = rows.some((e) => e.provider === engine.id && !engine.isEntryAvailable(e, av));
+      if (away)
+        asks.push(
+          Promise.resolve()
+            .then(() => engine.isSupported())
+            .catch(() => false),
+        );
+    }
+    await Promise.all(asks);
+  };
+  return {
+    ...model,
+    doGenerate: async (options) => {
+      await askAgain();
+      return model.doGenerate(options);
+    },
+    doStream: async (options) => {
+      await askAgain();
+      return model.doStream(options);
+    },
+  };
 }
 
 /**
@@ -1046,11 +1091,25 @@ function buildControl(deps: BuildControlDeps): Control {
       return;
     }
     // `recompute` named another model that is no improvement. `current`
-    // keeps its model, and says what is true of that model now.
+    // keeps its model, and says what is true of that model now, unless the
+    // model can neither serve nor load: a built-in model that went away, an
+    // engine whose package failed. A cooldown ends, and that does not, so
+    // `current` moves to what `recompute` named, as its step (4) never names
+    // such a model while another can load. That move is no upgrade.
     const keptEntry = allEntries.find((e) => e.id === prev.id);
-    if (keptEntry !== undefined) current.set(describe(keptEntry, ctx.clock.now()));
+    if (keptEntry === undefined) return;
+    const now = ctx.clock.now();
+    if (!servesAt(keptEntry, now) && !canLoad(keptEntry, availability, resolved.localEngines)) {
+      current.set(next.current);
+      return;
+    }
+    current.set(describe(keptEntry, now));
   };
   health.onChange(refresh);
+  // An attempt can change what an engine answers: a refusal takes its model
+  // away (`isLocalRefusal`), and a built-in model that is back serves again.
+  // Neither marks health, so the ranking is read again after each attempt.
+  events.on('attempt', () => refresh());
   // A new slow mark moves the model behind the others, so the ranking is read again.
   slow.onChange(() => {
     slowModels.set(slowNow());

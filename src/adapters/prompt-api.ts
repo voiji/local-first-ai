@@ -1,6 +1,6 @@
 import type { LanguageModelV4, LanguageModelV4CallOptions } from '@ai-sdk/provider';
 import type { BrowserAIProvider } from '@browser-ai/core';
-import { type BuiltInModelAvailabilityOptions, getBuiltInModelState } from '../dom-glue';
+import { type BuiltInModelAvailabilityOptions, type BuiltInModelState, getBuiltInModelState } from '../dom-glue';
 import { BuiltInModelNotReadyError } from '../errors';
 import type { RegistryEntry } from '../registry';
 import { LOCAL_CATALOGS } from './local-catalogs';
@@ -39,19 +39,8 @@ function availabilityOptionsOf(options: LanguageModelV4CallOptions): BuiltInMode
   };
 }
 
-/**
- * Rejects unless Chrome reports the built-in model `available` now, for the
- * inputs of this call. It asks the question that `@browser-ai/core` asks next
- * (`availabilityOptionsOf`), so the package reaches `LanguageModel.create()`
- * only when every kind of input is `available`. A call asks this after the
- * package loads, so an absent package is named first: building the provider
- * model opens no session, and only its call does.
- */
-async function assertOnDevice(options: LanguageModelV4CallOptions): Promise<void> {
-  const state = await getBuiltInModelState(availabilityOptionsOf(options));
-  if (state.isErr()) throw new BuiltInModelNotReadyError(state.error);
-  if (state.value !== 'available') throw new BuiltInModelNotReadyError(state.value);
-}
+/** What Chrome reported: a state of `LanguageModel.availability()`, or why there was none. */
+type ReportedState = BuiltInModelState | 'unsupported' | 'unknown';
 
 /** What the adapter reads from `@browser-ai/core`, the provider package. */
 export type PromptApiPackage = Pick<typeof import('@browser-ai/core'), 'createBrowserAI'>;
@@ -86,6 +75,48 @@ export function createPromptApiAdapter(importer: () => Promise<PromptApiPackage>
 
   /** One provider for the adapter, made when the first model is built. */
   let provider: BrowserAIProvider | null = null;
+
+  /**
+   * The state of the model for text, as Chrome reported it in the last check
+   * that the router acts on, while that state is not `available`. `null`
+   * before any such check, and from the check that reported `available` on.
+   *
+   * A call that reaches the model and finds it not ready sets it
+   * (`assertOnDevice`). From then on the entry reads as unable to serve
+   * (`canServe`), as the rule of `isLocalRefusal` asks of the engine that
+   * refused. The model is not broken, so the router marks no health, and no
+   * cooldown ends this: only a check that sees `available` does. The router
+   * asks again before each call while the entry reads so (`isSupported`).
+   *
+   * One value for the page, as Chrome's state is. Only a question about text
+   * sets it: a call with an image that Chrome cannot take yet keeps no text
+   * call from the model. The probe's answer goes into the snapshot, so the
+   * probe only clears this and never sets it.
+   */
+  let away: ReportedState | null = null;
+
+  /** Asks Chrome, and returns `null` for `available`, else what it reported. */
+  const ask = async (options: BuiltInModelAvailabilityOptions): Promise<ReportedState | null> => {
+    const state = await getBuiltInModelState(options);
+    if (state.isErr()) return state.error;
+    return state.value === 'available' ? null : state.value;
+  };
+
+  /**
+   * Rejects unless Chrome reports the built-in model `available` now, for the
+   * inputs of this call. It asks the question that `@browser-ai/core` asks
+   * next (`availabilityOptionsOf`), so the package reaches
+   * `LanguageModel.create()` only when every kind of input is `available`. A
+   * call asks this after the package loads, so an absent package is named
+   * first: building the provider model opens no session, and only its call
+   * does. The answer about text is remembered (`away`).
+   */
+  const assertOnDevice = async (options: LanguageModelV4CallOptions): Promise<void> => {
+    const question = availabilityOptionsOf(options);
+    const notReady = await ask(question);
+    if (question.expectedInputs === undefined) away = notReady;
+    if (notReady !== null) throw new BuiltInModelNotReadyError(notReady);
+  };
 
   const providerModel = async (): Promise<LanguageModelV4> => {
     const { createBrowserAI } = await enginePackage.load();
@@ -125,7 +156,13 @@ export function createPromptApiAdapter(importer: () => Promise<PromptApiPackage>
     };
   };
 
-  const canServe = (promptApi: boolean | undefined): boolean => promptApi === true && !enginePackage.refused();
+  /**
+   * The snapshot offers the model, the package did not fail, and no check
+   * since the last `available` found the model away. The memory can only
+   * take the model away: a snapshot that says `false` stays `false`.
+   */
+  const canServe = (promptApi: boolean | undefined): boolean =>
+    promptApi === true && !enginePackage.refused() && away === null;
 
   return {
     id: ENGINE,
@@ -148,14 +185,20 @@ export function createPromptApiAdapter(importer: () => Promise<PromptApiPackage>
      *
      * The router does not start the download. Chrome starts it only from
      * `LanguageModel.create()`, and from a page that has had a user gesture.
-     * The page can do that. A router reads the state once, from the snapshot
-     * it is built with: after the download ends, a new probe and a new router
-     * see the model.
+     * The page can do that. A router built from a snapshot that says `false`
+     * does not ask again: after the download ends, a new probe and a new
+     * router see the model.
+     *
+     * The router also calls this before each call while the engine remembers
+     * that the model went away (`away`). An answer of `available` clears the
+     * memory, so that call can go to the model. Another answer replaces the
+     * remembered state and keeps the model away.
      */
     async isSupported(): Promise<boolean> {
       if (enginePackage.refused()) return false;
-      const state = await getBuiltInModelState();
-      return state.isOk() && state.value === 'available';
+      const notReady = await ask({});
+      if (notReady === null || away !== null) away = notReady;
+      return notReady === null;
     },
     /**
      * Built-in engines have no per-model cache concept — Chrome ships the
