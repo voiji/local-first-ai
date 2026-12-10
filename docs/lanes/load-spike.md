@@ -84,6 +84,7 @@ These are reported, not changed:
 - Whether the extrapolated rows cover a load spike. -> dismissed: owed under ## Board changes owed (docs/lanes/load-spike.md)
 - The stale text of board row `ai-router-fvt` (4324 against 5593). -> dismissed: owed under ## Board changes owed (docs/lanes/load-spike.md)
 - The close of board row `ai-router-4em`. -> dismissed: owed under ## Board changes owed (docs/lanes/load-spike.md)
+- The stale pair sum of board row `ai-router-05f` (13858 MB). -> dismissed: owed under ## Board changes owed (docs/lanes/load-spike.md)
 
 ## Board changes owed
 
@@ -91,6 +92,7 @@ This lane writes no board row.
 
 - `ai-router-4em`: close it at the merge. The owner decided that `peakMemoryMB` covers the load spike, and the 2B row holds 5935.
 - `ai-router-fvt`: update its text. "Qwen3.5-2B is measured (4324 MB against 5593 from the rule)" becomes "Qwen3.5-2B is measured (5935 MB, its load spike, against 5593 from the rule)". Add one sentence: "The rule has no term for a load spike, so nothing shows that an extrapolated row covers the load of its model."
+- `ai-router-05f`: update its text. "At a budget of 13858 MB or more" becomes "At a budget of 15469 MB or more". The new sum is 5935 + 9534.
 - New row, proposed:
   - What: the `peakMemoryMB` of `webllm/Qwen3.5-4B-q4f16_1-MLC` (9534) comes from a rule with no term for a load spike. The one measured comparison has the 2B load spike at 5935 MB, 6% above the rule (5593). The other extrapolated rows (Phi-4-mini, Qwen3.5-9B, SmolLM2-360M and the two transformers.js rows) stay under `ai-router-fvt`, which already holds the extrapolated numbers.
   - Default on silence: the extrapolated numbers stay.

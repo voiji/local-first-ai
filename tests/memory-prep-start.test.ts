@@ -86,9 +86,9 @@ async function firstCallThenPrep(tabBudgetMB: number) {
 
 describe('the start of a preparation asks the memory gate with the loaded models', () => {
   it('6144 MB: 0.8B (0.30) ranks below the cached 2B (0.55), so it is no target, and nothing more loads', async () => {
-    // Before targets had to win, 0.8B was the target here, and the start gate
-    // deferred it for memory (it does not fit the 209 MB that 2B leaves). No
-    // model that ranks above 2B fits 6144 MB, so no preparation starts at all.
+    // 0.8B ranks below 2B, so it is no target. It also does not fit the 209 MB
+    // that 2B leaves. No model that ranks above 2B fits 6144 MB, so no
+    // preparation starts at all.
     const { loads, deferred } = await firstCallThenPrep(6144);
     expect(loads).toEqual([Q2]);
     expect(deferred).toEqual([]);
