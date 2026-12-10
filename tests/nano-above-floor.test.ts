@@ -154,7 +154,7 @@ describe('the snapshot says the model is available, and Chrome no longer has it'
   });
   const call: LanguageModelV4CallOptions = { prompt: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }] };
 
-  it('the call fails on the built-in model, the cloud answers, and the built-in model is tried again after 30 s', async () => {
+  it('the warm-up fails on the built-in model, the cloud answers, and the built-in model is tried again after 30 s', async () => {
     const endpoint = anthropicEndpoint();
     const clock = createFakeClock(1_000_000);
     const r = aiRouter(
