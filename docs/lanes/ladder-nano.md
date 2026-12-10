@@ -387,7 +387,7 @@ Fixes 4, 3 and 6 changed no existing assertion. New files: `tests/built-in-goes-
 - `bun test --randomize` three times (seeds 2224520812, 2721566451, 1736259180): 1894 pass, 0 fail each time, before the test of fix 3 was added.
 - `playwright/tests/prompt-api-states.pwtest.ts` alone, under the lease, on port 3224: 8 passed.
 - Two filtered mutation runs (`bun run mutation --mutate` with files and line ranges).
-  1. At `26a2f43`, on `src/adapters/prompt-api.ts` whole and the changed lines of `src/adapters/local-catalogs.ts`, `src/dom-glue/index.ts`, `src/index.ts` and `src/probes/device.ts`: 261 mutants, 233 killed, 28 survived. Six survivors showed weak tests, and three came from a line that stored a value nobody read. Commit `85bee29` adds tests, and `433e162` simplifies that line (`isSupported` now only clears the memory).
+  1. At `26a2f43`, on `src/adapters/prompt-api.ts` whole and the changed lines of `src/adapters/local-catalogs.ts`, `src/dom-glue/index.ts`, `src/index.ts` and `src/probes/device.ts`: 261 mutants, 233 killed, 28 survived. Five survivors showed weak tests, and three came from a line that stored a value nobody read. Commit `85bee29` adds tests, and `433e162` simplifies that line (`isSupported` now only clears the memory).
   2. At `433e162`, on the lines of those survivors: 87 mutants, 80 killed, 7 survived. `src/adapters/prompt-api.ts` scored 100% on its lines.
 
   Every survivor that remains, with its reason:
