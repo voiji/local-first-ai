@@ -83,7 +83,13 @@ Proof that commit 2 changes only the name: map `local-first-ai` back to `ai-rout
 
 ## Gates
 
-The gate run happens after this report is committed. The lane's final message gives its rows.
+`E2E_PORT=3247 bun run gates` at `86501be` exited 1 after 17 s. The gate set stops at its first failing row. It ran 20 of 24 rows:
+
+- 15 ok: dedupe-check, biome-check, slop-check, no-cast, ci-skips, e2e-discovery, e2e-freshness, hook-receipts, board-sync, parked-items, review-undone, lane-pending, type-laundering, baseline-commits and temp-dirs.
+- 4 skip, because each has nothing to hold: red-arms, breakpoints, mirrors and test-clones.
+- 1 FAIL: mutation-score. The baseline is from `a22aa49`, and 14 files in the mutation scope changed since then. The rename adds files to that list, but the row was stale before this lane (lane nano-warm, "Board changes owed"). The brief says not to run the full mutation run.
+
+The gate set did not reach type-check, test, build and bundlers. `bun run ci` at `66e79a1` ran the same four checks and passed. Commit 4 changes only this report. No stamp was written, so a push from the lane is refused until mutation-score passes.
 
 ## Deviations from the brief
 
