@@ -205,20 +205,32 @@ describe('a Chrome page with Gemini Nano and a cloud key: the warm-up', () => {
     expect(result.text).toBe('from the built-in model');
   });
 
-  it('a failed warm-up is reported as a final prep-error, and the next call tries the built-in model again', async () => {
+  it('a failed warm-up is a final prep-error, fires no upgrade, and the cloud answers until the cooldown ends', async () => {
+    const clock = createFakeClock(1_000_000);
     const stub = slowFirstSession();
-    const page = await chromePage();
+    const page = await chromePage({ clock });
     await settle();
     stub.fail(new Error('the GPU process crashed'));
     await settle();
     expect(page.prepErrors.map((e) => [e.id, e.final])).toEqual([[NANO, true]]);
-    // The model is no longer cold: the router counts it as it did before the
-    // warm-up existed, and `current` says that the next call goes to it.
-    expect(page.r.control.current.get()).toMatchObject({ id: NANO, degraded: false });
-    expect(page.upgrades).toEqual([`${SONNET} -> ${NANO}`]);
+    // A failure that is not a refusal marks the health of the model, as a
+    // failed preparation does. So `current` stays on the cloud, and no
+    // `upgrade` says that a model which just failed is ready.
+    expect(page.upgrades).toEqual([]);
+    expect(page.r.control.current.get().id).toBe(SONNET);
+    expect((await generate(page)).tried).toEqual([SONNET]);
+    await clock.advance(29_999);
+    expect((await generate(page)).tried).toEqual([SONNET]);
+    expect(page.upgrades).toEqual([]);
+    // The cooldown ends after 30 000 ms, not at it. Its end alone moves
+    // nothing. The next call tries the built-in model again, and when it
+    // answers, `current` moves and `upgrade` fires.
+    await clock.advance(2);
+    expect(page.r.control.current.get().id).toBe(SONNET);
     const next = await generate(page);
     expect(next.tried).toEqual([NANO]);
     expect(next.text).toBe('from the built-in model');
+    expect(page.upgrades).toEqual([`${SONNET} -> ${NANO}`]);
   });
 });
 
@@ -454,6 +466,9 @@ describe('a built-in model that is away during the warm-up', () => {
     expect(page.r.control.current.get().id).toBe(SONNET);
     expect((await generate(page)).tried).toEqual([SONNET]);
 
+    // No time passes. A refusal marks no health, so the model serves as soon
+    // as Chrome reports it available. With a health mark, the cloud would
+    // answer for 30 s.
     state = 'available';
     const back = await generate(page);
     expect(back.tried).toEqual([NANO]);

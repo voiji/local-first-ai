@@ -174,7 +174,12 @@ describe('the snapshot says the model is available, and Chrome no longer has it'
       return [...starts];
     };
 
-    expect(await attemptsOf()).toEqual([NANO, 'anthropic/claude-sonnet-5-5']);
+    // The warm-up of the built-in model is the first attempt on it now
+    // (docs/lanes/nano-warm.md, round 4). It fails with the same error, and a
+    // failure that is not a refusal marks the model for the cooldown, as a
+    // failed preparation does. So the oracle moves by one call: call 1 goes to
+    // the cloud, and the first call after 30 s tries the built-in model.
+    expect(await attemptsOf()).toEqual(['anthropic/claude-sonnet-5-5']);
     await clock.advance(29_999);
     expect(await attemptsOf()).toEqual(['anthropic/claude-sonnet-5-5']);
     // The cooldown ends after 30 000 ms, not at it.

@@ -684,6 +684,7 @@ export function aiRouter(input: Config, opts: AiRouterOptions = {}): { model: La
     rootScore,
     (e) => resolveModel(builders, e, prepBuildCtx),
     events,
+    health,
     clock,
   );
 
@@ -792,11 +793,12 @@ function askBuiltInsBeforeEachCall(model: LanguageModelV4, ctx: RouterCtx): Lang
  * router pinned to another model: it never calls this one.
  *
  * A warm-up that fails fires `prep-error` (`final: true`, it is not tried
- * again). The model is then no longer cold, and the router counts it as it
- * did before the warm-up existed: a refusal (`isLocalRefusal`) takes the
- * model away until Chrome reports it `available` again
- * (`askBuiltInsBeforeEachCall`), and another failure leaves the next call to
- * try it.
+ * again), and the model is no longer cold. The failure follows the rule of a
+ * failed preparation. A refusal (`isLocalRefusal`) marks no health: it takes
+ * the model away until Chrome reports it `available` again
+ * (`askBuiltInsBeforeEachCall`). Another failure marks the health of the
+ * model before the controls read the ranking again, so the cloud answers
+ * until the cooldown ends, and no `upgrade` fires at the failure.
  *
  * A warm-up that still runs after `WARM_UP_LIMIT_MS` fires `prep-slow`, once,
  * as a preparation that loads too long does. It is not stopped, and the model
@@ -840,6 +842,7 @@ function startWarmUp(
   score: ScoreFn,
   modelFor: (entry: RegistryEntry) => LanguageModelV4,
   events: EventEmitter,
+  health: Health,
   clock: Pick<RouterDeps, 'now' | 'setTimer'>,
 ): WarmUp | undefined {
   const eligible = filterEligible(NO_CAPS, config, [...resolved.registry.byId.values()], score);
@@ -869,7 +872,11 @@ function startWarmUp(
       for (const listener of listeners) listener();
     };
     void load(entry.id, new AbortController().signal, () => undefined).then(end, (err: unknown) => {
-      events.emitPrepError({ id: entry.id, error: classifyError(err), final: true });
+      const classified = classifyError(err);
+      // The rule of a failed preparation. The mark comes before `end`, so
+      // the controls read a model in its cooldown and fire no `upgrade`.
+      if (!isLocalRefusal(classified.cause)) health.mark(entry.id, classified.kind, clock.now());
+      events.emitPrepError({ id: entry.id, error: classified, final: true });
       end();
     });
   });
