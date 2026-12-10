@@ -315,3 +315,116 @@ No board row was written.
 - New row: the token estimate of the window check is loose for Chinese, Japanese and Korean. Default: four characters per token. Condition: a test in which a Japanese prompt of 3000 characters skips the Nano row.
 - New row: Chromium browsers other than Edge get 0.67. Default: 0.67. Condition: `human`.
 - New row: on a device where Nano answers, calls that Nano cannot take (tools, a prompt above 4000 tokens) have no local model. Default: the cloud takes them. Condition: `human` (the owner decides whether the preparation ranks with the capabilities of recent calls, or keeps the rule of fix 3).
+
+## Review fixes
+
+An independent review of this lane found six problems. The work was done on 2026-12-10, on branch `lane/ladder-nano`, from `008e29d`, in commits `a758e71` to the last commit of this section. Each fix of source code has a test commit and then a source commit. The test commit fails without the source commit, except fix 3, which pins a behavior that the owner decided to keep.
+
+### Seam-scan surprises
+
+- `control.current` is read again only on a health change, a slow mark or a preparation event (`refresh` in `src/index.ts`). A refusal marks no health, so after a refused call nothing read the ranking again.
+- `refresh` keeps the current model unless the new pick outranks it (`moveToward`). The ranking reads `availability.promptApi` from the snapshot (`src/pipeline/ranking.ts:169`, outside the file list). So while the snapshot said `true`, the built-in row stayed tier 0, and `current` kept its name with `degraded: true` even when the engine read the row as unable to serve.
+- `canLoadEntry` and `isEntryAvailable` are synchronous, and `src/adapters/types.ts` is outside the file list. So no new engine method could carry an asynchronous check. The router reuses `isSupported()`, which every engine has.
+- The engine of `ai-router/prompt-api` is one object for the page. About 30 test files use it, and bun shares modules across test files. Once the engine remembers a state, that memory crosses test files. The availability tests now build an engine per case.
+- `@browser-ai/core` builds a new model for each call, and each model asks `availability()` itself before it opens its session. So a call that reaches the built-in model asks Chrome twice: once in the engine (`assertOnDevice`) and once in the package.
+- The package refuses a file that is not an image or audio, and a file in an assistant message, before it asks Chrome (`convertToBrowserAIMessages`). For those calls only the engine asks.
+- A file part of `@ai-sdk/provider` 4 holds tagged data (`{ type: 'data', data }`). The package rejects a bare `Uint8Array` or string.
+- The Chromium of Playwright lists no Google Chrome brand. So every Chrome case of `playwright/tests/prompt-api-states.pwtest.ts` puts that brand into the list.
+
+### How the engine sees the model come back
+
+The engine remembers the last state that Chrome reported for text, while that state is not `available` (`away` in `src/adapters/prompt-api.ts`). A call that reaches the model sets it. While it is set, `canLoadEntry` and `isEntryAvailable` answer `false`. Before each call, while the snapshot says `promptApi: true` and the engine reads its row as unable to serve, the router calls `isSupported()` (`askBuiltInsBeforeEachCall` in `src/index.ts`). An answer of `available` clears the memory, so that call can go to the model.
+
+The cost, as `tests/built-in-goes-away.test.ts` counts it:
+
+- While the model is ready: no question before the call. The engine asks once at the call, and the package asks once more before it opens the session. That is as before.
+- While the model is away: one question per call, before the call routes.
+- When the snapshot says `false`: no question. The memory can only take the model away, so a router built while the model was `downloadable` never sees it. That is the board row of the first round.
+
+The alternative was a check in the background, started from `canLoadEntry`. It needs no change in `src/index.ts`, but the call after the model comes back still goes elsewhere, and the number of questions per call depends on how often the ranking is read.
+
+### The fixes
+
+1. A built-in model that stops being ready. One call tries it and fails over at once. From then on the calls do not try it. `control` reads the ranking again after every attempt (`events.on('attempt', ...)` in `buildControl`). `refresh` now moves `current` off a model that can neither serve nor load, with no `upgrade` event. The call after Chrome reports `available` goes to the model, and `upgrade` fires from the cloud model to it. A pinned control keeps naming its pin, marked `degraded`, because a pin names its model by contract. Only a question about text sets the memory, so a pinned call with an image that Chrome cannot take yet does not take the model away from text calls. Commits `12060ae`, `928288b`, and the comment of the error class in `c8e2370`.
+   - The background download: a router whose model goes away starts no download. `pickPrepTargets` runs once, when the router is built. With the model `available` then, no WebLLM target ranks above it, so the list is empty. A scratch run with a Chrome snapshot, Nano `available` at the probe and `downloadable` after it, two calls and `control.warm()`, loaded nothing at budgets of 8192 MB and 16384 MB. `control.current` was `anthropic/claude-sonnet-5-5` both times. That page uses the cloud until the model comes back. No second preparation pass was built.
+2. The docs. `docs/LADDER.md` no longer says that the background download runs where Nano answers. It names the calls that Nano does not take (tools, images or audio, prompts above 4000 tokens). The 30-second skip is gone from `README.md` and `docs/LADDER.md`, and both describe fix 1. `README.md` also said, under "See the local path now", that the router still downloads the other model where Chrome has its built-in model. That was wrong since fix 3 of the first round, and it is fixed. Commit `26a2f43`.
+3. A local-only page and a prompt above the window of Nano. `tests/context-window.test.ts` pins the owner's decision: on a Chrome page with Nano `available` and WebLLM, a prompt of 5000 tokens skips Nano and builds `webllm/Qwen3.5-2B-q4f16_1-MLC` inside the call, and a prompt of 4000 tokens goes to Nano. The test passed when it was written, because the behavior is kept. `docs/LADDER.md` and `README.md` state it. Commit `76c8253`.
+4. The call-time check asks with the options of the call. `availabilityOptionsOf` in `src/adapters/prompt-api.ts` builds what the package builds: `expectedInputs` from the image and audio files of the user messages, in the order of first use, and `temperature` and `topK` when the call sets them. A test records the options of both `availability()` calls of one call and holds them equal. With a stub that reports text `available` and images `downloadable`, a pinned call and a pinned stream with an image fail at once with `BuiltInModelNotReadyError` (`downloadable`), and `create()` is not called. `getBuiltInModelState` takes the options (`src/dom-glue/index.ts`). Commits `33c4537`, `26695c3`.
+5. 0.67 for Google Chrome only. The catalog row now holds 0.4, and `PROMPT_API_CHROME_ROW` holds 0.67. `promptApiRowFor` returns the Chrome row only for `browserBrand: 'chrome'`. So a path that does not ask the brand cannot give 0.67. The probe reads the brand list of `navigator.userAgentData` through a new accessor (`getUserAgentBrands`). If the browser has a list, the list decides, also when it does not name Google Chrome. Only without a list does the user agent decide (`classifyBrowserBrand`). `BrowserBrand` is now `'chrome'` only. `'edge'` is gone, because no reader needs it. Commits `ac65f75`, `779d869`.
+6. The misnamed test now builds what its name says: a probe with no global (the test checks that it says `false`), then a snapshot `{ ...probed, promptApi: true }` with no pin. With the probed snapshot put back, the test fails. Commit `a758e71`.
+
+### What the user agent fallback can and cannot tell apart
+
+The fallback reads Google Chrome from a `Chrome/` token of its own, with no token of another browser: `Edg`, `EdgA`, `EdgiOS`, `OPR`, `OPT`, `SamsungBrowser`, `YaBrowser`, `UCBrowser`, `Vivaldi`, `Brave`, `Chromium` or `CriOS`. `HeadlessChrome/` is not a token of its own, so headless Chrome does not read as Chrome.
+
+- It can tell apart: Edge, Opera, Samsung Internet, Yandex, UC Browser, a Chromium build that writes `Chromium/`, Chrome on iOS, and every browser without `Chrome/`.
+- It cannot tell apart: Brave, current Vivaldi, and many Chromium builds, because they send the user agent of Chrome unchanged. Without a brand list, they read as Chrome and get 0.67.
+
+Chromium browsers have the brand list in a secure context (HTTPS or `localhost`). Whether the Prompt API exists outside a secure context was not checked. If it does not, the fallback decides only for a browser without a brand list, which is a browser without the Prompt API.
+
+### Changed test assertions
+
+Fix 5:
+
+- `tests/device-probe-env.test.ts`: two whole-object probe cases with the user agent of Chrome now expect `browserBrand: 'chrome'`. The describe "classifyBrowserBrand: Edge is told apart from Chrome" is replaced: Edge read `'edge'` and now reads nothing, and Chrome read nothing and now reads `'chrome'`. In "probeDevice carries the browser brand", the Edge case read `'edge'` and now has no field, and the Chrome case had no field and now reads `'chrome'`.
+- The test file of the Edge row (`edge-built-in`) is now `tests/built-in-row-per-browser.test.ts`. `promptApiRowFor(undefined)` was 0.67 and is 0.4. The row of `'edge'` is now the row of `'chrome'`, at 0.67. The router with no brand had Nano first at 0.67, and now the cloud answers. The cases that built an Edge snapshot now build one with no brand, and their assertions are unchanged.
+- `tests/nano-above-floor.test.ts`: `chromeWithNano` names the brand `'chrome'`. The Edge case now builds a snapshot with no brand. No assertion changed.
+- `tests/context-window.test.ts`: the Chrome snapshot names the brand. No assertion changed.
+- `tests/ladder.test.ts`: the catalog row was 0.67, at or above the floor, and is 0.4, below it. The 0.67, the floor check and the `qualityRef` are now asserted on `promptApiRowFor('chrome')`. The text of the `qualityRef` changed.
+- `tests/quality-source.test.ts`: the same move of the `qualityRef`.
+- `tests/prompt-api-availability.test.ts`: the case "the built-in model is the first candidate" now puts a Google Chrome brand list on `navigator`. Its assertions are unchanged.
+- `playwright/tests/prompt-api-states.pwtest.ts`: the Chrome cases put a Google Chrome brand list into the page. In the Chrome `available` case, `browserBrand` was `null` and is `'chrome'`. In the Edge case with a cloud key, `browserBrand` was `'edge'` and is `null`, and a new assertion says that the row is not a candidate. Two new cases: Brave, and the Chromium of Playwright with its own list.
+
+Fix 1:
+
+- `tests/prompt-api-availability.test.ts`: every case that probes or builds a router uses an engine of its own (7 places). No assertion changed.
+
+Fixes 4, 3 and 6 changed no existing assertion. New files: `tests/built-in-goes-away.test.ts` (10 cases) and `tests/built-in-row-per-browser.test.ts` (the rename).
+
+### Verification
+
+- `bun run ci` at `433e162`: exit 0. Lint checked 258 files with no error, both typechecks exit 0, tests 1899 pass and 0 fail across 96 files, and the build succeeded. At `008e29d` the tests were 1871 pass and 0 fail.
+- `bun test --randomize` three times (seeds 2224520812, 2721566451, 1736259180): 1894 pass, 0 fail each time, before the test of fix 3 was added.
+- `playwright/tests/prompt-api-states.pwtest.ts` alone, under the lease, on port 3224: 8 passed.
+- Two filtered mutation runs (`bun run mutation --mutate` with files and line ranges).
+  1. At `26a2f43`, on `src/adapters/prompt-api.ts` whole and the changed lines of `src/adapters/local-catalogs.ts`, `src/dom-glue/index.ts`, `src/index.ts` and `src/probes/device.ts`: 261 mutants, 233 killed, 28 survived. Six survivors showed weak tests, and three came from a line that stored a value nobody read. Commit `85bee29` adds tests, and `433e162` simplifies that line (`isSupported` now only clears the memory).
+  2. At `433e162`, on the lines of those survivors: 87 mutants, 80 killed, 7 survived. `src/adapters/prompt-api.ts` scored 100% on its lines.
+
+  Every survivor that remains, with its reason:
+
+  - `src/dom-glue/index.ts` (`getUserAgentBrands`), the `typeof navigator === 'undefined'` check (3 mutants), and the same check of `getBuiltInModelState` (3): bun always has a `navigator`, so no test reaches the branch. Without a `navigator` the next read fails as well and gives the same error. The checks stay because the dom-glue rules ask every accessor for them.
+  - `src/index.ts` (`askBuiltInsBeforeEachCall`), `asks` starting with a string in place of an empty list: `Promise.all` resolves a string at once, and nothing reads the result. Equivalent.
+  - The same function, `e.provider === engine.id` made `true`: the Prompt API engine answers `isEntryAvailable` from the snapshot and its memory and does not read the entry, so any row gives the same answer. Equivalent for the one built-in engine.
+  - The same function, `.catch(() => false)` made `() => undefined` or `() => true` (2): nothing reads the value. The catch itself is needed, and a rejection of `isSupported()` cannot happen with the shipped engine, so no test reaches it.
+  - `src/index.ts` (`refresh`), `if (keptEntry === undefined) return;` made `false`: `prev.id` always comes from `allEntries`, so the branch cannot run.
+  - `src/index.ts`, `health.onChange(refresh)` removed. The line is older than this work. It now has no visible effect, because every health mark is followed by an `'attempt'` event (`src/router.ts`) or by a preparation status that also calls `refresh`. It stays, so that a health change from another path still reads the ranking again.
+  - `src/index.ts`, the condition of the preparation trigger (`ctx.prepare && ctx.prepTarget && ctx.prepMode !== 'off'`, 3 mutants). The line is older than this work, and only its model changed. `prepare` is built only when `prepMode` is not `'off'` and a target exists, so the condition reduces to `ctx.prepare`.
+  - `src/adapters/prompt-api.ts`: `languageModel('text')` to `''`, the two `assertImported()` calls removed, and the message of the unknown-suffix error emptied (4). The lines are older than this work. "Fixes before the merge" gives the reasons.
+  - `src/probes/device.ts`, `if (memoryGB === undefined)` in `readTabBudgetMB`: the line is older than this work and is not changed. It was inside the line range of run 1.
+- SWEEP
+- No real Chrome with Gemini Nano, and no real Edge, Brave or Vivaldi, ran in this work. The browser cases use a stub `LanguageModel` and a stub brand list.
+
+### Needs a human
+
+- `control` now reads the ranking after every attempt. Before, only a health change, a slow mark or a preparation event did. So a model that became ready by another path, for example a model cached by another tab, can now take over at the next attempt, with an `upgrade` event. No existing test moved. Default on silence: as now. Cost: an `upgrade` event at a time a page did not see one before.
+- `refresh` now moves `current` off any model that can neither serve nor load. That covers a WebLLM or transformers.js engine whose package failed, not only the built-in model. Before, `current` kept such a model with `degraded: true`. Default on silence: as now. Cost: a page that reads `current.id` to show the model sees the next model, not the broken one.
+- A router whose built-in model goes away starts no background download. Default on silence: the cloud answers until the model comes back. Cost: such a page uses the cloud for that time. With no cloud provider, calls that only the built-in model can take fail.
+- Without a brand list, Brave, Vivaldi and many Chromium builds read as Chrome and get 0.67. Default on silence: as now. Cost: if such a browser has the Prompt API with a weaker model and no brand list, its users with a cloud key get weaker answers than the cloud gives.
+- A built-in model that comes back fires `upgrade` from the cloud model to it. The event was for a finished preparation only. Default on silence: as now. Cost: a page that shows a message on `upgrade` shows it again each time the model comes back.
+
+### Left undone
+
+- A router built from a snapshot that says `promptApi: false` never sees the built-in model become available. -> dismissed: owed under ## Board changes owed (docs/lanes/ladder-nano.md)
+- A router whose built-in model goes away starts no background download. -> dismissed: owed under ## Board changes owed (docs/lanes/ladder-nano.md)
+- Without a brand list, Brave and Vivaldi read as Google Chrome. -> dismissed: owed under ## Board changes owed (docs/lanes/ladder-nano.md)
+- Chromium browsers other than Edge got 0.67. -> fixed: src/adapters/local-catalogs.ts "return brand === 'chrome' ? PROMPT_API_CHROME_ROW : PROMPT_API_ROW;"
+- A built-in model that goes away was tried on every call. -> fixed: src/adapters/prompt-api.ts "promptApi === true && !enginePackage.refused() && away === null"
+
+### Board changes owed
+
+No board row was written.
+
+- The row of the first round "a built router never sees the built-in model become available" changes its text: a router now sees the model come back after it went away, but a router built from a snapshot that says `false` still does not. Default: probe again and build a new router. Condition: `human`.
+- The row of the first round "Chromium browsers other than Edge get 0.67" is no longer owed. Fix 5 closes it.
+- New row: a router whose built-in model goes away starts no background download. Default: the cloud answers until the model comes back. Condition: a test in which a Chrome page of 16 GB, whose Nano goes away after the probe, loads `webllm/Qwen3.5-2B-q4f16_1-MLC` with `control.warm()`.
+- New row: without a brand list, Brave, Vivaldi and many Chromium builds read as Google Chrome. Default: 0.67 for them. Condition: `human` (the owner decides whether a browser without a brand list gets 0.4).
