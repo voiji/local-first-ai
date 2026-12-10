@@ -50,7 +50,7 @@ Proof that commit 2 changes only the name: map `local-first-ai` back to `ai-rout
 
 ## Unclear sites, left as they are
 
-- The factory `aiRouter()`, the type `AiRouterOptions`, the constants `AI_ROUTER_OPTION_*` in `src/index.ts`, and the page globals `window.aiRouter` and `window.__aiRouterError` of the fixture. The brief names the package string. The factory name is public API, and a new name for it is the owner's decision. The CHANGELOG entry says that the factory keeps its name.
+- In part 1, the factory, its options type, the option-key constants and the page globals of the fixture kept their old names. The name of the factory was the owner's decision. The owner decided it, and part 2 renamed them (see "Part 2: the factory is `createRouter()`").
 - `docs/specs/` (12 lines in four dated files). They are dated design specs and plans, so they read as records of their time. If the owner counts them as maintained docs, the same replace rule applies to them.
 - `scripts/handover/runs-2026-12-10.jsonl` and `scripts/handover/runs-nano-warm-2026-12-10.jsonl` (6 lines). They are recorded console output of real runs (`AI SDK Warning (ai-router / router)`). A changed record shows output that no run gave.
 - The consumer `~/my-dev/apps/domain-finder/domain-checker` is outside the lane. It depends on this package through `file:../../smart-llm`. If it imports `'ai-router'`, it breaks when this lane merges, until its imports and its dependency key say `local-first-ai`. I did not open or change it.
@@ -97,14 +97,75 @@ The gate set did not reach type-check, test, build and bundlers. `bun run ci` at
 - `.drift-referents.json` keeps the old bundle path and adds the new one, because the frozen lane reports name the old path.
 - The test lock names `ai-router-test:*` changed, although they have the shape of a bd id. No bd id is `ai-router-test`.
 
+## Part 2: the factory is `createRouter()`
+
+Work done on 2026-12-10, on the same branch, from `1155f55`. Tracer tier.
+
+### The owner's decision (2026-12-10)
+
+The public factory `aiRouter()` becomes `createRouter()`, and `AiRouterOptions` becomes `RouterOptions`. No version was published, so no alias keeps an old name.
+
+### Seam scan
+
+- `src/router.ts` already exported an internal `createRouter(deps: RouterDeps)`. `src/index.ts` and 19 test files and helpers called it, and `docs/ENGINES.md:608` named it. It is not part of the public surface. Commit 1 renames it to `createRoutingModel`, before the public factory takes the name.
+- Before the rename, no file held `RouterOptions` (other than inside `AiRouterOptions`), `RouterModule`, `ROUTER_OPTION_`, `__routerError` or `createRoutingModel`. So no new name collides with an old one.
+- The old names occur as six tokens only: `aiRouter`, `AiRouterOptions`, `__aiRouterError`, `AiRouterModule`, `AI_ROUTER_OPTION_KEYS` and `AI_ROUTER_OPTION_ENTRIES`. One replace rule by word boundary covers them.
+- `tests/examples-model-ids.test.ts:126` has `aiRouter(` in the input of an assertion. Its usage rule matches `pin:`, not the name of the factory. So the renamed input gives the same result.
+- `window.aiRouter` of the fixture holds the module of the bundle, not the factory. The brief names `window.createRouter`, so the cases read `const mod = window.createRouter` and call `mod.createRouter(...)`. See "Unclear sites of part 2".
+
+### What changed
+
+1. `c664a6c` rename: the internal `createRouter` of `src/router.ts` is `createRoutingModel`. 21 files. `bun run typecheck` passed, `bun test` gave 2021 pass and 0 fail, and `bun run lint` passed before the commit.
+2. `5797dc2` rename: the factory `aiRouter()` is `createRouter()`, its options type `RouterOptions`. It also renames `AiRouterModule` to `RouterModule`, `AI_ROUTER_OPTION_*` to `ROUTER_OPTION_*`, `window.aiRouter` to `window.createRouter` and `window.__aiRouterError` to `window.__routerError`. It changes `src/`, `tests/`, `playwright/`, `examples/` and `scripts/` (`clean-install-test.sh`, `handover/page.ts`, `measure/nano-eval.ts`, `measure/page-entry.ts`). 73 files.
+3. `2bfa633` docs: `README.md`, `CHANGELOG.md`, `docs/DESIGN.md`, `docs/DEPLOYMENT.md`, `docs/ENGINES.md`, `docs/LADDER.md` and `docs/ANTIPATTERNS.md`. The CHANGELOG entry of part 1 said that the factory keeps its name. It now says that `aiRouter()` is now `createRouter()` and `AiRouterOptions` is now `RouterOptions`, with no alias. 7 files.
+4. Later commits change only this report.
+
+Proof that commit 2 changes only the names: I copied the 73 files at `c664a6c` and at `5797dc2`. I mapped the new names back to the old names in the `5797dc2` copies, and I formatted both copies with biome. Then `diff -r` showed differences in 10 files, and no others:
+
+- In 7 files, biome sorted the imports again, because `createRouter` sorts after other names where `aiRouter` sorted first.
+- In 5 files, the longer name pushed a line over the width, and biome wrapped it. With the whitespace and the commas removed, the characters of each of these 5 files are the same before and after.
+
+Two files have both kinds. No test assertion changed unless it contained a renamed name. `describe` and `it` titles that named `aiRouter` now name `createRouter`.
+
+### Unclear sites of part 2
+
+- `window.createRouter` holds the whole module, so the cases read `window.createRouter.createRouter`, through `mod`. The brief names this global, so I followed it. A name such as `window.localFirstAi` reads better. The choice touches only the fixture, `playwright/tests/window.d.ts` and `scripts/measure/nano-eval.ts`.
+- In `playwright/serve.ts`, the local constant that holds the module also became `createRouter`.
+- `docs/ENGINES.md` is a lane plan that part 1 counted as maintained. Its record lines now use the new names too, for example "Removed: ... `RouterOptions.internals.localBuilders`". Line 608 names `createRoutingModel`, the internal function that the test files of that list call.
+- `docs/board.jsonl` has three rows that name `aiRouter`: `ai-router-0yv`, `ai-router-6u7` and `ai-router-amy`. The file is the snapshot of `bd`, and the `board-sync` gate compares the two. The brief says not to write `bd`, so the rows are owed below.
+
+### Remaining hits of part 2
+
+`grep -rIn "aiRouter\|AiRouter\|AI_ROUTER"` at `2bfa633`, before this section:
+
+| Place | Lines | Files |
+|---|---|---|
+| Maintained files: `CHANGELOG.md:18`, the sentence that names the old names, as the brief asks | 1 | 1 |
+| `docs/board.jsonl` (bd snapshot, owed below) | 3 | 1 |
+| `docs/lanes/*.md` (frozen lane reports, with 3 lines of this report) | 86 | 22 |
+| `docs/specs/` (`2026-12-04-curated-ladder-plan.md:93`) | 1 | 1 |
+| `docs/reviews/` | 0 | 0 |
+| `.archive/` | 0 | 0 |
+| `scripts/handover/*.jsonl` | 0 | 0 |
+
+This section adds its own lines to the `docs/lanes/` count, because it names the old names.
+
+### Verification of part 2
+
+- `bun run ci` at `2bfa633`: exit 0. Lint checked 270 files with no fix. `tsgo` and `tsgo` of `examples/` passed. The tests gave 2021 pass and 0 fail across 100 files. The build passed. `check:bundlers` gave 6 `ok` rows: plain esbuild, esbuild `--splitting` and `vite build` each passed and took `local-first-ai` from `dist/` (6 files). After the build, `dist/index.d.ts` names `createRouter` 7 times, and no file of `dist/` names an old name.
+- `bash scripts/clean-install-test.sh` at `2bfa633`: exit 0. It packed `local-first-ai-1.0.0.tgz` and bundled `app.js`, `app-registry.js` and `app-svelte.js` with bun and esbuild. `app.js` imports `createRouter`. The bundle of `local-first-ai/webllm` with no WebLLM package failed as it must. It found 9 `.d.ts` files with no engine import, and printed `named failure: local-first-ai: local engine 'webllm' cannot run, ...`.
+- `E2E_PORT=3247 bash scripts/e2e-full.sh` at `2bfa633`: 15 passed, 0 failed, 8 skipped. The baseline allows 0 failed. The passed cases include "createRouter() constructs in browser with every local engine passed" and "createRouter() in the browser refuses the old local: true by name". Every passed case waits on `window.createRouter` or `window.__routerError`. The 8 skipped cases are the same as in part 1: 7 need `LOCAL_MODEL=1` and 1 needs `DOGFOOD=1`.
+- Not run: the renamed reads of `window.createRouter` in the 7 skipped cases, and the scripts `scripts/measure/nano-eval.ts`, `scripts/measure/page-entry.ts` and `scripts/handover/page.ts`. `tsgo` checked their types (they are in `tsconfig.json` `include`), and no run used them.
+- I did not run the full mutation run, as the brief says.
+
 ## Left undone
 
-- The name of the factory `aiRouter()` and its options type `AiRouterOptions` still carry the old name. -> dismissed: owed under ## Board changes owed (docs/lanes/rename.md)
-- The consumer `domain-finder/domain-checker` outside the lane can still import `'ai-router'`. -> dismissed: owed under ## Board changes owed (docs/lanes/rename.md)
+- The consumer `domain-finder/domain-checker` outside the lane can still import `'ai-router'` and `aiRouter`. -> dismissed: owed under ## Board changes owed (docs/lanes/rename.md)
+- Three board rows (`ai-router-0yv`, `ai-router-6u7`, `ai-router-amy`) name `aiRouter` in their text. -> dismissed: owed under ## Board changes owed (docs/lanes/rename.md)
 
 ## Board changes owed
 
 This lane writes no board row.
 
-- New row: the factory `aiRouter()`, its type `AiRouterOptions` and the constants `AI_ROUTER_OPTION_*` keep the old name after the package became `local-first-ai`. Default: as today, the package `local-first-ai` exports `aiRouter`. Cost: an import reads `import { aiRouter } from 'local-first-ai'`, and a rename after 1.0 breaks every caller. Condition: `human` (the owner decides the name of the factory before 1.0).
-- New row: the consumer `~/my-dev/apps/domain-finder/domain-checker` depends on this package through `file:../../smart-llm` and can import `'ai-router'`. Default: the owner's test after the merge (bd memory `release-1-0-decisions`) finds it. Cost: that test fails at the import, not at the behavior it tests. Condition: `human`.
+- New row: the consumer `~/my-dev/apps/domain-finder/domain-checker` depends on this package through `file:../../smart-llm` and can import `'ai-router'` and `aiRouter`. Default: the owner's test after the merge (bd memory `release-1-0-decisions`) finds it. Cost: that test fails at the import, not at the behavior it tests. Condition: `human`.
+- Edit the text of rows `ai-router-0yv`, `ai-router-6u7` and `ai-router-amy`: `aiRouter` becomes `createRouter`. Then `node scripts/board-sync.mjs --write` writes `docs/board.jsonl` again. Default: the rows name a factory that no longer exists. Cost: a reader searches the code for `aiRouter` and finds nothing.
