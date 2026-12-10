@@ -74,7 +74,7 @@ The warm-up rejects, `prep-error` fires with the id of the built-in row and `fin
 
 ### Surprises
 
-- A warm-up on a snapshot made by hand, in a test with no `LanguageModel` stub, fails with `BuiltInModelNotReadyError`. The engine of `ai-router/prompt-api` is one object for the process, and bun shares it across test files. So the failed warm-up of one file made the built-in model away for later files: `tests/index-wiring.test.ts` passed alone and failed in the full run. Three cases built such a router (`tests/interactions.test.ts` twice, `tests/local-floor.test.ts` once, `tests/built-in-row-per-browser.test.ts`). They now use `warmPromptApi`, a test model that answers at once (`tests/helpers/local-engines.ts`).
+- A warm-up on a snapshot made by hand, in a test with no `LanguageModel` stub, fails with `BuiltInModelNotReadyError`. The engine of `ai-router/prompt-api` is one object for the process, and bun shares it across test files. So the failed warm-up of one file made the built-in model away for later files: `tests/index-wiring.test.ts` passed alone and failed in the full run. Four cases built such a router (`tests/interactions.test.ts` twice, `tests/local-floor.test.ts` once, `tests/built-in-row-per-browser.test.ts` once). They now use `warmPromptApi`, a test model that answers at once (`tests/helpers/local-engines.ts`).
 - The Anthropic endpoint in memory (`tests/helpers/anthropic-endpoint.ts`) answers JSON and no stream. So the stream case of `tests/nano-warm.test.ts` checks the order of the attempts, not the text of a cloud stream.
 - The handover check had changed on `lane/handover` after the brief was written: `waitForPrep` keeps its first outcome. So an `upgrade` to the built-in model settles it before the download of the `nano-quality` case ends. The copy here adds `waitForWarm` for the built-in model, and `waitForPrep` no longer settles on it.
 
@@ -83,14 +83,14 @@ The warm-up rejects, `prep-error` fires with the id of the built-in row and `fin
 - `src/index.ts`: `startWarmUp`, `WarmUp`, `waitForWarmUpOfPin`. `aiRouter` starts the warm-up. `servesAt` reads a cold model as not serving. At the end of the warm-up, each control runs `refresh`.
 - `src/router.ts`: `RouterDeps.cold`. `pickCandidates` puts a cold model after every other model that serves now.
 - `tests/nano-warm.test.ts`: eleven cases. Nine fail before the change. The local-only case and the `downloadable` case are guards that pass before it. The pinned stream case came after the first Stryker run, which found the stream wait of `waitForWarmUpOfPin` untested.
-- `scripts/handover/`: the check of `lane/handover`, copied. The `nano` case now expects the cloud for call 1, waits for the warm-up, idles 90 s, and expects Nano for call 2 with its first text within 5 s. `scripts/handover/nano-cold.ts` is the timing script above.
+- `scripts/handover/`: the check of `lane/handover`, copied. The `nano` case now expects the cloud for call 1 and waits for the warm-up. Then it idles 90 s and expects Nano for call 2, with its first text within 5 s. `scripts/handover/nano-cold.ts` is the timing script above.
 - Docs: `README.md`, `CHANGELOG.md`, `CLAUDE.md`, `docs/LADDER.md`, `docs/DEPLOYMENT.md`, `docs/DESIGN.md`.
 
 ### Changed test assertions
 
 Each case below asserted that Nano answers at once with a cloud key. The owner's decision changes that.
 
-- `tests/nano-above-floor.test.ts`: the engines are `warmPromptApi`. The first case checks the cloud at construction and Nano after the warm-up. The cases with no download now expect one `upgrade`, from the cloud to Nano (`WARM`), where they expected none. The `'quality'` case at 32 GB expects `WARM` before the upgrade to Qwen3.5-4B. The case of a model that went away after the probe now states that the warm-up fails with a final `prep-error`, and the cloud answers each call. Before, Nano was tried by the first call and again after a 30 s cooldown. A failed warm-up marks no health and is not tried again.
+- `tests/nano-above-floor.test.ts`: the engines are `warmPromptApi`. The first case checks the cloud at construction and Nano after the warm-up. The cases with no download now expect one `upgrade`, from the cloud to Nano (`WARM`), where they expected none. The `'quality'` case at 32 GB expects `WARM` before the upgrade to Qwen3.5-4B. One case has a model that went away after the probe. In that case the warm-up now fails with a final `prep-error`, and the cloud answers each call. Before, Nano was tried by the first call and again after a 30 s cooldown. A failed warm-up marks no health and is not tried again.
 - `tests/built-in-goes-away.test.ts`: `chromePage` waits for the warm-up and checks its `upgrade`. Three counts of `create()` grow by one, the session of the warm-up.
 - `tests/prompt-api-availability.test.ts`: "the built-in model is the first candidate, as before" is now "ranks first, and the cloud is current while it warms up". The stub never ends `create()`.
 - `tests/built-in-row-per-browser.test.ts`: two cases wait for the warm-up. The first checks the cloud before it.
@@ -110,9 +110,19 @@ Each case below asserted that Nano answers at once with a cloud key. The owner's
 | 149140 ms | Call 2 starts, after about 125 s with no call |
 | 151671 ms | Call 2 ends: `prompt-api/text`, first text 1189 ms, total 2531 ms |
 
-All 7 checks passed. No `prep-deferred`, one `upgrade`, no download (storage usage 0), status `ready`. The proxy saw one request, call 1. The console had the four lines that the handover runs had: a 404 for `/favicon.ico`, Chrome's warning on an `availability()` call with no output language, Chrome's note on its built-in AI, and the AI SDK warning that the Prompt API ignores `maxOutputTokens`. The last came from call 2 only: the warm-up calls the model directly, not through `streamText`.
+All 7 checks passed. No `prep-deferred`, one `upgrade`, no download (storage usage 0), status `ready`. The proxy saw one request, call 1. The console had the four lines that the handover runs had. They are a 404 for `/favicon.ico` and Chrome's warning on an `availability()` call with no output language. The other two are Chrome's note on its built-in AI and the AI SDK warning that the Prompt API ignores `maxOutputTokens`. The last came from call 2 only: the warm-up calls the model directly, not through `streamText`.
 
 Call 2 waited about 125 s after the warm-up, more than the 75 s after which Chrome unloads a model with no session. Its first text came in 1.2 s. So the session that the router keeps holds the model loaded.
+
+Two more runs of the `nano` case came later at `25fd99a`, with the same setup and a new clone of the profile each time. Their reports are lines 2 and 3 of the same file. All 7 checks passed in each run.
+
+| Run | Call 1 (Groq), first text | Call 1, total | Warm-up ends | Call 2 (Nano), first text | Call 2, total |
+|---|---|---|---|---|---|
+| 1 | 810 ms | 861 ms | 24039 ms | 1189 ms | 2531 ms |
+| 2 | 370 ms | 431 ms | 29146 ms | 1241 ms | 2686 ms |
+| 3 | 765 ms | 809 ms | 28304 ms | 1270 ms | 3184 ms |
+
+In three runs, call 1 took 431 ms to 861 ms. The handover runs of `lane/handover:docs/lanes/handover.md` had no warm-up, and call 1 took 296 ms to 573 ms. The ranges overlap. Three runs are too few to show an effect of the warm-up on call 1. The margin to the 1 s check is about 140 ms in the slowest run.
 
 ## Deviations from the brief
 
@@ -122,9 +132,41 @@ Call 2 waited about 125 s after the warm-up, more than the 75 s after which Chro
 
 ## Needs a human
 
-- A failed warm-up is not tried again. The router stays on the cloud for its life, also when Chrome's model serves later. A page reload ends it.
+- A failed warm-up is not tried again. The router stays on the cloud for its life. Chrome's model can serve later, and the router still does not use it. A page reload ends it.
 - The probe's first `LanguageModel.availability()` took 2 s to 28 s in a Chrome that had just started. A page awaits `probeBrowser` before it builds the router, so call 1 waits for the probe, before any cloud call. This lane did not change the probe.
-- The session of the warm-up keeps Gemini Nano loaded for the life of the router, also when the page stops calling. Its memory belongs to Chrome, and the router does not count it.
+- The session of the warm-up keeps Gemini Nano loaded for the life of the router. The page can stop calling, and the model stays loaded. Its memory belongs to Chrome, and the router does not count it.
+
+## Owed before the merge: one Playwright case
+
+The sweep fails one case, and this change is the cause. `playwright/tests/prompt-api-states.pwtest.ts`, "Google Chrome › \`available\`: the probe counts the built-in model, and it is the first candidate", expects `prompt-api/text` as `control.current` at once with a cloud key. Now the cloud is current until the warm-up ends. The stub's `create()` never ends, so the cloud stays current.
+
+The file is outside the file list of this lane, so this lane does not change it. The patch below makes the case pass. It ran under the e2e lease at `25fd99a`, and the spec gave 8 passed of 8. On the base the patched case fails, because Nano is current at once there. The count of `create()` waits for the page: the adapter imports its package before it opens a session, and a direct read got 0. The patch is also at `/private/tmp/claude-501/-Users-wporoslo-my-dev-apps-smart-llm/8b0251ff-03dd-4646-9d87-84f89ecc011f/scratchpad/prompt-api-states.patch`, which a reboot can clear.
+
+```diff
+-  test('`available`: the probe counts the built-in model, and it is the first candidate', async ({ page }) => {
++  test('`available` with a cloud key: the built-in model ranks at 0.67, its warm-up starts, and the cloud is current while it warms up', async ({ page }) => {
+     await stubLanguageModel(page, 'available', GOOGLE_CHROME);
+     const out = await route(page, { cloud: true, call: false });
+     expect(out.promptApi).toBe(true);
+     expect(out.browserBrand).toBe('chrome');
+-    expect([out.current.id, out.current.belowFloor]).toEqual([NANO, false]);
++    // The stub's create() never resolves, so the warm-up never ends.
++    expect([out.current.id, out.current.belowFloor]).toEqual([SONNET, false]);
+     expect(out.nanoScore).toBe(0.67);
++    // The adapter imports its package before it opens a session, so the count waits for it.
++    await page.waitForFunction(() => window.__promptApiAsked?.create === 1, undefined, { timeout: 5_000 });
+   });
+```
+
+## Verification
+
+- `bun run ci` at `25fd99a`: exit 0. 1987 pass, 0 fail, of 1987 tests in 100 files.
+- `bash scripts/e2e-full.sh` at `25fd99a`: exit 1. 13 passed, 1 failed, 8 skipped, of 22. The failed case is the one in "Owed before the merge". With the patch the spec passes, and the sweep was not run again with it.
+- Stryker, `src/router.ts`, at `3e4a336`: 245 mutants, 242 killed, 3 survived. The baseline is 3.
+- Stryker, `src/index.ts`, with the tests of `925cced` (`src/` is the same from `3e4a336` on): 688 mutants, 639 killed, 49 survived. The baseline is 49. The first run gave 50. The survivor was the stream wait of `waitForWarmUpOfPin`, and the pinned stream case kills it.
+- The real run: three runs of the `nano` case, all 7 checks passed in each. See "Measurements".
+- A scan for polluters, at `25fd99a`: a temporary log in the failure path of the warm-up, then the full unit suite. Exactly two warm-ups failed, and both are meant to fail. One is the `LoadSettingError` fake of `tests/nano-above-floor.test.ts`, and one is the crash case of `tests/nano-warm.test.ts`. `src/index.ts` was restored, and `git diff --stat src` was empty.
+- Downloads during the warm-up: `pickPrepTargets` (`src/prep-targets.ts`) ranks against the model that serves by the snapshot, not against `control.current`. During the warm-up that is Nano, so no WebLLM model becomes a target. The three real runs had no download.
 
 ## Left undone
 
