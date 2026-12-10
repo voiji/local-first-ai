@@ -644,7 +644,7 @@ describe("prep: 'off' turns the warm-up off", () => {
     expect(page.r.control.current.get()).toMatchObject({ id: NANO, local: true, degraded: false });
 
     page.starts.length = 0;
-    const first = page.r.model.doGenerate(call);
+    const first = Promise.resolve(page.r.model.doGenerate(call));
     // The call waits for the slow first session, and the cloud is not tried.
     expect((await outcome(first)).state).toBe('pending');
     expect(stub.asked.create).toBe(1);
@@ -700,7 +700,7 @@ describe("prep: 'off' turns the warm-up off", () => {
     const child = page.r.control.with({ pin: NANO });
     await settle();
     expect(stub.asked.create).toBe(0);
-    const pending = child.model.doGenerate(call);
+    const pending = Promise.resolve(child.model.doGenerate(call));
     expect((await outcome(pending)).state).toBe('pending');
     expect(stub.asked.create).toBe(1);
     stub.release();
