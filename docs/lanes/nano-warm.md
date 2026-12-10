@@ -362,10 +362,10 @@ Not committed. Each one needs a change that the brief did not allow.
 
 ## Left undone
 
-- `control.status` stays `ready` during the warm-up, and `control.progress` stays `null`. A page that shows "preparing" for a download shows nothing for the warm-up. The time until Nano serves shows only as the `upgrade` event. -> dismissed: owed under ## Board changes owed (docs/lanes/nano-warm.md)
-- The `nano-quality` case of the handover check, as said above. -> dismissed: owed under ## Board changes owed (docs/lanes/nano-warm.md)
-- `createHealth` and `createSlowMarks` (`src/health.ts`) still drop a listener error with no report. Their listeners are the `refresh` of each control, so a `quality` function that throws there is lost. Round 4 changed the warm-up loop, the signals and the event emitter only, as the brief named. -> dismissed: owed under ## Board changes owed (docs/lanes/nano-warm.md)
-- A Web Worker gets `console.error`, not `reportError`, for a listener error. No run showed which runtimes survive `reportError` in a worker. -> dismissed: owed under ## Board changes owed (docs/lanes/nano-warm.md)
+- `control.status` stays `ready` during the warm-up, and `control.progress` stays `null`. A page that shows "preparing" for a download shows nothing for the warm-up. The time until Nano serves shows only as the `upgrade` event. -> board: "control.status stays ready during the Nano warm-up"
+- The `nano-quality` case of the handover check, as said above. -> board: "The nano-quality case of scripts/handover/run.ts was not run after its checks changed"
+- `createHealth` and `createSlowMarks` (`src/health.ts`) still drop a listener error with no report. Their listeners are the `refresh` of each control, so a `quality` function that throws there is lost. Round 4 changed the warm-up loop, the signals and the event emitter only, as the brief named. -> board: "createHealth and createSlowMarks in src/health.ts drop a listener error with no report"
+- A Web Worker gets `console.error`, not `reportError`, for a listener error. No run showed which runtimes survive `reportError` in a worker. -> board: "A listener error in a Web Worker goes to console.error, not to reportError"
 
 ## Board changes owed
 
