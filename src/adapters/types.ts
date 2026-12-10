@@ -152,13 +152,14 @@ export interface LocalAdapter extends AdapterBase {
    * broken stay off for the life of the page, for every entry of the engine. A
    * built-in model that Chrome reported away is off until Chrome reports it
    * `available` (`isSupported`). An entry that a Worker hold of another model
-   * refuses is off once the load of that model succeeded: only a page reload
-   * ends that hold (`createWorkerOwners`). The router then moves
-   * `control.current` off the entry.
+   * refuses is off once that hold lasts for the page (`createWorkerOwners`).
+   * On WebLLM that is when the load of the holder succeeded. On transformers.js
+   * it is when that load ended, however it ended, because that engine never
+   * gives a Worker back. The router then moves `control.current` off the entry.
    *
    * A state that can end in the page is not this. A stall ends when its call
-   * ends (`CallQueue.stalled`). A Worker hold ends while the load of its holder
-   * still runs and fails. A refusal of the memory budget ends when a pinned
+   * ends (`CallQueue.stalled`). On WebLLM, a Worker hold ends when the load of
+   * its holder fails, so it is not off while that load runs. A refusal of the memory budget ends when a pinned
    * call loads the entry, because a pinned call skips that gate and a loaded
    * entry passes it (`fitsMemoryBudget`). Each of these leaves the entry on.
    */

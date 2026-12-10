@@ -1101,7 +1101,8 @@ function buildControl(deps: BuildControlDeps): Control {
     // that, as under a Worker hold of another model whose load succeeded.
     // Then `current` moves to what `recompute` named, and that move is no
     // upgrade. A cooldown and a stall can end, and so can a Worker hold while
-    // the load of its holder runs. Then `current` keeps its model, marked
+    // the load of its holder runs (a hold on transformers.js counts only once
+    // that load has ended). Then `current` keeps its model, marked
     // `degraded`, and its return is no upgrade either. A stall whose call
     // never ends keeps it so until the page reloads.
     const keptEntry = allEntries.find((e) => e.id === prev.id);
