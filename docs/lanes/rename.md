@@ -165,8 +165,8 @@ Three frozen lane reports (`call-time-limit.md`, `load-proof-tests.md` and `rout
 
 ## Left undone
 
-- The consumer `domain-finder/domain-checker` outside the lane can still import `'ai-router'` and `aiRouter`. -> dismissed: owed under ## Board changes owed (docs/lanes/rename.md)
-- Three board rows (`ai-router-0yv`, `ai-router-6u7`, `ai-router-amy`) name `aiRouter` in their text. -> dismissed: owed under ## Board changes owed (docs/lanes/rename.md)
+- The consumer `domain-finder/domain-checker` outside the lane can still import `'ai-router'` and `aiRouter`. -> dismissed: the owner approved on 2026-12-10 that the domain-checker test right after this merge changes its three files to local-first-ai and createRouter, so the gap closes in that repository, not on this board
+- Three board rows (`ai-router-0yv`, `ai-router-6u7`, `ai-router-amy`) name `aiRouter` in their text. -> fixed: 83d54b7
 
 ## Board changes owed
 
