@@ -76,7 +76,7 @@ The reach check on the prototype's `dist/` exited 0:
 ./prompt-api: 3 files; bare: @browser-ai/core, better-result, valibot
 ```
 
-With the prototype tarball and no engine package, `bun build --target=browser` and esbuild exited 0 for all three entries, and `node app.js` printed `v4`. An app that imports `ai-router/webllm` with no engine package fails to bundle, and the error names `@browser-ai/web-llm` and `@mlc-ai/web-llm`. That is the intended contract: the import of a subpath is the opt-in. With `@browser-ai/web-llm` and `@mlc-ai/web-llm` present, Bun bundles that app (exit 0). esbuild stops on `url` (surprise 7).
+With the prototype tarball and no engine package, `bun build --target=browser` and esbuild exited 0 for all three entries, and `node app.js` printed `v4`. An app that imports `ai-router/webllm` with no engine package fails to bundle, and the error names `@browser-ai/web-llm` and `@mlc-ai/web-llm`. That is the intended contract: the import of a subpath is the opt-in. With `@browser-ai/web-llm` and `@mlc-ai/web-llm` present, Bun bundles that app (exit 0). With web-llm 0.2.83, esbuild stopped on `url` (surprise 7). With the floor of `^0.2.89`, plain esbuild bundles that app too, and `bun run check:bundlers` holds that.
 
 The prototype did not wire the core to the engines: routing and the probe were stubbed. It proved the build graph only.
 
@@ -555,7 +555,7 @@ Test intent: `bun test tests/examples-model-ids.test.ts` passes. No document cla
 - The `mutation-score` gate. `src/index.ts`, `src/config.ts`, `src/schemas.ts`, `src/availability.ts` and `src/adapters/index.ts` are in the `mutate` scope of `stryker.config.json`, and T2 and T4 change all five. `assertLocalWiring` and `isLocalEngine` need tests that kill their mutants, or the score drops below its baseline. `src/engines/*.ts` are browser-only and outside the scope, like the adapters (board row `ai-router-5gk`).
 - The `LEAKS` grep of `scripts/clean-install-test.sh` stays green only while no entry exports a type built from an engine package (surprise 8). If a later change exports `WebllmPackages` from `ai-router/webllm`, oracle (b) still passes for the core, but the grep fails for the subpath. That failure is the correct signal at that point: it means the grep must become a check per entry.
 - `ProbeBrowserOpts.local` is required, so a call `probeBrowser()` with no argument stops compiling in TypeScript. In JavaScript it throws `InvalidProviderConfigError`.
-- esbuild users of `ai-router/webllm` meet surprise 7. It is upstream and exists today, but the subpath makes it visible in one place. The lane cannot write the board, so the lane report owes the row, with the condition `human` and the check "when `@mlc-ai/web-llm` bundles with esbuild `--platform=browser` and no `--external`".
+- esbuild users of `ai-router/webllm` met surprise 7 with web-llm 0.2.83. The peer floor of `^0.2.89` removes it: web-llm 0.2.84 and later do not call `url`. The check of board row `ai-router-rkj` ("when `@mlc-ai/web-llm` bundles with esbuild `--platform=browser` and no `--external`") is met, and the lane report `docs/lanes/webllm-bundle.md` asks to close the row at the merge. If the call comes back, `bun run check:bundlers` fails. A user who forces 0.2.83 still needs `--external:url` (README.md).
 - The `LocalEngine` type shows the members of the internal `LocalAdapter` in the published `.d.ts`. The doc comment says that they are internal. A TypeScript user can still build one by hand, and the structural test then accepts it.
 
 ## Appendix: exact files

@@ -47,7 +47,7 @@ What these numbers are and are not:
 - Every score describes the full-precision base model. Nobody measured the 4-bit browser builds.
 - `Qwen2.5-1.5B` has 1.54B parameters and carries the 1B tag. Its score (0.32) is far below the 2B score.
 - Phi-4-mini is a second choice on the 4B step. Qwen3.5-2B scores higher and needs less memory, so the router prefers it.
-- The Qwen3.5 rows need `@mlc-ai/web-llm` 0.2.83 or later. Older versions do not hold these builds.
+- The Qwen3.5 rows need `@mlc-ai/web-llm` 0.2.83 or later, because older versions do not hold these builds. ai-router asks for `^0.2.89`, so every supported install holds them.
 - No transformers.js row reaches the 2B step. A device without WebGPU stays on the cloud by default.
 
 The built-in row is `prompt-api/text`, with `qualitySource: 'estimated'`. In Google Chrome its quality is 0.67, and in every other browser it is 0.4 (see the rule below). Gemini Nano in Chrome has no version and no published score. The owner set the number on 2026-12-09 from an eval (`docs/lanes/nano-eval.md`):
