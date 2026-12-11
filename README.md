@@ -288,16 +288,17 @@ A call fails with `RouterError` in two cases. Its `reason` says which.
 
 `RouterError` carries:
 
-- `message`: the reason and the number of attempts. If the floor held local models back, the message ends with their count and the floor. Example: `local-first-ai: no-eligible-candidates (0 attempts); 2 local models held back by minLocalQuality 0.5`.
+- `message`: the reason and the number of attempts. If the floor held back local models that could have answered, the message ends with their count and the floor. A model that is not cached does not count after attempts, because a lower floor would not have tried it. Example: `local-first-ai: no-eligible-candidates (0 attempts); 2 local models held back by minLocalQuality 0.5`.
 - `detail`: one line for each attempt, `<model id>: <cause>`, in the order tried. If nothing was tried, it is empty. Log it together with `message`.
 - `attempts`: the full record of each attempt, with the original error and its class.
 - `heldBack`: the numbers `{ count, minLocalQuality }`. It is set only for a call where the floor held local models back.
 
 If a local engine is held after a stall, the message ends with the model whose call stalled. `stalled` then carries the `LocalCallStalledError`.
 
-Six errors of local engines show up as the cause of an attempt:
+Seven errors of local engines show up as the cause of an attempt:
 
 - `LocalEngineUnusableError`: the engine is off until the page reloads.
+- `LocalEngineRuntimeError`: a WebLLM model library needs a function that the installed `@mlc-ai/web-llm` runtime does not have. The package is below `^0.2.89`, or the application has two copies of it. The WebLLM engine is off until the page reloads.
 - `LocalWorkerHeldError`: the Worker of the engine already runs another model.
 - `LocalMemoryBudgetError`: an earlier candidate of the call loaded a model, and this model no longer fits the memory that the loaded models leave. It was not loaded. It carries `model` and `peakMemoryMB`.
 - `LocalCallStalledError`: the engine gave no sign of life for the stall limit, and the router moved on to another model. It carries `model`, `phase` and `silentMs`.
