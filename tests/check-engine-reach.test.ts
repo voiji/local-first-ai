@@ -18,6 +18,7 @@ const ONE_INSTANCE = [
   'holdWaiters',
   'engineCalls',
   'LocalEnginePackageError',
+  'LocalEngineRuntimeError',
 ];
 const STATE = ONE_INSTANCE.map((name) => `var ${name} = {};`).join('\n');
 

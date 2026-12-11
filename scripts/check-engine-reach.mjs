@@ -68,6 +68,7 @@ const ONE_INSTANCE = [
   'holdWaiters',
   'engineCalls',
   'LocalEnginePackageError',
+  'LocalEngineRuntimeError',
 ];
 /**
  * The pattern of the first version of this script. It reads the raw text, strings

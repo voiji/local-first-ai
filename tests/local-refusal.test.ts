@@ -17,6 +17,7 @@ import type {
 import {
   isLocalRefusal,
   LocalEnginePackageError,
+  LocalEngineRuntimeError,
   LocalEngineUnusableError,
   LocalWorkerHeldError,
   RouterError,
@@ -129,6 +130,17 @@ const refusals: readonly (readonly [string, () => Error])[] = [
   [
     'LocalEnginePackageError',
     () => new LocalEnginePackageError('webllm', '@mlc-ai/web-llm', new Error("Cannot find package '@mlc-ai/web-llm'")),
+  ],
+  // A WebLLM runtime older than the model library. It is a `LocalEngineUnusableError`.
+  [
+    'LocalEngineRuntimeError',
+    () =>
+      new LocalEngineRuntimeError(
+        'webllm',
+        'runtime.TVMTensorAllocWithScope',
+        undefined,
+        new Error('Cannot find global function runtime.TVMTensorAllocWithScope'),
+      ),
   ],
 ];
 

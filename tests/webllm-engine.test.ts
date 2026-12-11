@@ -989,6 +989,19 @@ describe('webllm: a runtime older than the model library', () => {
     expect(adapter.isOff(adapter.catalog[0] as RegistryEntry, gpu)).toBe(true);
   });
 
+  it('with no model library known, the message says "the model library"', async () => {
+    const adapter = createWebllmAdapter(
+      () => fakeMlcModel({ load: () => Promise.reject(new Error(RUNTIME)) }).model,
+      RESOLVED_WEBLLM_PACKAGES,
+    );
+    const err = await failure(
+      adapter.createProvider().languageModel(NEXT, { hasGPU: true }).doGenerate(callOptions('pear')),
+    );
+    if (!(err instanceof LocalEngineRuntimeError)) throw err;
+    expect(err.modelLibrary).toBeUndefined();
+    expect(err.message).toContain('has no runtime.TVMTensorAllocWithScope, which the model library needs.');
+  });
+
   it('the function is found in a cause too', () => {
     expect(missingRuntimeFunction(new Error('load failed', { cause: new Error(RUNTIME) }))).toBe(
       'runtime.TVMTensorAllocWithScope',
