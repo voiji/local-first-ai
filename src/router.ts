@@ -172,7 +172,8 @@ async function runFailover(
   deps: RouterDeps,
   options: LanguageModelV4CallOptions,
 ): Promise<LanguageModelV4GenerateResult> {
-  const candidates = pickCandidates(deps, options);
+  const pool = pickPool(deps, options);
+  const { candidates } = pool;
   const attempts: AttemptRecord[] = [];
   for (const [index, entry] of candidates.entries()) {
     const start = deps.now();
@@ -234,7 +235,7 @@ async function runFailover(
     }
   }
 
-  throw routerFailure(deps, options, attempts);
+  throw routerFailure(deps, options, attempts, pool);
 }
 
 /**
@@ -334,9 +335,10 @@ export function failedAttempt(deps: RouterDeps, entry: RegistryEntry, err: unkno
  *   the floor held back such a model.
  *
  * A model that the floor held back could have answered only if a lower floor
- * puts it in the pool that `pickCandidates` tries: after attempts, a model that
- * is available now; with no attempt, a model that can load. A model that is
- * not cached is no cause of a failed cloud call.
+ * puts it in the pool that the call used (`pool`). That pool holds the models
+ * that are available now, or, when no model is, the models that can load
+ * (`CandidatePool.from`). So a model that is not cached is no cause of a call
+ * that the cloud failed.
  *
  * In both cases the error itself names the GPU limit when the adapter is
  * below what WebLLM needs and the router holds a WebLLM model that policy
@@ -352,6 +354,7 @@ export function routerFailure(
   deps: RouterDeps,
   options: LanguageModelV4CallOptions,
   attempts: AttemptRecord[],
+  pool: CandidatePool,
 ): RouterError {
   const tried = attempts.length > 0;
   const reason = tried ? 'all-exhausted' : 'no-eligible-candidates';
@@ -362,10 +365,8 @@ export function routerFailure(
   const allEntries = [...deps.registry.byId.values()];
   const availability = deps.availability ?? NO_AVAILABILITY;
   const dropped = diagnoseEligibility(caps, deps.config, allEntries, callScore(deps.config, caps, availability));
-  // The floor is a cause only for a model that a lower floor would have let answer. After attempts, the pool
-  // held an available model, so a lower floor adds only models that are available now: a model that is not
-  // cached would not have been tried. With no attempt, the pool falls back to models that can load.
-  const couldAnswer = tried ? isAvailable : canLoad;
+  // The floor is a cause only for a model that a lower floor would have put in the pool of this call.
+  const couldAnswer = pool.from === 'loadable' ? canLoad : isAvailable;
   const heldBack = allEntries.filter(
     (e) => dropped.get(e.id) === 'localFloor' && couldAnswer(e, availability, deps.local),
   ).length;
@@ -379,13 +380,28 @@ export function routerFailure(
   return new RouterError(attempts, reason, floor, gpuBlock, stalled);
 }
 
+/**
+ * The candidates of one call, in the order tried, and the pool they came from:
+ * `'available'` for the models that serve now, `'loadable'` for the fallback to
+ * models that can load, taken when no model serves now. A pinned call is
+ * `'available'`.
+ */
+export interface CandidatePool {
+  readonly candidates: readonly RegistryEntry[];
+  readonly from: 'available' | 'loadable';
+}
+
 export function pickCandidates(deps: RouterDeps, options: LanguageModelV4CallOptions): readonly RegistryEntry[] {
+  return pickPool(deps, options).candidates;
+}
+
+export function pickPool(deps: RouterDeps, options: LanguageModelV4CallOptions): CandidatePool {
   const { registry, health, config, now } = deps;
   const availability = deps.availability ?? NO_AVAILABILITY;
 
   if (config.pin !== undefined) {
     const pinned = registry.byId.get(config.pin);
-    return pinned ? [pinned] : [];
+    return { candidates: pinned ? [pinned] : [], from: 'available' };
   }
 
   const allEntries = [...registry.byId.values()];
@@ -405,7 +421,9 @@ export function pickCandidates(deps: RouterDeps, options: LanguageModelV4CallOpt
   const currentlyAvailable = ranked.filter((e) => healthyAndFits(e) && isAvailable(e, availability, deps.local));
   // A cold model serves, but its first answer waits for its warm-up. It goes
   // last, and stays a candidate: when nothing else answers, it does.
-  if (currentlyAvailable.length > 0) return slowLast(currentlyAvailable, (e) => deps.cold?.(e) === true);
+  if (currentlyAvailable.length > 0) {
+    return { candidates: slowLast(currentlyAvailable, (e) => deps.cold?.(e) === true), from: 'available' };
+  }
   // Loadable fallback: nothing is immediately servable (no cached
   // webllm, no transformers-js / prompt-api engine, no cloud match).
   // Fall through to entries that CAN be loaded — MLC fetches + caches
@@ -415,7 +433,10 @@ export function pickCandidates(deps: RouterDeps, options: LanguageModelV4CallOpt
   // first call (control.current would have happily reported the
   // uncached webllm as "ready" via the canLoad fallback in
   // buildControl — chicken-and-egg).
-  return ranked.filter((e) => healthyAndFits(e) && canLoad(e, availability, deps.local));
+  return {
+    candidates: ranked.filter((e) => healthyAndFits(e) && canLoad(e, availability, deps.local)),
+    from: 'loadable',
+  };
 }
 
 /**

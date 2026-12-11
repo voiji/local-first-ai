@@ -507,6 +507,54 @@ describe('the floor in the router', () => {
         expect(failure.heldBack).toEqual({ count: 1, minLocalQuality: DEFAULT_MIN_LOCAL_QUALITY });
       });
 
+      it(`${path}: the call fell back to a model that can load and it failed: a model below the floor that can load counts`, async () => {
+        // The cloud is in a cooldown and nothing is cached, so the pool is the
+        // fallback to models that can load. A lower floor would have put the
+        // weak model in that pool too.
+        const router = createRoutingModel(
+          deps({
+            availability: cached(),
+            health: healthWithDown(new Set([c.id])),
+            resolveModel: down,
+          }),
+        );
+
+        const failure = await routerErrorOf(router[path](callOptions()));
+        expect(failure.attempts.map((a) => a.candidate)).toEqual([strong.id]);
+        expect(failure.message).toBe(
+          'local-first-ai: all-exhausted (1 attempts); 1 local model held back by minLocalQuality 0.5',
+        );
+      });
+
+      it(`${path}: no attempt, and the model below the floor is not cached but can load: it counts`, async () => {
+        const router = createRoutingModel(
+          deps({
+            registry: buildRegistry([weak, c]),
+            availability: cached(),
+            health: healthWithDown(new Set([c.id])),
+          }),
+        );
+
+        const failure = await routerErrorOf(router[path](callOptions()));
+        expect(failure.message).toBe(
+          'local-first-ai: no-eligible-candidates (0 attempts); 1 local model held back by minLocalQuality 0.5',
+        );
+      });
+
+      it(`${path}: no attempt, and the model below the floor cannot load on this device: the floor is no cause`, async () => {
+        const router = createRoutingModel(
+          deps({
+            registry: buildRegistry([weak, c]),
+            availability: { device: { ...roomyDevice, hasGPU: false }, cachedModels: new Set() },
+            health: healthWithDown(new Set([c.id])),
+          }),
+        );
+
+        const failure = await routerErrorOf(router[path](callOptions()));
+        expect(failure.message).toBe('local-first-ai: no-eligible-candidates (0 attempts)');
+        expect(failure.heldBack).toBeUndefined();
+      });
+
       it(`${path}: with no local model held back, the message is as it was`, async () => {
         // The floor is off, so the weak model is tried too.
         const off = createRoutingModel(

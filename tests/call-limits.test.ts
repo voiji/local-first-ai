@@ -607,7 +607,7 @@ describe('step B: the engine of an abandoned call', () => {
     await pending;
     // The pool of the next call is empty when the adapter of the page holds
     // the mark. `routerFailure` builds the error of that call.
-    const none = routerFailure(h.deps, call(), []);
+    const none = routerFailure(h.deps, call(), [], { candidates: [], from: 'loadable' });
     expect(none.reason).toBe('no-eligible-candidates');
     expect(h.attempts[0]?.error).toBe(none.stalled);
     expect(none.stalled).toBeInstanceOf(LocalCallStalledError);
@@ -619,7 +619,9 @@ describe('step B: the engine of an abandoned call', () => {
     await settle();
     h.engine.calls[1]?.finish();
     await settle();
-    expect(routerFailure(h.deps, call(), []).message).toBe('local-first-ai: no-eligible-candidates (0 attempts)');
+    expect(routerFailure(h.deps, call(), [], { candidates: [], from: 'loadable' }).message).toBe(
+      'local-first-ai: no-eligible-candidates (0 attempts)',
+    );
   });
 
   it('transformers.js: after a stall the model reads as unavailable, and as available again when the call ends', async () => {

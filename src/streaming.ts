@@ -27,7 +27,7 @@ import {
   laterServes,
   memoryRefusal,
   OPAQUE_QUEUE_STALL_LIMITS,
-  pickCandidates,
+  pickPool,
   type RouterDeps,
   routerFailure,
 } from './router';
@@ -65,7 +65,8 @@ export async function streamWithFailover(
   deps: RouterDeps,
   options: LanguageModelV4CallOptions,
 ): Promise<LanguageModelV4StreamResult> {
-  const candidates = pickCandidates(deps, options);
+  const pool = pickPool(deps, options);
+  const { candidates } = pool;
   const attempts: AttemptRecord[] = [];
   for (const [index, entry] of candidates.entries()) {
     deps.events?.emit('attempt-start', { id: entry.id });
@@ -86,7 +87,7 @@ export async function streamWithFailover(
     deps.events?.emitAttempt({ id: entry.id, ok: false, error: outcome.attempt.error });
     attempts.push(outcome.attempt);
   }
-  throw routerFailure(deps, options, attempts);
+  throw routerFailure(deps, options, attempts, pool);
 }
 
 type Outcome =
