@@ -8,6 +8,10 @@ With a cloud provider configured and the defaults of today, Chrome with its buil
 
 It needs `ai@^7` and Node 22 or later.
 
+## See it run
+
+[Domain Divining](https://domain-diving.vercel.app) is a SvelteKit page that suggests domain names with this library ([source](https://github.com/voiji/domain-diving)). Open it in two or three browsers, for example Chrome, Safari and Firefox, and open the browser console in each. Lines that start with `[local-first-ai]` show what the probe found, the ranking of the models, and the model that answers. The choice changes with the browser and the device.
+
 ## Quickstart
 
 Install the router and `ai`:
