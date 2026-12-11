@@ -288,7 +288,7 @@ A call fails with `RouterError` in two cases. Its `reason` says which.
 
 `RouterError` carries:
 
-- `message`: the reason and the number of attempts. If the floor held back local models that could have answered, the message ends with their count and the floor. A model that is not cached does not count after attempts, because a lower floor would not have tried it. Example: `local-first-ai: no-eligible-candidates (0 attempts); 2 local models held back by minLocalQuality 0.5`.
+- `message`: the reason and the number of attempts. If the floor held back local models that could have answered, the message ends with their count and the floor. A model that is not cached does not count for a call that the cloud failed, because a lower floor would not have tried it. Example: `local-first-ai: no-eligible-candidates (0 attempts); 2 local models held back by minLocalQuality 0.5`.
 - `detail`: one line for each attempt, `<model id>: <cause>`, in the order tried. If nothing was tried, it is empty. Log it together with `message`.
 - `attempts`: the full record of each attempt, with the original error and its class.
 - `heldBack`: the numbers `{ count, minLocalQuality }`. It is set only for a call where the floor held local models back.
