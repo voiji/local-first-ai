@@ -26,6 +26,8 @@ const r = createRouter({
 
 `NEXT_PUBLIC_*` (or any client-bundled env var) ends up in the JavaScript shipped to the browser. The "smart" in local-first-ai doesn't prevent this — the library treats `'sk-ant-abc'` and a session token from your auth system as the same string. It will dutifully send your real key to Anthropic from the user's browser. Real key → DevTools → public.
 
+An application where each user types in their own key (bring your own key) sends the key from the browser on purpose. Anthropic refuses such a request on CORS unless it carries the header `anthropic-dangerous-direct-browser-access: true`. Pass the header with the key: `providers: { anthropic: { apiKey, headers: { 'anthropic-dangerous-direct-browser-access': 'true' } } }`. Without it, every call fails with a CORS error, and the router reports the cloud model as degraded. Seen on 2026-12-11 in a real Chrome run.
+
 ## Pattern A — server-only proxy
 
 The default. local-first-ai runs entirely server-side; the client speaks to your own HTTP endpoint.
