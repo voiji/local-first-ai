@@ -28,7 +28,8 @@ import { ADAPTERS } from './helpers/local-engines';
  * such as `'application/json'`. A URL starts with a scheme or a slash, so it
  * does not have the shape `<word>/<rest>`.
  *
- * Check 2, the scope. The examples and `README.md` are read in full. For
+ * Check 2, the scope. The examples, `README.md` and `docs/REFERENCE.md` are
+ * read in full. For
  * `docs/DEPLOYMENT.md`, `docs/DESIGN.md`, `docs/LADDER.md` and
  * `CHANGELOG.md`, only the fenced code blocks are read. Their prose names
  * file paths in backticks, and the prefix rule can read such a path as an id.
@@ -38,7 +39,7 @@ import { ADAPTERS } from './helpers/local-engines';
  * of the file (`anthropic: ...`, or the shorthand `anthropic,`). A local id
  * needs the key `local` with a value that is not `false`. The rule reads a
  * commented pin too. It does not read the engines inside an object form of
- * `local`. `README.md` is outside this rule: its pin snippet passes
+ * `local`. `docs/REFERENCE.md` is outside this rule: its pin snippet passes
  * `providers` as a variable.
  */
 const ROOT = join(import.meta.dir, '..');
@@ -107,6 +108,7 @@ const sources = (): ReadonlyMap<string, string> =>
   new Map<string, string>([
     ...exampleSources(),
     ['README.md', readFileSync(join(ROOT, 'README.md'), 'utf8')],
+    ['docs/REFERENCE.md', readFileSync(join(ROOT, 'docs/REFERENCE.md'), 'utf8')],
     ...FENCED_DOCS.map((file): [string, string] => [file, fencedOf(file).join('\n')]),
   ]);
 
