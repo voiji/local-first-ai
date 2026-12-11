@@ -21,13 +21,9 @@ import type {
   LanguageModelV4GenerateResult,
   LanguageModelV4StreamPart,
 } from '@ai-sdk/provider';
+import type { WebLLMProvider } from '@browser-ai/web-llm';
 import { type LoadableModel, serialModel } from '../src/adapters/serial-model';
-import {
-  clearedAfterInterrupt,
-  createWebllmAdapter,
-  missingRuntimeFunction,
-  type WebllmProviderPackage,
-} from '../src/adapters/webllm';
+import { clearedAfterInterrupt, createWebllmAdapter, missingRuntimeFunction } from '../src/adapters/webllm';
 import type { AvailabilitySnapshot } from '../src/availability';
 import { webllm as webllmAdapter } from '../src/engines/webllm';
 import {
@@ -956,7 +952,7 @@ describe('webllm: a runtime older than the model library', () => {
                 builds.push(suffix);
                 return fakeMlcModel({ load: () => Promise.reject(reason()) }).model;
               },
-            }) as unknown as ReturnType<WebllmProviderPackage['createWebLLM']>,
+            }) as unknown as WebLLMProvider,
         }),
     };
     const adapter = createWebllmAdapter(undefined, packages);
