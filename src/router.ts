@@ -331,7 +331,12 @@ export function failedAttempt(deps: RouterDeps, entry: RegistryEntry, err: unkno
  * - Every candidate was tried and failed. Policy is not why the call
  *   failed, with one exception: the `minLocalQuality` floor held back a
  *   local model that could have answered. The diagnosis is emitted only if
- *   it holds a `localFloor` reason.
+ *   the floor held back such a model.
+ *
+ * A model that the floor held back could have answered only if a lower floor
+ * puts it in the pool that `pickCandidates` tries: after attempts, a model that
+ * is available now; with no attempt, a model that can load. A model that is
+ * not cached is no cause of a failed cloud call.
  *
  * In both cases the error itself names the GPU limit when the adapter is
  * below what WebLLM needs and the router holds a WebLLM model that policy
@@ -357,7 +362,13 @@ export function routerFailure(
   const allEntries = [...deps.registry.byId.values()];
   const availability = deps.availability ?? NO_AVAILABILITY;
   const dropped = diagnoseEligibility(caps, deps.config, allEntries, callScore(deps.config, caps, availability));
-  const heldBack = [...dropped.values()].filter((why) => why === 'localFloor').length;
+  // The floor is a cause only for a model that a lower floor would have let answer. After attempts, the pool
+  // held an available model, so a lower floor adds only models that are available now: a model that is not
+  // cached would not have been tried. With no attempt, the pool falls back to models that can load.
+  const couldAnswer = tried ? isAvailable : canLoad;
+  const heldBack = allEntries.filter(
+    (e) => dropped.get(e.id) === 'localFloor' && couldAnswer(e, availability, deps.local),
+  ).length;
   const worthSaying = tried ? heldBack > 0 : dropped.size > 0;
   if (worthSaying) deps.events?.emitCapabilityMismatch({ caps, droppedReasons: dropped });
   const floor = heldBack === 0 ? undefined : { count: heldBack, minLocalQuality: localFloorOf(deps.config) };

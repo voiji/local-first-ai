@@ -474,6 +474,39 @@ describe('the floor in the router', () => {
         expect(failure.detail).toBe(`${c.id}: down`);
       });
 
+      it(`${path}: the cloud fails and the models below the floor are not cached: the floor is no cause`, async () => {
+        const weaker = local('webllm/weaker', 0.1);
+        const router = createRoutingModel(
+          deps({
+            registry: buildRegistry([weak, weaker, c]),
+            // Nothing cached: a lower floor would not have tried either model.
+            availability: cached(),
+            config: { privacy: 'any', costCeiling: 'standard' },
+            resolveModel: down,
+          }),
+        );
+
+        const failure = await routerErrorOf(router[path](callOptions()));
+        expect(failure.message).toBe('local-first-ai: all-exhausted (1 attempts)');
+        expect(failure.heldBack).toBeUndefined();
+        expect(failure.attempts.map((a) => a.candidate)).toEqual([c.id]);
+      });
+
+      it(`${path}: one model below the floor is cached and one is not: the count names the cached one`, async () => {
+        const weaker = local('webllm/weaker', 0.1);
+        const router = createRoutingModel(
+          deps({
+            registry: buildRegistry([weak, weaker, c]),
+            availability: cached(weak),
+            config: { privacy: 'any', costCeiling: 'standard' },
+            resolveModel: down,
+          }),
+        );
+
+        const failure = await routerErrorOf(router[path](callOptions()));
+        expect(failure.heldBack).toEqual({ count: 1, minLocalQuality: DEFAULT_MIN_LOCAL_QUALITY });
+      });
+
       it(`${path}: with no local model held back, the message is as it was`, async () => {
         // The floor is off, so the weak model is tried too.
         const off = createRoutingModel(

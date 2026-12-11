@@ -36,9 +36,10 @@ export interface AttemptRecord {
 
 /**
  * The local models that the `minLocalQuality` floor held back for one failed
- * call: how many, and the floor that applied. The count is a count of policy:
- * every local entry that the floor dropped, whether or not this device can load
- * it. So a lower floor lets at most that many models into the call.
+ * call: how many, and the floor that applied. The count holds only the models
+ * that a lower floor would have let answer: after attempts, the models that are
+ * available now; with no attempt, the models that can load. A model that is not
+ * cached does not count after a failed cloud call (`routerFailure`).
  */
 export interface FloorHold {
   readonly count: number;
