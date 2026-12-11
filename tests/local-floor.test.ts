@@ -20,7 +20,7 @@ import { DEFAULT_MIN_LOCAL_QUALITY } from '../src/pipeline/constants';
 import { diagnoseEligibility, filterEligible, isBelowLocalFloor, type PolicyConfig } from '../src/pipeline/policy';
 import { pickPrepTargets } from '../src/prep-targets';
 import type { Registry, RegistryEntry } from '../src/registry';
-import { createRoutingModel, pickCandidates, type RouterDeps } from '../src/router';
+import { createRoutingModel, pickCandidates, pickPool, type RouterDeps } from '../src/router';
 import type { ModelId } from '../src/types/branded';
 import { arbitraryAvailabilityWithCache, arbitraryEntry } from './arbitraries';
 import { untilEvent, untilSignal } from './helpers/await-signal';
@@ -288,6 +288,15 @@ describe('the floor in the router', () => {
     },
     now: () => 0,
     ...overrides,
+  });
+
+  it('names the pool: the models that serve now, or the fallback to models that can load', () => {
+    expect(pickPool(deps({}), callOptions()).from).toBe('available');
+    const fallback = pickPool(deps({ availability: cached(), health: healthWithDown(new Set([c.id])) }), callOptions());
+    expect(fallback.from).toBe('loadable');
+    expect(idsOf(fallback.candidates)).toEqual([strong.id]);
+    const pinned = pickPool(deps({ config: { privacy: 'any', costCeiling: 'standard', pin: c.id } }), callOptions());
+    expect(pinned.from).toBe('available');
   });
 
   it('offers the strong cached local model and the cloud, never the weak one', () => {

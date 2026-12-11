@@ -940,7 +940,12 @@ describe('webllm: a runtime older than the model library', () => {
     const packages = {
       mlc: () =>
         Promise.resolve({
-          prebuiltAppConfig: { model_list: [{ model: 'm', model_id: NEXT, model_lib: LIB }] },
+          prebuiltAppConfig: {
+            model_list: [
+              { model: 'o', model_id: SMALL, model_lib: 'https://example.test/other.wasm' },
+              { model: 'm', model_id: NEXT, model_lib: LIB },
+            ],
+          },
           hasModelInCache: () => Promise.resolve(true),
         }),
       provider: () =>
@@ -967,6 +972,7 @@ describe('webllm: a runtime older than the model library', () => {
       expect(err).toBeInstanceOf(LocalEngineUnusableError);
       expect(isLocalRefusal(err)).toBe(true);
       if (!(err instanceof LocalEngineRuntimeError)) throw err;
+      expect(err.name).toBe('LocalEngineRuntimeError');
       expect(err.missing).toBe('runtime.TVMTensorAllocWithScope');
       expect(err.modelLibrary).toBe(LIB);
       expect(err.message).toBe(
@@ -1008,6 +1014,15 @@ describe('webllm: a runtime older than the model library', () => {
     );
     expect(missingRuntimeFunction(new Error('out of memory'))).toBeNull();
     expect(missingRuntimeFunction('Cannot find global function runtime.X')).toBeNull();
+    // Five errors deep is read; a sixth is not.
+    const chain = (depth: number): Error =>
+      depth === 1 ? new Error(RUNTIME) : new Error(`level ${depth}`, { cause: chain(depth - 1) });
+    expect(missingRuntimeFunction(chain(5))).toBe('runtime.TVMTensorAllocWithScope');
+    expect(missingRuntimeFunction(chain(6))).toBeNull();
+    // A cause that points at itself ends the walk.
+    const loop = new Error('the load failed');
+    loop.cause = loop;
+    expect(missingRuntimeFunction(loop)).toBeNull();
   });
 
   it('any other load failure is the error it was, and the engine stays usable', async () => {
