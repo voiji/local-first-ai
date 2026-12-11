@@ -1,7 +1,7 @@
 {
   "_": "Board size, as a RATCHET. openRows is the number of open board rows in docs/board.jsonl (bd issues labelled board, projected by scripts/board-sync.mjs); rowsWithoutCondition is how many of them carry no board.condition that the grammar in docs/PARKED.md accepts. Both may FALL and may not RISE: `node scripts/check-parked-items.mjs --write` lowers them to a board that still holds rows, `--write --raise-baseline` raises them, and `--write --accept-empty-board=\"<reason>\"` records a board drained to zero (the reason goes in a `note` field here; without the flag an empty board after a non-empty baseline is BROKEN, because that is also what a snapshot from the wrong bd database looks like), all on a clean tree, with the reason written here. An empty board with no suppression file to scan and no parked marker but the canary is reported as nothing to hold (a skip), not as a pass; where a suppression file is scanned the gate measures that and the canary, and reads ok.",
-  "openRows": 75,
+  "openRows": 76,
   "rowsWithoutCondition": 0,
-  "baselineCommit": "3eed89e",
-  "note": "74 -> 75 on 2026-12-11: one measured defect from the domain-checker run in real Chrome (an installed @mlc-ai/web-llm below the peer range fails every WebLLM load with a cryptic error). Boarded per the rule: a measured defect is boarded, not dismissed."
+  "baselineCommit": "56aba9a",
+  "note": "74 -> 76 on 2026-12-11: two measured defects from the domain-checker run in real Chrome. ai-router-6v4: an installed @mlc-ai/web-llm below the peer range fails every WebLLM load with a cryptic error. ai-router-4a5: a failed call blames minLocalQuality for local models that were not downloaded. A measured defect is boarded, not dismissed."
 }
