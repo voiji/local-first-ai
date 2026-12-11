@@ -44,9 +44,10 @@
   "author": "Wojciech Poroslo",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/wporoslo/ai-router.git"
+    "url": "git+https://github.com/voiji/local-first-ai.git"
   },
-  "homepage": "https://github.com/wporoslo/ai-router",
+  "homepage": "https://github.com/voiji/local-first-ai",
+  "bugs": "https://github.com/voiji/local-first-ai/issues",
   "keywords": [
     "ai",
     "ai-sdk",
