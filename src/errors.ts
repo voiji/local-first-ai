@@ -230,6 +230,39 @@ export class LocalEnginePackageError extends LocalEngineUnusableError {
 }
 
 /**
+ * The peer range of `@mlc-ai/web-llm` that this library names in its
+ * `package.json`. A test compares the two, so they cannot drift apart.
+ */
+export const WEBLLM_RUNTIME_RANGE = '^0.2.89';
+
+/**
+ * A WebLLM model whose library needs a function that the installed WebLLM
+ * runtime does not have. The load fails with `Cannot find global function
+ * runtime.<name>`. The usual reason is an `@mlc-ai/web-llm` below the peer
+ * range, or two copies of it in one application: the list of models comes from
+ * one copy and the runtime from the other. Every WebLLM model of the page then
+ * fails the same way, so the adapter refuses the engine for the page.
+ *
+ * `missing` is the function that the runtime lacks. `modelLibrary` is the
+ * library that the model record names, when the adapter knows it. It is a
+ * `LocalEngineUnusableError`, so `isLocalRefusal` holds and the router marks
+ * no health for it. A reload does not clear it.
+ */
+export class LocalEngineRuntimeError extends LocalEngineUnusableError {
+  constructor(
+    engine: string,
+    public readonly missing: string,
+    public readonly modelLibrary: string | undefined,
+    cause: unknown,
+  ) {
+    super(engine, cause);
+    const library = modelLibrary === undefined ? 'the model library' : `the model library ${modelLibrary}`;
+    this.message = `local-first-ai: local engine '${engine}' cannot run its models, because the installed @mlc-ai/web-llm runtime has no ${missing}, which ${library} needs. Install @mlc-ai/web-llm ${WEBLLM_RUNTIME_RANGE}, and make sure that the application has one copy of it`;
+    this.name = 'LocalEngineRuntimeError';
+  }
+}
+
+/**
  * A model that cannot load because the Worker of its engine is held by another
  * model. A caller can give one Worker per local engine (`localWorkers`), and one
  * Worker runs ONE model: a second model on it broke the first (a call that never

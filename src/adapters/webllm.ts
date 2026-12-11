@@ -3,7 +3,7 @@ import type { WebLLMProvider, WebLLMSettings } from '@browser-ai/web-llm';
 import type { AppConfig } from '@mlc-ai/web-llm';
 import type { AvailabilitySnapshot } from '../availability';
 import { getGPU } from '../dom-glue';
-import { failedFinishError } from '../errors';
+import { failedFinishError, LocalEngineRuntimeError } from '../errors';
 import { createLoadedModelsRecord, fitsMemoryBudget, type LoadedModelsRecord, type LoadHandle } from '../memory-budget';
 import type { RegistryEntry } from '../registry';
 import type { ModelId } from '../types/branded';
@@ -279,6 +279,21 @@ const NO_PACKAGES: WebllmPackages = {
 };
 
 /**
+ * The runtime function that a failed WebLLM load names as missing
+ * (`Cannot find global function runtime.<name>`), read from the error and its
+ * causes. `null` for any other failure.
+ */
+export function missingRuntimeFunction(reason: unknown): string | null {
+  let at: unknown = reason;
+  for (let depth = 0; depth < 5 && at instanceof Error; depth++) {
+    const found = /Cannot find global function (runtime\.\w+)/.exec(at.message);
+    if (found?.[1] !== undefined) return found[1];
+    at = at.cause;
+  }
+  return null;
+}
+
+/**
  * The WebLLM adapter, with its own page state: the model instances, the call
  * queue and the Worker holds. The library uses ONE, `webllm` of the engine entry
  * `src/engines/webllm.ts`. A test passes `createModel` to get a fresh adapter
@@ -295,6 +310,14 @@ const NO_PACKAGES: WebllmPackages = {
  * reads as available (see `createEnginePackage`). A test that passes
  * `createModel` builds no model from the packages. Its probes still read the
  * MLC package (`isCached`), so it passes packages too.
+ *
+ * ## A runtime older than the model library
+ *
+ * A load that fails with `Cannot find global function runtime.<name>` ran a
+ * model library on a WebLLM runtime that lacks a function the library needs.
+ * That call rejects with `LocalEngineRuntimeError`, and from then on the
+ * engine refuses every call and no entry of it reads as available, as after a
+ * failed import. Every model of the engine would fail the same way.
  *
  * ## The load step
  *
@@ -342,6 +365,16 @@ export function createWebllmAdapter(
   const providerPackage = createEnginePackage(ENGINE, '@browser-ai/web-llm', packages.provider);
   const mlcPackage = createEnginePackage(ENGINE, '@mlc-ai/web-llm', packages.mlc);
 
+  /** MLC model id → the model library that MLC's list of the installed package names for it. */
+  const modelLibraries = new Map<string, string>();
+
+  /**
+   * Set when a load failed because the WebLLM runtime lacks a function that
+   * the model library needs. Every model of the engine would fail the same
+   * way, so from then on the engine refuses every call and loads nothing.
+   */
+  let runtimeBroken: LocalEngineRuntimeError | null = null;
+
   /** One provider for the adapter, made when the first model is built. */
   let provider: WebLLMProvider | null = null;
 
@@ -356,6 +389,8 @@ export function createWebllmAdapter(
       // an install that lacks only the engine package both imports fail, and
       // the error must name the one that is absent.
       const { prebuiltAppConfig } = await mlcPackage.load();
+      const lib = prebuiltAppConfig.model_list.find((r) => r.model_id === suffix)?.model_lib;
+      if (lib !== undefined) modelLibraries.set(suffix, lib);
       const { createWebLLM } = await providerPackage.load();
       provider ??= createWebLLM();
       const settings = buildWebllmSettings(ctx, { mlcSuffix: suffix, prebuilt: prebuiltAppConfig });
@@ -368,7 +403,7 @@ export function createWebllmAdapter(
     providerPackage.assertImported();
     mlcPackage.assertImported();
   };
-  const packagesRefused = (): boolean => providerPackage.refused() || mlcPackage.refused();
+  const engineRefused = (): boolean => providerPackage.refused() || mlcPackage.refused() || runtimeBroken !== null;
   /**
    * One model instance per MLC model id, for the life of the page.
    * `provider.languageModel()` returns a new instance on every call, and each
@@ -427,6 +462,7 @@ export function createWebllmAdapter(
       {
         refuse: () => {
           assertPackages();
+          if (runtimeBroken !== null) throw runtimeBroken;
           owners.assertFree(tenant);
         },
         claim: () => {
@@ -439,6 +475,12 @@ export function createWebllmAdapter(
           load?.failed();
           load = undefined;
         },
+        explain: (reason) => {
+          const missing = missingRuntimeFunction(reason);
+          if (missing === null) return null;
+          runtimeBroken ??= new LocalEngineRuntimeError(ENGINE, missing, modelLibraries.get(suffix), reason);
+          return runtimeBroken;
+        },
       },
       (fraction) => reportLoadProgress(model, fraction),
       // The stream of the provider drops the usage and the finish reason of
@@ -450,7 +492,7 @@ export function createWebllmAdapter(
   };
 
   const canLoad = (entry: RegistryEntry, av: AvailabilitySnapshot): boolean => {
-    if (packagesRefused() || owners.blocks(entry.id)) return false;
+    if (engineRefused() || owners.blocks(entry.id)) return false;
     // A stall limit left the engine with a call that has not ended (`CallQueue.stalled`).
     if (queue.stalled() !== null) return false;
     if (!av.device.hasGPU) return false;
@@ -465,7 +507,7 @@ export function createWebllmAdapter(
     kind: 'local',
     catalog,
     builtIn: false,
-    isSupported: () => !packagesRefused() && getGPU().isOk(),
+    isSupported: () => !engineRefused() && getGPU().isOk(),
     async isCached(modelId): Promise<boolean> {
       if (typeof indexedDB === 'undefined') return false;
       // With no engine package nothing of this engine is in the cache. The
@@ -481,7 +523,7 @@ export function createWebllmAdapter(
     },
     canLoadEntry: canLoad,
     isEntryAvailable: (entry, av) => canLoad(entry, av) && av.cachedModels.has(entry.id),
-    isOff: (entry) => packagesRefused() || owners.blocksForGood(entry.id),
+    isOff: (entry) => engineRefused() || owners.blocksForGood(entry.id),
     baseModelIdFor(catalogId: ModelId): string | null {
       return BASE_MODEL_BY_CATALOG_ID.get(catalogId) ?? null;
     },

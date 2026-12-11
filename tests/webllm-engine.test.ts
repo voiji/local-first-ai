@@ -22,10 +22,22 @@ import type {
   LanguageModelV4StreamPart,
 } from '@ai-sdk/provider';
 import { type LoadableModel, serialModel } from '../src/adapters/serial-model';
-import { clearedAfterInterrupt, createWebllmAdapter } from '../src/adapters/webllm';
+import {
+  clearedAfterInterrupt,
+  createWebllmAdapter,
+  missingRuntimeFunction,
+  type WebllmProviderPackage,
+} from '../src/adapters/webllm';
 import type { AvailabilitySnapshot } from '../src/availability';
 import { webllm as webllmAdapter } from '../src/engines/webllm';
-import { FailedFinishError, LocalWorkerHeldError } from '../src/errors';
+import {
+  FailedFinishError,
+  isLocalRefusal,
+  LocalEngineRuntimeError,
+  LocalEngineUnusableError,
+  LocalWorkerHeldError,
+  WEBLLM_RUNTIME_RANGE,
+} from '../src/errors';
 import type { RegistryEntry } from '../src/registry';
 import type { ModelId } from '../src/types/branded';
 import { RESOLVED_WEBLLM_PACKAGES } from './helpers/local-engines';
@@ -904,5 +916,97 @@ describe('webllm: a Worker from the caller runs one model', () => {
     expect(second.counts).toEqual({ generates: 1, streams: 0, loads: 1 });
     expect(adapter.catalog.map((e) => adapter.canLoadEntry(e, gpu))).toEqual(adapter.catalog.map(() => true));
     expect(adapter.catalog.map((e) => adapter.isEntryAvailable(e, gpu))).toEqual(adapter.catalog.map(() => true));
+  });
+});
+
+describe('webllm: a runtime older than the model library', () => {
+  // Seen 2026-12-11 in an application with an @mlc-ai/web-llm below the peer
+  // range: every WebLLM load failed with this message, twice per model, and
+  // nothing named the version (board row ai-router-6v4).
+  const RUNTIME = 'Failed to initialize WebLLM engine: Cannot find global function runtime.TVMTensorAllocWithScope';
+  const SMALL = 'SmolLM2-360M-Instruct-q4f16_1-MLC';
+  const NEXT = 'Qwen3.5-0.8B-q4f16_1-MLC';
+  const LIB = 'https://example.test/web-llm-models/v0_2_87/Qwen3.5-0.8B-q4f16_1-ctx4k_cs1k-webgpu.wasm';
+  const gpu: AvailabilitySnapshot = {
+    device: { hasGPU: true, gpuMaxBuffer: 2 ** 40, memoryGB: 64, tabBudgetMB: 65536 },
+    cachedModels: new Set<ModelId>(webllmAdapter.catalog.map((e) => e.id)),
+    promptApi: false,
+    transformersJs: false,
+  };
+
+  /** An adapter whose packages resolve, and whose provider hands out a model that fails its load with `reason`. */
+  function adapterFailingWith(reason: () => Error) {
+    const builds: string[] = [];
+    const packages = {
+      mlc: () =>
+        Promise.resolve({
+          prebuiltAppConfig: { model_list: [{ model: 'm', model_id: NEXT, model_lib: LIB }] },
+          hasModelInCache: () => Promise.resolve(true),
+        }),
+      provider: () =>
+        Promise.resolve({
+          createWebLLM: () =>
+            ({
+              languageModel: (suffix: string) => {
+                builds.push(suffix);
+                return fakeMlcModel({ load: () => Promise.reject(reason()) }).model;
+              },
+            }) as unknown as ReturnType<WebllmProviderPackage['createWebLLM']>,
+        }),
+    };
+    const adapter = createWebllmAdapter(undefined, packages);
+    const model = (suffix: string): LanguageModelV4 => adapter.createProvider().languageModel(suffix, { hasGPU: true });
+    return { adapter, model, builds };
+  }
+
+  for (const path of ['doGenerate', 'doStream'] as const) {
+    it(`${path}: the load rejects with LocalEngineRuntimeError, which names the function, the library and the range`, async () => {
+      const { model } = adapterFailingWith(() => new Error(RUNTIME));
+      const err = await failure(model(NEXT)[path](callOptions('pear')));
+      expect(err).toBeInstanceOf(LocalEngineRuntimeError);
+      expect(err).toBeInstanceOf(LocalEngineUnusableError);
+      expect(isLocalRefusal(err)).toBe(true);
+      if (!(err instanceof LocalEngineRuntimeError)) throw err;
+      expect(err.missing).toBe('runtime.TVMTensorAllocWithScope');
+      expect(err.modelLibrary).toBe(LIB);
+      expect(err.message).toBe(
+        `local-first-ai: local engine 'webllm' cannot run its models, because the installed @mlc-ai/web-llm runtime has no runtime.TVMTensorAllocWithScope, which the model library ${LIB} needs. Install @mlc-ai/web-llm ${WEBLLM_RUNTIME_RANGE}, and make sure that the application has one copy of it`,
+      );
+      expect(err.cause).toEqual(new Error(RUNTIME));
+    });
+  }
+
+  it('after it, the engine refuses every model at once, and no entry reads as loadable or available', async () => {
+    const { adapter, model, builds } = adapterFailingWith(() => new Error(RUNTIME));
+    const first = await failure(model(NEXT).doGenerate(callOptions('pear')));
+
+    const second = await failure(model(SMALL).doGenerate(callOptions('apple')));
+    // The same error, and the second model was not asked to load.
+    expect(second).toBe(first);
+    expect(builds).toEqual([NEXT]);
+    expect(adapter.catalog.map((e) => adapter.canLoadEntry(e, gpu))).toEqual(adapter.catalog.map(() => false));
+    expect(adapter.catalog.map((e) => adapter.isEntryAvailable(e, gpu))).toEqual(adapter.catalog.map(() => false));
+    expect(adapter.isOff(adapter.catalog[0] as RegistryEntry, gpu)).toBe(true);
+  });
+
+  it('the function is found in a cause too', () => {
+    expect(missingRuntimeFunction(new Error('load failed', { cause: new Error(RUNTIME) }))).toBe(
+      'runtime.TVMTensorAllocWithScope',
+    );
+    expect(missingRuntimeFunction(new Error('out of memory'))).toBeNull();
+    expect(missingRuntimeFunction('Cannot find global function runtime.X')).toBeNull();
+  });
+
+  it('any other load failure is the error it was, and the engine stays usable', async () => {
+    const { adapter, model } = adapterFailingWith(() => new Error('out of memory'));
+    expect(await failure(model(NEXT).doGenerate(callOptions('pear')))).toEqual(new Error('out of memory'));
+    expect(adapter.canLoadEntry(adapter.catalog[0] as RegistryEntry, gpu)).toBe(true);
+  });
+
+  it('the range in the message is the peer range of package.json', async () => {
+    const pkg: { peerDependencies: Record<string, string> } = await Bun.file(
+      new URL('../package.json', import.meta.url),
+    ).json();
+    expect(WEBLLM_RUNTIME_RANGE).toBe(pkg.peerDependencies['@mlc-ai/web-llm'] ?? '');
   });
 });

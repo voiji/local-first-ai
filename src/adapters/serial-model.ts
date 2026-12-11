@@ -290,6 +290,12 @@ export interface LoadRules {
    * the caller left.
    */
   loadFailed(reason: unknown): void;
+  /**
+   * A clearer error for a failed load, called after `loadFailed`. The load
+   * rejects with it, or with its own reason when `explain` is absent or
+   * returns `null`. An adapter sets it for a failure that it knows.
+   */
+  readonly explain?: (reason: unknown) => Error | null;
 }
 
 /**
@@ -364,7 +370,7 @@ export function loadFirst(
       await inner.createSessionWithProgress(onProgress);
     } catch (err) {
       rules.loadFailed(err);
-      throw err;
+      throw rules.explain?.(err) ?? err;
     } finally {
       signal?.removeEventListener('abort', onAbort);
     }

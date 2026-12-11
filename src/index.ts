@@ -70,6 +70,7 @@ export {
   LocalCallStalledError,
   LocalEngineHeldError,
   LocalEnginePackageError,
+  LocalEngineRuntimeError,
   LocalEngineUnusableError,
   LocalMemoryBudgetError,
   LocalWorkerHeldError,
