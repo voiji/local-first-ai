@@ -1,8 +1,8 @@
 {
   "_": "Per-file RATCHET on SURVIVING MUTANTS (a mutant is one small deliberate bug that Stryker writes into a source file; it survives when no test fails). The count per file may FALL and may not RISE, and a file not named here fails. See scripts/check-mutation.mjs and docs/MUTATION.md. The numbers come from a full `bun run mutation` on a clean tree, never from a hand edit: commit first, run `bun run mutation`, then `node scripts/check-mutation.mjs --write` (the first seed needs `--write --raise-baseline`, because against an empty file every count reads as an ADD).",
-  "baselineTotal": 185,
-  "mutants": 4039,
-  "baselineCommit": "20ecf54",
+  "baselineTotal": 198,
+  "mutants": 4062,
+  "baselineCommit": "0658ad7",
   "perFile": {
     "src/adapters/anthropic.ts": 3,
     "src/adapters/catalog.ts": 0,
@@ -25,10 +25,10 @@
     "src/cross-tab.ts": 2,
     "src/errors.ts": 7,
     "src/events.ts": 0,
-    "src/health.ts": 2,
-    "src/index.ts": 35,
+    "src/health.ts": 3,
+    "src/index.ts": 48,
     "src/memory-budget.ts": 2,
-    "src/pipeline/capability.ts": 2,
+    "src/pipeline/capability.ts": 1,
     "src/pipeline/constants.ts": 0,
     "src/pipeline/policy.ts": 0,
     "src/pipeline/ranking.ts": 5,
@@ -43,5 +43,5 @@
     "src/streaming.ts": 50,
     "src/types/branded.ts": 1
   },
-  "why": "2026-12-07, at ec55f27, after lane engine-subpaths: the new file src/adapters/local-catalogs.ts enters with 2 survivors. Both are BooleanLiteral mutants on line 86 that turn a value of WORKER_ENGINES from true to false. They are equivalent: takesWorker reads only the keys of that record (Object.hasOwn), and the record is keyed by LocalAdapterId so that its type and the guard cannot disagree. Every other file is at or below its earlier count, and the total falls from 218 to 209."
+  "why": "2026-12-11, at 0658ad7, after the fixes of ai-router-4a5 and ai-router-6v4: src/index.ts 35 -> 48 and src/health.ts 2 -> 3. Neither file changed in this work except one export line of src/index.ts. A filtered run on the same lines (src/index.ts 118 and 640-680, src/health.ts 70-150) gives the same 12 survivors at 0658ad7 and at the earlier baseline commit 20ecf54, so the tests never killed them. In the full run at 20ecf54 they ended as timeouts, which count as killed. The full run at 0658ad7 took 194 minutes with a load average of about 37, and they survived there. The rise is a swing between timeout and survived on unchanged code, not a test that got weaker. The files this work changed are at or below their counts (src/router.ts, src/streaming.ts, src/errors.ts, src/adapters/serial-model.ts)."
 }
